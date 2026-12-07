@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   ArrowLeftToLine,
   ArrowRight,
+  ArrowRightLeft,
   Activity,
   Bot,
   CalendarClock,
@@ -21,10 +22,24 @@ import {
   SearchX,
   type LucideIcon,
 } from "lucide-react";
-import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent, type Modifier } from "@dnd-kit/core";
+import {
+  closestCenter,
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  pointerWithin,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type CollisionDetection,
+  type DragEndEvent,
+  type Modifier,
+} from "@dnd-kit/core";
 import { horizontalListSortingStrategy, SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type PointerEventHandler, type ReactNode } from "react";
 import { AGENT_ICONS } from "../components/Badges";
 import { EmptyState } from "../components/Common";
 import { NewTaskModal } from "../components/NewTaskModal";
@@ -118,6 +133,8 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
     }
   };
   const reorderAgent = useStore((s) => s.reorderAgent);
+  const handoffTask = useStore((s) => s.handoffTask);
+  const [draggingTask, setDraggingTask] = useState<string | null>(null);
   const sensors = useSensors(
     // A short travel before a drag starts, so clicks on the header still work.
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -218,7 +235,7 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
           >
             <CalendarClock className="size-4" />
             <span className="max-sm:hidden">Repeating</span>
-            {scheduleCount > 0 && <span className="tnum rounded-full bg-accent-soft px-1.5 text-caption text-accent">{scheduleCount}</span>}
+            {scheduleCount > 0 && <span className="tnum rounded-md bg-accent-soft px-1.5 text-caption text-accent">{scheduleCount}</span>}
           </button>
           <ViewSwitch view={view} onChange={setView} />
           <Button variant="primary" className="rounded-xl" icon={<Plus className="size-4" />} onClick={() => setAdding({})} aria-label="New task">
@@ -266,10 +283,21 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
         <div key="board" className="board-scroll min-h-0 flex-1 scroll-px-4 overflow-auto max-sm:snap-x max-sm:snap-mandatory">
           <DndContext
             sensors={sensors}
-            collisionDetection={closestCenter}
+            collisionDetection={detectCollisions}
             modifiers={[horizontalOnly]}
+            onDragStart={({ active }) => setDraggingTask(active.data.current?.type === "task" ? String(active.data.current.taskId) : null)}
+            onDragCancel={() => setDraggingTask(null)}
             onDragEnd={({ active, over }: DragEndEvent) => {
-              if (over && active.id !== over.id) reorderAgent(String(active.id), String(over.id));
+              setDraggingTask(null);
+              lastDragEnd = Date.now();
+              if (!over) return;
+              if (active.data.current?.type === "task") {
+                // A card dropped on another agent's column is a handoff.
+                const to = over.data.current?.agentId as string | undefined;
+                if (to && to !== active.data.current.agentId) handoffTask(String(active.data.current.taskId), to, { by: "person" });
+                return;
+              }
+              if (active.id !== over.id) reorderAgent(String(active.id), String(over.id));
             }}
           >
             <SortableContext items={columns.map((c) => c.agent.id)} strategy={horizontalListSortingStrategy}>
@@ -296,6 +324,9 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
                 ))}
               </div>
             </SortableContext>
+            <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>
+              {draggingTask && <CardPreview taskId={draggingTask} approvalByTask={approvalByTask} />}
+            </DragOverlay>
           </DndContext>
         </div>
       )}
@@ -314,8 +345,51 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
   );
 }
 
-/** Columns only slide sideways while dragged. */
-const horizontalOnly: Modifier = ({ transform }) => ({ ...transform, y: 0 });
+/** Columns only slide sideways while dragged; cards move freely. */
+const horizontalOnly: Modifier = ({ transform, active }) => (active?.data.current?.type === "task" ? transform : { ...transform, y: 0 });
+
+/** Cards land on whichever column is under the pointer; columns reorder by nearest centre. */
+const detectCollisions: CollisionDetection = (args) => {
+  const type = args.active.data.current?.type;
+  if (type === "task") return pointerWithin({ ...args, droppableContainers: args.droppableContainers.filter((c) => c.data.current?.type === "column-drop") });
+  return closestCenter({ ...args, droppableContainers: args.droppableContainers.filter((c) => c.data.current?.type !== "column-drop") });
+};
+
+/** Set when a drag ends, so the click that follows a drop does not also open the task. */
+let lastDragEnd = 0;
+
+function DraggableCard({ task, children }: { task: Task; children: ReactNode }) {
+  const { setNodeRef, listeners, isDragging } = useDraggable({
+    id: `task:${task.id}`,
+    data: { type: "task", taskId: task.id, agentId: task.agentId },
+    // A task waiting on a person's decision stays with the agent that asked.
+    disabled: task.status === "waiting_approval",
+  });
+  return (
+    <div
+      ref={setNodeRef}
+      // Pointer only: keyboard users hand off from the status menu, so Space and Enter on the card's buttons stay theirs.
+      onPointerDown={listeners?.onPointerDown as PointerEventHandler | undefined}
+      onClickCapture={(e) => {
+        if (Date.now() - lastDragEnd < 250) e.stopPropagation();
+      }}
+      className={cn("touch-manipulation transition-opacity duration-150", isDragging && "opacity-35")}
+    >
+      {children}
+    </div>
+  );
+}
+
+function CardPreview({ taskId, approvalByTask }: { taskId: string; approvalByTask: Map<string, Approval> }) {
+  const task = useStore((s) => s.tasks.find((t) => t.id === taskId));
+  const agent = useStore((s) => s.agents.find((a) => a.id === task?.agentId));
+  if (!task || !agent) return null;
+  return (
+    <div className="w-80 rotate-2 cursor-grabbing rounded-2xl shadow-[0_24px_48px_-16px_rgb(20_24_31/0.35)]">
+      <TaskCard task={task} agent={agent} approval={approvalByTask.get(task.id)} />
+    </div>
+  );
+}
 
 interface ColumnProps {
   onMove: (where: "first" | "left" | "right") => void;
@@ -331,7 +405,10 @@ interface ColumnProps {
 }
 
 function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAddTask, onMove, isFirst, isLast }: ColumnProps) {
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: agent.id });
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: agent.id, data: { type: "column" } });
+  const drop = useDroppable({ id: `drop:${agent.id}`, data: { type: "column-drop", agentId: agent.id } });
+  const incoming = drop.active?.data.current?.type === "task" && drop.active.data.current.agentId !== agent.id;
+  const target = incoming && drop.isOver;
   const drawerTaskId = useStore((s) => s.drawerTaskId);
   const updateAgent = useStore((s) => s.updateAgent);
   const toast = useStore((s) => s.toast);
@@ -348,14 +425,16 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
   return (
     <div ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition }} className={cn("relative flex shrink-0 snap-start", isDragging && "z-(--z-overlay)")}>
       <section
+        ref={drop.setNodeRef}
         aria-label={agent.name}
         style={{
           animationDelay: `${index * 60}ms`,
           background: `linear-gradient(180deg, ${hue.soft} 0%, ${hue.soft} 120px, rgb(255 255 255 / 0.5) 100%)`,
-          boxShadow: `inset 0 0 0 1px ${hue.bg}`,
+          boxShadow: target ? `inset 0 0 0 2px ${hue.fg}, 0 0 0 4px ${hue.bg}` : `inset 0 0 0 1px ${hue.bg}`,
         }}
         className={cn(
-          "flex w-[86vw] max-w-84 animate-rise-in flex-col rounded-3xl transition-[box-shadow,rotate,scale] duration-200 sm:w-84",
+          "relative flex w-[86vw] max-w-84 animate-rise-in flex-col rounded-3xl transition-[box-shadow,rotate,scale] duration-200 sm:w-84",
+          target && "scale-[1.01]",
           isDragging && "scale-[1.02] rotate-1 shadow-[0_24px_48px_-16px_rgb(20_24_31/0.3)]",
         )}
       >
@@ -385,10 +464,7 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
                     {tasks.length}
                   </span>
                 </h2>
-                <p className="flex items-center gap-1.5 text-caption text-ink-2">
-                  <span className="relative flex size-2 items-center justify-center" aria-hidden="true">
-                    <span className="relative size-1.5 rounded-full" style={{ background: agent.paused ? "var(--color-ink-3)" : running ? hue.fg : "var(--color-line-2)" }} />
-                  </span>
+                <p className="text-caption text-ink-2">
                   {statusLine}
                 </p>
               </div>
@@ -431,8 +507,22 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
         </header>
 
         <div className="flex flex-1 flex-col gap-2.5 px-2 pt-1 pb-2">
+          {incoming && (
+            <div
+              className={cn(
+                "flex h-12 shrink-0 animate-pop-in items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed text-label transition-colors",
+                target ? "bg-surface" : "bg-surface/40",
+              )}
+              style={{ borderColor: target ? hue.fg : hue.pastel, color: hue.fg }}
+            >
+              <ArrowRightLeft className="size-4" />
+              Hand off to {agent.name}
+            </div>
+          )}
           {open.map((task, i) => (
-            <TaskCard key={task.id} index={i} task={task} agent={agent} approval={approvalByTask.get(task.id)} selected={drawerTaskId === task.id} />
+            <DraggableCard key={task.id} task={task}>
+              <TaskCard index={i} task={task} agent={agent} approval={approvalByTask.get(task.id)} selected={drawerTaskId === task.id} />
+            </DraggableCard>
           ))}
 
           {open.length === 0 && !narrowed && (

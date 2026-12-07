@@ -95,10 +95,7 @@ export function Agents() {
                 <div className="relative mt-4 flex items-center justify-between gap-2 border-t border-line px-4 py-3 text-caption text-ink-2">
                   <span className="flex items-center gap-1.5">
                     {agent.enabled ? (
-                      <span className="flex items-center gap-1.5">
-                        <span className="size-1.5 rounded-full" style={{ background: running ? hue.fg : status === "attention" ? "var(--color-bad)" : "var(--color-line-2)" }} />
-                        {AGENT_STATUS_LABEL[status]}
-                      </span>
+                      <span>{AGENT_STATUS_LABEL[status]}</span>
                     ) : (
                       <span className="rounded-md bg-paper-2 px-1.5 font-medium text-ink-3">Off</span>
                     )}

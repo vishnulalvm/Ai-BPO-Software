@@ -1,11 +1,11 @@
-import { Bell, CircleCheckBig, Clock, MessageSquare, Play, Repeat, Split, Zap, type LucideIcon } from "lucide-react";
+import { ArrowRightLeft, Bell, CircleCheckBig, Clock, MessageSquare, Play, Repeat, Split, Zap, type LucideIcon } from "lucide-react";
 import type { Agent, NodeKind, Workflow, WorkflowNode } from "../types";
 import { uid } from "./format";
 
 export interface NodeField {
   key: string;
   label: string;
-  type: "text" | "textarea" | "select" | "segmented" | "tool";
+  type: "text" | "textarea" | "select" | "segmented" | "tool" | "agent";
   options?: string[];
   placeholder?: string;
 }
@@ -94,6 +94,16 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
     icon: Repeat,
     fields: [{ key: "over", label: "For each", type: "text", placeholder: "Attachment in the email" }],
     defaults: { over: "" },
+  },
+  handoff: {
+    label: "Hand off",
+    help: "Pass the task to another agent",
+    icon: ArrowRightLeft,
+    fields: [
+      { key: "agent", label: "Hand off to", type: "agent" },
+      { key: "note", label: "Handover note", type: "textarea", placeholder: "Invoice is posted. Raise the payment for the vendor." },
+    ],
+    defaults: { agent: "", note: "" },
   },
 };
 

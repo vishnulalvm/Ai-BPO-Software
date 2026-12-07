@@ -92,9 +92,8 @@ export function Header({ page }: { page: PageId }) {
         {pending > 0 && (
           <a
             href={href("/board?filter=approval")}
-            className="flex h-8 items-center gap-1.5 rounded-full bg-warn-soft px-3 text-caption font-medium text-warn transition-colors hover:bg-warn-soft/70 max-sm:hidden"
+            className="flex h-8 items-center gap-1.5 rounded-md bg-warn-soft px-3 text-caption font-medium text-warn transition-colors hover:bg-warn-soft/70 max-sm:hidden"
           >
-            <span className="size-1.5 rounded-full bg-warn" aria-hidden="true" />
             {pending} waiting for you
           </a>
         )}

@@ -1,4 +1,4 @@
-import { Ban, Check, CircleAlert, Clock3, Flag, ListChecks, Paperclip, Pause, Play, Repeat, RotateCcw, Wrench } from "lucide-react";
+import { ArrowRightLeft, Ban, Check, ChevronRight, CircleAlert, Clock3, Flag, ListChecks, Paperclip, Pause, Play, Repeat, RotateCcw, Wrench } from "lucide-react";
 import type { CSSProperties } from "react";
 import { cn, money, relative } from "../lib/format";
 import type { TaskAction } from "../store/useStore";
@@ -6,6 +6,7 @@ import { HUES, PRIORITY_LABEL } from "../lib/selectors";
 import { useStore } from "../store/useStore";
 import type { Agent, Approval, Priority, Task, TaskStatus } from "../types";
 import { ApprovalActions } from "./ApprovalActions";
+import { AGENT_ICONS } from "./Badges";
 import { TOOL_COLOR, TOOL_ICON, ToolStack } from "./Tools";
 import { Menu, type MenuItem } from "./ui/Menu";
 
@@ -48,14 +49,12 @@ export function StatusChip({ task, agent, label }: { task: Task; agent: Agent; l
     case "running":
       return (
         <span className="inline-flex h-6 items-center gap-1.5 rounded-md px-1.5 text-caption font-medium" style={{ background: hue.bg, color: hue.fg }}>
-          <span className="size-1.5 rounded-full" style={{ background: hue.fg }} aria-hidden="true" />
           {label}
         </span>
       );
     case "waiting_approval":
       return (
         <span className="inline-flex h-6 items-center gap-1.5 rounded-md bg-warn-soft px-1.5 text-caption font-medium text-warn">
-          <span className="size-1.5 rounded-full bg-warn" aria-hidden="true" />
           {label}
         </span>
       );
@@ -151,6 +150,7 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
         <span aria-hidden="true" className="px-1.5 text-line-2">·</span>
         {task.category}
       </p>
+      <HandoffTrail task={task} />
 
       <div className="mt-3.5">
         <div className="mb-1.5 flex items-center justify-between gap-3 text-caption">
@@ -210,6 +210,51 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
   );
 }
 
+/** Where a task has been and where it goes next: small agent tiles in order, the current one solid. */
+export function HandoffTrail({ task }: { task: Task }) {
+  const agents = useStore((s) => s.agents);
+  const past = (task.handoffs ?? []).map((h) => h.from);
+  const next = task.route ?? [];
+  if (past.length === 0 && next.length === 0) return null;
+  const stops = [
+    ...past.map((id) => ({ id, when: "past" as const })),
+    { id: task.agentId, when: "now" as const },
+    ...next.map((id) => ({ id, when: "next" as const })),
+  ];
+  const nextName = agents.find((a) => a.id === next[0])?.name;
+  const lastFrom = agents.find((a) => a.id === past[past.length - 1])?.name;
+  const text = nextName ? `Next: ${nextName}` : lastFrom ? `From ${lastFrom}` : "";
+
+  return (
+    <div className="mt-2 flex min-w-0 items-center gap-2 text-caption text-ink-2">
+      <span className="flex shrink-0 items-center" aria-hidden="true">
+        {stops.map((stop, i) => {
+          const agent = agents.find((a) => a.id === stop.id);
+          if (!agent) return null;
+          const Icon = AGENT_ICONS[agent.icon];
+          const hue = HUES[agent.hue];
+          return (
+            <span key={`${stop.id}-${i}`} className="flex items-center">
+              {i > 0 && <ChevronRight className="size-3 text-ink-3" />}
+              <span
+                title={agent.name}
+                className={cn("flex size-5 items-center justify-center rounded-[5px] transition-opacity", stop.when === "next" && "border border-dashed opacity-70", stop.when === "past" && "opacity-55")}
+                style={stop.when === "next" ? { borderColor: hue.fg, color: hue.fg } : { background: hue.pastel, color: hue.fg }}
+              >
+                <Icon className="size-3" strokeWidth={2.25} />
+              </span>
+            </span>
+          );
+        })}
+      </span>
+      <span className="truncate">{text}</span>
+      <span className="sr-only">
+        {stops.map((s) => agents.find((a) => a.id === s.id)?.name).join(", then ")}
+      </span>
+    </div>
+  );
+}
+
 /* ---------- Pressable parts of the card ----------
  * These look exactly like the static pill, chip and badges; they only gain a hover tint and open a small menu.
  */
@@ -257,6 +302,7 @@ const ACTION_ITEM: Record<TaskAction, Omit<MenuItem, "onSelect">> = {
 
 function StatusControl({ task, agent, label }: { task: Task; agent: Agent; label: string }) {
   const run = useStore((s) => s.runTaskAction);
+  const startHandoff = useStore((s) => s.startHandoff);
   const actions = ACTIONS[task.status];
   // Finished tasks have nothing to change, so their chip stays plain.
   if (!actions) return <StatusChip task={task} agent={agent} label={label} />;
@@ -265,11 +311,14 @@ function StatusControl({ task, agent, label }: { task: Task; agent: Agent; label
       width="w-56"
       heading={label}
       trigger={(props) => (
-        <button type="button" {...props} aria-label={`Status: ${label}. Pause, resume or cancel`} className={cn("flex", PRESSABLE)}>
+        <button type="button" {...props} aria-label={`Status: ${label}. Hand off, pause, resume or cancel`} className={cn("flex", PRESSABLE)}>
           <StatusChip task={task} agent={agent} label={label} />
         </button>
       )}
-      items={actions.map((action) => ({ ...ACTION_ITEM[action], onSelect: () => run(task.id, action) }))}
+      items={[
+        ...(task.status === "waiting_approval" ? [] : [{ label: "Hand off to…", icon: <ArrowRightLeft />, hint: "Pass it to another agent", onSelect: () => startHandoff(task.id) }]),
+        ...actions.map((action) => ({ ...ACTION_ITEM[action], onSelect: () => run(task.id, action) })),
+      ]}
     />
   );
 }

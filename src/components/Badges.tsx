@@ -66,23 +66,12 @@ const TASK_TONE: Record<TaskStatus, string> = {
   cancelled: "bg-paper-2 text-ink-2",
 };
 
-const TASK_DOT: Record<TaskStatus, string> = {
-  queued: "bg-ink-3",
-  running: "bg-accent",
-  waiting_approval: "bg-warn",
-  paused: "bg-ink-2",
-  completed: "bg-ok",
-  failed: "bg-bad",
-  rejected: "bg-bad",
-  cancelled: "bg-ink-3",
-};
 
 /** Labels come from Settings so each business can use its own words. */
 export function StatusBadge({ status }: { status: TaskStatus }) {
   const label = useStore((s) => s.settings.statusLabels[status]);
   return (
     <span className={cn("inline-flex h-5.5 items-center gap-1.5 rounded px-1.5 text-caption font-medium whitespace-nowrap", TASK_TONE[status])}>
-      <span className={cn("size-1.5 rounded-full", TASK_DOT[status])} aria-hidden="true" />
       {label}
     </span>
   );
@@ -111,21 +100,10 @@ export function PriorityBadge({ priority, showLabel = true }: { priority: Priori
   );
 }
 
-const AGENT_DOT: Record<AgentStatus, string> = {
-  working: "bg-accent",
-  ready: "bg-ok",
-  idle: "bg-ink-3",
-  paused: "bg-ink-2",
-  attention: "bg-bad",
-  disabled: "bg-line-2",
-};
 
 export function AgentStatusLabel({ status }: { status: AgentStatus }) {
   return (
     <span className={cn("inline-flex items-center gap-1.5 text-caption whitespace-nowrap", status === "attention" ? "font-medium text-bad" : "text-ink-2")} title={AGENT_STATUS_HELP[status]}>
-      <span className="relative flex size-2 items-center justify-center" aria-hidden="true">
-        <span className={cn("relative size-1.5 rounded-full", AGENT_DOT[status])} />
-      </span>
       {AGENT_STATUS_LABEL[status]}
     </span>
   );

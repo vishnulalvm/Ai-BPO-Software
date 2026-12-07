@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ConfirmDialog } from "./components/Common";
+import { HandoffModal } from "./components/HandoffModal";
 import { Header } from "./components/Header";
 import { TaskDetailDrawer } from "./components/TaskDetailDrawer";
 import { Toaster } from "./components/ui/Toaster";
@@ -32,6 +33,13 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [runDueSchedules]);
 
+  // Agents working on handed-off tasks, one step every few seconds.
+  const advanceRelays = useStore((s) => s.advanceRelays);
+  useEffect(() => {
+    const timer = window.setInterval(advanceRelays, 1500);
+    return () => window.clearInterval(timer);
+  }, [advanceRelays]);
+
   useEffect(() => {
     document.title = `${TITLES[route.page]} | Opsdesk`;
   }, [route.page]);
@@ -55,6 +63,7 @@ export default function App() {
       </main>
 
       <TaskDetailDrawer />
+      <HandoffModal />
       {confirmReset && (
         <ConfirmDialog
           danger

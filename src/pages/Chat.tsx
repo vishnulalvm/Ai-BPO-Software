@@ -100,7 +100,7 @@ function AgentPicker({ agents, selected, onToggle, onAll, open, setOpen }: {
         aria-haspopup="listbox"
         onClick={() => setOpen(!open)}
         className={cn(
-          "flex h-9 items-center gap-1.5 rounded-full border px-3 text-label transition-colors",
+          "flex h-9 items-center gap-1.5 rounded-lg border px-3 text-label transition-colors",
           selected.length ? "border-accent/30 bg-accent-soft text-accent" : "border-line-2 text-ink-2 hover:bg-paper hover:text-ink",
         )}
       >
@@ -154,6 +154,7 @@ function Composer({ chatId, initialAgents, onSent, quickPick }: { chatId: string
   const [pickerOpen, setPickerOpen] = useState(false);
   const [hint, setHint] = useState("");
   const [dragging, setDragging] = useState(false);
+  const [mode, setMode] = useState<"each" | "relay">("each");
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
 
@@ -181,7 +182,7 @@ function Composer({ chatId, initialAgents, onSent, quickPick }: { chatId: string
       setPickerOpen(true);
       return;
     }
-    const id = sendChat(chatId, { text, agentIds: selected, attachments: files });
+    const id = sendChat(chatId, { text, agentIds: selected, attachments: files, mode });
     setText("");
     setFiles([]);
     setHint("");
@@ -228,7 +229,7 @@ function Composer({ chatId, initialAgents, onSent, quickPick }: { chatId: string
               const agent = agents.find((a) => a.id === id);
               if (!agent) return null;
               return (
-                <span key={id} className="inline-flex h-7 items-center gap-1.5 rounded-full bg-paper-2 ps-1 pe-1 text-caption text-ink">
+                <span key={id} className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-paper-2 ps-1 pe-1 text-caption text-ink">
                   <AgentMark agent={agent} size="sm" />
                   {agent.name}
                   <button type="button" aria-label={`Remove ${agent.name}`} onClick={() => setSelected((s) => s.filter((a) => a !== id))} className="flex size-5 items-center justify-center rounded-full text-ink-2 hover:bg-line hover:text-ink">
@@ -238,7 +239,7 @@ function Composer({ chatId, initialAgents, onSent, quickPick }: { chatId: string
               );
             })}
             {files.map((file) => (
-              <span key={file.id} className="inline-flex h-7 max-w-64 items-center gap-1.5 rounded-full border border-line ps-2 pe-1 text-caption text-ink">
+              <span key={file.id} className="inline-flex h-7 max-w-64 items-center gap-1.5 rounded-lg border border-line ps-2 pe-1 text-caption text-ink">
                 <FileText className="size-3.5 shrink-0 text-accent" />
                 <span className="truncate">{file.name}</span>
                 <span className="shrink-0 text-ink-3">{fileSize(file.size)}</span>
@@ -276,7 +277,7 @@ function Composer({ chatId, initialAgents, onSent, quickPick }: { chatId: string
               e.target.value = "";
             }}
           />
-          <IconButton label="Attach files" className="rounded-full" onClick={() => fileInput.current?.click()}>
+          <IconButton label="Attach files" className="rounded-lg" onClick={() => fileInput.current?.click()}>
             <Paperclip className="size-4.5" />
           </IconButton>
           <AgentPicker
@@ -290,13 +291,38 @@ function Composer({ chatId, initialAgents, onSent, quickPick }: { chatId: string
             }}
             onAll={(all) => setSelected(all ? agents.map((a) => a.id) : [])}
           />
+          {selected.length > 1 && (
+            <div role="radiogroup" aria-label="How the agents share the work" className="flex animate-pop-in items-center gap-0.5 rounded-lg bg-paper-2 p-0.5">
+              {(
+                [
+                  { value: "each", label: "Each does it", title: "Every agent gets its own copy of the task" },
+                  { value: "relay", label: "One after another", title: "One task passed from agent to agent, in the order you picked them" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === opt.value}
+                  title={opt.title}
+                  onClick={() => setMode(opt.value)}
+                  className={cn(
+                    "h-7 rounded-md px-2.5 text-caption font-medium transition-colors max-sm:px-2",
+                    mode === opt.value ? "bg-surface text-ink shadow-card" : "text-ink-2 hover:text-ink",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
           <button
             type="button"
             onClick={submit}
             aria-label="Send"
             title={canSend ? "Send" : "Write a message and choose at least one agent"}
             className={cn(
-              "ms-auto flex size-9 items-center justify-center rounded-full transition-all duration-200",
+              "ms-auto flex size-9 items-center justify-center rounded-lg transition-all duration-200",
               canSend ? "scale-100 bg-accent text-white shadow-[0_4px_12px_-2px_rgb(47_107_237/0.5)] hover:bg-accent-strong" : "scale-95 bg-paper-2 text-ink-3",
             )}
           >
@@ -321,7 +347,7 @@ function Composer({ chatId, initialAgents, onSent, quickPick }: { chatId: string
                     setHint("");
                   }}
                   style={{ animationDelay: `${120 + i * 40}ms`, ...(on ? { background: hue.bg, borderColor: hue.pastel, color: hue.fg } : {}) }}
-                  className="flex h-9 animate-rise-in items-center gap-2 rounded-full border border-line bg-surface ps-1 pe-3 text-label font-normal text-ink-2 shadow-card transition-colors hover:border-line-2 hover:text-ink"
+                  className="flex h-9 animate-rise-in items-center gap-2 rounded-lg border border-line bg-surface ps-1 pe-3 text-label font-normal text-ink-2 shadow-card transition-colors hover:border-line-2 hover:text-ink"
                 >
                   <span className="flex size-7 items-center justify-center rounded-full transition-transform duration-300" style={{ background: hue.pastel, color: hue.fg, transform: on ? "scale(1)" : "scale(0.86)" }}>
                     {on ? <Check className="size-3.5" strokeWidth={3} /> : <Icon className="size-3.5" />}
@@ -341,7 +367,7 @@ function Composer({ chatId, initialAgents, onSent, quickPick }: { chatId: string
                   textarea.current?.focus();
                 }}
                 style={{ animationDelay: `${260 + i * 50}ms` }}
-                className="group flex animate-rise-in items-center gap-2 rounded-full px-3 py-1.5 text-label font-normal text-ink-2 transition-colors hover:bg-surface hover:text-ink"
+                className="group flex animate-rise-in items-center gap-2 rounded-lg px-3 py-1.5 text-label font-normal text-ink-2 transition-colors hover:bg-surface hover:text-ink"
               >
                 <Sparkles className="size-3.5 text-accent transition-transform duration-300 group-hover:rotate-12" />
                 {prompt}
@@ -445,7 +471,7 @@ function Typing({ agent }: { agent: Agent }) {
   return (
     <div className="flex items-center gap-3" aria-live="polite">
       <AgentMark agent={agent} />
-      <span className="flex items-center gap-1 rounded-full bg-paper-2 px-3 py-2.5" aria-label={`${agent.name} is replying`}>
+      <span className="flex items-center gap-1 rounded-lg bg-paper-2 px-3 py-2.5" aria-label={`${agent.name} is replying`}>
         {[0, 1, 2].map((i) => (
           <span key={i} className="size-1.5 animate-bounce rounded-full bg-ink-3" style={{ animationDelay: `${i * 120}ms` }} />
         ))}
@@ -540,7 +566,7 @@ export function ChatPage({ chatId }: { chatId?: string }) {
             </p>
             <div className="relative w-full max-w-3xl animate-rise-in [animation-delay:100ms]">
               {enabledCount === 0 ? (
-                <a href={href("/agents/new")} className="mx-auto flex h-10 w-fit items-center gap-2 rounded-full bg-accent px-4 text-label text-white hover:bg-accent-strong">
+                <a href={href("/agents/new")} className="mx-auto flex h-10 w-fit items-center gap-2 rounded-lg bg-accent px-4 text-label text-white hover:bg-accent-strong">
                   <Plus className="size-4" />
                   Create an agent
                 </a>

@@ -57,7 +57,7 @@ export interface Agent {
   workflow?: Workflow;
 }
 
-export type NodeKind = "trigger" | "action" | "condition" | "approval" | "message" | "notification" | "delay" | "loop";
+export type NodeKind = "trigger" | "action" | "condition" | "approval" | "message" | "notification" | "delay" | "loop" | "handoff";
 
 export interface WorkflowNode {
   id: ID;
@@ -149,6 +149,20 @@ export interface Task {
   failure?: string;
   /** Set when the task was created by a repeating schedule. */
   scheduleId?: ID;
+  /** Every pass from one agent to another, oldest first. */
+  handoffs?: Handoff[];
+  /** Agents still to work on this task, in order. The current agent hands off to the first when its part is done. */
+  route?: ID[];
+}
+
+export interface Handoff {
+  id: ID;
+  from: ID;
+  to: ID;
+  at: string;
+  /** A person moved it, or the agent passed it on by itself. */
+  by: "person" | "agent";
+  note?: string;
 }
 
 export type ApprovalStatus = "pending" | "approved" | "rejected";

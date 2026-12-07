@@ -72,7 +72,10 @@ function StepCard({ data, selected }: NodeProps<StepNode>) {
         </span>
         <span className="min-w-0">
           <span className="block truncate text-[0.9375rem] leading-tight font-semibold text-ink">{data.title || spec.label}</span>
-          <span className="block text-caption text-ink-2">{spec.label}</span>
+          <span className="block truncate text-caption text-ink-2">
+            {spec.label}
+            {data.kind === "handoff" && <HandoffTarget agentId={data.config.agent} />}
+          </span>
         </span>
       </div>
 
@@ -94,6 +97,11 @@ function StepCard({ data, selected }: NodeProps<StepNode>) {
       )}
     </div>
   );
+}
+
+function HandoffTarget({ agentId }: { agentId?: string }) {
+  const name = useStore((s) => s.agents.find((a) => a.id === agentId)?.name);
+  return <> to {name ?? "…"}</>;
 }
 
 const NODE_TYPES = { step: StepCard };
@@ -157,6 +165,7 @@ function NodeLibrary({ onAdd, onClose }: { onAdd: (kind: StepData["kind"]) => vo
 
 function ConfigField({ field, value, onChange }: { field: NodeField; value: string; onChange: (v: string) => void }) {
   const integrations = useStore((s) => s.integrations);
+  const agents = useStore((s) => s.agents);
 
   if (field.type === "segmented") {
     return (
@@ -186,6 +195,16 @@ function ConfigField({ field, value, onChange }: { field: NodeField; value: stri
           <Textarea id={id} value={value} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} className="min-h-28" />
         ) : field.type === "text" ? (
           <TextInput id={id} value={value} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} />
+        ) : field.type === "agent" ? (
+          <Select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+            <option value="">Choose an agent</option>
+            {agents.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+                {a.enabled ? "" : " (switched off)"}
+              </option>
+            ))}
+          </Select>
         ) : field.type === "tool" ? (
           <Select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
             <option value="">No tool</option>

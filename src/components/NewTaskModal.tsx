@@ -1,10 +1,11 @@
-import { CalendarClock, Repeat } from "lucide-react";
+import { ArrowRightLeft, CalendarClock, ChevronRight, Repeat, X } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { cn } from "../lib/format";
 import { describeRule, describeWhenInline, nextRun, WEEKDAYS } from "../lib/schedule";
 import { PRIORITY_LABEL } from "../lib/selectors";
 import { useStore } from "../store/useStore";
 import type { Priority, RepeatEvery, RepeatRule } from "../types";
+import { AgentMark } from "./Badges";
 import { Button } from "./ui/Button";
 import { Field, Select, Switch, Textarea, TextInput } from "./ui/Fields";
 import { Modal } from "./ui/Overlay";
@@ -28,6 +29,14 @@ export function NewTaskModal({ agentId, repeat: initialRepeat = "none", onClose 
   const [agent, setAgent] = useState(agentId ?? agents[0]?.id ?? "");
   const [priority, setPriority] = useState<Priority>("medium");
   const [error, setError] = useState("");
+  const [route, setRoute] = useState<string[]>([]);
+  const allAgents = useStore((s) => s.agents);
+  const chain = route.filter((id) => id !== agent);
+  // What the chosen agent's own workflow would do if no chain is picked here.
+  const workflowNext = (allAgents.find((a) => a.id === agent)?.workflow?.nodes ?? [])
+    .filter((n) => n.kind === "handoff" && n.config.agent)
+    .map((n) => allAgents.find((a) => a.id === n.config.agent)?.name)
+    .filter(Boolean);
 
   const [repeat, setRepeat] = useState<RepeatChoice>(initialRepeat);
   const [time, setTime] = useState("09:00");
@@ -45,7 +54,7 @@ export function NewTaskModal({ agentId, repeat: initialRepeat = "none", onClose 
       return;
     }
     if (rule) addSchedule({ title: title.trim(), description: description.trim(), agentId: agent, priority, repeat: rule, runNow });
-    else addTask({ title: title.trim(), description: description.trim(), agentId: agent, priority });
+    else addTask({ title: title.trim(), description: description.trim(), agentId: agent, priority, route: chain });
     onClose();
   };
 
@@ -107,6 +116,63 @@ export function NewTaskModal({ agentId, repeat: initialRepeat = "none", onClose 
             </Select>
           )}
         </Field>
+
+        {!rule && (
+          <fieldset className="sm:col-span-2">
+            <legend className="mb-1.5 flex items-center gap-1.5 text-label">
+              <ArrowRightLeft className="size-3.5 text-ink-2" />
+              Then hand off to
+              <span className="font-normal text-ink-2">(optional)</span>
+            </legend>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {chain.map((id, i) => {
+                const a = allAgents.find((x) => x.id === id);
+                if (!a) return null;
+                return (
+                  <span key={id} className="flex animate-pop-in items-center gap-1.5">
+                    {i > 0 && <ChevronRight className="size-3.5 text-ink-3" />}
+                    <span className="flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface ps-1 pe-1 text-label font-normal text-ink">
+                      <AgentMark agent={a} size="sm" />
+                      {a.name}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${a.name}`}
+                        onClick={() => setRoute((r) => r.filter((x) => x !== id))}
+                        className="flex size-6 items-center justify-center rounded-md text-ink-3 hover:bg-paper-2 hover:text-ink"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </span>
+                  </span>
+                );
+              })}
+              {agents.some((a) => a.id !== agent && !chain.includes(a.id)) && (
+                <Select
+                  aria-label="Add an agent to hand off to"
+                  value=""
+                  onChange={(e) => e.target.value && setRoute((r) => [...r.filter((x) => x !== agent), e.target.value])}
+                  className="h-8 w-auto min-w-36 text-label"
+                >
+                  <option value="">{chain.length ? "+ Then…" : "+ Add agent"}</option>
+                  {agents
+                    .filter((a) => a.id !== agent && !chain.includes(a.id))
+                    .map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                </Select>
+              )}
+            </div>
+            <p className="mt-1.5 text-caption text-ink-2">
+              {chain.length
+                ? "Each agent passes the task on by itself when its part is done."
+                : workflowNext.length
+                  ? `Leave empty and the agent's workflow hands it to ${workflowNext.join(", then ")}.`
+                  : "Leave empty to keep the task with one agent."}
+            </p>
+          </fieldset>
+        )}
 
         <fieldset className="sm:col-span-2">
           <legend className="mb-1.5 flex items-center gap-1.5 text-label">

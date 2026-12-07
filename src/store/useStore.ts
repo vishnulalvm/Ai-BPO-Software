@@ -16,6 +16,7 @@ import type {
   Chat,
   ChatMessage,
   Company,
+  Handoff,
   EventTone,
   Integration,
   Priority,
@@ -62,10 +63,29 @@ interface Actions {
   decideApproval: (approvalId: string, decision: "approved" | "rejected", comment?: string) => void;
   runTaskAction: (taskId: string, action: TaskAction) => void;
   setTaskPriority: (taskId: string, priority: Priority) => void;
-  addTask: (input: { title: string; description: string; agentId: string; priority: Priority; attachments?: Attachment[]; channel?: string; quiet?: boolean; scheduleId?: string; category?: string }) => string;
+  addTask: (input: {
+    title: string;
+    description: string;
+    agentId: string;
+    priority: Priority;
+    attachments?: Attachment[];
+    channel?: string;
+    quiet?: boolean;
+    scheduleId?: string;
+    category?: string;
+    /** Agents to hand off to after the first one, in order. */
+    route?: string[];
+  }) => string;
+
+  /** Opens the "Hand off" dialog for a task, or closes it with null. */
+  startHandoff: (taskId: string | null) => void;
+  /** Moves a task to another agent. A person can do it by hand; agents do it when their part is done. */
+  handoffTask: (taskId: string, toAgentId: string, options?: { by?: Handoff["by"]; note?: string }) => void;
+  /** The prototype's stand-in for agents working: moves handed-off tasks one step at a time. Called every few seconds. */
+  advanceRelays: () => void;
 
   /** Sends a message to one or more agents. Creates a chat when chatId is null. Returns the chat id. */
-  sendChat: (chatId: string | null, input: { text: string; agentIds: string[]; attachments: Attachment[] }) => string;
+  sendChat: (chatId: string | null, input: { text: string; agentIds: string[]; attachments: Attachment[]; mode?: "each" | "relay" }) => string;
   deleteChat: (chatId: string) => void;
 
   addSchedule: (input: { title: string; description: string; agentId: string; priority: Priority; repeat: RepeatRule; runNow: boolean }) => void;
@@ -94,6 +114,7 @@ interface Actions {
 
 type State = DemoData & {
   drawerTaskId: string | null;
+  handoffTaskId: string | null;
   toasts: Toast[];
   /** Agents still "typing" a reply, per chat. Not persisted. */
   typing: Record<string, string[]>;
@@ -134,6 +155,33 @@ function advance(steps: TaskStep[]) {
   return { steps: next, finished: index === -1 || index === steps.length - 1 };
 }
 
+/** How long an agent spends on each step of a handed-off task in the demo. */
+const RELAY_STEP_MS = 5000;
+
+/** The agents an agent's workflow hands off to, left to right on the canvas. */
+function workflowRoute(agents: Agent[], agentId: string, skip: string[]) {
+  const agent = agents.find((a) => a.id === agentId);
+  return (agent?.workflow?.nodes ?? [])
+    .filter((n) => n.kind === "handoff")
+    .sort((a, b) => a.x - b.x)
+    .map((n) => n.config.agent ?? "")
+    .filter((id) => Boolean(id) && id !== agentId && !skip.includes(id) && agents.some((a) => a.id === id && a.enabled));
+}
+
+function workflowNote(agents: Agent[], from: string, to: string) {
+  const node = agents.find((a) => a.id === from)?.workflow?.nodes.find((n) => n.kind === "handoff" && n.config.agent === to);
+  return node?.config.note?.trim() || undefined;
+}
+
+function freshSteps(taskId: string, fromName?: string): TaskStep[] {
+  const n = Math.floor(Math.random() * 1e4);
+  return [
+    { id: `${taskId}-h${n}-1`, label: fromName ? `Read the handover from ${fromName}` : "Read the request", state: "pending" },
+    { id: `${taskId}-h${n}-2`, label: "Do the work", state: "pending" },
+    { id: `${taskId}-h${n}-3`, label: "Report the result", state: "pending" },
+  ];
+}
+
 export const useStore = create<State>()(
   persist(
     (set, get) => {
@@ -161,6 +209,7 @@ export const useStore = create<State>()(
       return {
         ...seed(),
         drawerTaskId: null,
+        handoffTaskId: null,
         toasts: [],
         typing: {},
 
@@ -262,13 +311,17 @@ export const useStore = create<State>()(
           get().toast(outcome.toast, "info");
         },
 
-        addTask: ({ title, description, agentId, priority, attachments, channel = "Workspace", quiet, scheduleId, category = "Manual task" }) => {
+        addTask: ({ title, description, agentId, priority, attachments, channel = "Workspace", quiet, scheduleId, category = "Manual task", route: chosen }) => {
           const prefix = agentId.slice(0, 3).toUpperCase();
           const id = `${prefix}-${Math.floor(1000 + Math.random() * 9000)}`;
           const at = nowIso();
+          // A chosen chain wins; otherwise the agent's own workflow says who comes next.
+          const picked = (chosen ?? []).filter((a, i, all) => a !== agentId && all.indexOf(a) === i);
+          const route = picked.length ? picked : workflowRoute(get().agents, agentId, []);
           const task: Task = {
             id,
             title,
+            route: route.length ? route : undefined,
             description: description || "Added from the workspace.",
             category,
             scheduleId,
@@ -278,11 +331,7 @@ export const useStore = create<State>()(
             createdAt: at,
             updatedAt: at,
             progress: 0,
-            steps: [
-              { id: `${id}-s1`, label: "Read the request", state: "pending" },
-              { id: `${id}-s2`, label: "Do the work", state: "pending" },
-              { id: `${id}-s3`, label: "Report the result", state: "pending" },
-            ],
+            steps: freshSteps(id),
             log: [taskEvent(`Task created by ${get().company.user.name}`, "info")],
             source: { document: attachments?.length ? attachments.map((a) => a.name).join(", ") : "Typed request", channel },
             attachments: attachments?.length ? attachments : undefined,
@@ -293,7 +342,7 @@ export const useStore = create<State>()(
           return id;
         },
 
-        sendChat: (chatId, { text, agentIds, attachments }) => {
+        sendChat: (chatId, { text, agentIds, attachments, mode = "each" }) => {
           const at = nowIso();
           const id = chatId ?? uid("chat");
           const firstLine = text.trim().split("\n")[0] ?? "";
@@ -307,6 +356,25 @@ export const useStore = create<State>()(
               : { id, title: title.length > 48 ? `${title.slice(0, 45)}…` : title, createdAt: at, updatedAt: at, messages: [userMessage] };
             return { chats: [chat, ...s.chats.filter((c) => c.id !== id)], typing: { ...s.typing, [id]: agentIds } };
           });
+
+          if (mode === "relay" && agentIds.length > 1) {
+            // One task that travels: the first agent starts, the rest pick it up in turn.
+            const first = agentIds[0] as string;
+            const rest = agentIds.slice(1);
+            set((s) => ({ typing: { ...s.typing, [id]: [first] } }));
+            window.setTimeout(() => {
+              const agents = get().agents;
+              const taskId = get().addTask({ title, description: text.trim(), agentId: first, priority: "medium", attachments, channel: "Chat", quiet: true, route: rest });
+              const names = rest.map((a) => agents.find((x) => x.id === a)?.name ?? "the next agent");
+              const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and then ${names[names.length - 1]}` : names[0];
+              const reply: ChatMessage = { id: uid("msg"), at: nowIso(), role: "agent", agentId: first, taskId, text: `Got it. I'll do my part first, then hand it to ${list}.` };
+              set((s) => ({
+                chats: s.chats.map((c) => (c.id === id ? { ...c, updatedAt: reply.at, messages: [...c.messages, reply] } : c)),
+                typing: { ...s.typing, [id]: [] },
+              }));
+            }, 700);
+            return id;
+          }
 
           // Each agent queues a task and answers after a short, staggered pause, so the thread feels alive.
           agentIds.forEach((agentId, i) => {
@@ -330,6 +398,94 @@ export const useStore = create<State>()(
             }, 700 + i * 450);
           });
           return id;
+        },
+
+        startHandoff: (taskId) => set({ handoffTaskId: taskId }),
+
+        handoffTask: (taskId, toAgentId, { by = "person", note } = {}) => {
+          const state = get();
+          const task = state.tasks.find((t) => t.id === taskId);
+          const from = state.agents.find((a) => a.id === task?.agentId);
+          const to = state.agents.find((a) => a.id === toAgentId);
+          if (!task || !to || task.agentId === toAgentId) return;
+          if (task.status === "cancelled") return;
+          if (task.status === "waiting_approval") {
+            get().toast("Approve or reject the pending request before handing this task off", "info");
+            return;
+          }
+          const fromName = from?.name ?? "the last agent";
+          const handoff: Handoff = { id: uid("ho"), from: task.agentId, to: toAgentId, at: nowIso(), by, note: note?.trim() || undefined };
+          const visited = [...(task.handoffs ?? []).map((h) => h.from), task.agentId, toAgentId];
+          let route = (task.route ?? []).filter((a) => a !== toAgentId);
+          // The new agent's workflow may pass it on again once the planned chain runs out.
+          if (route.length === 0) route = workflowRoute(state.agents, toAgentId, visited);
+          const message =
+            by === "agent"
+              ? `${fromName} finished its part and handed off to ${to.name}`
+              : `Handed off from ${fromName} to ${to.name} by ${state.company.user.name}`;
+
+          patchTask(taskId, (t) => ({
+            ...t,
+            agentId: toAgentId,
+            // Handed-off tasks keep moving: the new agent picks it up on its own.
+            status: "queued",
+            failure: undefined,
+            etaMinutes: undefined,
+            progress: 0,
+            steps: freshSteps(t.id, fromName),
+            handoffs: [...(t.handoffs ?? []), handoff],
+            route,
+            log: [...t.log, taskEvent(handoff.note ? `${message}: “${handoff.note}”` : message, "info")],
+          }));
+          record({ type: "task", agentId: toAgentId, taskId, outcome: "info", message: `${message}: “${task.title}”` });
+          get().toast(by === "agent" ? `${fromName} handed “${task.title}” to ${to.name}` : `Handed to ${to.name}`, "info");
+        },
+
+        advanceRelays: () => {
+          const now = Date.now();
+          const { tasks, agents } = get();
+          for (const task of tasks) {
+            if (task.route === undefined) continue;
+            if (task.status !== "queued" && task.status !== "running") continue;
+            if (now - new Date(task.updatedAt).getTime() < RELAY_STEP_MS) continue;
+            const agent = agents.find((a) => a.id === task.agentId);
+            if (!agent || agent.paused || !agent.enabled) continue;
+
+            if (task.status === "queued") {
+              patchTask(task.id, (t) => ({
+                ...t,
+                status: "running",
+                etaMinutes: 1,
+                steps: t.steps.map((s, i) => (i === 0 ? { ...s, state: "current" } : s)),
+                log: [...t.log, taskEvent(`${agent.name} started`, "info")],
+              }));
+              continue;
+            }
+
+            const next = advance(task.steps);
+            if (!next.finished) {
+              patchTask(task.id, (t) => ({ ...t, steps: next.steps, progress: progressOf(next.steps) }));
+              continue;
+            }
+            const [nextAgent] = task.route;
+            if (nextAgent) {
+              get().handoffTask(task.id, nextAgent, { by: "agent", note: workflowNote(agents, task.agentId, nextAgent) });
+              continue;
+            }
+            const chain = [...(task.handoffs ?? []).map((h) => h.from), task.agentId].map((id) => agents.find((a) => a.id === id)?.name ?? "an agent");
+            patchTask(task.id, (t) => ({
+              ...t,
+              status: "completed",
+              steps: next.steps,
+              progress: 100,
+              etaMinutes: undefined,
+              output: t.output ?? (chain.length > 1 ? `Done. Worked on by ${chain.join(", then ")}.` : "Done."),
+              log: [...t.log, taskEvent(`${agent.name} finished the task`, "success")],
+            }));
+            bumpCompleted(agent.id);
+            record({ type: "task", agentId: agent.id, taskId: task.id, outcome: "success", message: `Completed “${task.title}”` });
+            get().toast(`${agent.name} finished “${task.title}”`);
+          }
         },
 
         deleteChat: (chatId) => set((s) => ({ chats: s.chats.filter((c) => c.id !== chatId) })),

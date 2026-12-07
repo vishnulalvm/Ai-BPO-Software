@@ -1,4 +1,4 @@
-import { Ban, CircleAlert, CircleCheck, Copy, Eye, FileText, Pause, Play, RotateCcw, ShieldCheck, X } from "lucide-react";
+import { ArrowRightLeft, Ban, Bot, CircleAlert, CircleCheck, Copy, Eye, FileText, Pause, Play, RotateCcw, ShieldCheck, User, X } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { cn, fullTime, money, relative } from "../lib/format";
 import { href } from "../lib/route";
@@ -86,6 +86,62 @@ function DecisionNote({ approval }: { approval: Approval }) {
   );
 }
 
+/** Who had the task, who passed it on and why, then who is still to come. */
+function HandoffHistory({ task }: { task: Task }) {
+  const agents = useStore((s) => s.agents);
+  const name = (id: string) => agents.find((a) => a.id === id)?.name ?? "Removed agent";
+  const handoffs = task.handoffs ?? [];
+  const next = task.route ?? [];
+  if (handoffs.length === 0 && next.length === 0) return null;
+  const current = agents.find((a) => a.id === task.agentId);
+
+  return (
+    <Section title="Handoffs" aside={<span className="text-caption text-ink-2">{handoffs.length} so far</span>}>
+      <ol className="relative space-y-3 before:absolute before:start-3 before:top-3 before:bottom-3 before:w-px before:bg-line">
+        {handoffs.map((h) => {
+          const fromAgent = agents.find((a) => a.id === h.from);
+          return (
+            <li key={h.id} className="relative flex gap-3">
+              {fromAgent ? <AgentMark agent={fromAgent} size="sm" /> : <span className="size-6 rounded-[5px] bg-paper-2" />}
+              <div className="min-w-0 flex-1 pt-0.5">
+                <p className="text-label font-normal text-ink">
+                  <span className="font-medium">{name(h.from)}</span> → <span className="font-medium">{name(h.to)}</span>
+                </p>
+                <p className="flex items-center gap-1 text-caption text-ink-2">
+                  {h.by === "agent" ? <Bot className="size-3" /> : <User className="size-3" />}
+                  {h.by === "agent" ? "Passed on by the agent" : "Moved by a person"}
+                  <span aria-hidden="true" className="px-1 text-line-2">·</span>
+                  <time dateTime={h.at} title={fullTime(h.at)}>{relative(h.at)}</time>
+                </p>
+                {h.note && <p className="mt-1 rounded-md bg-paper px-2.5 py-1.5 text-caption text-ink">“{h.note}”</p>}
+              </div>
+            </li>
+          );
+        })}
+        {current && (
+          <li className="relative flex gap-3">
+            <AgentMark agent={current} size="sm" />
+            <p className="pt-0.5 text-label text-ink">
+              {current.name} <span className="font-normal text-ink-2">{task.status === "completed" ? "finished it" : "has it now"}</span>
+            </p>
+          </li>
+        )}
+        {next.map((id, i) => {
+          const agent = agents.find((a) => a.id === id);
+          return (
+            <li key={`${id}-${i}`} className="relative flex gap-3 opacity-60">
+              {agent ? <AgentMark agent={agent} size="sm" /> : <span className="size-6 rounded-[5px] bg-paper-2" />}
+              <p className="pt-0.5 text-label font-normal text-ink-2">
+                {name(id)} <span className="text-ink-3">{i === 0 ? "is next" : "after that"}</span>
+              </p>
+            </li>
+          );
+        })}
+      </ol>
+    </Section>
+  );
+}
+
 export function TaskDetailDrawer() {
   const taskId = useStore((s) => s.drawerTaskId);
   const task = useStore((s) => s.tasks.find((t) => t.id === taskId));
@@ -98,6 +154,7 @@ function DrawerBody({ task }: { task: Task }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useStore((s) => s.openTask);
   const run = useStore((s) => s.runTaskAction);
+  const startHandoff = useStore((s) => s.startHandoff);
   const toast = useStore((s) => s.toast);
   const agent = useStore((s) => s.agents.find((a) => a.id === task.agentId));
   const department = useStore((s) => s.company.departments.find((d) => d.id === agent?.departmentId)?.name);
@@ -224,6 +281,8 @@ function DrawerBody({ task }: { task: Task }) {
             )}
           </Section>
 
+          <HandoffHistory task={task} />
+
           <div className="grid gap-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <Section title="Execution steps">
               <TaskProgressStepper steps={task.steps} />
@@ -276,6 +335,14 @@ function DrawerBody({ task }: { task: Task }) {
           ) : (
             <Button icon={<Pause className="size-4" />} disabled={!can.pause} onClick={() => run(task.id, "pause")}>Pause task</Button>
           )}
+          <Button
+            icon={<ArrowRightLeft className="size-4" />}
+            disabled={task.status === "waiting_approval" || task.status === "cancelled"}
+            title={task.status === "waiting_approval" ? "Approve or reject the request first" : undefined}
+            onClick={() => startHandoff(task.id)}
+          >
+            Hand off
+          </Button>
           <Button icon={<RotateCcw className="size-4" />} disabled={!can.retry} onClick={() => run(task.id, "retry")}>Retry</Button>
           <Button
             icon={<Eye className="size-4" />}

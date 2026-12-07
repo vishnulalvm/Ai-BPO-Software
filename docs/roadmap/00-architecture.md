@@ -97,27 +97,27 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 
 ## 7. Phase index and order
 
-| Phase | Document | Depends on | Delivers |
-| --- | --- | --- | --- |
-| 01 | [Repo foundation](01-repo-foundation.md) | — | Monorepo, lint, tests, CI |
-| 02 | [Backend skeleton](02-backend-skeleton.md) | 01 | Running FastAPI with health checks |
-| 03 | [Database and data model](03-database.md) | 02 | Schema + migrations + seed |
-| 04 | [Auth and tenancy](04-auth-tenancy.md) | 03 | Login, roles, RLS |
-| 05 | [API contract and reads](05-api-contract-reads.md) | 04 | Frontend reads from API |
-| 06 | [Mutations](06-mutations.md) | 05 | All actions persist server-side |
-| 07 | [Real-time updates](07-realtime.md) | 06 | Live board/drawer via SSE |
-| 08 | [Workflow engine](08-workflow-engine.md) | 06, 07 | Builder graphs run in Temporal |
-| 09 | [Agent runtime](09-agent-runtime.md) | 08 | LLM-powered steps |
-| 10 | [Chat](10-chat.md) | 09 | Real agent conversations |
-| 11 | [Files and documents](11-files-documents.md) | 06 | Uploads, extraction |
-| 12 | [Cloud integrations](12-cloud-integrations.md) | 08 | Gmail, Sheets, Excel, CRM |
-| 13 | [Local connector](13-local-connector.md) | 08 | Tally, local folders |
-| 14 | [Approvals and audit](14-approvals-audit.md) | 08 | Rule engine, audit log |
-| 15 | [Usage and billing](15-usage-billing.md) | 09 | Metering, Stripe |
-| 16 | [Notifications](16-notifications.md) | 07 | In-app, email, WhatsApp |
-| 17 | [Observability and security](17-observability-security.md) | 02+ (continuous) | Tracing, errors, hardening |
-| 18 | [Deployment](18-deployment.md) | 04+ | Staging and production |
-| 19 | [Desktop shell](19-desktop-shell.md) | 05+ | Tauri app (optional) |
+| Phase | Document | Depends on | Delivers | Status |
+| --- | --- | --- | --- | --- |
+| 01 | [Repo foundation](01-repo-foundation.md) | — | Monorepo, lint, tests, CI | ✅ Done |
+| 02 | [Backend skeleton](02-backend-skeleton.md) | 01 | Running FastAPI with health checks | Proposed |
+| 03 | [Database and data model](03-database.md) | 02 | Schema + migrations + seed | Proposed |
+| 04 | [Auth and tenancy](04-auth-tenancy.md) | 03 | Login, roles, RLS | Proposed |
+| 05 | [API contract and reads](05-api-contract-reads.md) | 04 | Frontend reads from API | Proposed |
+| 06 | [Mutations](06-mutations.md) | 05 | All actions persist server-side | Proposed |
+| 07 | [Real-time updates](07-realtime.md) | 06 | Live board/drawer via SSE | Proposed |
+| 08 | [Workflow engine](08-workflow-engine.md) | 06, 07 | Builder graphs run in Temporal | Proposed |
+| 09 | [Agent runtime](09-agent-runtime.md) | 08 | LLM-powered steps | Proposed |
+| 10 | [Chat](10-chat.md) | 09 | Real agent conversations | Proposed |
+| 11 | [Files and documents](11-files-documents.md) | 06 | Uploads, extraction | Proposed |
+| 12 | [Cloud integrations](12-cloud-integrations.md) | 08 | Gmail, Sheets, Excel, CRM | Proposed |
+| 13 | [Local connector](13-local-connector.md) | 08 | Tally, local folders | Proposed |
+| 14 | [Approvals and audit](14-approvals-audit.md) | 08 | Rule engine, audit log | Proposed |
+| 15 | [Usage and billing](15-usage-billing.md) | 09 | Metering, Stripe | Proposed |
+| 16 | [Notifications](16-notifications.md) | 07 | In-app, email, WhatsApp | Proposed |
+| 17 | [Observability and security](17-observability-security.md) | 02+ (continuous) | Tracing, errors, hardening | Proposed |
+| 18 | [Deployment](18-deployment.md) | 04+ | Staging and production | Proposed |
+| 19 | [Desktop shell](19-desktop-shell.md) | 05+ | Tauri app (optional) | Proposed |
 
 Phases 11–17 can be reordered by business priority once 08 is done. Phase 17 practices (logging, error handling) apply from Phase 02 onward.
 

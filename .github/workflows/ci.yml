@@ -54,3 +54,29 @@ jobs:
           name: playwright-report
           path: apps/web/playwright-report
           retention-days: 7
+
+  api:
+    name: API (lint, types, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - run: uv sync --all-packages --locked
+
+      - name: Lint
+        run: uv run ruff check
+
+      - name: Formatting
+        run: uv run ruff format --check
+
+      - name: Type-check
+        run: uv run mypy apps/api/src apps/api/tests
+
+      - name: Tests
+        working-directory: apps/api
+        run: uv run pytest --cov --cov-fail-under=90

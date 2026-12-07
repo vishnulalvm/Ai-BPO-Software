@@ -1,0 +1,30 @@
+[project]
+name = "opsdesk-api"
+version = "0.1.0"
+description = "Opsdesk HTTP API"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.34",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.7",
+    "structlog>=25.1",
+]
+
+[dependency-groups]
+dev = ["httpx>=0.28"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/opsdesk_api"]
+
+[tool.coverage.run]
+source = ["opsdesk_api"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

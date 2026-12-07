@@ -1,0 +1,21 @@
+from collections.abc import Sequence
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+
+from opsdesk_api.core.repository import Repository
+
+from .models import Chat
+
+
+class ChatRepository(Repository):
+    async def list_for_user(self, company_id: UUID, user_id: UUID) -> Sequence[Chat]:
+        """The user's chats without messages, most recently updated first."""
+        query = select(Chat).where(Chat.company_id == company_id, Chat.user_id == user_id)
+        return (await self.session.scalars(query.order_by(Chat.updated_at.desc(), Chat.id))).all()
+
+    async def get(self, company_id: UUID, user_id: UUID, chat_id: UUID) -> Chat | None:
+        """One chat with its messages. A chat is private to its user."""
+        query = select(Chat).where(Chat.company_id == company_id, Chat.user_id == user_id, Chat.id == chat_id)
+        return await self.session.scalar(query.options(selectinload(Chat.messages)))

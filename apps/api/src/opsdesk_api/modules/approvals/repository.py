@@ -1,0 +1,26 @@
+from collections.abc import Sequence
+from uuid import UUID
+
+from sqlalchemy import select
+
+from opsdesk_api.core.repository import Repository
+
+from .enums import ApprovalStatus
+from .models import Approval, ApprovalRule
+
+
+class ApprovalRepository(Repository):
+    async def list(self, company_id: UUID, *, status: ApprovalStatus | None = None) -> Sequence[Approval]:
+        """Newest request first."""
+        query = select(Approval).where(Approval.company_id == company_id)
+        if status is not None:
+            query = query.where(Approval.status == status)
+        return (await self.session.scalars(query.order_by(Approval.requested_at.desc(), Approval.id))).all()
+
+    async def get(self, company_id: UUID, approval_id: UUID) -> Approval | None:
+        query = select(Approval).where(Approval.company_id == company_id, Approval.id == approval_id)
+        return await self.session.scalar(query)
+
+    async def list_rules(self, company_id: UUID) -> Sequence[ApprovalRule]:
+        query = select(ApprovalRule).where(ApprovalRule.company_id == company_id)
+        return (await self.session.scalars(query.order_by(ApprovalRule.sort_order, ApprovalRule.key))).all()

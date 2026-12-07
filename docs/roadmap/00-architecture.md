@@ -101,7 +101,7 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 | --- | --- | --- | --- | --- |
 | 01 | [Repo foundation](01-repo-foundation.md) | — | Monorepo, lint, tests, CI | ✅ Done |
 | 02 | [Backend skeleton](02-backend-skeleton.md) | 01 | Running FastAPI with health checks | ✅ Done |
-| 03 | [Database and data model](03-database.md) | 02 | Schema + migrations + seed | Proposed |
+| 03 | [Database and data model](03-database.md) | 02 | Schema + migrations + seed | ✅ Done |
 | 04 | [Auth and tenancy](04-auth-tenancy.md) | 03 | Login, roles, RLS | Proposed |
 | 05 | [API contract and reads](05-api-contract-reads.md) | 04 | Frontend reads from API | Proposed |
 | 06 | [Mutations](06-mutations.md) | 05 | All actions persist server-side | Proposed |

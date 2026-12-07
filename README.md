@@ -2,26 +2,42 @@
 
 A desktop-first platform where AI agents run business operations (accounts, sales, purchasing, inventory, support) for a company, and people approve the risky actions.
 
-**Current state: frontend prototype.** Everything runs in the browser on demo data for a sample company, **Northstar Distribution**. No agent calls an AI model and nothing connects to Gmail, Tally or other systems yet. The plan to make it fully functional is in [`docs/roadmap/`](docs/roadmap/00-architecture.md).
+**Current state: frontend prototype with the start of a backend.** The web app runs in the browser on demo data for a sample company, **Northstar Distribution**. The API has the database schema and the same demo data, but no business endpoints yet. No agent calls an AI model and nothing connects to Gmail, Tally or other systems yet. The plan to make it fully functional is in [`docs/roadmap/`](docs/roadmap/00-architecture.md).
 
 ## Quick start
 
-Requirements: Node 22 or newer, [pnpm](https://pnpm.io), [just](https://github.com/casey/just) and [uv](https://docs.astral.sh/uv/) (`brew install pnpm just uv`). uv installs Python 3.12 if it is missing.
+Requirements: Node 22 or newer, [pnpm](https://pnpm.io), [just](https://github.com/casey/just), [uv](https://docs.astral.sh/uv/) and PostgreSQL 15 or newer (`brew install pnpm just uv postgresql@15`). uv installs Python 3.12 if it is missing.
 
 ```bash
 just install    # install dependencies and git hooks
 just dev        # web app: http://localhost:5173
+```
+
+The API needs a database. Do this once:
+
+```bash
+brew services start postgresql@15
+just db-create  # creates the opsdesk and opsdesk_test databases
+just migrate    # creates the tables
+just seed       # loads the Northstar Distribution demo company
 just api        # API: http://localhost:8000, docs at /api/docs
 ```
+
+The web app does not read from the API yet (Phase 05), so `just dev` works without the database.
 
 | Command          | What it does                                                 |
 | ---------------- | ------------------------------------------------------------ |
 | `just dev`       | Start the web app with hot reload                            |
 | `just api`       | Start the API with auto-reload                               |
+| `just db-create` | Create the local `opsdesk` and `opsdesk_test` databases      |
+| `just migrate`   | Apply database migrations                                    |
+| `just migration "<what changed>"` | Write a migration from model changes. Review it before committing |
+| `just seed`      | Load the demo company. `just seed --reset` deletes it first  |
+| `just seed-export` | Rewrite the API's seed file from `apps/web/src/data`       |
 | `just lint`      | ESLint, Prettier and Ruff checks                             |
 | `just fmt`       | Format every file                                            |
 | `just typecheck` | TypeScript and mypy checks                                   |
-| `just test`      | Unit tests (Vitest and pytest)                               |
+| `just test`      | Unit tests (Vitest and pytest). pytest uses `opsdesk_test`   |
 | `just e2e`       | End-to-end tests on the production build (Playwright)        |
 | `just build`     | Production build to `apps/web/dist`                          |
 | `just ci`        | Everything CI runs, in order                                 |
@@ -45,9 +61,13 @@ apps/
   api/                FastAPI service (Python package opsdesk_api)
     src/opsdesk_api/
       main.py         App factory
-      core/           Settings, logging, errors (Problem Details), request middleware
+      core/           Settings, logging, errors (Problem Details), request middleware, database
       api/v1/         Routers (health so far)
-    tests/            pytest
+      modules/        One folder per domain: enums, models, repository
+      models.py       Every model in one import
+      seed/           Demo company: northstar.json and its loader
+    migrations/       Alembic migrations
+    tests/            pytest (needs the opsdesk_test database)
 docs/roadmap/         Architecture decisions and the phase-by-phase plan
 justfile              Task runner
 lefthook.yml          Pre-commit hooks (Prettier, ESLint)
@@ -55,6 +75,10 @@ lefthook.yml          Pre-commit hooks (Prettier, ESLint)
 ```
 
 `apps/worker` and `apps/connector` arrive in later phases. API settings use the `OPSDESK_` prefix; see `apps/api/.env.example`.
+
+### Demo data
+
+`apps/web/src/data` is still the source of the demo data. The API loads a copy, `apps/api/src/opsdesk_api/seed/northstar.json`. A Vitest test (`seed-export.test.ts`) fails when the two differ; after changing the demo data, run `just seed-export` and commit the file.
 
 ## Screens
 
@@ -69,7 +93,7 @@ lefthook.yml          Pre-commit hooks (Prettier, ESLint)
 
 ## Stack
 
-React 19, TypeScript (strict), Vite 8, Tailwind CSS 4, Zustand, React Flow (`@xyflow/react`), dnd-kit, Lucide icons, Geist fonts. Backend: Python 3.12, FastAPI, Pydantic, structlog. Tooling: pnpm and uv workspaces, ESLint, Prettier, Ruff, mypy, Vitest, pytest, Playwright, lefthook, GitHub Actions.
+React 19, TypeScript (strict), Vite 8, Tailwind CSS 4, Zustand, React Flow (`@xyflow/react`), dnd-kit, Lucide icons, Geist fonts. Backend: Python 3.12, FastAPI, Pydantic, structlog, PostgreSQL, SQLAlchemy 2 (async, asyncpg), Alembic. Tooling: pnpm and uv workspaces, ESLint, Prettier, Ruff, mypy, Vitest, pytest, Playwright, lefthook, GitHub Actions.
 
 TypeScript 7 runs `tsc`. Because typescript-eslint does not support TypeScript 7 yet, the `typescript` package in `apps/web` is aliased to `@typescript/typescript6` for tooling, and TypeScript 7 is installed as `@typescript/native`. Remove the alias once typescript-eslint supports TypeScript 7.
 

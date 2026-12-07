@@ -45,7 +45,7 @@ Postgres: RLS policy  company_id = current_setting('app.company_id')::uuid
 ## 5. Implementation steps
 
 1. Create IdP tenant (dev + later prod), configure SPA app + API audience.
-2. Tables `users`, `memberships`, `invitations`; migration.
+2. Table `invitations`; migration. (`users` and `memberships`, with the five roles, exist since Phase 03. The seed user has no `external_auth_id` yet: link it on first sign-in by email.)
 3. `deps.get_current_user` (JWT verify, upsert user on first login), `deps.get_company_context` (membership check from `X-Company-ID`).
 4. `require(permission)` dependency; permission matrix module with tests.
 5. RLS: enable on every tenant table; policies; DB roles; session hook setting `app.company_id`.

@@ -7,7 +7,7 @@ AI operations platform for Indian SMBs: AI agents run business workflows (accoun
 - Plan: `docs/roadmap/00-architecture.md` (read first). One document per phase, `01-…` to `19-…`.
 - Each phase doc has `Status: Proposed | In progress | Done`. Done docs end with an "Outcome (as delivered)" section.
 - The phase index table in `00-architecture.md` has a Status column. Keep it in sync with the phase docs.
-- **Current:** Phase 01 (repo foundation) is Done on branch `phase-01-repo-foundation`. **Next:** Phase 02 (backend skeleton).
+- **Current:** Phases 01 (repo foundation) and 02 (backend skeleton) are Done. Branch `phase-02-backend-skeleton` is stacked on `phase-01-repo-foundation`; neither is merged to `main` yet. **Next:** Phase 03 (database and data model).
 
 ## Working rules
 
@@ -26,16 +26,17 @@ AI operations platform for Indian SMBs: AI agents run business workflows (accoun
 ## Stack
 
 - **Frontend:** React 19, TypeScript, Vite 8, Tailwind 4, Zustand, React Flow, dnd-kit.
-- **Planned backend:** Python 3.12 (uv), FastAPI, PostgreSQL, SQLAlchemy 2 + Alembic, Temporal, LangGraph.
+- **Backend:** Python 3.12 (uv workspace), FastAPI in `apps/api` (package `opsdesk_api`). Planned: PostgreSQL, SQLAlchemy 2 + Alembic, Temporal, LangGraph.
 
 ## Commands
 
 ```bash
 just install    # dependencies and git hooks
 just dev        # web app at http://localhost:5173
-just lint       # ESLint and Prettier check
-just typecheck
-just test       # Vitest
+just api        # API at http://localhost:8000 (docs at /api/docs)
+just lint       # ESLint, Prettier, Ruff
+just typecheck  # tsc and mypy
+just test       # Vitest and pytest
 just e2e        # Playwright on the production build
 just ci         # everything CI runs
 ```

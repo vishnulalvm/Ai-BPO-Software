@@ -1,6 +1,6 @@
 # Phase 02: Backend skeleton
 
-> Status: **Proposed** · Depends on: 01 · Estimated effort: 1–2 days
+> Status: **Done** (branch `phase-02-backend-skeleton`) · Depends on: 01
 
 ## 1. Goal
 
@@ -86,3 +86,16 @@ apps/api/
 - Add rate limiting (Phase 17), OpenTelemetry instrumentation (Phase 17).
 - Background work never runs in the API process; it goes to Temporal (Phase 08).
 - Consider splitting into services only when a module has a different scaling profile (e.g., connector gateway).
+
+## 9. Outcome (as delivered)
+
+- uv workspace root (`pyproject.toml`, `uv.lock`, `.python-version` = 3.12) with `apps/api` as package `opsdesk-api` (`src/opsdesk_api`). Ruff, mypy and pytest settings live in the root `pyproject.toml`.
+- Run with `just api` (`uvicorn --factory opsdesk_api.main:create_app --reload`). App factory, so importing modules has no side effects and tests build their own app.
+- **Settings** (`core/config.py`): `OPSDESK_` prefix, optional `apps/api/.env` (see `.env.example`). Rejects unknown environments and wildcard CORS in staging/production. Swagger UI at `/api/docs` only in local/test; `/api/openapi.json` always (needed for Phase 05 type generation).
+- **Logging** (`core/logging.py`): structlog; JSON outside local. Uvicorn and library loggers go through the same pipeline; uvicorn's access log is disabled in favour of ours.
+- **Errors** (`core/errors.py`): `AppError` subclasses (`NotFoundError`, `ConflictError`, `UnauthorizedError`, `ForbiddenError`) and validation/HTTP errors render as Problem Details with `type: /problems/<code>`, `instance`, `request_id`. Extra keyword arguments become extension fields.
+- **Middleware** (`core/middleware.py`): pure ASGI (does not buffer streaming, needed for SSE in Phase 07). Accepts a safe incoming `X-Request-ID` or generates one, binds it to every log line, writes one access line per request, and turns unhandled exceptions into a generic 500 that still carries the request id.
+- **Health** (`api/v1/health.py`): `/api/v1/health/live` returns status and version. `/health/ready` runs checks registered with `add_readiness_check(app, name, check)` in parallel, each with a 2 s timeout, and returns 503 if any fails. Phase 03 registers the database check.
+- Vite proxies `/api` to port 8000 (added in Phase 01), verified with the dev servers.
+- 23 pytest tests, 96% coverage (CI fails below 90%). CI has a separate `api` job. The pre-commit hook runs Ruff on staged Python files.
+- Not done here, by design: rate limiting and OpenTelemetry (Phase 17); database (Phase 03).

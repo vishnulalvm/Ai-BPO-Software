@@ -10,3 +10,7 @@ pre-commit:
       root: "apps/web/"
       glob: "*.{ts,tsx}"
       run: pnpm exec eslint --max-warnings=50 {staged_files}
+    ruff:
+      glob: "*.py"
+      run: uv run ruff check --fix {staged_files} && uv run ruff format {staged_files}
+      stage_fixed: true

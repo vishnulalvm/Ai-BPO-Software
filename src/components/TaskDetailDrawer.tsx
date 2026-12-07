@@ -197,9 +197,6 @@ function DrawerBody({ task }: { task: Task }) {
               <div className="min-w-0 flex-1">
                 <p className="text-label text-ink">This task stopped</p>
                 <p className="mt-0.5 text-label font-normal text-ink-2">{task.failure}</p>
-                <a href={href("/integrations")} onClick={() => close(null)} className="mt-1.5 inline-block text-label text-accent underline underline-offset-4">
-                  Open integrations
-                </a>
               </div>
             </div>
           )}

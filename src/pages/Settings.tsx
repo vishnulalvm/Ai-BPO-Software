@@ -1,6 +1,5 @@
 import { Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { AgentConfigModal } from "../components/AgentConfigModal";
 import { AgentRoster } from "../components/AgentRoster";
 import { StatusBadge } from "../components/Badges";
 import { PageHeader } from "../components/Common";
@@ -126,19 +125,17 @@ function DepartmentsSection() {
 }
 
 function AgentsSection() {
-  const [adding, setAdding] = useState(false);
   return (
     <SectionShell
       title="Agents"
-      summary="The workspace builds its columns from this list. Reorder, disable or edit agents here without touching the layout."
+      summary="The board builds its columns from this list. Reorder, disable or open an agent's workflow here."
       aside={
-        <Button icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>
-          Add agent
+        <Button icon={<Plus className="size-4" />} onClick={() => navigate("/agents/new")}>
+          New agent
         </Button>
       }
     >
       <AgentRoster />
-      {adding && <AgentConfigModal onClose={() => setAdding(false)} />}
     </SectionShell>
   );
 }

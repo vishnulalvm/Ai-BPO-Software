@@ -1,68 +1,186 @@
+import { Ban, Check, CircleAlert, Clock3, Flag, ListChecks, Paperclip, Pause, Play, Repeat, RotateCcw, Wrench } from "lucide-react";
+import type { CSSProperties } from "react";
 import { cn, money, relative } from "../lib/format";
-import { isOpen } from "../lib/selectors";
+import type { TaskAction } from "../store/useStore";
+import { HUES, PRIORITY_LABEL } from "../lib/selectors";
 import { useStore } from "../store/useStore";
-import type { Approval, Task } from "../types";
+import type { Agent, Approval, Priority, Task, TaskStatus } from "../types";
 import { ApprovalActions } from "./ApprovalActions";
-import { PriorityBadge, StatusBadge } from "./Badges";
-import { Progress } from "./ui/Fields";
+import { TOOL_COLOR, TOOL_ICON, ToolStack } from "./Tools";
+import { Menu, type MenuItem } from "./ui/Menu";
+
+const PRIORITY_STYLE: Record<Priority, string> = {
+  urgent: "bg-bad-soft text-bad",
+  high: "bg-[#fdede3] text-[#d9571a]",
+  medium: "bg-warn-soft text-warn",
+  low: "bg-ok-soft text-ok",
+};
+
+export function PriorityPill({ priority }: { priority: Priority }) {
+  return (
+    <span className={cn("inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-caption font-medium", PRIORITY_STYLE[priority])}>
+      <Flag className="size-3" strokeWidth={2.5} />
+      {PRIORITY_LABEL[priority]}
+    </span>
+  );
+}
+
+/** Bar colour follows the state; a running task uses its agent's colour and shimmers. */
+export function barColor(status: TaskStatus, agentColor: string) {
+  switch (status) {
+    case "running":
+      return agentColor;
+    case "waiting_approval":
+      return "#f6cf86";
+    case "failed":
+    case "rejected":
+      return "#f3aca4";
+    case "completed":
+      return "#a6dcb6";
+    default:
+      return "#cfd5de";
+  }
+}
+
+export function StatusChip({ task, agent, label }: { task: Task; agent: Agent; label: string }) {
+  const hue = HUES[agent.hue];
+  switch (task.status) {
+    case "running":
+      return (
+        <span className="inline-flex h-6 items-center gap-1.5 rounded-md px-1.5 text-caption font-medium" style={{ background: hue.bg, color: hue.fg }}>
+          <span className="size-1.5 rounded-full" style={{ background: hue.fg }} aria-hidden="true" />
+          {label}
+        </span>
+      );
+    case "waiting_approval":
+      return (
+        <span className="inline-flex h-6 items-center gap-1.5 rounded-md bg-warn-soft px-1.5 text-caption font-medium text-warn">
+          <span className="size-1.5 rounded-full bg-warn" aria-hidden="true" />
+          {label}
+        </span>
+      );
+    case "completed":
+      return (
+        <span className="inline-flex h-6 items-center gap-1 rounded-md bg-ok-soft px-1.5 text-caption font-medium text-ok">
+          <Check className="size-3" strokeWidth={3} />
+          {label}
+        </span>
+      );
+    case "failed":
+    case "rejected":
+      return (
+        <span className="inline-flex h-6 items-center gap-1 rounded-md bg-bad-soft px-1.5 text-caption font-medium text-bad">
+          <CircleAlert className="size-3" strokeWidth={2.5} />
+          {label}
+        </span>
+      );
+    case "paused":
+      return (
+        <span className="inline-flex h-6 items-center gap-1 rounded-md bg-paper-2 px-1.5 text-caption font-medium text-ink-2">
+          <Pause className="size-3" strokeWidth={2.5} />
+          {label}
+        </span>
+      );
+    case "cancelled":
+      return (
+        <span className="inline-flex h-6 items-center gap-1 rounded-md bg-paper-2 px-1.5 text-caption font-medium text-ink-3">
+          <Ban className="size-3" strokeWidth={2.5} />
+          {label}
+        </span>
+      );
+    default:
+      return <span className="inline-flex h-6 items-center rounded-md bg-paper-2 px-1.5 text-caption font-medium text-ink-2">{label}</span>;
+  }
+}
 
 interface TaskCardProps {
   task: Task;
+  agent: Agent;
   approval?: Approval;
   selected?: boolean;
+  /** Position in the column, for a short staggered entrance. */
+  index?: number;
 }
 
-/**
- * Each card says one thing about its state, once:
- * running shows the step and progress, approval shows the request, everything else shows a status badge.
- */
-export function TaskCard({ task, approval, selected }: TaskCardProps) {
+export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCardProps) {
   const openTask = useStore((s) => s.openTask);
-  const open = isOpen(task);
-  const running = task.status === "running";
+  const label = useStore((s) => s.settings.statusLabels[task.status]);
+  const hue = HUES[agent.hue];
+
+  const total = task.steps.length;
+  const done = task.steps.filter((s) => s.state === "done").length;
+  const current = task.steps.find((s) => s.state === "current" || s.state === "failed");
+  const finished = task.status === "completed";
+  const percent = finished ? 100 : total ? Math.round((done / total) * 100) : task.progress;
+  const stepText = finished ? "All steps done" : current ? current.label : done === 0 ? "Waiting to start" : "In progress";
   const pending = approval?.status === "pending";
-  const current = task.steps.find((s) => s.state === "current");
-  const flagged = task.priority === "urgent" || task.priority === "high";
+  const muted = task.status === "cancelled" || task.status === "rejected";
 
   return (
     <article
+      // The whole card opens the task. Buttons inside it (the title, Approve, Reject) handle their own clicks.
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("button, a")) return;
+        openTask(task.id);
+      }}
+      style={{ animationDelay: `${Math.min(index, 8) * 40}ms` } as CSSProperties}
       className={cn(
-        "group relative isolate rounded-lg border bg-surface p-3 transition-colors",
-        selected ? "border-accent ring-2 ring-accent/15" : "border-line hover:border-line-2",
-        !open && "bg-surface/60",
+        "lift group relative isolate animate-rise-in cursor-pointer rounded-2xl border bg-surface p-3.5 shadow-card has-[[aria-expanded=true]]:z-(--z-dropdown)",
+        selected ? "border-accent/50 ring-4 ring-accent/10" : "border-line hover:border-line-2",
+        muted && "opacity-70",
       )}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-caption text-ink-2">{task.category}</span>
-        {flagged && open && <PriorityBadge priority={task.priority} />}
+        <PriorityControl task={task} />
+        <StatusControl task={task} agent={agent} label={label} />
       </div>
 
-      <h3 className="mt-1 text-body leading-snug font-medium">
+      <h3 className="mt-2.5 text-[0.9375rem] leading-snug font-semibold text-ink">
         {/* The title is the click target for the whole card. */}
         <button
           type="button"
           onClick={() => openTask(task.id)}
-          className={cn(
-            "text-start outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-accent",
-            !open && "text-ink-2",
-          )}
+          className="text-start outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-accent"
         >
           {task.title}
         </button>
       </h3>
+      <p className="mt-0.5 truncate text-caption text-ink-2">
+        {task.scheduleId && <Repeat aria-label="Repeating task" className="me-1 inline size-3 -translate-y-px text-accent" />}
+        <span className="mono">{task.id}</span>
+        <span aria-hidden="true" className="px-1.5 text-line-2">·</span>
+        {task.category}
+      </p>
 
-      {running && (
-        <div className="mt-2.5">
-          <div className="mb-1.5 flex items-baseline justify-between gap-2 text-caption text-ink-2">
-            <span className="truncate">{current?.label ?? "Working"}</span>
-            <span className="tnum shrink-0 font-medium text-ink">{task.progress}%</span>
-          </div>
-          <Progress value={task.progress} label={`${task.title} progress`} />
+      <div className="mt-3.5">
+        <div className="mb-1.5 flex items-center justify-between gap-3 text-caption">
+          <span className="flex min-w-0 items-center gap-1.5 text-ink-2">
+            <ListChecks className="size-3.5 shrink-0" />
+            <span className="truncate" title={stepText}>
+              {stepText}
+            </span>
+          </span>
+          <span className="tnum shrink-0 font-medium text-ink">
+            {finished ? total : done}/{total}
+          </span>
         </div>
-      )}
+        <div
+          role="progressbar"
+          aria-label={`${task.title}: ${done} of ${total} steps done`}
+          aria-valuenow={percent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          className="h-1.5 overflow-hidden rounded-full bg-paper-2"
+        >
+          <div
+            className={cn("h-full rounded-full transition-[width] duration-700 ease-out", task.status === "running" && "bar-shimmer")}
+            style={{ width: `${Math.max(percent, task.status === "queued" ? 0 : 4)}%`, background: barColor(task.status, hue.pastel) }}
+          />
+        </div>
+      </div>
 
       {pending && approval && (
-        <div className="mt-2.5 rounded-md bg-warn-soft/60 p-2">
+        <div className="relative z-1 mt-3 rounded-xl bg-warn-soft/70 p-2.5">
           <p className="mb-2 flex items-baseline justify-between gap-3 text-caption">
             <span className="line-clamp-2 text-ink">{approval.action}</span>
             {approval.amount !== undefined && <span className="num shrink-0 font-semibold text-ink">{money(approval.amount)}</span>}
@@ -71,16 +189,119 @@ export function TaskCard({ task, approval, selected }: TaskCardProps) {
         </div>
       )}
 
-      {task.status === "failed" && task.failure && <p className="mt-1.5 line-clamp-2 text-caption text-bad">{task.failure}</p>}
+      {task.status === "failed" && task.failure && <p className="mt-2.5 line-clamp-2 text-caption text-bad">{task.failure}</p>}
 
-      {!running && !pending && (
-        <div className="mt-2.5 flex items-center justify-between gap-2">
-          <StatusBadge status={task.status} />
-          <time dateTime={task.updatedAt} className="text-caption text-ink-2">
-            {relative(task.updatedAt)}
-          </time>
-        </div>
-      )}
+      <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-line pt-3">
+        <ToolsControl toolIds={agent.tools} />
+        <span className="flex items-center gap-3 text-caption text-ink-2">
+          {task.attachments && task.attachments.length > 0 && (
+            <span className="flex items-center gap-1" title={`${task.attachments.length} attached`}>
+              <Paperclip className="size-3.5" />
+              {task.attachments.length}
+            </span>
+          )}
+          <span className="flex items-center gap-1">
+            <Clock3 className="size-3.5" />
+            <time dateTime={task.updatedAt}>{relative(task.updatedAt)}</time>
+          </span>
+        </span>
+      </div>
     </article>
+  );
+}
+
+/* ---------- Pressable parts of the card ----------
+ * These look exactly like the static pill, chip and badges; they only gain a hover tint and open a small menu.
+ */
+
+// relative z-1 lifts these above the title's full-card click layer.
+const PRESSABLE = "relative z-1 rounded-md outline-none transition-[filter,box-shadow] hover:brightness-95 focus-visible:ring-2 focus-visible:ring-accent/40";
+
+function PriorityControl({ task }: { task: Task }) {
+  const setPriority = useStore((s) => s.setTaskPriority);
+  const order: Priority[] = ["urgent", "high", "medium", "low"];
+  return (
+    <Menu
+      align="start"
+      width="w-44"
+      heading="Priority"
+      trigger={(props) => (
+        <button type="button" {...props} aria-label={`Priority: ${PRIORITY_LABEL[task.priority]}. Change priority`} className={cn("flex", PRESSABLE)}>
+          <PriorityPill priority={task.priority} />
+        </button>
+      )}
+      items={order.map((p) => ({
+        label: PRIORITY_LABEL[p],
+        icon: <Flag className={cn(PRIORITY_STYLE[p].split(" ").find((c) => c.startsWith("text-")))} />,
+        selected: p === task.priority,
+        onSelect: () => setPriority(task.id, p),
+      }))}
+    />
+  );
+}
+
+const ACTIONS: Partial<Record<TaskStatus, TaskAction[]>> = {
+  running: ["pause", "cancel"],
+  paused: ["resume", "cancel"],
+  failed: ["retry", "cancel"],
+  queued: ["cancel"],
+  waiting_approval: ["cancel"],
+};
+
+const ACTION_ITEM: Record<TaskAction, Omit<MenuItem, "onSelect">> = {
+  pause: { label: "Pause", icon: <Pause />, hint: "Stop after the current step" },
+  resume: { label: "Resume", icon: <Play />, hint: "Carry on from where it stopped" },
+  retry: { label: "Retry", icon: <RotateCcw />, hint: "Run the failed step again" },
+  cancel: { label: "Cancel task", icon: <Ban />, danger: true },
+};
+
+function StatusControl({ task, agent, label }: { task: Task; agent: Agent; label: string }) {
+  const run = useStore((s) => s.runTaskAction);
+  const actions = ACTIONS[task.status];
+  // Finished tasks have nothing to change, so their chip stays plain.
+  if (!actions) return <StatusChip task={task} agent={agent} label={label} />;
+  return (
+    <Menu
+      width="w-56"
+      heading={label}
+      trigger={(props) => (
+        <button type="button" {...props} aria-label={`Status: ${label}. Pause, resume or cancel`} className={cn("flex", PRESSABLE)}>
+          <StatusChip task={task} agent={agent} label={label} />
+        </button>
+      )}
+      items={actions.map((action) => ({ ...ACTION_ITEM[action], onSelect: () => run(task.id, action) }))}
+    />
+  );
+}
+
+function ToolsControl({ toolIds }: { toolIds: string[] }) {
+  const integrations = useStore((s) => s.integrations);
+  const tools = toolIds.map((id) => integrations.find((i) => i.id === id)).filter((t) => t !== undefined);
+  if (tools.length === 0) return <span />;
+  return (
+    <Menu
+      align="start"
+      width="w-64"
+      heading="Connected apps"
+      trigger={(props) => (
+        <button type="button" {...props} aria-label={`Connected apps: ${tools.map((t) => t.name).join(", ")}`} className={cn("flex rounded-full", PRESSABLE)}>
+          <ToolStack toolIds={toolIds} />
+        </button>
+      )}
+      items={tools.map((tool) => {
+        const Icon = TOOL_ICON[tool.kind] ?? Wrench;
+        return {
+          label: tool.name,
+          icon: <Icon style={{ color: TOOL_COLOR[tool.kind] }} />,
+          hint:
+            tool.status === "connected"
+              ? `Connected${tool.lastSyncAt ? `, synced ${relative(tool.lastSyncAt).toLowerCase()}` : ""}`
+              : tool.status === "attention"
+                ? "Needs attention: sign in again"
+                : "Not connected",
+          onSelect: () => undefined,
+        };
+      })}
+    />
   );
 }

@@ -1,0 +1,567 @@
+import { ArrowUp, Bot, Check, Sparkles, ChevronDown, FileText, PanelLeft, Paperclip, Plus, SquareCheck, SquarePen, Trash2, Upload, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
+import { AGENT_ICONS, AgentMark, StatusBadge } from "../components/Badges";
+import { HUES } from "../lib/selectors";
+import { IconButton } from "../components/ui/Button";
+import { useDismiss } from "../components/ui/Menu";
+import { clock, cn, relative, uid } from "../lib/format";
+import { href, navigate } from "../lib/route";
+import { useStore } from "../store/useStore";
+import type { Agent, Attachment, Chat, ChatMessage } from "../types";
+
+const MAX_FILES = 10;
+const NONE: string[] = [];
+
+function fileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/* ---------- Sidebar ---------- */
+
+function ChatSidebar({ activeId, onNavigate, onClose }: { activeId?: string; onNavigate: () => void; onClose: () => void }) {
+  const chats = useStore((s) => s.chats);
+  const deleteChat = useStore((s) => s.deleteChat);
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex h-14 shrink-0 items-center justify-between px-3">
+        <span className="ps-1 text-heading">Chats</span>
+        <IconButton label="Hide chat list" size="sm" onClick={onClose}>
+          <PanelLeft className="size-4" />
+        </IconButton>
+      </div>
+      <div className="px-2">
+        <a
+          href={href("/chat")}
+          onClick={onNavigate}
+          className={cn("flex h-10 items-center gap-2.5 rounded-lg px-2.5 text-label transition-colors", !activeId ? "bg-surface text-ink shadow-card" : "text-ink hover:bg-surface/70")}
+        >
+          <SquarePen className="size-4" />
+          New chat
+        </a>
+      </div>
+
+      <p className="mt-5 px-4 pb-1.5 text-caption text-ink-2">Recents</p>
+      <ul className="quiet-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {chats.length === 0 && <li className="px-2.5 py-2 text-caption text-ink-3">Your chats with agents show up here.</li>}
+        {chats.map((chat) => (
+          <li key={chat.id} className="group relative">
+            <a
+              href={href(`/chat/${chat.id}`)}
+              onClick={onNavigate}
+              aria-current={chat.id === activeId ? "page" : undefined}
+              className={cn(
+                "flex h-9 items-center rounded-lg ps-2.5 pe-9 text-label font-normal transition-colors",
+                chat.id === activeId ? "bg-surface text-ink shadow-card" : "text-ink-2 hover:bg-surface/70 hover:text-ink",
+              )}
+              title={chat.title}
+            >
+              <span className="truncate">{chat.title}</span>
+            </a>
+            <IconButton
+              label={`Delete chat ${chat.title}`}
+              size="sm"
+              className="absolute end-1 top-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 max-lg:opacity-100"
+              onClick={() => {
+                deleteChat(chat.id);
+                if (chat.id === activeId) navigate("/chat");
+              }}
+            >
+              <Trash2 className="size-3.5" />
+            </IconButton>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/* ---------- Composer ---------- */
+
+function AgentPicker({ agents, selected, onToggle, onAll, open, setOpen }: {
+  agents: Agent[];
+  selected: string[];
+  onToggle: (id: string) => void;
+  onAll: (all: boolean) => void;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}) {
+  const ref = useDismiss(open, () => setOpen(false));
+  const all = agents.length > 0 && selected.length === agents.length;
+  const label = selected.length === 0 ? "Choose agents" : selected.length === 1 ? (agents.find((a) => a.id === selected[0])?.name ?? "1 agent") : `${selected.length} agents`;
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        onClick={() => setOpen(!open)}
+        className={cn(
+          "flex h-9 items-center gap-1.5 rounded-full border px-3 text-label transition-colors",
+          selected.length ? "border-accent/30 bg-accent-soft text-accent" : "border-line-2 text-ink-2 hover:bg-paper hover:text-ink",
+        )}
+      >
+        <Bot className="size-4" />
+        <span className="max-w-40 truncate">{label}</span>
+        <ChevronDown className="size-3.5" />
+      </button>
+      {open && (
+        <div className="absolute bottom-full start-0 z-(--z-dropdown) mb-2 w-72 animate-pop-in rounded-xl border border-line bg-surface p-1.5 shadow-pop">
+          <div className="flex items-center justify-between px-2 pt-1 pb-2">
+            <span className="text-caption text-ink-2">Send to</span>
+            <button type="button" onClick={() => onAll(!all)} className="text-caption font-medium text-accent hover:underline">
+              {all ? "Clear" : "Select all"}
+            </button>
+          </div>
+          <ul role="listbox" aria-multiselectable="true" aria-label="Agents" className="quiet-scroll max-h-72 overflow-y-auto">
+            {agents.map((agent) => {
+              const checked = selected.includes(agent.id);
+              return (
+                <li key={agent.id} role="option" aria-selected={checked}>
+                  <button type="button" onClick={() => onToggle(agent.id)} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-start hover:bg-paper">
+                    <AgentMark agent={agent} size="sm" />
+                    <span className="min-w-0 flex-1 truncate text-label font-normal">{agent.name}</span>
+                    {agent.paused && <span className="text-caption text-ink-3">Paused</span>}
+                    <span className={cn("flex size-4.5 items-center justify-center rounded border", checked ? "border-accent bg-accent text-white" : "border-line-2")}>
+                      {checked && <Check className="size-3" strokeWidth={3} />}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const PROMPTS = [
+  "Process this week's supplier invoices and flag duplicates",
+  "Prepare the weekly sales summary from the order book",
+  "Check stock against reorder levels and draft purchase orders",
+];
+
+function Composer({ chatId, initialAgents, onSent, quickPick }: { chatId: string | null; initialAgents: string[]; onSent: (chatId: string) => void; quickPick?: boolean }) {
+  const agents = useStore((s) => s.agents).filter((a) => a.enabled);
+  const sendChat = useStore((s) => s.sendChat);
+  const [text, setText] = useState("");
+  const [selected, setSelected] = useState<string[]>(() => initialAgents.filter((id) => agents.some((a) => a.id === id)));
+  const [files, setFiles] = useState<Attachment[]>([]);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [hint, setHint] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+
+  // Grow the textarea with its content, up to a cap.
+  useEffect(() => {
+    const el = textarea.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [text]);
+
+  const addFiles = (list: FileList | null) => {
+    if (!list?.length) return;
+    const incoming = [...list].map((f) => ({ id: uid("file"), name: f.name, size: f.size, type: f.type }));
+    setFiles((current) => [...current, ...incoming].slice(0, MAX_FILES));
+    if (files.length + incoming.length > MAX_FILES) setHint(`You can attach up to ${MAX_FILES} files to one message.`);
+  };
+
+  const canSend = (text.trim().length > 0 || files.length > 0) && selected.length > 0;
+
+  const submit = () => {
+    if (!text.trim() && files.length === 0) return;
+    if (selected.length === 0) {
+      setHint("Choose at least one agent to send this to.");
+      setPickerOpen(true);
+      return;
+    }
+    const id = sendChat(chatId, { text, agentIds: selected, attachments: files });
+    setText("");
+    setFiles([]);
+    setHint("");
+    onSent(id);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      submit();
+    }
+  };
+
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    addFiles(e.dataTransfer.files);
+  };
+
+  return (
+    <div className="w-full">
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={onDrop}
+        className={cn(
+          "relative rounded-3xl border bg-surface p-2 shadow-[0_1px_2px_rgb(20_24_31/0.05),0_8px_28px_-10px_rgb(20_24_31/0.18)] transition-[border-color,box-shadow] duration-300 focus-within:border-accent/40 focus-within:shadow-[0_0_0_4px_rgb(47_107_237/0.08),0_8px_28px_-10px_rgb(20_24_31/0.18)]",
+          dragging ? "border-accent bg-accent-soft/40" : "border-line",
+        )}
+      >
+        {dragging && (
+          <div className="pointer-events-none absolute inset-0 z-1 flex items-center justify-center gap-2 rounded-3xl text-label text-accent">
+            <Upload className="size-4" />
+            Drop files to attach
+          </div>
+        )}
+
+        {(selected.length > 0 || files.length > 0) && (
+          <div className="flex flex-wrap gap-1.5 px-2 pt-1.5 pb-1">
+            {selected.map((id) => {
+              const agent = agents.find((a) => a.id === id);
+              if (!agent) return null;
+              return (
+                <span key={id} className="inline-flex h-7 items-center gap-1.5 rounded-full bg-paper-2 ps-1 pe-1 text-caption text-ink">
+                  <AgentMark agent={agent} size="sm" />
+                  {agent.name}
+                  <button type="button" aria-label={`Remove ${agent.name}`} onClick={() => setSelected((s) => s.filter((a) => a !== id))} className="flex size-5 items-center justify-center rounded-full text-ink-2 hover:bg-line hover:text-ink">
+                    <X className="size-3" />
+                  </button>
+                </span>
+              );
+            })}
+            {files.map((file) => (
+              <span key={file.id} className="inline-flex h-7 max-w-64 items-center gap-1.5 rounded-full border border-line ps-2 pe-1 text-caption text-ink">
+                <FileText className="size-3.5 shrink-0 text-accent" />
+                <span className="truncate">{file.name}</span>
+                <span className="shrink-0 text-ink-3">{fileSize(file.size)}</span>
+                <button type="button" aria-label={`Remove ${file.name}`} onClick={() => setFiles((f) => f.filter((x) => x.id !== file.id))} className="flex size-5 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-paper-2 hover:text-ink">
+                  <X className="size-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        <textarea
+          ref={textarea}
+          rows={1}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setHint("");
+          }}
+          onKeyDown={onKeyDown}
+          aria-label="Message to your agents"
+          placeholder={selected.length ? "Describe the task…" : "Ask your agents to do something…"}
+          className="block max-h-50 min-h-11 w-full resize-none bg-transparent px-3 py-2.5 text-[0.9375rem] text-ink placeholder:text-ink-3 focus:outline-none"
+        />
+
+        <div className="flex items-center gap-1.5 px-1">
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            accept=".pdf,.csv,.xls,.xlsx,.doc,.docx,.txt,.xml,.json,image/*"
+            onChange={(e: ChangeEvent<HTMLInputElement>) => {
+              addFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <IconButton label="Attach files" className="rounded-full" onClick={() => fileInput.current?.click()}>
+            <Paperclip className="size-4.5" />
+          </IconButton>
+          <AgentPicker
+            agents={agents}
+            selected={selected}
+            open={pickerOpen}
+            setOpen={setPickerOpen}
+            onToggle={(id) => {
+              setSelected((s) => (s.includes(id) ? s.filter((a) => a !== id) : [...s, id]));
+              setHint("");
+            }}
+            onAll={(all) => setSelected(all ? agents.map((a) => a.id) : [])}
+          />
+          <button
+            type="button"
+            onClick={submit}
+            aria-label="Send"
+            title={canSend ? "Send" : "Write a message and choose at least one agent"}
+            className={cn(
+              "ms-auto flex size-9 items-center justify-center rounded-full transition-all duration-200",
+              canSend ? "scale-100 bg-accent text-white shadow-[0_4px_12px_-2px_rgb(47_107_237/0.5)] hover:bg-accent-strong" : "scale-95 bg-paper-2 text-ink-3",
+            )}
+          >
+            <ArrowUp className="size-4.5" strokeWidth={2.5} />
+          </button>
+        </div>
+      </div>
+      {quickPick && (
+        <div className="mt-5 space-y-4">
+          <div className="flex flex-wrap justify-center gap-2" role="group" aria-label="Send to">
+            {agents.map((agent, i) => {
+              const on = selected.includes(agent.id);
+              const hue = HUES[agent.hue];
+              const Icon = AGENT_ICONS[agent.icon];
+              return (
+                <button
+                  key={agent.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => {
+                    setSelected((s) => (s.includes(agent.id) ? s.filter((a) => a !== agent.id) : [...s, agent.id]));
+                    setHint("");
+                  }}
+                  style={{ animationDelay: `${120 + i * 40}ms`, ...(on ? { background: hue.bg, borderColor: hue.pastel, color: hue.fg } : {}) }}
+                  className="flex h-9 animate-rise-in items-center gap-2 rounded-full border border-line bg-surface ps-1 pe-3 text-label font-normal text-ink-2 shadow-card transition-colors hover:border-line-2 hover:text-ink"
+                >
+                  <span className="flex size-7 items-center justify-center rounded-full transition-transform duration-300" style={{ background: hue.pastel, color: hue.fg, transform: on ? "scale(1)" : "scale(0.86)" }}>
+                    {on ? <Check className="size-3.5" strokeWidth={3} /> : <Icon className="size-3.5" />}
+                  </span>
+                  {agent.name}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex flex-col items-center gap-1.5">
+            {PROMPTS.map((prompt, i) => (
+              <button
+                key={prompt}
+                type="button"
+                onClick={() => {
+                  setText(prompt);
+                  textarea.current?.focus();
+                }}
+                style={{ animationDelay: `${260 + i * 50}ms` }}
+                className="group flex animate-rise-in items-center gap-2 rounded-full px-3 py-1.5 text-label font-normal text-ink-2 transition-colors hover:bg-surface hover:text-ink"
+              >
+                <Sparkles className="size-3.5 text-accent transition-transform duration-300 group-hover:rotate-12" />
+                {prompt}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <p className={cn("mt-2 min-h-4 text-center text-caption", quickPick && !hint && "sr-only", hint ? "text-bad" : "text-ink-3")} aria-live="polite">
+        {hint || "Each agent you choose gets its own task on the board."}
+      </p>
+    </div>
+  );
+}
+
+/* ---------- Thread ---------- */
+
+function AttachmentList({ files, align }: { files: Attachment[]; align: "start" | "end" }) {
+  return (
+    <div className={cn("flex flex-wrap gap-1.5", align === "end" && "justify-end")}>
+      {files.map((file) => (
+        <span key={file.id} className="inline-flex h-12 max-w-64 items-center gap-2.5 rounded-xl border border-line bg-surface ps-2 pe-3">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+            <FileText className="size-4" />
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-label font-normal">{file.name}</span>
+            <span className="block text-caption text-ink-3">{fileSize(file.size)}</span>
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function TaskLink({ taskId }: { taskId: string }) {
+  const task = useStore((s) => s.tasks.find((t) => t.id === taskId));
+  const openTask = useStore((s) => s.openTask);
+  if (!task) return <p className="mt-2 text-caption text-ink-3">This task was removed.</p>;
+  return (
+    <button
+      type="button"
+      onClick={() => openTask(task.id)}
+      className="mt-2.5 flex w-full max-w-md items-center gap-3 rounded-xl border border-line bg-surface p-3 text-start shadow-card transition-colors hover:border-line-2"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-label">{task.title}</span>
+        <span className="mt-1 flex items-center gap-1.5 text-caption text-ink-2">
+          <SquareCheck className="size-3.5 text-accent" />
+          <span className="mono">{task.id}</span>
+        </span>
+      </span>
+      <StatusBadge status={task.status} />
+    </button>
+  );
+}
+
+function Message({ message, agents }: { message: ChatMessage; agents: Agent[] }) {
+  if (message.role === "user") {
+    const to = (message.agentIds ?? []).map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => Boolean(a));
+    return (
+      <div className="flex flex-col items-end gap-2">
+        {message.attachments && message.attachments.length > 0 && <AttachmentList files={message.attachments} align="end" />}
+        {message.text && <p className="max-w-[85%] rounded-3xl bg-paper-2 px-4 py-2.5 text-[0.9375rem] whitespace-pre-wrap text-ink">{message.text}</p>}
+        <p className="flex items-center gap-1.5 text-caption text-ink-3">
+          To
+          <span className="flex -space-x-1">
+            {to.map((a) => (
+              <span key={a.id} title={a.name} className="rounded-[6px] ring-2 ring-surface">
+                <AgentMark agent={a} size="sm" />
+              </span>
+            ))}
+          </span>
+          <span className="max-w-60 truncate">{to.length === 1 ? to[0]?.name : `${to.length} agents`}</span>
+          <span aria-hidden="true">·</span>
+          <time dateTime={message.at}>{clock(message.at)}</time>
+        </p>
+      </div>
+    );
+  }
+
+  const agent = agents.find((a) => a.id === message.agentId);
+  return (
+    <div className="flex gap-3">
+      {agent ? <AgentMark agent={agent} /> : <span className="size-8" />}
+      <div className="min-w-0 flex-1">
+        <p className="flex items-baseline gap-2">
+          <span className="text-label">{agent?.name ?? "Removed agent"}</span>
+          <time dateTime={message.at} className="text-caption text-ink-3">
+            {clock(message.at)}
+          </time>
+        </p>
+        <p className="mt-0.5 text-[0.9375rem] text-ink">{message.text}</p>
+        {message.taskId && <TaskLink taskId={message.taskId} />}
+      </div>
+    </div>
+  );
+}
+
+function Typing({ agent }: { agent: Agent }) {
+  return (
+    <div className="flex items-center gap-3" aria-live="polite">
+      <AgentMark agent={agent} />
+      <span className="flex items-center gap-1 rounded-full bg-paper-2 px-3 py-2.5" aria-label={`${agent.name} is replying`}>
+        {[0, 1, 2].map((i) => (
+          <span key={i} className="size-1.5 animate-bounce rounded-full bg-ink-3" style={{ animationDelay: `${i * 120}ms` }} />
+        ))}
+      </span>
+    </div>
+  );
+}
+
+function Thread({ chat }: { chat: Chat }) {
+  const agents = useStore((s) => s.agents);
+  const typing = useStore((s) => s.typing[chat.id] ?? NONE);
+  const end = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+  }, [chat.messages.length, typing.length]);
+
+  return (
+    <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-8">
+      {chat.messages.map((m) => (
+        <div key={m.id} className="animate-rise-in">
+          <Message message={m} agents={agents} />
+        </div>
+      ))}
+      {typing.map((id) => {
+        const agent = agents.find((a) => a.id === id);
+        return agent ? <Typing key={id} agent={agent} /> : null;
+      })}
+      <div ref={end} />
+    </div>
+  );
+}
+
+/* ---------- Page ---------- */
+
+export function ChatPage({ chatId }: { chatId?: string }) {
+  const chat = useStore((s) => s.chats.find((c) => c.id === chatId));
+  const agents = useStore((s) => s.agents);
+  const [listOpen, setListOpen] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
+
+  /** Reuse the agents from the last message in this chat, so a follow-up goes to the same people. */
+  const lastAgents = useMemo(() => [...(chat?.messages ?? [])].reverse().find((m) => m.role === "user")?.agentIds ?? [], [chat]);
+  const enabledCount = agents.filter((a) => a.enabled).length;
+
+  const closeOnMobile = () => {
+    if (!window.matchMedia("(min-width: 1024px)").matches) setListOpen(false);
+  };
+
+  return (
+    <div className="relative flex h-full min-h-0">
+      {listOpen && (
+        <>
+          <div className="absolute inset-0 z-(--z-overlay) bg-ink/20 lg:hidden" onClick={() => setListOpen(false)} aria-hidden="true" />
+          <aside aria-label="Chats" className="z-(--z-overlay) w-64 shrink-0 animate-fade-in border-e border-line bg-paper/70 max-lg:absolute max-lg:bg-paper max-lg:inset-y-0 max-lg:start-0 max-lg:shadow-pop">
+            <ChatSidebar activeId={chat?.id} onNavigate={closeOnMobile} onClose={() => setListOpen(false)} />
+          </aside>
+        </>
+      )}
+
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        {!listOpen && (
+          <div className="absolute start-3 top-3 z-(--z-sticky) flex gap-1">
+            <IconButton label="Show chat list" onClick={() => setListOpen(true)}>
+              <PanelLeft className="size-4.5" />
+            </IconButton>
+            <IconButton label="New chat" onClick={() => navigate("/chat")}>
+              <SquarePen className="size-4.5" />
+            </IconButton>
+          </div>
+        )}
+
+        {chat ? (
+          <>
+            <div className="quiet-scroll min-h-0 flex-1 overflow-y-auto">
+              <Thread chat={chat} />
+            </div>
+            <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-3">
+              <Composer key={chat.id} chatId={chat.id} initialAgents={lastAgents} onSent={() => undefined} />
+            </div>
+          </>
+        ) : (
+          <div className="quiet-scroll relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-[6vh]">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-[60%] animate-fade-in"
+              style={{ background: "radial-gradient(60% 70% at 50% 0%, rgb(47 107 237 / 0.09), rgb(161 73 214 / 0.05) 45%, transparent 75%)" }}
+            />
+            {chatId && <p className="mb-4 text-caption text-ink-2">That chat no longer exists. Start a new one below.</p>}
+            <h1 className="relative mb-2 animate-rise-in text-center text-[1.875rem] leading-tight font-semibold tracking-tight text-ink">What should your agents work on?</h1>
+            <p className="relative mb-8 animate-rise-in text-center text-body text-ink-2 [animation-delay:60ms]">
+              Pick one or more agents, describe the task and attach any files. {enabledCount === 0 && "You need an agent first."}
+            </p>
+            <div className="relative w-full max-w-3xl animate-rise-in [animation-delay:100ms]">
+              {enabledCount === 0 ? (
+                <a href={href("/agents/new")} className="mx-auto flex h-10 w-fit items-center gap-2 rounded-full bg-accent px-4 text-label text-white hover:bg-accent-strong">
+                  <Plus className="size-4" />
+                  Create an agent
+                </a>
+              ) : (
+                <Composer key="new" chatId={null} initialAgents={[]} quickPick onSent={(id) => navigate(`/chat/${id}`)} />
+              )}
+            </div>
+            <RecentHint />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RecentHint() {
+  const latest = useStore((s) => s.chats[0]);
+  if (!latest) return null;
+  return (
+    <a href={href(`/chat/${latest.id}`)} className="mt-6 text-caption text-ink-2 hover:text-ink hover:underline hover:underline-offset-4">
+      Continue “{latest.title}” · {relative(latest.updatedAt).toLowerCase()}
+    </a>
+  );
+}

@@ -53,6 +53,38 @@ export interface Agent {
   tools: ID[];
   lastActivityAt: string;
   stats: { completedToday: number; succeeded7d: number; failed7d: number };
+  /** The agent's steps, drawn on the builder canvas. Missing on older saved data; a default is generated. */
+  workflow?: Workflow;
+}
+
+export type NodeKind = "trigger" | "action" | "condition" | "approval" | "message" | "notification" | "delay" | "loop";
+
+export interface WorkflowNode {
+  id: ID;
+  kind: NodeKind;
+  x: number;
+  y: number;
+  title: string;
+  description: string;
+  /** Kind-specific settings, keyed by field name. */
+  config: Record<string, string>;
+  /** Condition nodes only: one outgoing path per branch. */
+  branches?: string[];
+  /** Show the description on the canvas card. */
+  showOnNode?: boolean;
+}
+
+export interface WorkflowEdge {
+  id: ID;
+  source: ID;
+  target: ID;
+  /** Branch index for edges leaving a condition node, as "b0", "b1"... */
+  sourceHandle?: string | null;
+}
+
+export interface Workflow {
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
 }
 
 export type TaskStatus =
@@ -112,8 +144,11 @@ export interface Task {
   source?: { document: string; channel: string };
   fields?: TaskField[];
   validation?: { ok: boolean; text: string };
+  attachments?: Attachment[];
   output?: string;
   failure?: string;
+  /** Set when the task was created by a repeating schedule. */
+  scheduleId?: ID;
 }
 
 export type ApprovalStatus = "pending" | "approved" | "rejected";
@@ -182,4 +217,61 @@ export interface Settings {
   defaultProvider: ModelProvider;
   enabledProviders: Record<ModelProvider, boolean>;
   billingMode: "byok" | "managed";
+}
+
+/** File metadata only. The prototype never stores or uploads the file itself. */
+export interface Attachment {
+  id: ID;
+  name: string;
+  size: number;
+  type: string;
+}
+
+export interface ChatMessage {
+  id: ID;
+  at: string;
+  role: "user" | "agent";
+  text: string;
+  /** User messages: the agents it was sent to. */
+  agentIds?: ID[];
+  /** Agent replies: who replied. */
+  agentId?: ID;
+  /** Agent replies: the task created from the request. */
+  taskId?: ID;
+  attachments?: Attachment[];
+}
+
+export interface Chat {
+  id: ID;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+}
+
+export type RepeatEvery = "day" | "weekday" | "week" | "month";
+
+export interface RepeatRule {
+  every: RepeatEvery;
+  /** 24-hour "HH:MM", local time. */
+  time: string;
+  /** For "week": 0 = Sunday … 6 = Saturday. */
+  weekday?: number;
+  /** For "month": 1 to 28, so every month has that day. */
+  monthDay?: number;
+}
+
+/** A task template that an agent receives again and again. */
+export interface Schedule {
+  id: ID;
+  title: string;
+  description: string;
+  agentId: ID;
+  priority: Priority;
+  repeat: RepeatRule;
+  paused: boolean;
+  createdAt: string;
+  nextRunAt: string;
+  lastRunAt?: string;
+  runCount: number;
 }

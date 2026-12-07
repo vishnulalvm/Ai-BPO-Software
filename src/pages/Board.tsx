@@ -1,0 +1,475 @@
+import {
+  ArrowLeft,
+  ArrowLeftToLine,
+  ArrowRight,
+  Activity,
+  Bot,
+  CalendarClock,
+  Columns3,
+  List,
+  ChevronDown,
+  GripVertical,
+  CircleAlert,
+  CircleCheckBig,
+  Ellipsis,
+  Hourglass,
+  Layers,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  SearchX,
+  type LucideIcon,
+} from "lucide-react";
+import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent, type Modifier } from "@dnd-kit/core";
+import { horizontalListSortingStrategy, SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { useMemo, useState } from "react";
+import { AGENT_ICONS } from "../components/Badges";
+import { EmptyState } from "../components/Common";
+import { NewTaskModal } from "../components/NewTaskModal";
+import { SchedulesModal } from "../components/SchedulesModal";
+import { TaskCard } from "../components/TaskCard";
+import { TaskList } from "../components/TaskList";
+import { Button, IconButton } from "../components/ui/Button";
+import { SearchInput } from "../components/ui/Fields";
+import { Menu } from "../components/ui/Menu";
+import { cn, isToday, pluralize } from "../lib/format";
+import { navigate } from "../lib/route";
+import { byBoardOrder, HUES, isOpen } from "../lib/selectors";
+import { useStore } from "../store/useStore";
+import type { Agent, Approval, Task } from "../types";
+
+type Filter = "all" | "running" | "approval" | "failed" | "done";
+
+const MATCH: Record<Filter, (t: Task) => boolean> = {
+  all: () => true,
+  running: (t) => t.status === "running",
+  approval: (t) => t.status === "waiting_approval",
+  failed: (t) => t.status === "failed",
+  done: (t) => t.status === "completed",
+};
+
+const STATS: { id: Filter; label: string; icon: LucideIcon; tone: string; caption: (n: number) => string }[] = [
+  { id: "all", label: "All tasks", icon: Layers, tone: "#5d6b7e", caption: (n) => `${n} still open` },
+  { id: "running", label: "Running now", icon: Activity, tone: "#2f6bed", caption: () => "Agents at work" },
+  { id: "approval", label: "Needs you", icon: Hourglass, tone: "#c27400", caption: () => "Waiting for approval" },
+  { id: "failed", label: "Stopped", icon: CircleAlert, tone: "#c8372d", caption: () => "Need a look" },
+  { id: "done", label: "Completed", icon: CircleCheckBig, tone: "#1f8a4c", caption: (n) => `${n} today` },
+];
+
+type View = "board" | "list";
+const VIEW_KEY = "opsdesk-board-view";
+
+function readView(): View {
+  try {
+    return window.localStorage.getItem(VIEW_KEY) === "list" ? "list" : "board";
+  } catch {
+    return "board";
+  }
+}
+
+/** Board or List, with a white pill that slides between them. */
+function ViewSwitch({ view, onChange }: { view: View; onChange: (v: View) => void }) {
+  const options: { id: View; label: string; icon: LucideIcon }[] = [
+    { id: "board", label: "Board", icon: Columns3 },
+    { id: "list", label: "List", icon: List },
+  ];
+  return (
+    <div role="group" aria-label="View" className="relative grid shrink-0 grid-cols-2 rounded-xl bg-paper-2 p-1">
+      <span
+        aria-hidden="true"
+        className="absolute inset-y-1 start-1 w-[calc(50%-0.25rem)] rounded-lg bg-surface shadow-[0_1px_2px_rgb(20_24_31/0.08),0_0_0_1px_rgb(20_24_31/0.04)] transition-transform duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]"
+        style={{ transform: view === "list" ? "translateX(100%)" : "translateX(0)" }}
+      />
+      {options.map(({ id, label, icon: Icon }) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={view === id}
+          onClick={() => onChange(id)}
+          className={cn("relative z-1 flex h-7 items-center justify-center gap-1.5 px-3 text-label transition-colors", view === id ? "text-ink" : "font-normal text-ink-2 hover:text-ink")}
+        >
+          <Icon className={cn("size-4", view === id && "text-accent")} />
+          <span className="max-sm:sr-only">{label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The main screen: a row of headline numbers, then one column per enabled agent, or one table of every task. */
+export function Board({ initialFilter }: { initialFilter?: string | null }) {
+  const agents = useStore((s) => s.agents);
+  const tasks = useStore((s) => s.tasks);
+  const approvals = useStore((s) => s.approvals);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>(initialFilter && initialFilter in MATCH ? (initialFilter as Filter) : "all");
+  const [adding, setAdding] = useState<{ agentId?: string; repeat?: "day" } | null>(null);
+  const [showSchedules, setShowSchedules] = useState(false);
+  const scheduleCount = useStore((s) => s.schedules.filter((x) => !x.paused).length);
+  const [view, setViewState] = useState<View>(readView);
+  const setView = (v: View) => {
+    setViewState(v);
+    try {
+      window.localStorage.setItem(VIEW_KEY, v);
+    } catch {
+      // Blocked storage only means the choice is not remembered.
+    }
+  };
+  const reorderAgent = useStore((s) => s.reorderAgent);
+  const sensors = useSensors(
+    // A short travel before a drag starts, so clicks on the header still work.
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  const enabled = useMemo(() => agents.filter((a) => a.enabled), [agents]);
+  const visibleTasks = useMemo(() => tasks.filter((t) => enabled.some((a) => a.id === t.agentId)), [tasks, enabled]);
+
+  const approvalByTask = useMemo(() => {
+    const map = new Map<string, Approval>();
+    for (const a of approvals) if (a.status === "pending") map.set(a.taskId, a);
+    return map;
+  }, [approvals]);
+
+  const counts: Record<Filter, number> = {
+    all: visibleTasks.length,
+    running: visibleTasks.filter(MATCH.running).length,
+    approval: visibleTasks.filter(MATCH.approval).length,
+    failed: visibleTasks.filter(MATCH.failed).length,
+    done: visibleTasks.filter(MATCH.done).length,
+  };
+  const openCount = visibleTasks.filter(isOpen).length;
+  const doneToday = visibleTasks.filter((t) => t.status === "completed" && isToday(t.updatedAt)).length;
+
+  const narrowed = Boolean(query.trim()) || filter !== "all";
+  const columns = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return enabled
+      .map((agent) => ({
+        agent,
+        all: tasks.filter((t) => t.agentId === agent.id),
+        tasks: tasks
+          .filter((t) => t.agentId === agent.id)
+          .filter(MATCH[filter])
+          .filter((t) => !q || `${t.id} ${t.title} ${t.description} ${t.category}`.toLowerCase().includes(q))
+          .sort(byBoardOrder),
+      }))
+      .filter((c) => !narrowed || c.tasks.length > 0);
+  }, [enabled, tasks, query, filter, narrowed]);
+  const listRows = useMemo(() => columns.flatMap((c) => c.tasks), [columns]);
+  const empty = view === "list" ? listRows.length === 0 : columns.length === 0;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-paper">
+      <div className="shrink-0 space-y-3 px-4 pt-4 pb-3 sm:px-6">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+          {STATS.map((stat, i) => {
+            const active = filter === stat.id && stat.id !== "all";
+            const Icon = stat.icon;
+            const value = counts[stat.id];
+            return (
+              <button
+                key={stat.id}
+                type="button"
+                aria-pressed={active}
+                title={stat.caption(stat.id === "done" ? doneToday : openCount)}
+                onClick={() => setFilter(active ? "all" : stat.id)}
+                style={{ animationDelay: `${i * 40}ms`, ...(active ? { borderColor: stat.tone, boxShadow: `0 0 0 3px ${stat.tone}1f` } : {}) }}
+                className="flex animate-rise-in items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5 text-start shadow-card transition-[border-color,box-shadow] duration-200 hover:border-line-2"
+              >
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg" style={{ background: `${stat.tone}14`, color: stat.tone }}>
+                  <Icon className="size-4" />
+                </span>
+                <span className="min-w-0 flex-1 truncate text-label font-normal text-ink-2">{stat.label}</span>
+                <span key={value} className="tnum animate-pop-in text-[1.25rem] leading-none font-semibold tracking-tight text-ink">
+                  {value}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <SearchInput
+            value={query}
+            onChange={setQuery}
+            placeholder="Search tasks"
+            label="Search tasks on the board"
+            className="min-w-0 flex-1 sm:max-w-72 [&_input]:rounded-xl [&_input]:bg-surface"
+          />
+          {filter !== "all" && (
+            <button
+              type="button"
+              onClick={() => setFilter("all")}
+              className="flex h-9 animate-pop-in items-center gap-1.5 rounded-xl bg-surface px-3 text-label font-normal text-ink-2 shadow-card hover:text-ink"
+            >
+              Showing: {STATS.find((s) => s.id === filter)?.label}
+              <span aria-hidden="true">×</span>
+            </button>
+          )}
+          <span className="ms-auto" />
+          <button
+            type="button"
+            onClick={() => setShowSchedules(true)}
+            title="Repeating tasks"
+            className="flex h-9 items-center gap-1.5 rounded-xl bg-surface px-3 text-label font-normal text-ink-2 shadow-card transition-colors hover:text-ink"
+          >
+            <CalendarClock className="size-4" />
+            <span className="max-sm:hidden">Repeating</span>
+            {scheduleCount > 0 && <span className="tnum rounded-full bg-accent-soft px-1.5 text-caption text-accent">{scheduleCount}</span>}
+          </button>
+          <ViewSwitch view={view} onChange={setView} />
+          <Button variant="primary" className="rounded-xl" icon={<Plus className="size-4" />} onClick={() => setAdding({})} aria-label="New task">
+            <span className="max-sm:hidden">New task</span>
+          </Button>
+        </div>
+      </div>
+
+      {empty ? (
+        <div className="mx-4 rounded-2xl border border-dashed border-line-2 bg-surface sm:mx-6">
+          {narrowed ? (
+            <EmptyState
+              icon={<SearchX />}
+              title={query.trim() ? `No tasks match “${query.trim()}”` : "Nothing here right now"}
+              body="Try another search, or show every task."
+              action={
+                <Button
+                  onClick={() => {
+                    setQuery("");
+                    setFilter("all");
+                  }}
+                >
+                  Show all tasks
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={<Bot />}
+              title="No agents switched on"
+              body="Each agent gets its own column here. Create one or switch one on."
+              action={
+                <Button variant="primary" onClick={() => navigate("/agents")}>
+                  Go to agents
+                </Button>
+              }
+            />
+          )}
+        </div>
+      ) : view === "list" ? (
+        <div key="list" className="board-scroll min-h-0 flex-1 overflow-auto px-4 pb-6 sm:px-6">
+          <TaskList tasks={listRows} agents={enabled} />
+        </div>
+      ) : (
+        <div key="board" className="board-scroll min-h-0 flex-1 scroll-px-4 overflow-auto max-sm:snap-x max-sm:snap-mandatory">
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            modifiers={[horizontalOnly]}
+            onDragEnd={({ active, over }: DragEndEvent) => {
+              if (over && active.id !== over.id) reorderAgent(String(active.id), String(over.id));
+            }}
+          >
+            <SortableContext items={columns.map((c) => c.agent.id)} strategy={horizontalListSortingStrategy}>
+              <div className="flex min-h-full w-max gap-4 px-4 pb-4 sm:px-6">
+                {columns.map((c, i) => (
+                  <Column
+                    onMove={(where) => {
+                      const ids = enabled.map((a) => a.id);
+                      const at = ids.indexOf(c.agent.id);
+                      const target = where === "first" ? ids[0] : ids[at + (where === "left" ? -1 : 1)];
+                      if (target && target !== c.agent.id) reorderAgent(c.agent.id, target);
+                    }}
+                    isFirst={enabled[0]?.id === c.agent.id}
+                    isLast={enabled[enabled.length - 1]?.id === c.agent.id}
+                    key={c.agent.id}
+                    index={i}
+                    agent={c.agent}
+                    tasks={c.tasks}
+                    allTasks={c.all}
+                    approvalByTask={approvalByTask}
+                    narrowed={narrowed}
+                    onAddTask={() => setAdding({ agentId: c.agent.id })}
+                  />
+                ))}
+              </div>
+            </SortableContext>
+          </DndContext>
+        </div>
+      )}
+
+      {adding && <NewTaskModal agentId={adding.agentId} repeat={adding.repeat} onClose={() => setAdding(null)} />}
+      {showSchedules && (
+        <SchedulesModal
+          onClose={() => setShowSchedules(false)}
+          onNew={() => {
+            setShowSchedules(false);
+            setAdding({ repeat: "day" });
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Columns only slide sideways while dragged. */
+const horizontalOnly: Modifier = ({ transform }) => ({ ...transform, y: 0 });
+
+interface ColumnProps {
+  onMove: (where: "first" | "left" | "right") => void;
+  isFirst: boolean;
+  isLast: boolean;
+  agent: Agent;
+  index: number;
+  tasks: Task[];
+  allTasks: Task[];
+  approvalByTask: Map<string, Approval>;
+  narrowed: boolean;
+  onAddTask: () => void;
+}
+
+function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAddTask, onMove, isFirst, isLast }: ColumnProps) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: agent.id });
+  const drawerTaskId = useStore((s) => s.drawerTaskId);
+  const updateAgent = useStore((s) => s.updateAgent);
+  const toast = useStore((s) => s.toast);
+  const [showFinished, setShowFinished] = useState(false);
+  const hue = HUES[agent.hue];
+  const Icon = AGENT_ICONS[agent.icon];
+
+  const open = narrowed ? tasks : tasks.filter(isOpen);
+  const finished = narrowed ? [] : tasks.filter((t) => !isOpen(t));
+  const running = allTasks.filter((t) => t.status === "running").length;
+  const queued = allTasks.filter((t) => t.status === "queued").length;
+  const statusLine = agent.paused ? "Paused" : running ? `Working on ${running}` : queued ? `${queued} in queue` : "Idle";
+
+  return (
+    <div ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition }} className={cn("relative flex shrink-0 snap-start", isDragging && "z-(--z-overlay)")}>
+      <section
+        aria-label={agent.name}
+        style={{
+          animationDelay: `${index * 60}ms`,
+          background: `linear-gradient(180deg, ${hue.soft} 0%, ${hue.soft} 120px, rgb(255 255 255 / 0.5) 100%)`,
+          boxShadow: `inset 0 0 0 1px ${hue.bg}`,
+        }}
+        className={cn(
+          "flex w-[86vw] max-w-84 animate-rise-in flex-col rounded-3xl transition-[box-shadow,rotate,scale] duration-200 sm:w-84",
+          isDragging && "scale-[1.02] rotate-1 shadow-[0_24px_48px_-16px_rgb(20_24_31/0.3)]",
+        )}
+      >
+        <header className="sticky top-0 z-2 shrink-0 rounded-t-3xl p-2" style={{ background: hue.soft }}>
+          <div className={cn("group/head flex items-center gap-2 rounded-2xl p-1.5 ps-1.5 transition-colors hover:bg-surface/60", isDragging && "bg-surface shadow-card ring-2 ring-accent/30")}>
+            <div
+              ref={setActivatorNodeRef}
+              {...attributes}
+              {...listeners}
+              aria-label={`Reorder ${agent.name}. Press space, then the arrow keys to move it.`}
+              className={cn(
+                "flex min-w-0 flex-1 touch-none items-center gap-2 rounded-xl outline-none select-none focus-visible:ring-2 focus-visible:ring-accent",
+                isDragging ? "cursor-grabbing" : "cursor-grab",
+              )}
+            >
+              <span className="relative flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl" style={{ background: hue.pastel, color: hue.fg }}>
+                <Icon className="size-4.5 transition-all duration-200 group-hover/head:-translate-y-6 group-hover/head:opacity-0" strokeWidth={2.25} />
+                <GripVertical
+                  className="absolute size-4.5 translate-y-6 opacity-0 transition-all duration-200 group-hover/head:translate-y-0 group-hover/head:opacity-100"
+                  strokeWidth={2.25}
+                />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2 className="flex items-center gap-1.5">
+                  <span className="truncate text-label">{agent.name}</span>
+                  <span className="tnum shrink-0 rounded-md px-1.5 text-caption font-semibold" style={{ background: hue.bg, color: hue.fg }}>
+                    {tasks.length}
+                  </span>
+                </h2>
+                <p className="flex items-center gap-1.5 text-caption text-ink-2">
+                  <span className="relative flex size-2 items-center justify-center" aria-hidden="true">
+                    <span className="relative size-1.5 rounded-full" style={{ background: agent.paused ? "var(--color-ink-3)" : running ? hue.fg : "var(--color-line-2)" }} />
+                  </span>
+                  {statusLine}
+                </p>
+              </div>
+            </div>
+            <IconButton label={`Add task for ${agent.name}`} size="sm" onClick={onAddTask}>
+              <Plus className="size-4" />
+            </IconButton>
+            <Menu
+              trigger={(props) => (
+                <IconButton label={`${agent.name} options`} size="sm" {...props}>
+                  <Ellipsis className="size-4" />
+                </IconButton>
+              )}
+              items={[
+                { label: "Edit workflow", icon: <Pencil />, onSelect: () => navigate(`/agents/${agent.id}`) },
+                { label: "Add task", icon: <Plus />, onSelect: onAddTask },
+                { label: "Move to first", icon: <ArrowLeftToLine />, onSelect: () => onMove("first"), disabled: isFirst },
+                { label: "Move left", icon: <ArrowLeft />, onSelect: () => onMove("left"), disabled: isFirst },
+                { label: "Move right", icon: <ArrowRight />, onSelect: () => onMove("right"), disabled: isLast },
+                agent.paused
+                  ? {
+                      label: "Resume agent",
+                      icon: <Play />,
+                      onSelect: () => {
+                        updateAgent(agent.id, { paused: false });
+                        toast(`${agent.name} resumed`, "info");
+                      },
+                    }
+                  : {
+                      label: "Pause agent",
+                      icon: <Pause />,
+                      onSelect: () => {
+                        updateAgent(agent.id, { paused: true });
+                        toast(`${agent.name} paused`, "info");
+                      },
+                    },
+              ]}
+            />
+          </div>
+        </header>
+
+        <div className="flex flex-1 flex-col gap-2.5 px-2 pt-1 pb-2">
+          {open.map((task, i) => (
+            <TaskCard key={task.id} index={i} task={task} agent={agent} approval={approvalByTask.get(task.id)} selected={drawerTaskId === task.id} />
+          ))}
+
+          {open.length === 0 && !narrowed && (
+            <div className="flex shrink-0 animate-rise-in flex-col items-center rounded-2xl bg-surface/70 px-4 pt-8 pb-6 text-center">
+              <span className="flex size-14 items-center justify-center rounded-2xl" style={{ background: hue.bg, color: hue.fg }}>
+                <Icon className="size-7" strokeWidth={1.75} />
+              </span>
+              <p className="mt-4 text-label text-ink">Nothing in progress</p>
+              <button
+                type="button"
+                onClick={onAddTask}
+                className="mt-3 h-8 rounded-lg border border-line bg-surface px-3 text-label font-normal text-ink-2 shadow-card transition-colors hover:border-line-2 hover:text-ink"
+              >
+                Give {agent.name} a task
+              </button>
+            </div>
+          )}
+
+          {finished.length > 0 && (
+            <>
+              <button
+                type="button"
+                aria-expanded={showFinished}
+                onClick={() => setShowFinished((v) => !v)}
+                className="flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl text-caption font-medium text-ink-2 transition-colors hover:bg-surface hover:text-ink"
+              >
+                <ChevronDown className={cn("size-3.5 transition-transform duration-300", showFinished && "rotate-180")} />
+                {showFinished ? "Hide finished" : `${pluralize(finished.length, "finished task")}`}
+              </button>
+              {showFinished &&
+                finished.map((task, i) => (
+                  <TaskCard key={task.id} index={i} task={task} agent={agent} approval={approvalByTask.get(task.id)} selected={drawerTaskId === task.id} />
+                ))}
+            </>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

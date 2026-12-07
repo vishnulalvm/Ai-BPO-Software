@@ -1,3 +1,4 @@
+import { Check } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "../../lib/format";
 
@@ -29,6 +30,8 @@ export interface MenuItem {
   disabled?: boolean;
   danger?: boolean;
   hint?: string;
+  /** Marks the current choice with a check. */
+  selected?: boolean;
 }
 
 interface MenuProps {
@@ -37,9 +40,11 @@ interface MenuProps {
   items: MenuItem[];
   align?: "start" | "end";
   width?: string;
+  /** Small caption above the items. */
+  heading?: string;
 }
 
-export function Menu({ trigger, items, align = "end", width = "w-52" }: MenuProps) {
+export function Menu({ trigger, items, align = "end", width = "w-52", heading }: MenuProps) {
   const [open, setOpen] = useState(false);
   const ref = useDismiss(open, () => setOpen(false));
 
@@ -55,6 +60,7 @@ export function Menu({ trigger, items, align = "end", width = "w-52" }: MenuProp
             align === "end" ? "end-0" : "start-0",
           )}
         >
+          {heading && <p className="px-2 pt-1 pb-1.5 text-caption text-ink-3">{heading}</p>}
           {items.map((item) => (
             <button
               key={item.label}
@@ -75,6 +81,7 @@ export function Menu({ trigger, items, align = "end", width = "w-52" }: MenuProp
                 {item.label}
                 {item.hint && <span className="block text-caption font-normal text-ink-2">{item.hint}</span>}
               </span>
+              {item.selected && <Check className="size-4 shrink-0 text-accent" />}
             </button>
           ))}
         </div>

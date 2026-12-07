@@ -66,13 +66,18 @@ export const POLICY_HELP: Record<ApprovalPolicy, string> = {
   autonomous: "Runs low-risk actions on its own. Anything outside its permitted list still asks first.",
 };
 
-export const HUES: Record<AgentHue, { fg: string; bg: string; label: string }> = {
-  indigo: { fg: "#3d35b0", bg: "#ebe9f9", label: "Indigo" },
-  teal: { fg: "#0f6661", bg: "#dcefec", label: "Teal" },
-  amber: { fg: "#855000", bg: "#f8ecd4", label: "Amber" },
-  green: { fg: "#2b6628", bg: "#e2efdf", label: "Green" },
-  plum: { fg: "#75308c", bg: "#f0e3f5", label: "Plum" },
-  rose: { fg: "#9c2b4e", bg: "#f7e3e9", label: "Rose" },
-  blue: { fg: "#1c588f", bg: "#dfeaf5", label: "Blue" },
-  slate: { fg: "#434d59", bg: "#e6e8ea", label: "Slate" },
+/**
+ * Each agent's pastel colour.
+ * pastel: fills such as icon tiles and progress bars. bg: lighter tint for chips. soft: large washes.
+ * fg: a deep shade of the same colour, used only for icons and text so they stay readable on the pastel.
+ */
+export const HUES: Record<AgentHue, { fg: string; pastel: string; bg: string; soft: string; label: string }> = {
+  indigo: { fg: "#4a44b0", pastel: "#bdb8f6", bg: "#e6e4fc", soft: "#f6f5ff", label: "Lavender blue" },
+  teal: { fg: "#0b6e63", pastel: "#a3e2d6", bg: "#d9f4ee", soft: "#f1fbf9", label: "Mint teal" },
+  amber: { fg: "#9a5300", pastel: "#fbd3a0", bg: "#feedd4", soft: "#fff9f0", label: "Peach" },
+  green: { fg: "#1c7a3c", pastel: "#afe4bd", bg: "#dcf4e3", soft: "#f2fbf4", label: "Sage" },
+  plum: { fg: "#7c35a8", pastel: "#ddbcf4", bg: "#f2e4fb", soft: "#fbf6fe", label: "Lilac" },
+  rose: { fg: "#b02a52", pastel: "#f8b8c9", bg: "#fde3ea", soft: "#fff5f8", label: "Blush" },
+  blue: { fg: "#2554b8", pastel: "#aecbfa", bg: "#dfeafe", soft: "#f3f7ff", label: "Sky" },
+  slate: { fg: "#46546a", pastel: "#c8d0db", bg: "#e7ebf0", soft: "#f6f8fa", label: "Cloud" },
 };

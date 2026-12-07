@@ -1,29 +1,12 @@
 import { useMemo, useSyncExternalStore } from "react";
 
-export type PageId =
-  | "overview"
-  | "agents"
-  | "tasks"
-  | "approvals"
-  | "activity"
-  | "integrations"
-  | "reports"
-  | "settings";
+export type PageId = "chat" | "board" | "agents" | "settings";
 
-const PAGES: PageId[] = [
-  "overview",
-  "agents",
-  "tasks",
-  "approvals",
-  "activity",
-  "integrations",
-  "reports",
-  "settings",
-];
+const PAGES: PageId[] = ["chat", "board", "agents", "settings"];
 
 export interface Route {
   page: PageId;
-  /** Second path segment, for example the agent id in /agents/accounts. */
+  /** Second path segment: an agent id ("new" for a new one) or a chat id. */
   param?: string;
   query: URLSearchParams;
 }
@@ -31,7 +14,7 @@ export interface Route {
 function parse(hash: string): Route {
   const [path = "", search = ""] = hash.replace(/^#\/?/, "").split("?");
   const [first, second] = path.split("/");
-  const page = PAGES.includes(first as PageId) ? (first as PageId) : "overview";
+  const page = PAGES.includes(first as PageId) ? (first as PageId) : "chat";
   return { page, param: second || undefined, query: new URLSearchParams(search) };
 }
 

@@ -4,28 +4,28 @@
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", monospace;
 
-  /* Paper and ink */
-  --color-paper: #f5f3ee;
-  --color-paper-2: #ece9e1;
-  --color-surface: #fffefb;
-  --color-line: #e2ded5;
-  --color-line-2: #cfc9bd;
-  --color-ink: #1c1b18;
-  --color-ink-2: #5a564d;
-  --color-ink-3: #8b867b;
+  /* Neutrals: white surfaces on a cool light gray */
+  --color-paper: #f5f6f8;
+  --color-paper-2: #eef0f3;
+  --color-surface: #ffffff;
+  --color-line: #e6e8ec;
+  --color-line-2: #d6dae1;
+  --color-ink: #1b1e24;
+  --color-ink-2: #5d6370;
+  --color-ink-3: #9097a3;
 
   /* One accent */
-  --color-accent: #3d35b0;
-  --color-accent-strong: #2e2789;
-  --color-accent-soft: #ebe9f9;
+  --color-accent: #2f6bed;
+  --color-accent-strong: #2257c8;
+  --color-accent-soft: #e9f0fe;
 
   /* Status */
-  --color-ok: #1f6b45;
-  --color-ok-soft: #e1efe6;
-  --color-warn: #855000;
-  --color-warn-soft: #f8ecd4;
-  --color-bad: #a3321f;
-  --color-bad-soft: #f8e4df;
+  --color-ok: #1f8a4c;
+  --color-ok-soft: #e3f4ea;
+  --color-warn: #a35f00;
+  --color-warn-soft: #fbf0dc;
+  --color-bad: #c8372d;
+  --color-bad-soft: #fbe7e5;
 
   /* Type roles */
   --text-title: 1.375rem;
@@ -53,12 +53,17 @@
   --text-figure--letter-spacing: -0.02em;
   --text-figure--font-weight: 600;
 
-  --shadow-pop: 0 1px 2px rgb(28 27 24 / 0.06), 0 8px 24px -6px rgb(28 27 24 / 0.16);
-  --shadow-drawer: -1px 0 0 var(--color-line), -24px 0 48px -24px rgb(28 27 24 / 0.22);
+  --shadow-card: 0 1px 2px rgb(20 24 31 / 0.04), 0 1px 3px rgb(20 24 31 / 0.03);
+  --shadow-lift: 0 2px 4px rgb(20 24 31 / 0.04), 0 12px 24px -10px rgb(20 24 31 / 0.14);
+  --shadow-pop: 0 1px 2px rgb(20 24 31 / 0.06), 0 8px 24px -6px rgb(20 24 31 / 0.16);
+  --shadow-drawer: -1px 0 0 var(--color-line), -24px 0 48px -24px rgb(20 24 31 / 0.22);
 
   --animate-drawer-in: drawer-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
   --animate-pop-in: pop-in 140ms ease-out;
   --animate-fade-in: fade-in 160ms ease-out;
+  --animate-rise-in: rise-in 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+  --animate-breathe: breathe 2.4s ease-in-out infinite;
 
   @keyframes drawer-in {
     from { transform: translateX(24px); opacity: 0; }
@@ -71,6 +76,18 @@
   @keyframes fade-in {
     from { opacity: 0; }
     to { opacity: 1; }
+  }
+  @keyframes rise-in {
+    from { transform: translateY(8px); opacity: 0; }
+    to { transform: translateY(0); opacity: 1; }
+  }
+  @keyframes shimmer {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(250%); }
+  }
+  @keyframes breathe {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.55; transform: scale(0.85); }
   }
 }
 
@@ -87,7 +104,7 @@
 html {
   font-family: var(--font-sans);
   color: var(--color-ink);
-  background: var(--color-paper);
+  background: var(--color-surface);
   font-size: 16px;
   -webkit-text-size-adjust: 100%;
 }
@@ -111,7 +128,7 @@ button:disabled { cursor: not-allowed; }
 }
 
 ::selection {
-  background: #d9d5f6;
+  background: #d6e3fd;
   color: var(--color-ink);
 }
 
@@ -144,3 +161,46 @@ button:disabled { cursor: not-allowed; }
     transition-duration: 1ms !important;
   }
 }
+
+/* React Flow: match the app's neutrals. */
+.react-flow {
+  --xy-background-color: var(--color-paper);
+  --xy-edge-stroke: #a9b0bc;
+  --xy-edge-stroke-width: 1.5;
+  --xy-edge-stroke-selected: var(--color-accent);
+  --xy-connectionline-stroke: var(--color-accent);
+  --xy-handle-background-color: var(--color-surface);
+  --xy-handle-border-color: #8e95a2;
+  --xy-attribution-background-color: transparent;
+  font-family: var(--font-sans);
+}
+.react-flow__handle { width: 9px; height: 9px; border-width: 1.5px; }
+.react-flow__node:focus-visible { outline: none; }
+.react-flow__controls { box-shadow: var(--shadow-card); border: 1px solid var(--color-line); border-radius: 8px; overflow: hidden; }
+.react-flow__controls-button { border-bottom-color: var(--color-line); }
+
+/* A soft light sweep across running progress bars. */
+.bar-shimmer { position: relative; overflow: hidden; }
+.bar-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.55), transparent);
+  animation: var(--animate-shimmer);
+}
+
+/* Lift on hover for cards that open something. */
+.lift { transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 180ms ease, border-color 180ms ease; }
+.lift:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); }
+
+/* Buttons give a little under the finger. */
+button:not(:disabled):active, a[role="button"]:active { transform: scale(0.97); }
+button { transition-property: color, background-color, border-color, box-shadow, transform, opacity; }
+
+/* The board's scroll area: a scrollbar that is always visible (WebKit styling also disables macOS overlay hiding). */
+.board-scroll::-webkit-scrollbar { width: 10px; height: 10px; }
+.board-scroll::-webkit-scrollbar-track { background: transparent; }
+.board-scroll::-webkit-scrollbar-thumb { background: #d3d8e0; border-radius: 999px; border: 2px solid var(--color-paper); }
+.board-scroll::-webkit-scrollbar-thumb:hover { background: #b9c0cb; }
+.board-scroll::-webkit-scrollbar-corner { background: transparent; }

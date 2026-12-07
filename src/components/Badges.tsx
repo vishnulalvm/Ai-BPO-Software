@@ -49,7 +49,7 @@ export function AgentMark({ agent, size = "md" }: { agent: Pick<Agent, "icon" | 
   const box = { sm: "size-6 rounded-[5px]", md: "size-8 rounded-md", lg: "size-11 rounded-lg" }[size];
   const icon = { sm: "size-3.5", md: "size-4", lg: "size-5.5" }[size];
   return (
-    <span aria-hidden="true" className={cn("inline-flex shrink-0 items-center justify-center", box)} style={{ background: hue.bg, color: hue.fg }}>
+    <span aria-hidden="true" className={cn("inline-flex shrink-0 items-center justify-center", box)} style={{ background: hue.pastel, color: hue.fg }}>
       <Icon className={icon} strokeWidth={2} />
     </span>
   );
@@ -124,7 +124,6 @@ export function AgentStatusLabel({ status }: { status: AgentStatus }) {
   return (
     <span className={cn("inline-flex items-center gap-1.5 text-caption whitespace-nowrap", status === "attention" ? "font-medium text-bad" : "text-ink-2")} title={AGENT_STATUS_HELP[status]}>
       <span className="relative flex size-2 items-center justify-center" aria-hidden="true">
-        {status === "working" && <span className="absolute size-2 animate-ping rounded-full bg-accent/50 [animation-duration:2s]" />}
         <span className={cn("relative size-1.5 rounded-full", AGENT_DOT[status])} />
       </span>
       {AGENT_STATUS_LABEL[status]}

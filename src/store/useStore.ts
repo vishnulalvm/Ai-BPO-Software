@@ -7,14 +7,20 @@ import { company as seedCompany, settings as seedSettings, usage as seedUsage } 
 import { integrations as seedIntegrations } from "../data/integrations";
 import { tasks as seedTasks } from "../data/tasks";
 import { uid } from "../lib/format";
+import { describeRule, describeWhenInline, nextRun } from "../lib/schedule";
 import type {
   ActivityEvent,
   Agent,
   Approval,
+  Attachment,
+  Chat,
+  ChatMessage,
   Company,
   EventTone,
   Integration,
   Priority,
+  RepeatRule,
+  Schedule,
   Settings,
   Task,
   TaskEvent,
@@ -37,13 +43,15 @@ interface DemoData {
   integrations: Integration[];
   settings: Settings;
   usage: UsageRecord;
+  chats: Chat[];
+  schedules: Schedule[];
 }
 
 export type TaskAction = "pause" | "resume" | "retry" | "cancel";
 
 export type AgentDraft = Pick<
   Agent,
-  "name" | "description" | "departmentId" | "enabled" | "provider" | "approvalPolicy" | "tools" | "icon" | "hue"
+  "name" | "description" | "departmentId" | "enabled" | "provider" | "approvalPolicy" | "tools" | "icon" | "hue" | "workflow"
 >;
 
 interface Actions {
@@ -53,11 +61,25 @@ interface Actions {
 
   decideApproval: (approvalId: string, decision: "approved" | "rejected", comment?: string) => void;
   runTaskAction: (taskId: string, action: TaskAction) => void;
-  addTask: (input: { title: string; description: string; agentId: string; priority: Priority }) => void;
+  setTaskPriority: (taskId: string, priority: Priority) => void;
+  addTask: (input: { title: string; description: string; agentId: string; priority: Priority; attachments?: Attachment[]; channel?: string; quiet?: boolean; scheduleId?: string; category?: string }) => string;
+
+  /** Sends a message to one or more agents. Creates a chat when chatId is null. Returns the chat id. */
+  sendChat: (chatId: string | null, input: { text: string; agentIds: string[]; attachments: Attachment[] }) => string;
+  deleteChat: (chatId: string) => void;
+
+  addSchedule: (input: { title: string; description: string; agentId: string; priority: Priority; repeat: RepeatRule; runNow: boolean }) => void;
+  updateSchedule: (scheduleId: string, patch: Partial<Pick<Schedule, "paused" | "priority" | "repeat">>) => void;
+  deleteSchedule: (scheduleId: string) => void;
+  runScheduleNow: (scheduleId: string) => void;
+  /** Creates one task for every schedule whose time has come. Called on load and every 30 seconds. */
+  runDueSchedules: () => void;
 
   addAgent: (draft: AgentDraft) => string;
   updateAgent: (agentId: string, patch: Partial<Agent>) => void;
   moveAgent: (agentId: string, direction: -1 | 1) => void;
+  /** Moves an agent to where another agent sits, shifting the rest. Board columns follow this order. */
+  reorderAgent: (agentId: string, targetId: string) => void;
 
   setIntegration: (integrationId: string, patch: Partial<Integration>, message: string, tone?: EventTone) => void;
 
@@ -70,7 +92,12 @@ interface Actions {
   resetDemo: () => void;
 }
 
-type State = DemoData & { drawerTaskId: string | null; toasts: Toast[] } & Actions;
+type State = DemoData & {
+  drawerTaskId: string | null;
+  toasts: Toast[];
+  /** Agents still "typing" a reply, per chat. Not persisted. */
+  typing: Record<string, string[]>;
+} & Actions;
 
 const seed = (): DemoData =>
   structuredClone({
@@ -82,6 +109,8 @@ const seed = (): DemoData =>
     integrations: seedIntegrations,
     settings: seedSettings,
     usage: seedUsage,
+    chats: [] as Chat[],
+    schedules: [] as Schedule[],
   });
 
 const nowIso = () => new Date().toISOString();
@@ -133,6 +162,7 @@ export const useStore = create<State>()(
         ...seed(),
         drawerTaskId: null,
         toasts: [],
+        typing: {},
 
         openTask: (taskId) => set({ drawerTaskId: taskId }),
 
@@ -196,6 +226,14 @@ export const useStore = create<State>()(
           );
         },
 
+        setTaskPriority: (taskId, priority) => {
+          const task = get().tasks.find((t) => t.id === taskId);
+          if (!task || task.priority === priority) return;
+          const label = { low: "Low", medium: "Medium", high: "High", urgent: "Urgent" }[priority];
+          patchTask(taskId, (t) => ({ ...t, priority, log: [...t.log, taskEvent(`Priority set to ${label} by ${get().company.user.name}`, "info")] }));
+          get().toast(`Priority set to ${label}`, "info");
+        },
+
         runTaskAction: (taskId, action) => {
           const task = get().tasks.find((t) => t.id === taskId);
           if (!task) return;
@@ -224,7 +262,7 @@ export const useStore = create<State>()(
           get().toast(outcome.toast, "info");
         },
 
-        addTask: ({ title, description, agentId, priority }) => {
+        addTask: ({ title, description, agentId, priority, attachments, channel = "Workspace", quiet, scheduleId, category = "Manual task" }) => {
           const prefix = agentId.slice(0, 3).toUpperCase();
           const id = `${prefix}-${Math.floor(1000 + Math.random() * 9000)}`;
           const at = nowIso();
@@ -232,7 +270,8 @@ export const useStore = create<State>()(
             id,
             title,
             description: description || "Added from the workspace.",
-            category: "Manual task",
+            category,
+            scheduleId,
             agentId,
             status: "queued",
             priority,
@@ -245,11 +284,114 @@ export const useStore = create<State>()(
               { id: `${id}-s3`, label: "Report the result", state: "pending" },
             ],
             log: [taskEvent(`Task created by ${get().company.user.name}`, "info")],
-            source: { document: "Typed request", channel: "Workspace" },
+            source: { document: attachments?.length ? attachments.map((a) => a.name).join(", ") : "Typed request", channel },
+            attachments: attachments?.length ? attachments : undefined,
           };
           set((s) => ({ tasks: [task, ...s.tasks] }));
           record({ type: "task", agentId, taskId: id, outcome: "info", message: `Task added: “${title}”` });
-          get().toast(`Task added to the queue: ${title}`);
+          if (!quiet) get().toast(`Task added to the queue: ${title}`);
+          return id;
+        },
+
+        sendChat: (chatId, { text, agentIds, attachments }) => {
+          const at = nowIso();
+          const id = chatId ?? uid("chat");
+          const firstLine = text.trim().split("\n")[0] ?? "";
+          const title = firstLine.length > 80 ? `${firstLine.slice(0, 77)}…` : firstLine || attachments[0]?.name || "New task";
+          const userMessage: ChatMessage = { id: uid("msg"), at, role: "user", text: text.trim(), agentIds, attachments };
+
+          set((s) => {
+            const existing = s.chats.find((c) => c.id === id);
+            const chat: Chat = existing
+              ? { ...existing, updatedAt: at, messages: [...existing.messages, userMessage] }
+              : { id, title: title.length > 48 ? `${title.slice(0, 45)}…` : title, createdAt: at, updatedAt: at, messages: [userMessage] };
+            return { chats: [chat, ...s.chats.filter((c) => c.id !== id)], typing: { ...s.typing, [id]: agentIds } };
+          });
+
+          // Each agent queues a task and answers after a short, staggered pause, so the thread feels alive.
+          agentIds.forEach((agentId, i) => {
+            window.setTimeout(() => {
+              const agent = get().agents.find((a) => a.id === agentId);
+              if (!agent) return;
+              const taskId = get().addTask({ title, description: text.trim(), agentId, priority: "medium", attachments, channel: "Chat", quiet: true });
+              const files = attachments.length ? ` I'll work from ${attachments.length === 1 ? "the attached file" : `the ${attachments.length} attached files`}.` : "";
+              const reply: ChatMessage = {
+                id: uid("msg"),
+                at: nowIso(),
+                role: "agent",
+                agentId,
+                taskId,
+                text: agent.paused ? `I'm paused right now, so I've queued this and will start when I'm resumed.${files}` : `Got it. I've added this to my queue.${files}`,
+              };
+              set((s) => ({
+                chats: s.chats.map((c) => (c.id === id ? { ...c, updatedAt: reply.at, messages: [...c.messages, reply] } : c)),
+                typing: { ...s.typing, [id]: (s.typing[id] ?? []).filter((a) => a !== agentId) },
+              }));
+            }, 700 + i * 450);
+          });
+          return id;
+        },
+
+        deleteChat: (chatId) => set((s) => ({ chats: s.chats.filter((c) => c.id !== chatId) })),
+
+        addSchedule: ({ title, description, agentId, priority, repeat, runNow }) => {
+          const at = nowIso();
+          const schedule: Schedule = {
+            id: uid("sch"),
+            title,
+            description,
+            agentId,
+            priority,
+            repeat,
+            paused: false,
+            createdAt: at,
+            nextRunAt: nextRun(repeat).toISOString(),
+            runCount: 0,
+          };
+          set((s) => ({ schedules: [...s.schedules, schedule] }));
+          if (runNow) get().runScheduleNow(schedule.id);
+          get().toast(`${describeRule(repeat)}. Next: ${describeWhenInline(schedule.nextRunAt)}`);
+        },
+
+        updateSchedule: (scheduleId, patch) =>
+          set((s) => ({
+            schedules: s.schedules.map((sc) => {
+              if (sc.id !== scheduleId) return sc;
+              const next = { ...sc, ...patch };
+              // A new rule, or waking up from a pause, starts counting from now.
+              if (patch.repeat || patch.paused === false) next.nextRunAt = nextRun(next.repeat).toISOString();
+              return next;
+            }),
+          })),
+
+        deleteSchedule: (scheduleId) => set((s) => ({ schedules: s.schedules.filter((sc) => sc.id !== scheduleId) })),
+
+        runScheduleNow: (scheduleId) => {
+          const schedule = get().schedules.find((sc) => sc.id === scheduleId);
+          if (!schedule) return;
+          get().addTask({
+            title: schedule.title,
+            description: schedule.description,
+            agentId: schedule.agentId,
+            priority: schedule.priority,
+            channel: "Schedule",
+            category: "Repeating task",
+            scheduleId,
+            quiet: true,
+          });
+          set((s) => ({ schedules: s.schedules.map((sc) => (sc.id === scheduleId ? { ...sc, lastRunAt: nowIso(), runCount: sc.runCount + 1 } : sc)) }));
+        },
+
+        runDueSchedules: () => {
+          const now = new Date();
+          for (const schedule of get().schedules) {
+            if (schedule.paused || new Date(schedule.nextRunAt) > now) continue;
+            // One task per check, even if the app was closed through several due times: no flood of catch-up tasks.
+            get().runScheduleNow(schedule.id);
+            set((s) => ({ schedules: s.schedules.map((sc) => (sc.id === schedule.id ? { ...sc, nextRunAt: nextRun(sc.repeat, now).toISOString() } : sc)) }));
+            const agent = get().agents.find((a) => a.id === schedule.agentId);
+            get().toast(`${agent?.name ?? "An agent"} picked up “${schedule.title}”`, "info");
+          }
         },
 
         addAgent: (draft) => {
@@ -282,6 +424,17 @@ export const useStore = create<State>()(
             return { agents: next };
           }),
 
+        reorderAgent: (agentId, targetId) =>
+          set((s) => {
+            const from = s.agents.findIndex((a) => a.id === agentId);
+            const to = s.agents.findIndex((a) => a.id === targetId);
+            const moving = s.agents[from];
+            if (!moving || to < 0 || from === to) return s;
+            const next = s.agents.filter((a) => a.id !== agentId);
+            next.splice(to, 0, moving);
+            return { agents: next };
+          }),
+
         setIntegration: (integrationId, patch, message, tone = "success") => {
           set((s) => ({ integrations: s.integrations.map((i) => (i.id === integrationId ? { ...i, ...patch } : i)) }));
           record({ type: "integration", outcome: tone, message });
@@ -308,7 +461,7 @@ export const useStore = create<State>()(
         updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
 
         resetDemo: () => {
-          set({ ...seed(), drawerTaskId: null });
+          set({ ...seed(), drawerTaskId: null, typing: {} });
           get().toast("Demo data reset to its starting state", "info");
         },
       };
@@ -325,6 +478,8 @@ export const useStore = create<State>()(
         integrations: s.integrations,
         settings: s.settings,
         usage: s.usage,
+        chats: s.chats,
+        schedules: s.schedules,
       }),
     },
   ),

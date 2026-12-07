@@ -43,7 +43,7 @@ Turn the Opsdesk frontend prototype into a production system where AI agents rea
 | --- | --- | --- | --- | --- |
 | D1 | Backend language | **Python 3.12+** | Best ecosystem for LLM agents, document parsing, Temporal Python SDK | TypeScript/NestJS (shared types, weaker AI tooling) |
 | D2 | API framework | **FastAPI** + Pydantic v2 | Async, OpenAPI generated for free, most adopted modern Python API framework | Django REST (heavier), Litestar (smaller community) |
-| D3 | Database | **PostgreSQL 16+** | JSONB for workflow graphs, row-level security for tenants, LISTEN/NOTIFY | MySQL, MongoDB |
+| D3 | Database | **PostgreSQL 15+** (15 installed locally; managed 16/17 in prod is compatible) | JSONB for workflow graphs, row-level security for tenants, LISTEN/NOTIFY | MySQL, MongoDB |
 | D4 | ORM / migrations | **SQLAlchemy 2.0 (async)** + **Alembic** | Industry standard, typed, mature | SQLModel (thin layer, less control), Tortoise |
 | D5 | Durable execution | **Temporal** | Retries, timers, human-in-the-loop waits, pause/resume as signals. Matches the task model exactly | Celery (no durable state), Prefect/Airflow (batch-oriented), Inngest (hosted-first) |
 | D6 | Agent reasoning | **LangGraph** inside Temporal activities | Graph-based, tool calling, checkpoints, multi-provider | Raw SDK loops (more code), CrewAI (less control) |
@@ -69,7 +69,7 @@ Every phase doc can amend these with a short "Decision change" note.
 ├─ packages/
 │  └─ contracts/    Generated TypeScript API types (from OpenAPI)
 ├─ docs/roadmap/    These documents
-├─ infra/           docker-compose.dev.yml, deploy manifests
+├─ infra/           deploy manifests (Dockerfiles added in Phase 18)
 ├─ justfile         Cross-language commands (just dev, just test, just lint)
 └─ .github/workflows/
 ```
@@ -83,13 +83,17 @@ Measured on 2026-12-05: 49 GB disk free, 8 GB RAM, ~3 GB swap in use. Disk is fi
 | Vite dev server | 200–400 MB | — |
 | FastAPI (uvicorn --reload) | 150 MB | — |
 | Temporal worker | 200 MB | — |
-| PostgreSQL | 100–200 MB | Homebrew (`brew services start postgresql@16`), not Docker |
+| PostgreSQL | 100–200 MB | Homebrew `postgresql@15` (already installed), not Docker |
 | Redis | 20 MB | Homebrew |
 | Temporal dev server | 150 MB | `temporal server start-dev` (single binary, SQLite) |
 | Browser + IDE | 2–3 GB | Close unused tabs |
-| **Total** | ~4 GB | Leaves headroom. Docker Desktop alone would add ~2 GB; use OrbStack/Colima if containers are needed |
+| **Total** | ~4 GB | Leaves headroom |
 
 LLMs are called via API; no local models.
+
+**No Docker on the development machine.** Every service runs natively (Homebrew / single binaries). Docker Desktop would cost ~2 GB RAM and 10–60 GB disk. Container images are built in GitHub Actions (CI already has Docker), including testcontainers-based tests. If local containers are ever needed, use OrbStack (lighter than Docker Desktop).
+
+Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Playwright Chromium ~300 MB, Python deps ~1 GB, Temporal CLI ~150 MB, caches ~1 GB). Phase 19 adds Rust (2–5 GB).
 
 ## 7. Phase index and order
 

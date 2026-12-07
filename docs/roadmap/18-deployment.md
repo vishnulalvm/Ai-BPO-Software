@@ -48,7 +48,7 @@ Worker service (Cloud Run jobs not suitable for long workers → use always-on m
 
 ## 5. Implementation steps
 
-1. Dockerfiles for api, worker, gateway; `infra/docker-compose.dev.yml` for optional containerised local run (use OrbStack/Colima on 8 GB).
+1. Dockerfiles for api, worker, gateway; images built only in GitHub Actions (no Docker needed on the dev machine). An optional `infra/docker-compose.dev.yml` can be added later for OrbStack users.
 2. Terraform: network, Postgres, Redis, storage, secrets, services, DNS.
 3. GitHub Actions deploy pipelines with OIDC to cloud (no long-lived keys).
 4. Staging seeded with demo company; prod empty.

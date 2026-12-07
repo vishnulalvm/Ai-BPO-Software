@@ -22,7 +22,7 @@ Persist every entity the UI uses in PostgreSQL with a migration history, a seed 
 
 | Concern | Choice |
 | --- | --- |
-| Database | **PostgreSQL 16+** (Homebrew locally; managed in prod) |
+| Database | **PostgreSQL 15+** (Homebrew `postgresql@15` locally, already installed; managed 16/17 in prod) |
 | Driver | **asyncpg** (via SQLAlchemy) or **psycopg 3** |
 | ORM | **SQLAlchemy 2.0** typed `Mapped[]` models, async session |
 | Migrations | **Alembic** with autogenerate, reviewed by hand |
@@ -70,7 +70,7 @@ Derived values stay derived: agent status is computed (SQL view or service), not
 
 ## 5. Implementation steps
 
-1. Install Postgres 16 (`brew install postgresql@16 && brew services start postgresql@16`), create `opsdesk` and `opsdesk_test` DBs.
+1. Start Postgres 15 (`brew services start postgresql@15`), create `opsdesk` and `opsdesk_test` DBs.
 2. SQLAlchemy base with naming conventions (stable constraint names for Alembic), `TimestampMixin`, `TenantMixin(company_id)`.
 3. Models per module under `modules/<domain>/models.py`.
 4. `alembic init -t async`; first migration; review by hand.

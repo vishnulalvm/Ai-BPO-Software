@@ -18,6 +18,27 @@ dev:
 api:
     cd apps/api && uv run uvicorn --factory opsdesk_api.main:create_app --reload --port 8000
 
+# Create the local databases (PostgreSQL must be running: brew services start postgresql@15)
+db-create:
+    createdb opsdesk 2>/dev/null || true
+    createdb opsdesk_test 2>/dev/null || true
+
+# Apply database migrations to the local database
+migrate:
+    cd apps/api && uv run alembic upgrade head
+
+# Write a new migration from model changes; review the file before committing
+migration message:
+    cd apps/api && uv run alembic revision --autogenerate -m "{{ message }}"
+
+# Load the demo company (pass --reset to delete it and load it again)
+seed *args:
+    cd apps/api && uv run python -m opsdesk_api.seed {{ args }}
+
+# Rewrite the backend seed file from the web app's demo data
+seed-export:
+    pnpm --filter @opsdesk/web exec vitest run src/data/seed-export.test.ts --update
+
 # Lint and check formatting
 lint:
     pnpm lint
@@ -34,12 +55,12 @@ fmt:
 # Type-check every package
 typecheck:
     pnpm typecheck
-    uv run mypy apps/api/src apps/api/tests
+    uv run mypy apps/api/src apps/api/tests apps/api/migrations
 
 # Run unit tests
 test:
     pnpm test
-    cd apps/api && uv run pytest --cov
+    cd apps/api && uv run pytest --cov --cov-fail-under=90
 
 # Run end-to-end tests (builds the web app first)
 e2e:

@@ -1,5 +1,7 @@
 """Application factory. Run with: ``uvicorn --factory opsdesk_api.main:create_app``."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from importlib.metadata import version
 
 from fastapi import FastAPI
@@ -8,11 +10,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from .api.v1.health import ReadinessCheck
 from .api.v1.router import router as v1_router
 from .core.config import Settings, get_settings
+from .core.db import Database
 from .core.errors import register_exception_handlers
 from .core.logging import configure_logging
 from .core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
 
 API_PREFIX = "/api"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    yield
+    await app.state.db.dispose()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -25,9 +34,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url=f"{API_PREFIX}/openapi.json",
         docs_url=f"{API_PREFIX}/docs" if settings.docs_enabled else None,
         redoc_url=None,
+        lifespan=lifespan,
     )
     app.state.settings = settings
     app.state.readiness_checks = {}  # dict[str, ReadinessCheck]
+    # Creating the engine opens no connection; the pool connects on first use.
+    app.state.db = Database(
+        settings.database_url.get_secret_value(),
+        pool_size=settings.database_pool_size,
+        max_overflow=settings.database_max_overflow,
+    )
+    add_readiness_check(app, "database", app.state.db.ping)
 
     # Starlette runs the last-added middleware first: request context wraps CORS and everything else.
     app.add_middleware(

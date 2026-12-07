@@ -24,6 +24,7 @@ known-first-party = ["opsdesk_api"]
 
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["S105", "S106"]
+"**/migrations/versions/*" = ["E501"] # generated DDL: one constraint per line reads better than wrapped
 
 [tool.mypy]
 python_version = "3.12"

@@ -1,0 +1,40 @@
+"""Every model, imported in one place.
+
+Import this module (not a single ``modules.<domain>.models``) wherever the complete schema is needed:
+Alembic, the app factory, the seed. It guarantees that all tables are registered on ``Base.metadata``
+and that relationships between modules can resolve.
+"""
+
+from .core.db import Base
+from .modules.activity.models import ActivityEvent
+from .modules.agents.models import Agent, AgentTool
+from .modules.approvals.models import Approval, ApprovalRule
+from .modules.chats.models import Chat, ChatMessage
+from .modules.companies.models import Company, CompanySettings, Department
+from .modules.identity.models import Membership, User
+from .modules.integrations.models import Integration
+from .modules.tasks.models import Schedule, Task, TaskEvent, TaskHandoff, TaskStep
+from .modules.usage.models import UsageRecord
+
+__all__ = [
+    "ActivityEvent",
+    "Agent",
+    "AgentTool",
+    "Approval",
+    "ApprovalRule",
+    "Base",
+    "Chat",
+    "ChatMessage",
+    "Company",
+    "CompanySettings",
+    "Department",
+    "Integration",
+    "Membership",
+    "Schedule",
+    "Task",
+    "TaskEvent",
+    "TaskHandoff",
+    "TaskStep",
+    "UsageRecord",
+    "User",
+]

@@ -1,0 +1,122 @@
+from datetime import datetime, time
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column
+
+from .enums import EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
+
+
+class Schedule(IdMixin, TenantMixin, TimestampMixin, Base):
+    """A task template that an agent receives again and again."""
+
+    __tablename__ = "schedules"
+    __table_args__ = (
+        sa.Index("ix_schedules_company_id_next_run_at", "company_id", "next_run_at"),
+        sa.CheckConstraint("weekday BETWEEN 0 AND 6", name="weekday_range"),
+        sa.CheckConstraint("month_day BETWEEN 1 AND 28", name="month_day_range"),
+        sa.CheckConstraint("repeat_every <> 'week' OR weekday IS NOT NULL", name="week_needs_weekday"),
+        sa.CheckConstraint("repeat_every <> 'month' OR month_day IS NOT NULL", name="month_needs_month_day"),
+        sa.CheckConstraint("run_count >= 0", name="run_count_not_negative"),
+    )
+
+    agent_id: Mapped[UUID] = mapped_column(sa.ForeignKey("agents.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str]
+    description: Mapped[str] = mapped_column(default="")
+    priority: Mapped[Priority] = mapped_column(enum_column(Priority, "priority"), default=Priority.MEDIUM)
+    repeat_every: Mapped[RepeatEvery] = mapped_column(enum_column(RepeatEvery, "repeat_every"))
+    time_of_day: Mapped[time] = mapped_column(sa.Time(timezone=False))  # in the company's time zone
+    weekday: Mapped[int | None] = mapped_column(sa.SmallInteger)  # 0 = Sunday … 6 = Saturday
+    month_day: Mapped[int | None] = mapped_column(sa.SmallInteger)  # 1 to 28, so every month has that day
+    paused: Mapped[bool] = mapped_column(default=False)
+    next_run_at: Mapped[datetime]
+    last_run_at: Mapped[datetime | None]
+    run_count: Mapped[int] = mapped_column(default=0)
+
+
+class Task(IdMixin, TenantMixin, TimestampMixin, Base):
+    __tablename__ = "tasks"
+    __table_args__ = (
+        sa.UniqueConstraint("company_id", "ref"),
+        sa.Index("ix_tasks_company_id_status", "company_id", "status"),
+        sa.Index("ix_tasks_company_id_agent_id", "company_id", "agent_id"),
+        sa.CheckConstraint("progress BETWEEN 0 AND 100", name="progress_range"),
+        sa.CheckConstraint("eta_minutes >= 0", name="eta_not_negative"),
+        sa.CheckConstraint(
+            "(status IN ('completed', 'failed', 'rejected', 'cancelled')) = (finished_at IS NOT NULL)",
+            name="finished_at_matches_status",
+        ),
+    )
+
+    # Human-readable reference shown in the UI and in messages, e.g. "ACC-7842". Unique in the company.
+    ref: Mapped[str] = mapped_column(sa.String(32))
+    # No ON DELETE action: an agent with tasks cannot be deleted, so history is never lost by accident.
+    agent_id: Mapped[UUID] = mapped_column(sa.ForeignKey("agents.id"))
+    # The workflow version this task started with.
+    workflow_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("workflows.id"), index=True)
+    schedule_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("schedules.id", ondelete="SET NULL"), index=True)
+    title: Mapped[str]
+    description: Mapped[str] = mapped_column(default="")
+    category: Mapped[str] = mapped_column(default="")
+    status: Mapped[TaskStatus] = mapped_column(enum_column(TaskStatus, "status"), default=TaskStatus.QUEUED)
+    priority: Mapped[Priority] = mapped_column(enum_column(Priority, "priority"), default=Priority.MEDIUM)
+    progress: Mapped[int] = mapped_column(sa.SmallInteger, default=0)
+    eta_minutes: Mapped[int | None]
+    source: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # {"document": ..., "channel": ...}
+    fields: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)  # label/value rows for the drawer
+    validation: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # {"ok": ..., "text": ...}
+    output: Mapped[str | None]
+    failure: Mapped[str | None]
+    # Agents still to work on this task, in order. The current agent hands off to the first.
+    route: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), default=list)
+    temporal_workflow_id: Mapped[str | None]  # set by the workflow engine (Phase 08)
+    finished_at: Mapped[datetime | None]  # when the task reached a terminal status; agent statistics count on it
+
+    steps: Mapped[list["TaskStep"]] = relationship(lazy="raise", order_by="TaskStep.position")
+    events: Mapped[list["TaskEvent"]] = relationship(lazy="raise", order_by="TaskEvent.at")
+    handoffs: Mapped[list["TaskHandoff"]] = relationship(lazy="raise", order_by="TaskHandoff.at")
+
+
+class TaskStep(IdMixin, TenantMixin, Base):
+    __tablename__ = "task_steps"
+    __table_args__ = (
+        # Deferred to commit, so a task's steps can be replaced or reordered inside one transaction.
+        sa.UniqueConstraint("task_id", "position", deferrable=True, initially="DEFERRED"),
+    )
+
+    task_id: Mapped[UUID] = mapped_column(sa.ForeignKey("tasks.id", ondelete="CASCADE"))
+    position: Mapped[int]
+    label: Mapped[str]
+    detail: Mapped[str | None]
+    state: Mapped[StepState] = mapped_column(enum_column(StepState, "state"), default=StepState.PENDING)
+    at: Mapped[datetime | None]
+
+
+class TaskEvent(IdMixin, TenantMixin, Base):
+    """A line in the task's log. Append-only: rows are never updated."""
+
+    __tablename__ = "task_events"
+    __table_args__ = (sa.Index("ix_task_events_task_id_at", "task_id", "at"),)
+
+    task_id: Mapped[UUID] = mapped_column(sa.ForeignKey("tasks.id", ondelete="CASCADE"))
+    at: Mapped[datetime]
+    message: Mapped[str]
+    tone: Mapped[EventTone] = mapped_column(enum_column(EventTone, "tone"), default=EventTone.INFO)
+
+
+class TaskHandoff(IdMixin, TenantMixin, Base):
+    """A pass of the task from one agent to another."""
+
+    __tablename__ = "task_handoffs"
+    __table_args__ = (sa.Index("ix_task_handoffs_task_id_at", "task_id", "at"),)
+
+    task_id: Mapped[UUID] = mapped_column(sa.ForeignKey("tasks.id", ondelete="CASCADE"))
+    from_agent_id: Mapped[UUID] = mapped_column(sa.ForeignKey("agents.id"))
+    to_agent_id: Mapped[UUID] = mapped_column(sa.ForeignKey("agents.id"))
+    at: Mapped[datetime]
+    by: Mapped[HandoffBy] = mapped_column(enum_column(HandoffBy, "by"))
+    note: Mapped[str | None]

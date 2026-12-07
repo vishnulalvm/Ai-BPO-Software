@@ -9,3 +9,4 @@ test-results
 .venv
 __pycache__
 *.pyc
+.coverage

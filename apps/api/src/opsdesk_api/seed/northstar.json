@@ -1,0 +1,2009 @@
+{
+  "anchor": "2026-01-01T06:00:00.000Z",
+  "company": {
+    "id": "northstar",
+    "name": "Northstar Distribution",
+    "industry": "Wholesale distribution, packaging and industrial supplies",
+    "location": "Pune, Maharashtra",
+    "timezone": "Asia/Kolkata (IST)",
+    "currency": "INR",
+    "departments": [
+      {
+        "id": "finance",
+        "name": "Finance"
+      },
+      {
+        "id": "sales",
+        "name": "Sales"
+      },
+      {
+        "id": "procurement",
+        "name": "Procurement"
+      },
+      {
+        "id": "warehouse",
+        "name": "Warehouse"
+      },
+      {
+        "id": "people",
+        "name": "People"
+      },
+      {
+        "id": "support",
+        "name": "Customer support"
+      },
+      {
+        "id": "logistics",
+        "name": "Logistics"
+      }
+    ],
+    "user": {
+      "name": "Meera Kulkarni",
+      "role": "Operations manager",
+      "email": "meera@northstar.example"
+    }
+  },
+  "settings": {
+    "statusLabels": {
+      "queued": "Queued",
+      "running": "Running",
+      "waiting_approval": "Waiting for approval",
+      "paused": "Paused",
+      "completed": "Completed",
+      "failed": "Failed",
+      "rejected": "Rejected",
+      "cancelled": "Cancelled"
+    },
+    "approvalRules": [
+      {
+        "id": "rule-amount",
+        "label": "Payments and postings above a set amount",
+        "detail": "Any accounting entry, payment or purchase order above this value waits for a person.",
+        "enabled": true,
+        "threshold": 100000
+      },
+      {
+        "id": "rule-new-vendor",
+        "label": "First transaction with a new vendor",
+        "detail": "The first invoice or purchase order for a vendor that is not in the vendor master.",
+        "enabled": true
+      },
+      {
+        "id": "rule-external-email",
+        "label": "Emails sent to customers",
+        "detail": "Agents draft replies. A person reviews them before they are sent.",
+        "enabled": false
+      },
+      {
+        "id": "rule-hr",
+        "label": "Leave and attendance changes",
+        "detail": "Leave approvals and manual attendance corrections.",
+        "enabled": true
+      }
+    ],
+    "notifications": {
+      "approvals": true,
+      "failures": true,
+      "dailyDigest": true,
+      "integrationAlerts": false
+    },
+    "defaultProvider": "claude",
+    "enabledProviders": {
+      "claude": true,
+      "openai": true,
+      "gemini": false
+    },
+    "billingMode": "managed"
+  },
+  "usage": {
+    "actionsUsed": 7420,
+    "actionsLimit": 10000,
+    "cost": 18640,
+    "byAgent": [
+      {
+        "agentId": "accounts",
+        "actions": 2310
+      },
+      {
+        "agentId": "support",
+        "actions": 1640
+      },
+      {
+        "agentId": "sales",
+        "actions": 1180
+      },
+      {
+        "agentId": "inventory",
+        "actions": 960
+      },
+      {
+        "agentId": "purchase",
+        "actions": 720
+      },
+      {
+        "agentId": "hr",
+        "actions": 380
+      },
+      {
+        "agentId": "dispatch",
+        "actions": 230
+      }
+    ]
+  },
+  "integrations": [
+    {
+      "id": "gmail",
+      "kind": "gmail",
+      "name": "Gmail",
+      "description": "Read invoices and tickets from shared mailboxes, and save reply drafts.",
+      "status": "connected",
+      "account": "accounts@northstar.example and 1 more",
+      "lastSyncAt": "2026-01-01T05:58:00.000Z",
+      "permissions": [
+        "Read messages in selected mailboxes",
+        "Download attachments",
+        "Create drafts, never send"
+      ]
+    },
+    {
+      "id": "sheets",
+      "kind": "sheets",
+      "name": "Google Sheets",
+      "description": "Read order books, rosters and request forms. Write reports and summaries.",
+      "status": "connected",
+      "account": "Northstar shared drive, 14 sheets",
+      "lastSyncAt": "2026-01-01T05:54:00.000Z",
+      "permissions": [
+        "Read selected sheets",
+        "Add rows and new tabs",
+        "No access to other Drive files"
+      ]
+    },
+    {
+      "id": "excel",
+      "kind": "excel",
+      "name": "Microsoft Excel",
+      "description": "Work with workbooks stored in OneDrive or SharePoint.",
+      "status": "not_connected",
+      "permissions": [
+        "Read selected workbooks",
+        "Write to selected workbooks"
+      ]
+    },
+    {
+      "id": "tally",
+      "kind": "tally",
+      "name": "Tally",
+      "description": "Read ledgers and registers. Prepare vouchers for posting after approval.",
+      "status": "connected",
+      "account": "TallyPrime, Northstar Distribution FY 26-27",
+      "lastSyncAt": "2026-01-01T05:46:00.000Z",
+      "permissions": [
+        "Read ledgers, registers and stock items",
+        "Create vouchers in draft",
+        "Post vouchers after approval"
+      ]
+    },
+    {
+      "id": "erp",
+      "kind": "erp",
+      "name": "Generic ERP",
+      "description": "Connect an ERP through its REST API or a scheduled file exchange.",
+      "status": "not_connected",
+      "permissions": [
+        "Read master data",
+        "Read and create transactions"
+      ]
+    },
+    {
+      "id": "crm",
+      "kind": "crm",
+      "name": "CRM",
+      "description": "Look up customers, orders and enquiries. Update lead status and owners.",
+      "status": "attention",
+      "account": "Northstar sales workspace",
+      "lastSyncAt": "2026-01-01T02:40:00.000Z",
+      "note": "Sign-in expired about 3 hours ago. Tasks that need the CRM will fail until it is reconnected.",
+      "permissions": [
+        "Read contacts, orders and enquiries",
+        "Update lead status and owner"
+      ]
+    },
+    {
+      "id": "folders",
+      "kind": "folders",
+      "name": "Local folders",
+      "description": "Watch folders on this computer for scans, exports and statements.",
+      "status": "connected",
+      "account": "3 folders: Invoices inbox, GRN scans, Attendance",
+      "lastSyncAt": "2026-01-01T05:59:00.000Z",
+      "permissions": [
+        "Read files in selected folders",
+        "Move processed files to an archive folder"
+      ]
+    }
+  ],
+  "agents": [
+    {
+      "id": "accounts",
+      "name": "Accounts Agent",
+      "departmentId": "finance",
+      "description": "Reads supplier invoices, checks them against purchase orders and prepares entries for Tally.",
+      "purpose": "Keeps payables moving. It collects invoices from the accounts mailbox and the shared invoice folder, extracts the details, checks for duplicates and prepares accounting entries. Anything above the approval limit waits for a person.",
+      "icon": "calculator",
+      "hue": "indigo",
+      "enabled": true,
+      "paused": false,
+      "provider": "claude",
+      "approvalPolicy": "selected",
+      "tools": [
+        "gmail",
+        "tally",
+        "folders",
+        "sheets"
+      ],
+      "lastActivityAt": "2026-01-01T05:58:00.000Z",
+      "stats": {
+        "completedToday": 14,
+        "succeeded7d": 96,
+        "failed7d": 2
+      }
+    },
+    {
+      "id": "sales",
+      "name": "Sales Operations Agent",
+      "departmentId": "sales",
+      "description": "Qualifies distributor leads, follows up on open quotes and compiles the weekly sales report.",
+      "purpose": "Handles the routine work around the sales pipeline so the team can spend time with customers. It scores new enquiries, drafts follow-ups for quotes that have gone quiet and compiles the weekly numbers.",
+      "icon": "trending",
+      "hue": "teal",
+      "enabled": true,
+      "paused": false,
+      "provider": "claude",
+      "approvalPolicy": "autonomous",
+      "tools": [
+        "crm",
+        "gmail",
+        "sheets"
+      ],
+      "lastActivityAt": "2026-01-01T05:54:00.000Z",
+      "stats": {
+        "completedToday": 9,
+        "succeeded7d": 61,
+        "failed7d": 1
+      }
+    },
+    {
+      "id": "purchase",
+      "name": "Purchase Agent",
+      "departmentId": "procurement",
+      "description": "Requests quotations, compares supplier prices and drafts purchase orders for reorder items.",
+      "purpose": "Turns reorder requests into purchase orders. It asks suppliers for quotations, compares price and lead time, and drafts the order. Every purchase order is approved by a person before it is sent.",
+      "icon": "cart",
+      "hue": "amber",
+      "enabled": true,
+      "paused": false,
+      "provider": "openai",
+      "approvalPolicy": "always",
+      "tools": [
+        "gmail",
+        "sheets",
+        "tally"
+      ],
+      "lastActivityAt": "2026-01-01T05:49:00.000Z",
+      "stats": {
+        "completedToday": 6,
+        "succeeded7d": 38,
+        "failed7d": 0
+      }
+    },
+    {
+      "id": "inventory",
+      "name": "Inventory Agent",
+      "departmentId": "warehouse",
+      "description": "Updates stock from goods received notes and flags items that have dropped below reorder level.",
+      "purpose": "Keeps the stock ledger in step with the warehouse floor. It posts goods received notes, watches reorder levels and prepares variance reports after cycle counts.",
+      "icon": "package",
+      "hue": "green",
+      "enabled": true,
+      "paused": false,
+      "provider": "claude",
+      "approvalPolicy": "autonomous",
+      "tools": [
+        "sheets",
+        "tally",
+        "folders"
+      ],
+      "lastActivityAt": "2026-01-01T05:59:00.000Z",
+      "stats": {
+        "completedToday": 11,
+        "succeeded7d": 74,
+        "failed7d": 1
+      }
+    },
+    {
+      "id": "hr",
+      "name": "HR & Attendance Agent",
+      "departmentId": "people",
+      "description": "Syncs attendance, prepares leave requests for approval and assembles onboarding kits.",
+      "purpose": "Looks after day-to-day people paperwork. It reconciles biometric attendance with the roster, checks leave balances before a request reaches a manager and prepares onboarding documents for new joiners.",
+      "icon": "users",
+      "hue": "plum",
+      "enabled": true,
+      "paused": false,
+      "provider": "claude",
+      "approvalPolicy": "selected",
+      "tools": [
+        "sheets",
+        "gmail"
+      ],
+      "lastActivityAt": "2026-01-01T05:26:00.000Z",
+      "stats": {
+        "completedToday": 5,
+        "succeeded7d": 29,
+        "failed7d": 0
+      }
+    },
+    {
+      "id": "support",
+      "name": "Customer Support Agent",
+      "departmentId": "support",
+      "description": "Tags and routes incoming tickets and drafts replies to delivery and billing questions.",
+      "purpose": "Gives the support desk a head start on every ticket. It tags and routes new tickets, looks up the order in the CRM and drafts a reply for the team to review.",
+      "icon": "headset",
+      "hue": "rose",
+      "enabled": true,
+      "paused": false,
+      "provider": "claude",
+      "approvalPolicy": "selected",
+      "tools": [
+        "crm",
+        "gmail"
+      ],
+      "lastActivityAt": "2026-01-01T05:42:00.000Z",
+      "stats": {
+        "completedToday": 17,
+        "succeeded7d": 112,
+        "failed7d": 4
+      }
+    },
+    {
+      "id": "dispatch",
+      "name": "Dispatch Agent",
+      "departmentId": "logistics",
+      "description": "Prepares e-way bills and dispatch notes for outgoing consignments.",
+      "purpose": "Prepares the paperwork for each outgoing consignment: e-way bills, dispatch notes and transporter intimation. It runs twice a day, after the morning and afternoon picking lists close.",
+      "icon": "truck",
+      "hue": "blue",
+      "enabled": true,
+      "paused": false,
+      "provider": "gemini",
+      "approvalPolicy": "autonomous",
+      "tools": [
+        "sheets",
+        "folders"
+      ],
+      "lastActivityAt": "2026-01-01T04:25:00.000Z",
+      "stats": {
+        "completedToday": 3,
+        "succeeded7d": 21,
+        "failed7d": 0
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "id": "ACC-7842",
+      "title": "Process 18 supplier invoices",
+      "description": "Extract invoice details, validate vendors, check duplicates and prepare entries for Tally.",
+      "category": "Invoice processing",
+      "agentId": "accounts",
+      "status": "running",
+      "priority": "high",
+      "createdAt": "2026-01-01T05:12:00.000Z",
+      "updatedAt": "2026-01-01T05:58:00.000Z",
+      "progress": 65,
+      "etaMinutes": 12,
+      "steps": [
+        {
+          "id": "ACC-7842-s1",
+          "label": "Fetch invoices from email",
+          "detail": "18 new invoices found in the accounts mailbox",
+          "state": "done",
+          "at": "2026-01-01T05:14:00.000Z"
+        },
+        {
+          "id": "ACC-7842-s2",
+          "label": "Extract invoice details",
+          "detail": "18 documents read",
+          "state": "done",
+          "at": "2026-01-01T05:28:00.000Z"
+        },
+        {
+          "id": "ACC-7842-s3",
+          "label": "Validate vendors and check duplicates",
+          "detail": "Checking invoice 13 of 18",
+          "state": "current"
+        },
+        {
+          "id": "ACC-7842-s4",
+          "label": "Prepare accounting entries",
+          "state": "pending"
+        },
+        {
+          "id": "ACC-7842-s5",
+          "label": "Send exceptions for approval",
+          "state": "pending"
+        },
+        {
+          "id": "ACC-7842-s6",
+          "label": "Post to Tally",
+          "state": "pending"
+        }
+      ],
+      "log": [
+        {
+          "id": "ACC-7842-e1",
+          "at": "2026-01-01T05:12:00.000Z",
+          "tone": "info",
+          "message": "Task created from the 9:30 AM mailbox sweep"
+        },
+        {
+          "id": "ACC-7842-e2",
+          "at": "2026-01-01T05:14:00.000Z",
+          "tone": "success",
+          "message": "18 invoice attachments retrieved from Gmail"
+        },
+        {
+          "id": "ACC-7842-e3",
+          "at": "2026-01-01T05:28:00.000Z",
+          "tone": "success",
+          "message": "Extraction completed for 18 documents"
+        },
+        {
+          "id": "ACC-7842-e4",
+          "at": "2026-01-01T05:42:00.000Z",
+          "tone": "info",
+          "message": "Vendor validation started"
+        },
+        {
+          "id": "ACC-7842-e5",
+          "at": "2026-01-01T05:55:00.000Z",
+          "tone": "warning",
+          "message": "Invoice SBP/26-27/1184 is above the approval limit and was split into its own task"
+        },
+        {
+          "id": "ACC-7842-e6",
+          "at": "2026-01-01T05:58:00.000Z",
+          "tone": "success",
+          "message": "Invoice KPL/3391 validated, no duplicate found"
+        }
+      ],
+      "source": {
+        "document": "18 PDF attachments",
+        "channel": "Gmail, accounts mailbox"
+      },
+      "fields": [
+        {
+          "label": "Invoices validated",
+          "value": "12 of 18",
+          "mono": true
+        },
+        {
+          "label": "Total value so far",
+          "value": "₹8,42,500",
+          "mono": true,
+          "emphasis": true
+        },
+        {
+          "label": "Vendors",
+          "value": "7",
+          "mono": true
+        },
+        {
+          "label": "Duplicates found",
+          "value": "0",
+          "mono": true
+        },
+        {
+          "label": "Exceptions",
+          "value": "2",
+          "mono": true
+        }
+      ],
+      "validation": {
+        "ok": true,
+        "text": "12 invoices passed every check. 2 need a person to look at them."
+      }
+    },
+    {
+      "id": "ACC-7839",
+      "title": "Post invoice from Shree Balaji Packaging",
+      "description": "Invoice SBP/26-27/1184 for corrugated cartons. The amount is above the auto-posting limit.",
+      "category": "Invoice processing",
+      "agentId": "accounts",
+      "status": "waiting_approval",
+      "priority": "high",
+      "createdAt": "2026-01-01T05:19:00.000Z",
+      "updatedAt": "2026-01-01T05:55:00.000Z",
+      "progress": 57,
+      "steps": [
+        {
+          "id": "ACC-7839-s1",
+          "label": "Invoice received",
+          "detail": "PDF attachment from billing@shreebalaji.example",
+          "state": "done",
+          "at": "2026-01-01T05:20:00.000Z"
+        },
+        {
+          "id": "ACC-7839-s2",
+          "label": "Document extracted",
+          "detail": "11 fields read, 3 line items",
+          "state": "done",
+          "at": "2026-01-01T05:28:00.000Z"
+        },
+        {
+          "id": "ACC-7839-s3",
+          "label": "Vendor details validated",
+          "detail": "GSTIN and bank account match the vendor master",
+          "state": "done",
+          "at": "2026-01-01T05:36:00.000Z"
+        },
+        {
+          "id": "ACC-7839-s4",
+          "label": "Duplicate check completed",
+          "detail": "No earlier invoice with this number or amount",
+          "state": "done",
+          "at": "2026-01-01T05:44:00.000Z"
+        },
+        {
+          "id": "ACC-7839-s5",
+          "label": "Waiting for approval",
+          "detail": "Amount is above the ₹1,00,000 limit",
+          "state": "current"
+        },
+        {
+          "id": "ACC-7839-s6",
+          "label": "Accounting entry prepared",
+          "state": "pending"
+        },
+        {
+          "id": "ACC-7839-s7",
+          "label": "Completed",
+          "state": "pending"
+        }
+      ],
+      "log": [
+        {
+          "id": "ACC-7839-e1",
+          "at": "2026-01-01T05:19:00.000Z",
+          "tone": "info",
+          "message": "Task created from invoice batch ACC-7842"
+        },
+        {
+          "id": "ACC-7839-e2",
+          "at": "2026-01-01T05:20:00.000Z",
+          "tone": "success",
+          "message": "Document retrieved: SBP-1184.pdf"
+        },
+        {
+          "id": "ACC-7839-e3",
+          "at": "2026-01-01T05:28:00.000Z",
+          "tone": "success",
+          "message": "Extraction completed, 11 fields read"
+        },
+        {
+          "id": "ACC-7839-e4",
+          "at": "2026-01-01T05:36:00.000Z",
+          "tone": "success",
+          "message": "Validation passed: vendor, GSTIN and purchase order PO-1017 match"
+        },
+        {
+          "id": "ACC-7839-e5",
+          "at": "2026-01-01T05:44:00.000Z",
+          "tone": "success",
+          "message": "Duplicate check completed, no match"
+        },
+        {
+          "id": "ACC-7839-e6",
+          "at": "2026-01-01T05:55:00.000Z",
+          "tone": "warning",
+          "message": "Approval requested from Meera Kulkarni"
+        }
+      ],
+      "source": {
+        "document": "SBP-1184.pdf",
+        "channel": "Gmail, accounts mailbox"
+      },
+      "fields": [
+        {
+          "label": "Invoice number",
+          "value": "SBP/26-27/1184",
+          "mono": true
+        },
+        {
+          "label": "Vendor",
+          "value": "Shree Balaji Packaging Pvt Ltd"
+        },
+        {
+          "label": "Invoice date",
+          "value": "{{date:2025-12-30T06:00:00.000Z}}",
+          "mono": true
+        },
+        {
+          "label": "Purchase order",
+          "value": "PO-1017",
+          "mono": true
+        },
+        {
+          "label": "Subtotal",
+          "value": "₹1,56,356",
+          "mono": true
+        },
+        {
+          "label": "GST (18%)",
+          "value": "₹28,144",
+          "mono": true
+        },
+        {
+          "label": "Total",
+          "value": "₹1,84,500",
+          "mono": true,
+          "emphasis": true
+        }
+      ],
+      "validation": {
+        "ok": true,
+        "text": "All checks passed. Quantity and rate match purchase order PO-1017."
+      }
+    },
+    {
+      "id": "ACC-7836",
+      "title": "Prepare vendor payment run",
+      "description": "Friday payment list for 7 vendors with invoices that fall due this week.",
+      "category": "Payments",
+      "agentId": "accounts",
+      "status": "waiting_approval",
+      "priority": "urgent",
+      "createdAt": "2026-01-01T02:50:00.000Z",
+      "updatedAt": "2026-01-01T05:08:00.000Z",
+      "progress": 60,
+      "steps": [
+        {
+          "id": "ACC-7836-s1",
+          "label": "Collect invoices due this week",
+          "detail": "29 invoices across 7 vendors",
+          "state": "done",
+          "at": "2026-01-01T02:55:00.000Z"
+        },
+        {
+          "id": "ACC-7836-s2",
+          "label": "Check available bank balance",
+          "detail": "HDFC current account, balance is sufficient",
+          "state": "done",
+          "at": "2026-01-01T03:35:00.000Z"
+        },
+        {
+          "id": "ACC-7836-s3",
+          "label": "Build payment list",
+          "detail": "Grouped by vendor, early-payment discounts applied",
+          "state": "done",
+          "at": "2026-01-01T04:15:00.000Z"
+        },
+        {
+          "id": "ACC-7836-s4",
+          "label": "Waiting for approval",
+          "detail": "Every payment run is approved by a person",
+          "state": "current"
+        },
+        {
+          "id": "ACC-7836-s5",
+          "label": "Export bank upload file",
+          "state": "pending"
+        }
+      ],
+      "log": [
+        {
+          "id": "ACC-7836-e1",
+          "at": "2026-01-01T02:50:00.000Z",
+          "tone": "info",
+          "message": "Task created by the weekly payment schedule"
+        },
+        {
+          "id": "ACC-7836-e2",
+          "at": "2026-01-01T02:55:00.000Z",
+          "tone": "success",
+          "message": "29 invoices due this week collected from Tally"
+        },
+        {
+          "id": "ACC-7836-e3",
+          "at": "2026-01-01T04:10:00.000Z",
+          "tone": "success",
+          "message": "Payment list built for 7 vendors"
+        },
+        {
+          "id": "ACC-7836-e4",
+          "at": "2026-01-01T05:08:00.000Z",
+          "tone": "warning",
+          "message": "Approval requested from Meera Kulkarni"
+        }
+      ],
+      "source": {
+        "document": "Payables ageing report",
+        "channel": "Tally"
+      },
+      "fields": [
+        {
+          "label": "Vendors",
+          "value": "7",
+          "mono": true
+        },
+        {
+          "label": "Invoices",
+          "value": "29",
+          "mono": true
+        },
+        {
+          "label": "Early-payment discount",
+          "value": "₹6,180",
+          "mono": true
+        },
+        {
+          "label": "Total payable",
+          "value": "₹8,42,500",
+          "mono": true,
+          "emphasis": true
+        },
+        {
+          "label": "Pay from",
+          "value": "HDFC current account ending 4471"
+        }
+      ],
+      "validation": {
+        "ok": true,
+        "text": "Balance after this run stays above the ₹5,00,000 floor."
+      }
+    },
+    {
+      "id": "ACC-7831",
+      "title": "Reconcile HDFC current account",
+      "description": "Match last week's bank statement lines against the Tally ledger.",
+      "category": "Reconciliation",
+      "agentId": "accounts",
+      "status": "queued",
+      "priority": "medium",
+      "createdAt": "2026-01-01T04:45:00.000Z",
+      "updatedAt": "2026-01-01T04:45:00.000Z",
+      "progress": 0,
+      "steps": [
+        {
+          "id": "ACC-7831-s1",
+          "label": "Fetch bank statement",
+          "state": "pending"
+        },
+        {
+          "id": "ACC-7831-s2",
+          "label": "Match ledger entries",
+          "state": "pending"
+        },
+        {
+          "id": "ACC-7831-s3",
+          "label": "List unmatched lines",
+          "state": "pending"
+        },
+        {
+          "id": "ACC-7831-s4",
+          "label": "Prepare summary",
+          "state": "pending"
+        }
+      ],
+      "log": [
+        {
+          "id": "ACC-7831-e1",
+          "at": "2026-01-01T04:45:00.000Z",
+          "tone": "info",
+          "message": "Task created and queued behind ACC-7842"
+        }
+      ],
+      "source": {
+        "document": "HDFC statement, last 7 days",
+        "channel": "Local folder, Bank statements"
+      }
+    },
+    {
+      "id": "ACC-7820",
+      "title": "GST input credit summary",
+      "description": "Summarise input tax credit for last month and list invoices missing from GSTR-2B.",
+      "category": "Compliance",
+      "agentId": "accounts",
+      "status": "completed",
+      "priority": "medium",
+      "createdAt": "2026-01-01T00:40:00.000Z",
+      "updatedAt": "2026-01-01T02:26:00.000Z",
+      "progress": 100,
+      "steps": [
+        {
+          "id": "ACC-7820-s1",
+          "label": "Collect purchase register",
+          "state": "done",
+          "at": "2026-01-01T00:42:00.000Z"
+        },
+        {
+          "id": "ACC-7820-s2",
+          "label": "Match against GSTR-2B",
+          "state": "done",
+          "at": "2026-01-01T01:08:00.000Z"
+        },
+        {
+          "id": "ACC-7820-s3",
+          "label": "List mismatches",
+          "state": "done",
+          "at": "2026-01-01T01:34:00.000Z"
+        },
+        {
+          "id": "ACC-7820-s4",
+          "label": "Prepare summary sheet",
+          "state": "done",
+          "at": "2026-01-01T02:00:00.000Z"
+        }
+      ],
+      "log": [
+        {
+          "id": "ACC-7820-e1",
+          "at": "2026-01-01T00:40:00.000Z",
+          "tone": "info",
+          "message": "Task created"
+        },
+        {
+          "id": "ACC-7820-e2",
+          "at": "2026-01-01T01:10:00.000Z",
+          "tone": "success",
+          "message": "412 purchase lines matched against GSTR-2B"
+        },
+        {
+          "id": "ACC-7820-e3",
+          "at": "2026-01-01T02:26:00.000Z",
+          "tone": "success",
+          "message": "Summary written to Google Sheets"
+        }
+      ],
+      "source": {
+        "document": "Purchase register",
+        "channel": "Tally"
+      },
+      "output": "Input credit of ₹3,18,240 is claimable. 4 invoices worth ₹21,600 are missing from GSTR-2B and listed in the sheet."
+    },
+    {
+      "id": "SAL-3311",
+      "title": "Qualify 15 new distributor leads",
+      "description": "Score this week's enquiries by region, order size and credit history.",
+      "category": "Leads",
+      "agentId": "sales",
+      "status": "running",
+      "priority": "medium",
+      "createdAt": "2026-01-01T04:56:00.000Z",
+      "updatedAt": "2026-01-01T05:54:00.000Z",
+      "progress": 40,
+      "etaMinutes": 20,
+      "steps": [
+        {
+          "id": "SAL-3311-s1",
+          "label": "Pull new enquiries from CRM",
+          "detail": "15 enquiries since Monday",
+          "state": "done",
+          "at": "2026-01-01T05:00:00.000Z"
+        },
+        {
+          "id": "SAL-3311-s2",
+          "label": "Enrich company details",
+          "detail": "Checking lead 7 of 15",
+          "state": "current"
+        },
+        {
+          "id": "SAL-3311-s3",
+          "label": "Score and rank leads",
+          "state": "pending"
+        },
+        {
+          "id": "SAL-3311-s4",
+          "label": "Assign to sales owners",
+          "state": "pending"
+        }
+      ],
+      "log": [
+        {
+          "id": "SAL-3311-e1",
+          "at": "2026-01-01T04:56:00.000Z",
+          "tone": "info",
+          "message": "Task created"
+        },
+        {
+          "id": "SAL-3311-e2",
+          "at": "2026-01-01T05:00:00.000Z",
+          "tone": "success",
+          "message": "15 enquiries retrieved from the CRM"
+        },
+        {
+          "id": "SAL-3311-e3",
+          "at": "2026-01-01T05:54:00.000Z",
+          "tone": "info",
+          "message": "6 leads enriched so far"
+        }
+      ],
+      "source": {
+        "document": "New enquiries view",
+        "channel": "CRM"
+      },
+      "fields": [
+        {
+          "label": "Leads reviewed",
+          "value": "6 of 15",
+          "mono": true
+        },
+        {
+          "label": "Likely qualified",
+          "value": "4",
+          "mono": true
+        }
+      ]
+    },
+    {
+      "id": "SAL-3308",
+      "title": "Follow up on 8 open quotes",
+      "description": "Draft follow-up emails for quotes that have had no reply in 5 days.",
+      "category": "Follow-up",
+      "agentId": "sales",
+      "status": "queued",
+      "priority": "low",
+      "createdAt": "2026-01-01T03:50:00.000Z",
+      "updatedAt": "2026-01-01T03:50:00.000Z",
+      "progress": 0,
+      "steps": [
+        {
+          "id": "SAL-3308-s1",
+          "label": "Find quotes with no reply",
+          "state": "pending"
+        },
+        {
+          "id": "SAL-3308-s2",
+          "label": "Draft follow-up emails",
+          "state": "pending"
+        },
+        {
+          "id": "SAL-3308-s3",
+          "label": "Send drafts for review",
+          "state": "pending"
+        }
+      ],
+      "log": [
+        {
+          "id": "SAL-3308-e1",
+          "at": "2026-01-01T03:50:00.000Z",
+          "tone": "info",
+          "message": "Task created, scheduled for 3:00 PM"
+        }
+      ],
+      "source": {
+        "document": "Open quotes older than 5 days",
+        "channel": "CRM"
+      }
+    },
+    {
+      "id": "SAL-3302",
+      "title": "Compile weekly sales report",
+      "description": "Orders, revenue and top accounts for the week, compared with the previous week.",
+      "category": "Reporting",
+      "agentId": "sales",
+      "status": "completed",
+      "priority": "medium",
+      "createdAt": "2025-12-31T23:10:00.000Z",
+      "updatedAt": "2025-12-31T23:55:00.000Z",
+      "progress": 100,
+      "steps": [
+        {
+          "id": "SAL-3302-s1",
+          "label": "Pull order data",
+          "state": "done",
+          "at": "2025-12-31T23:12:00.000Z"
+        },
+        {
+          "id": "SAL-3302-s2",
+          "label": "Compare with last week",
+          "state": "done",
+          "at": "2025-12-31T23:26:00.000Z"
+        },
+        {
+          "id": "SAL-3302-s3",
+          "label": "Write report",
+          "state": "done",
+          "at": "2025-12-31T23:40:00.000Z"
+        }
+      ],
+      "log": [
+        {
+          "id": "SAL-3302-e1",
+          "at": "2025-12-31T23:10:00.000Z",
+          "tone": "info",
+          "message": "Task created by the Monday schedule"
+        },
+        {
+          "id": "SAL-3302-e2",
+          "at": "2025-12-31T23:55:00.000Z",
+          "tone": "success",
+          "message": "Report shared with the sales team"
+        }
+      ],
+      "source": {
+        "document": "Order book",
+        "channel": "Google Sheets"
+      },
+      "output": "Revenue for the week is ₹42,60,000, up 6% on the week before. Top account: Kaveri Polymers."
+    },
+    {
+      "id": "PUR-1024",
+      "title": "Create purchase order for reorder items",
+      "description": "Purchase order to Om Sai Hardware for 4 items that dropped below reorder level.",
+      "category": "Purchase order",
+      "agentId": "purchase",
+      "status": "waiting_approval",
+      "priority": "high",
+      "createdAt": "2026-01-01T03:30:00.000Z",
+      "updatedAt": "2026-01-01T05:49:00.000Z",
+      "progress": 75,
+      "steps": [
+        {
+          "id": "PUR-1024-s1",
+          "label": "Read reorder list",
+          "detail": "4 items from Inventory Agent",
+          "state": "done",
+          "at": "2026-01-01T03:34:00.000Z"
+        },
+        {
+          "id": "PUR-1024-s2",
+          "label": "Compare supplier quotations",
+          "detail": "3 quotations compared on price and lead time",
+          "state": "done",
+          "at": "2026-01-01T04:14:00.000Z"
+        },
+        {
+          "id": "PUR-1024-s3",
+          "label": "Draft purchase order",
+          "detail": "PO-1024 to Om Sai Hardware",
+          "state": "done",
+          "at": "2026-01-01T04:54:00.000Z"
+        },
+        {
+          "id": "PUR-1024-s4",
+          "label": "Waiting for approval",
+          "detail": "Purchase orders always need approval",
+          "state": "current"
+        },
+        {
+          "id": "PUR-1024-s5",
+          "label": "Send purchase order to supplier",
+          "state": "pending"
+        }
+      ],
+      "log": [
+        {
+          "id": "PUR-1024-e1",
+          "at": "2026-01-01T03:30:00.000Z",
+          "tone": "info",
+          "message": "Task created from low-stock report INV-5538"
+        },
+        {
+          "id": "PUR-1024-e2",
+          "at": "2026-01-01T04:00:00.000Z",
+          "tone": "success",
+          "message": "3 quotations received and compared"
+        },
+        {
+          "id": "PUR-1024-e3",
+          "at": "2026-01-01T05:34:00.000Z",
+          "tone": "success",
+          "message": "Purchase order PO-1024 drafted"
+        },
+        {
+          "id": "PUR-1024-e4",
+          "at": "2026-01-01T05:49:00.000Z",
+          "tone": "warning",
+          "message": "Approval requested from Meera Kulkarni"
+        }
+      ],
+      "source": {
+        "document": "Low-stock report INV-5538",
+        "channel": "Inventory Agent"
+      },
+      "fields": [
+        {
+          "label": "Purchase order",
+          "value": "PO-1024",
+          "mono": true
+        },
+        {
+          "label": "Supplier",
+          "value": "Om Sai Hardware"
+        },
+        {
+          "label": "Items",
+          "value": "4",
+          "mono": true
+        },
+        {
+          "label": "Delivery",
+          "value": "6 working days"
+        },
+        {
+          "label": "Order value",
+          "value": "₹2,48,000",
+          "mono": true,
+          "emphasis": true
+        }
+      ],
+      "validation": {
+        "ok": true,
+        "text": "Lowest of 3 quotations. ₹14,200 below the next best offer."
+      }
+    },
+    {
+      "id": "PUR-1021",
+      "title": "Request quotations for 3 items",
+      "description": "Stretch film, edge protectors and strapping rolls from the approved supplier list.",
+      "category": "Quotations",
+      "agentId": "purchase",
+      "status": "queued",
+      "priority": "medium",
+      "createdAt": "2026-01-01T04:32:00.000Z",
+      "updatedAt": "2026-01-01T04:32:00.000Z",
+      "progress": 0,
+      "steps": [
+        {
+          "id": "PUR-1021-s1",
+          "label": "Pick suppliers",
+          "state": "pending"
+        },
+        {
+          "id": "PUR-1021-s2",
+          "label": "Send quotation requests",
+          "state": "pending"
+        },
+        {
+          "id": "PUR-1021-s3",
+          "label": "Collect replies",
+          "state": "pending"
+        },
+        {
+          "id": "PUR-1021-s4",
+          "label": "Compare offers",
+          "state": "pending"
+        }
+      ],
+      "log": [
+        {
+          "id": "PUR-1021-e1",
+          "at": "2026-01-01T04:32:00.000Z",
+          "tone": "info",
+          "message": "Task created, scheduled for 2:00 PM"
+        }
+      ],
+      "source": {
+        "document": "Indent IND-0456",
+        "channel": "Uploaded file"
+      }
+    },
+    {
+      "id": "PUR-1019",
+      "title": "Check supplier delivery status",
+      "description": "Confirm expected dates for 7 open purchase orders and flag any that are late.",
+      "category": "Supplier follow-up",
+      "agentId": "purchase",
+      "status": "queued",
+      "priority": "low",
+      "createdAt": "2026-01-01T02:40:00.000Z",
+      "updatedAt": "2026-01-01T02:40:00.000Z",
+      "progress": 0,
+      "steps": [
+        {
+          "id": "PUR-1019-s1",
+          "label": "List open purchase orders",
+          "state": "pending"
+        },
+        {
+          "id": "PUR-1019-s2",
+          "label": "Ask suppliers for dates",
+          "state": "pending"
+        },
+        {
+          "id": "PUR-1019-s3",
+          "label": "Flag late deliveries",
+          "state": "pending"
+        }
+      ],
+      "log": [
+        {
+          "id": "PUR-1019-e1",
+          "at": "2026-01-01T02:40:00.000Z",
+          "tone": "info",
+          "message": "Task created"
+        }
+      ],
+      "source": {
+        "document": "Open purchase orders",
+        "channel": "Tally"
+      }
+    },
+    {
+      "id": "INV-5540",
+      "title": "Update stock from goods received notes",
+      "description": "Post 5 goods received notes from this morning's deliveries to the stock ledger.",
+      "category": "Stock update",
+      "agentId": "inventory",
+      "status": "running",
+      "priority": "medium",
+      "createdAt": "2026-01-01T05:34:00.000Z",
+      "updatedAt": "2026-01-01T05:59:00.000Z",
+      "progress": 80,
+      "etaMinutes": 5,
+      "steps": [
+        {
+          "id": "INV-5540-s1",
+          "label": "Read goods received notes",
+          "detail": "5 notes scanned at the receiving bay",
+          "state": "done",
+          "at": "2026-01-01T05:35:00.000Z"
+        },
+        {
+          "id": "INV-5540-s2",
+          "label": "Match against purchase orders",
+          "detail": "All 5 matched",
+          "state": "done",
+          "at": "2026-01-01T05:44:00.000Z"
+        },
+        {
+          "id": "INV-5540-s3",
+          "label": "Update stock ledger",
+          "detail": "Posting note 4 of 5",
+          "state": "current"
+        },
+        {
+          "id": "INV-5540-s4",
+          "label": "Notify warehouse supervisor",
+          "state": "pending"
+        }
+      ],
+      "log": [
+        {
+          "id": "INV-5540-e1",
+          "at": "2026-01-01T05:34:00.000Z",
+          "tone": "info",
+          "message": "Task created"
+        },
+        {
+          "id": "INV-5540-e2",
+          "at": "2026-01-01T05:35:00.000Z",
+          "tone": "success",
+          "message": "5 goods received notes read from the GRN folder"
+        },
+        {
+          "id": "INV-5540-e3",
+          "at": "2026-01-01T05:44:00.000Z",
+          "tone": "success",
+          "message": "All notes matched to purchase orders"
+        },
+        {
+          "id": "INV-5540-e4",
+          "at": "2026-01-01T05:59:00.000Z",
+          "tone": "info",
+          "message": "Stock updated for 3 of 5 notes"
+        }
+      ],
+      "source": {
+        "document": "5 scanned notes",
+        "channel": "Local folder, GRN scans"
+      },
+      "fields": [
+        {
+          "label": "Notes posted",
+          "value": "3 of 5",
+          "mono": true
+        },
+        {
+          "label": "Stock lines updated",
+          "value": "41",
+          "mono": true
+        }
+      ]
+    },
+    {
+      "id": "INV-5538",
+      "title": "Identify low-stock items",
+      "description": "Compare on-hand stock with reorder levels across both warehouses.",
+      "category": "Reorder",
+      "agentId": "inventory",
+      "status": "completed",
+      "priority": "medium",
+      "createdAt": "2026-01-01T01:40:00.000Z",
+      "updatedAt": "2026-01-01T02:08:00.000Z",
+      "progress": 100,
+      "steps": [
+        {
+          "id": "INV-5538-s1",
+          "label": "Read stock ledger",
+          "state": "done",
+          "at": "2026-01-01T01:42:00.000Z"
+        },
+        {
+          "id": "INV-5538-s2",
+          "label": "Compare with reorder levels",
+          "state": "done",
+          "at": "2026-01-01T01:51:00.000Z"
+        },
+        {
+          "id": "INV-5538-s3",
+          "label": "Send list to Purchase Agent",
+          "state": "done",
+          "at": "2026-01-01T02:00:00.000Z"
+        }
+      ],
+      "log": [
+        {
+          "id": "INV-5538-e1",
+          "at": "2026-01-01T01:40:00.000Z",
+          "tone": "info",
+          "message": "Task created by the daily schedule"
+        },
+        {
+          "id": "INV-5538-e2",
+          "at": "2026-01-01T02:08:00.000Z",
+          "tone": "success",
+          "message": "12 items below reorder level, list sent to Purchase Agent"
+        }
+      ],
+      "source": {
+        "document": "Stock ledger",
+        "channel": "Tally"
+      },
+      "output": "12 items are below reorder level. 4 are critical and were passed to the Purchase Agent as PUR-1024."
+    },
+    {
+      "id": "INV-5533",
+      "title": "Cycle count variance report",
+      "description": "Compare last night's cycle count for aisle C with the stock ledger.",
+      "category": "Stock audit",
+      "agentId": "inventory",
+      "status": "paused",
+      "priority": "low",
+      "createdAt": "2025-12-31T23:40:00.000Z",
+      "updatedAt": "2026-01-01T03:40:00.000Z",
+      "progress": 35,
+      "steps": [
+        {
+          "id": "INV-5533-s1",
+          "label": "Read count sheets",
+          "detail": "Aisle C, 96 bins",
+          "state": "done",
+          "at": "2025-12-31T23:50:00.000Z"
+        },
+        {
+          "id": "INV-5533-s2",
+          "label": "Compare with ledger",
+          "detail": "Paused at bin 34 of 96",
+          "state": "current"
+        },
+        {
+          "id": "INV-5533-s3",
+          "label": "Write variance report",
+          "state": "pending"
+        }
+      ],
+      "log": [
+        {
+          "id": "INV-5533-e1",
+          "at": "2025-12-31T23:40:00.000Z",
+          "tone": "info",
+          "message": "Task created"
+        },
+        {
+          "id": "INV-5533-e2",
+          "at": "2025-12-31T23:50:00.000Z",
+          "tone": "success",
+          "message": "Count sheets read"
+        },
+        {
+          "id": "INV-5533-e3",
+          "at": "2026-01-01T03:40:00.000Z",
+          "tone": "warning",
+          "message": "Paused by Meera Kulkarni until the recount for bins C-40 to C-52 arrives"
+        }
+      ],
+      "source": {
+        "document": "Cycle count, aisle C",
+        "channel": "Google Sheets"
+      }
+    },
+    {
+      "id": "HR-0912",
+      "title": "Approve 3 leave requests",
+      "description": "Leave balances checked for 3 warehouse staff. Shift cover is arranged for all dates.",
+      "category": "Leave",
+      "agentId": "hr",
+      "status": "waiting_approval",
+      "priority": "medium",
+      "createdAt": "2026-01-01T04:00:00.000Z",
+      "updatedAt": "2026-01-01T05:26:00.000Z",
+      "progress": 66,
+      "steps": [
+        {
+          "id": "HR-0912-s1",
+          "label": "Read leave requests",
+          "detail": "3 requests from the HR form",
+          "state": "done",
+          "at": "2026-01-01T04:02:00.000Z"
+        },
+        {
+          "id": "HR-0912-s2",
+          "label": "Check leave balances and shift cover",
+          "detail": "All balances sufficient, cover found",
+          "state": "done",
+          "at": "2026-01-01T04:42:00.000Z"
+        },
+        {
+          "id": "HR-0912-s3",
+          "label": "Waiting for approval",
+          "detail": "Leave changes are approved by a manager",
+          "state": "current"
+        },
+        {
+          "id": "HR-0912-s4",
+          "label": "Update attendance register",
+          "state": "pending"
+        }
+      ],
+      "log": [
+        {
+          "id": "HR-0912-e1",
+          "at": "2026-01-01T04:00:00.000Z",
+          "tone": "info",
+          "message": "Task created"
+        },
+        {
+          "id": "HR-0912-e2",
+          "at": "2026-01-01T04:42:00.000Z",
+          "tone": "success",
+          "message": "Leave balances and shift cover checked"
+        },
+        {
+          "id": "HR-0912-e3",
+          "at": "2026-01-01T05:26:00.000Z",
+          "tone": "warning",
+          "message": "Approval requested from Meera Kulkarni"
+        }
+      ],
+      "source": {
+        "document": "Leave request form",
+        "channel": "Google Sheets"
+      },
+      "fields": [
+        {
+          "label": "Rohan Deshmukh",
+          "value": "2 days, casual leave"
+        },
+        {
+          "label": "Anita Pawar",
+          "value": "1 day, sick leave"
+        },
+        {
+          "label": "Imran Shaikh",
+          "value": "3 days, earned leave"
+        }
+      ],
+      "validation": {
+        "ok": true,
+        "text": "All three have enough balance. No shift is left uncovered."
+      }
+    },
+    {
+      "id": "HR-0910",
+      "title": "Sync today's attendance",
+      "description": "Reconcile biometric punches with the shift roster for both warehouses.",
+      "category": "Attendance",
+      "agentId": "hr",
+      "status": "completed",
+      "priority": "medium",
+      "createdAt": "2026-01-01T01:00:00.000Z",
+      "updatedAt": "2026-01-01T01:14:00.000Z",
+      "progress": 100,
+      "steps": [
+        {
+          "id": "HR-0910-s1",
+          "label": "Read biometric export",
+          "state": "done",
+          "at": "2026-01-01T01:01:00.000Z"
+        },
+        {
+          "id": "HR-0910-s2",
+          "label": "Match against roster",
+          "state": "done",
+          "at": "2026-01-01T01:05:00.000Z"
+        },
+        {
+          "id": "HR-0910-s3",
+          "label": "Update attendance sheet",
+          "state": "done",
+          "at": "2026-01-01T01:09:00.000Z"
+        }
+      ],
+      "log": [
+        {
+          "id": "HR-0910-e1",
+          "at": "2026-01-01T01:00:00.000Z",
+          "tone": "info",
+          "message": "Task created by the daily schedule"
+        },
+        {
+          "id": "HR-0910-e2",
+          "at": "2026-01-01T01:14:00.000Z",
+          "tone": "success",
+          "message": "Attendance synced for 28 of 28 staff"
+        }
+      ],
+      "source": {
+        "document": "Biometric export",
+        "channel": "Local folder, Attendance"
+      },
+      "output": "28 of 28 staff synced. 2 late arrivals were noted on the attendance sheet."
+    },
+    {
+      "id": "HR-0907",
+      "title": "Prepare onboarding kit for new supervisor",
+      "description": "Offer letter, ID form, safety checklist and first-week schedule for a warehouse supervisor.",
+      "category": "Onboarding",
+      "agentId": "hr",
+      "status": "queued",
+      "priority": "low",
+      "createdAt": "2026-01-01T02:00:00.000Z",
+      "updatedAt": "2026-01-01T02:00:00.000Z",
+      "progress": 0,
+      "steps": [
+        {
+          "id": "HR-0907-s1",
+          "label": "Collect joiner details",
+          "state": "pending"
+        },
+        {
+          "id": "HR-0907-s2",
+          "label": "Fill document templates",
+          "state": "pending"
+        },
+        {
+          "id": "HR-0907-s3",
+          "label": "Share kit with HR lead",
+          "state": "pending"
+        }
+      ],
+      "log": [
+        {
+          "id": "HR-0907-e1",
+          "at": "2026-01-01T02:00:00.000Z",
+          "tone": "info",
+          "message": "Task created"
+        }
+      ],
+      "source": {
+        "document": "New joiner form",
+        "channel": "Google Sheets"
+      }
+    },
+    {
+      "id": "SUP-2207",
+      "title": "Draft replies to 6 delivery complaints",
+      "description": "Look up each order in the CRM and draft a reply with the current delivery status.",
+      "category": "Tickets",
+      "agentId": "support",
+      "status": "failed",
+      "priority": "high",
+      "createdAt": "2026-01-01T05:02:00.000Z",
+      "updatedAt": "2026-01-01T05:42:00.000Z",
+      "progress": 33,
+      "steps": [
+        {
+          "id": "SUP-2207-s1",
+          "label": "Read new complaints",
+          "detail": "6 tickets tagged Delivery",
+          "state": "done",
+          "at": "2026-01-01T05:04:00.000Z"
+        },
+        {
+          "id": "SUP-2207-s2",
+          "label": "Look up orders in CRM",
+          "detail": "The CRM rejected the request",
+          "state": "failed"
+        },
+        {
+          "id": "SUP-2207-s3",
+          "label": "Draft replies",
+          "state": "pending"
+        },
+        {
+          "id": "SUP-2207-s4",
+          "label": "Send drafts for review",
+          "state": "pending"
+        }
+      ],
+      "log": [
+        {
+          "id": "SUP-2207-e1",
+          "at": "2026-01-01T05:02:00.000Z",
+          "tone": "info",
+          "message": "Task created"
+        },
+        {
+          "id": "SUP-2207-e2",
+          "at": "2026-01-01T05:04:00.000Z",
+          "tone": "success",
+          "message": "6 complaints retrieved from the support mailbox"
+        },
+        {
+          "id": "SUP-2207-e3",
+          "at": "2026-01-01T05:40:00.000Z",
+          "tone": "failure",
+          "message": "CRM lookup failed: the CRM sign-in has expired"
+        },
+        {
+          "id": "SUP-2207-e4",
+          "at": "2026-01-01T05:42:00.000Z",
+          "tone": "failure",
+          "message": "Task stopped after 3 attempts"
+        }
+      ],
+      "source": {
+        "document": "6 tickets",
+        "channel": "Gmail, support mailbox"
+      },
+      "failure": "The CRM sign-in has expired, so order details could not be looked up. Reconnect the CRM in Integrations, then retry."
+    },
+    {
+      "id": "SUP-2203",
+      "title": "Tag and route 22 new tickets",
+      "description": "Classify overnight tickets by topic and assign them to the right queue.",
+      "category": "Tickets",
+      "agentId": "support",
+      "status": "completed",
+      "priority": "medium",
+      "createdAt": "2026-01-01T01:30:00.000Z",
+      "updatedAt": "2026-01-01T01:49:00.000Z",
+      "progress": 100,
+      "steps": [
+        {
+          "id": "SUP-2203-s1",
+          "label": "Read new tickets",
+          "state": "done",
+          "at": "2026-01-01T01:31:00.000Z"
+        },
+        {
+          "id": "SUP-2203-s2",
+          "label": "Classify by topic",
+          "state": "done",
+          "at": "2026-01-01T01:37:00.000Z"
+        },
+        {
+          "id": "SUP-2203-s3",
+          "label": "Assign to queues",
+          "state": "done",
+          "at": "2026-01-01T01:43:00.000Z"
+        }
+      ],
+      "log": [
+        {
+          "id": "SUP-2203-e1",
+          "at": "2026-01-01T01:30:00.000Z",
+          "tone": "info",
+          "message": "Task created"
+        },
+        {
+          "id": "SUP-2203-e2",
+          "at": "2026-01-01T01:49:00.000Z",
+          "tone": "success",
+          "message": "22 tickets tagged and routed"
+        }
+      ],
+      "source": {
+        "document": "22 tickets",
+        "channel": "Gmail, support mailbox"
+      },
+      "output": "22 tickets routed: 9 delivery, 7 billing, 4 product, 2 returns."
+    },
+    {
+      "id": "DSP-0418",
+      "title": "Generate e-way bills for 9 dispatches",
+      "description": "E-way bills and dispatch notes for the morning picking list.",
+      "category": "Dispatch",
+      "agentId": "dispatch",
+      "status": "completed",
+      "priority": "medium",
+      "createdAt": "2026-01-01T03:50:00.000Z",
+      "updatedAt": "2026-01-01T04:25:00.000Z",
+      "progress": 100,
+      "steps": [
+        {
+          "id": "DSP-0418-s1",
+          "label": "Read picking list",
+          "state": "done",
+          "at": "2026-01-01T03:52:00.000Z"
+        },
+        {
+          "id": "DSP-0418-s2",
+          "label": "Prepare e-way bills",
+          "state": "done",
+          "at": "2026-01-01T04:03:00.000Z"
+        },
+        {
+          "id": "DSP-0418-s3",
+          "label": "Share with transporters",
+          "state": "done",
+          "at": "2026-01-01T04:14:00.000Z"
+        }
+      ],
+      "log": [
+        {
+          "id": "DSP-0418-e1",
+          "at": "2026-01-01T03:50:00.000Z",
+          "tone": "info",
+          "message": "Task created when the morning picking list closed"
+        },
+        {
+          "id": "DSP-0418-e2",
+          "at": "2026-01-01T04:25:00.000Z",
+          "tone": "success",
+          "message": "9 e-way bills prepared and shared with 3 transporters"
+        }
+      ],
+      "source": {
+        "document": "Morning picking list",
+        "channel": "Google Sheets"
+      },
+      "output": "9 e-way bills prepared. Consignment value ₹11,20,400 across 3 transporters."
+    }
+  ],
+  "approvals": [
+    {
+      "id": "APR-311",
+      "taskId": "ACC-7836",
+      "agentId": "accounts",
+      "action": "Release the payment run to 7 vendors",
+      "reason": "Every payment run is approved by a person before the bank file is exported.",
+      "amount": 842500,
+      "requestedAt": "2026-01-01T05:08:00.000Z",
+      "status": "pending"
+    },
+    {
+      "id": "APR-314",
+      "taskId": "ACC-7839",
+      "agentId": "accounts",
+      "action": "Post the invoice to Tally as a purchase entry",
+      "reason": "The invoice total is above the ₹1,00,000 auto-posting limit.",
+      "amount": 184500,
+      "requestedAt": "2026-01-01T05:55:00.000Z",
+      "status": "pending"
+    },
+    {
+      "id": "APR-313",
+      "taskId": "PUR-1024",
+      "agentId": "purchase",
+      "action": "Send purchase order PO-1024 to Om Sai Hardware",
+      "reason": "The Purchase Agent needs approval for every purchase order.",
+      "amount": 248000,
+      "requestedAt": "2026-01-01T05:49:00.000Z",
+      "status": "pending"
+    },
+    {
+      "id": "APR-312",
+      "taskId": "HR-0912",
+      "agentId": "hr",
+      "action": "Approve leave for 3 warehouse staff",
+      "reason": "Leave and attendance changes are approved by a manager.",
+      "requestedAt": "2026-01-01T05:26:00.000Z",
+      "status": "pending"
+    },
+    {
+      "id": "APR-306",
+      "taskId": "INV-5538",
+      "agentId": "inventory",
+      "action": "Share the low-stock list with the Purchase Agent",
+      "reason": "First run of this task after the reorder levels were changed.",
+      "requestedAt": "2026-01-01T02:00:00.000Z",
+      "status": "approved",
+      "decidedAt": "2026-01-01T02:07:00.000Z",
+      "comment": "Reorder levels look right."
+    },
+    {
+      "id": "APR-298",
+      "taskId": "ACC-7820",
+      "agentId": "accounts",
+      "action": "Post a ₹4,12,000 advance to Trident Logistics",
+      "reason": "The vendor has no open purchase order.",
+      "amount": 412000,
+      "requestedAt": "2025-12-31T06:00:00.000Z",
+      "status": "rejected",
+      "decidedAt": "2025-12-31T06:00:00.000Z",
+      "comment": "Wait for the signed contract."
+    }
+  ],
+  "activity": [
+    {
+      "id": "EVT-9000",
+      "at": "2026-01-01T05:59:00.000Z",
+      "type": "task",
+      "outcome": "info",
+      "agentId": "inventory",
+      "taskId": "INV-5540",
+      "message": "Stock updated for 3 of 5 goods received notes"
+    },
+    {
+      "id": "EVT-8999",
+      "at": "2026-01-01T05:58:00.000Z",
+      "type": "task",
+      "outcome": "success",
+      "agentId": "accounts",
+      "taskId": "ACC-7842",
+      "message": "Invoice KPL/3391 validated, no duplicate found"
+    },
+    {
+      "id": "EVT-8998",
+      "at": "2026-01-01T05:55:00.000Z",
+      "type": "approval",
+      "outcome": "warning",
+      "agentId": "accounts",
+      "taskId": "ACC-7839",
+      "message": "Approval requested to post a ₹1,84,500 invoice"
+    },
+    {
+      "id": "EVT-8997",
+      "at": "2026-01-01T05:54:00.000Z",
+      "type": "task",
+      "outcome": "info",
+      "agentId": "sales",
+      "taskId": "SAL-3311",
+      "message": "6 of 15 leads enriched"
+    },
+    {
+      "id": "EVT-8996",
+      "at": "2026-01-01T05:49:00.000Z",
+      "type": "approval",
+      "outcome": "warning",
+      "agentId": "purchase",
+      "taskId": "PUR-1024",
+      "message": "Approval requested to send purchase order PO-1024"
+    },
+    {
+      "id": "EVT-8995",
+      "at": "2026-01-01T05:42:00.000Z",
+      "type": "task",
+      "outcome": "failure",
+      "agentId": "support",
+      "taskId": "SUP-2207",
+      "message": "Task stopped: the CRM sign-in has expired"
+    },
+    {
+      "id": "EVT-8994",
+      "at": "2026-01-01T05:40:00.000Z",
+      "type": "integration",
+      "outcome": "failure",
+      "message": "CRM connection needs attention: sign-in expired"
+    },
+    {
+      "id": "EVT-8993",
+      "at": "2026-01-01T05:26:00.000Z",
+      "type": "approval",
+      "outcome": "warning",
+      "agentId": "hr",
+      "taskId": "HR-0912",
+      "message": "Approval requested for 3 leave requests"
+    },
+    {
+      "id": "EVT-8992",
+      "at": "2026-01-01T05:12:00.000Z",
+      "type": "task",
+      "outcome": "info",
+      "agentId": "accounts",
+      "taskId": "ACC-7842",
+      "message": "Started processing 18 supplier invoices"
+    },
+    {
+      "id": "EVT-8991",
+      "at": "2026-01-01T05:08:00.000Z",
+      "type": "approval",
+      "outcome": "warning",
+      "agentId": "accounts",
+      "taskId": "ACC-7836",
+      "message": "Approval requested for the ₹8,42,500 payment run"
+    },
+    {
+      "id": "EVT-8990",
+      "at": "2026-01-01T04:25:00.000Z",
+      "type": "task",
+      "outcome": "success",
+      "agentId": "dispatch",
+      "taskId": "DSP-0418",
+      "message": "9 e-way bills prepared and shared with transporters"
+    },
+    {
+      "id": "EVT-8989",
+      "at": "2026-01-01T03:40:00.000Z",
+      "type": "task",
+      "outcome": "warning",
+      "agentId": "inventory",
+      "taskId": "INV-5533",
+      "message": "Cycle count variance report paused by Meera Kulkarni"
+    },
+    {
+      "id": "EVT-8988",
+      "at": "2026-01-01T02:26:00.000Z",
+      "type": "task",
+      "outcome": "success",
+      "agentId": "accounts",
+      "taskId": "ACC-7820",
+      "message": "GST input credit summary written to Google Sheets"
+    },
+    {
+      "id": "EVT-8987",
+      "at": "2026-01-01T02:08:00.000Z",
+      "type": "task",
+      "outcome": "success",
+      "agentId": "inventory",
+      "taskId": "INV-5538",
+      "message": "12 low-stock items sent to the Purchase Agent"
+    },
+    {
+      "id": "EVT-8986",
+      "at": "2026-01-01T02:07:00.000Z",
+      "type": "approval",
+      "outcome": "success",
+      "agentId": "inventory",
+      "taskId": "INV-5538",
+      "message": "Meera Kulkarni approved sharing the low-stock list"
+    },
+    {
+      "id": "EVT-8985",
+      "at": "2026-01-01T01:49:00.000Z",
+      "type": "task",
+      "outcome": "success",
+      "agentId": "support",
+      "taskId": "SUP-2203",
+      "message": "22 tickets tagged and routed"
+    },
+    {
+      "id": "EVT-8984",
+      "at": "2026-01-01T01:14:00.000Z",
+      "type": "task",
+      "outcome": "success",
+      "agentId": "hr",
+      "taskId": "HR-0910",
+      "message": "Attendance synced for 28 of 28 staff"
+    },
+    {
+      "id": "EVT-8983",
+      "at": "2025-12-31T23:55:00.000Z",
+      "type": "task",
+      "outcome": "success",
+      "agentId": "sales",
+      "taskId": "SAL-3302",
+      "message": "Weekly sales report shared with the sales team"
+    },
+    {
+      "id": "EVT-8982",
+      "at": "2025-12-31T23:00:00.000Z",
+      "type": "agent",
+      "outcome": "info",
+      "agentId": "dispatch",
+      "message": "Dispatch Agent schedule changed to run twice a day"
+    },
+    {
+      "id": "EVT-8981",
+      "at": "2025-12-31T22:00:00.000Z",
+      "type": "system",
+      "outcome": "info",
+      "message": "Daily digest sent to meera@northstar.example"
+    }
+  ]
+}

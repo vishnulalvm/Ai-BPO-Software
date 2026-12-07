@@ -6,3 +6,5 @@ pnpm-lock.yaml
 node_modules
 docs
 *.md
+# Written by the seed export test; Prettier would reformat it and the test would then fail
+apps/api/src/opsdesk_api/seed/northstar.json

@@ -1,6 +1,6 @@
 # Phase 01: Repository foundation
 
-> Status: **Proposed** · Depends on: none · Estimated effort: 1–2 days
+> Status: **Done** (branch `phase-01-repo-foundation`) · Depends on: none
 
 ## 1. Goal
 
@@ -22,7 +22,7 @@ Make the repository ready for a multi-service product: a monorepo layout, consis
 
 | Concern | Choice | Notes |
 | --- | --- | --- |
-| JS package manager | **pnpm** (via Corepack) | Workspaces, strict dependency graph, saves disk |
+| JS package manager | **pnpm** (Homebrew; Corepack is no longer bundled with Node 25+) | Workspaces, strict dependency graph, saves disk |
 | Python tooling | **uv** | Fast installer, lockfile, workspace support, manages Python versions |
 | Task runner | **just** (`brew install just`) | One `justfile` for JS + Python commands |
 | JS lint/format | **ESLint 9 flat config** + `typescript-eslint` + `eslint-plugin-react-hooks` + **Prettier** | Most widely adopted. Check `typescript-eslint` supports TypeScript 7 (native compiler); if not, pin TS 5.x for linting or use **Biome** as fallback |
@@ -49,7 +49,7 @@ pnpm-workspace.yaml, pyproject.toml (uv workspace root), justfile, lefthook.yml
 ## 5. Implementation steps
 
 1. **Baseline commit** of current working tree (after review). Delete stale duplicate `ai-operations-frontend-prototype-prompt (1).md`; add `dist/` to `.gitignore`.
-2. Enable Corepack, convert to pnpm (`pnpm import` from `package-lock.json`), add `pnpm-workspace.yaml`.
+2. Install pnpm, convert to pnpm (`pnpm import` from `package-lock.json`), add `pnpm-workspace.yaml`.
 3. `git mv` frontend files into `apps/web`; fix paths; verify `pnpm --filter web dev` and `build`.
 4. Add ESLint + Prettier configs; fix or suppress existing violations in one commit.
 5. Add Vitest; write first tests:
@@ -73,7 +73,7 @@ pnpm-workspace.yaml, pyproject.toml (uv workspace root), justfile, lefthook.yml
 
 - Approval of current UI state for the baseline commit.
 - GitHub repository (remote) for CI.
-- Tools: `brew install just uv lefthook`, `corepack enable`.
+- Tools: `brew install pnpm just lefthook` (uv is already installed).
 
 ## 8. Scalability and extensions
 
@@ -88,3 +88,14 @@ pnpm-workspace.yaml, pyproject.toml (uv workspace root), justfile, lefthook.yml
 | --- | --- |
 | TS 7 / Vite 8 too new for some plugins | Pin versions; fall back to Biome for lint |
 | Moving files breaks imports | `git mv` + build check before any other change |
+
+## 10. Outcome (as delivered)
+
+- Frontend moved to `apps/web`; npm replaced by pnpm workspaces. Placeholder folders for `apps/api`, `apps/worker` and `packages/contracts` are created in their own phases (git does not track empty folders). The uv workspace root also moves to Phase 02.
+- **TypeScript 7 risk materialised:** typescript-eslint does not support TS 7. Following Microsoft's side-by-side guidance, `typescript` is aliased to `@typescript/typescript6` (used by ESLint) and TS 7 is installed as `@typescript/native` (provides `tsc`). Remove when typescript-eslint supports TS 7.1+.
+- ESLint found 13 errors in existing code: one real issue (a ref written during render in `Overlay.tsx`) and false positives from dnd-kit's `data.current` in `Board.tsx`; both fixed. 8 fast-refresh warnings remain (development-only, harmless).
+- Prettier applied in a single formatting-only commit.
+- 31 Vitest unit tests (selectors, default workflows, store actions, seed integrity) and 1 Playwright test (approve an invoice from the board, survives reload).
+- Playwright uses the Chromium headless shell only (~210 MB) to save disk.
+- `just ci` reproduces the GitHub Actions pipeline locally.
+- Follow-up noted: the production bundle is over 500 kB; code-split the Agent Builder (React Flow) when convenient.

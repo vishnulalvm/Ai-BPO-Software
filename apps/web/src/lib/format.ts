@@ -16,7 +16,7 @@ export const money = (value: number) => inr.format(value);
 export const count = (value: number) => num.format(value);
 
 export function pluralize(n: number, one: string, many = `${one}s`) {
-  return `${count(n)} ${plural.select(n) === "one" ? one : many}`;
+  return `${count(n)}\u00A0${plural.select(n) === "one" ? one : many}`;
 }
 
 export function cn(...parts: (string | false | null | undefined)[]) {

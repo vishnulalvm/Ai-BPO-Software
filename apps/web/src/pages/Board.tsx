@@ -33,6 +33,7 @@ import {
   useDroppable,
   useSensor,
   useSensors,
+  type Active,
   type CollisionDetection,
   type DragEndEvent,
   type Modifier,
@@ -391,6 +392,12 @@ function CardPreview({ taskId, approvalByTask }: { taskId: string; approvalByTas
   );
 }
 
+/** True when a task from another agent is being dragged. dnd-kit's `data.current` is a plain object, not a React ref. */
+function isHandoffFrom(active: Active | null, agentId: string) {
+  const data = active?.data.current;
+  return data?.type === "task" && data.agentId !== agentId;
+}
+
 interface ColumnProps {
   onMove: (where: "first" | "left" | "right") => void;
   isFirst: boolean;
@@ -406,9 +413,9 @@ interface ColumnProps {
 
 function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAddTask, onMove, isFirst, isLast }: ColumnProps) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: agent.id, data: { type: "column" } });
-  const drop = useDroppable({ id: `drop:${agent.id}`, data: { type: "column-drop", agentId: agent.id } });
-  const incoming = drop.active?.data.current?.type === "task" && drop.active.data.current.agentId !== agent.id;
-  const target = incoming && drop.isOver;
+  const { active: dragging, isOver, setNodeRef: setDropRef } = useDroppable({ id: `drop:${agent.id}`, data: { type: "column-drop", agentId: agent.id } });
+  const incoming = isHandoffFrom(dragging, agent.id);
+  const target = incoming && isOver;
   const drawerTaskId = useStore((s) => s.drawerTaskId);
   const updateAgent = useStore((s) => s.updateAgent);
   const toast = useStore((s) => s.toast);
@@ -425,7 +432,7 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
   return (
     <div ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition }} className={cn("relative flex shrink-0 snap-start", isDragging && "z-(--z-overlay)")}>
       <section
-        ref={drop.setNodeRef}
+        ref={setDropRef}
         aria-label={agent.name}
         style={{
           animationDelay: `${index * 60}ms`,

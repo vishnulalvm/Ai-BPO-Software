@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { cn } from "../../lib/format";
 import { IconButton } from "./Button";
 
@@ -8,7 +8,9 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), selec
 /** Focus management shared by modals and the drawer: move focus in, trap Tab, close on Escape, restore focus. */
 export function useOverlay(ref: RefObject<HTMLElement | null>, onClose: () => void) {
   const close = useRef(onClose);
-  close.current = onClose;
+  useLayoutEffect(() => {
+    close.current = onClose;
+  });
 
   useEffect(() => {
     const el = ref.current;

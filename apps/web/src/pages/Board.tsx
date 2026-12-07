@@ -104,7 +104,10 @@ function ViewSwitch({ view, onChange }: { view: View; onChange: (v: View) => voi
           type="button"
           aria-pressed={view === id}
           onClick={() => onChange(id)}
-          className={cn("relative z-1 flex h-7 items-center justify-center gap-1.5 px-3 text-label transition-colors", view === id ? "text-ink" : "font-normal text-ink-2 hover:text-ink")}
+          className={cn(
+            "relative z-1 flex h-7 items-center justify-center gap-1.5 px-3 text-label transition-colors",
+            view === id ? "text-ink" : "font-normal text-ink-2 hover:text-ink",
+          )}
         >
           <Icon className={cn("size-4", view === id && "text-accent")} />
           <span className="max-sm:sr-only">{label}</span>
@@ -194,10 +197,16 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
                 aria-pressed={active}
                 title={stat.caption(stat.id === "done" ? doneToday : openCount)}
                 onClick={() => setFilter(active ? "all" : stat.id)}
-                style={{ animationDelay: `${i * 40}ms`, ...(active ? { borderColor: stat.tone, boxShadow: `0 0 0 3px ${stat.tone}1f` } : {}) }}
+                style={{
+                  animationDelay: `${i * 40}ms`,
+                  ...(active ? { borderColor: stat.tone, boxShadow: `0 0 0 3px ${stat.tone}1f` } : {}),
+                }}
                 className="flex animate-rise-in items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5 text-start shadow-card transition-[border-color,box-shadow] duration-200 hover:border-line-2"
               >
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg" style={{ background: `${stat.tone}14`, color: stat.tone }}>
+                <span
+                  className="flex size-8 shrink-0 items-center justify-center rounded-lg"
+                  style={{ background: `${stat.tone}14`, color: stat.tone }}
+                >
                   <Icon className="size-4" />
                 </span>
                 <span className="min-w-0 flex-1 truncate text-label font-normal text-ink-2">{stat.label}</span>
@@ -239,7 +248,13 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
             {scheduleCount > 0 && <span className="tnum rounded-md bg-accent-soft px-1.5 text-caption text-accent">{scheduleCount}</span>}
           </button>
           <ViewSwitch view={view} onChange={setView} />
-          <Button variant="primary" className="rounded-xl" icon={<Plus className="size-4" />} onClick={() => setAdding({})} aria-label="New task">
+          <Button
+            variant="primary"
+            className="rounded-xl"
+            icon={<Plus className="size-4" />}
+            onClick={() => setAdding({})}
+            aria-label="New task"
+          >
             <span className="max-sm:hidden">New task</span>
           </Button>
         </div>
@@ -352,7 +367,8 @@ const horizontalOnly: Modifier = ({ transform, active }) => (active?.data.curren
 /** Cards land on whichever column is under the pointer; columns reorder by nearest centre. */
 const detectCollisions: CollisionDetection = (args) => {
   const type = args.active.data.current?.type;
-  if (type === "task") return pointerWithin({ ...args, droppableContainers: args.droppableContainers.filter((c) => c.data.current?.type === "column-drop") });
+  if (type === "task")
+    return pointerWithin({ ...args, droppableContainers: args.droppableContainers.filter((c) => c.data.current?.type === "column-drop") });
   return closestCenter({ ...args, droppableContainers: args.droppableContainers.filter((c) => c.data.current?.type !== "column-drop") });
 };
 
@@ -412,8 +428,15 @@ interface ColumnProps {
 }
 
 function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAddTask, onMove, isFirst, isLast }: ColumnProps) {
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: agent.id, data: { type: "column" } });
-  const { active: dragging, isOver, setNodeRef: setDropRef } = useDroppable({ id: `drop:${agent.id}`, data: { type: "column-drop", agentId: agent.id } });
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
+    id: agent.id,
+    data: { type: "column" },
+  });
+  const {
+    active: dragging,
+    isOver,
+    setNodeRef: setDropRef,
+  } = useDroppable({ id: `drop:${agent.id}`, data: { type: "column-drop", agentId: agent.id } });
   const incoming = isHandoffFrom(dragging, agent.id);
   const target = incoming && isOver;
   const drawerTaskId = useStore((s) => s.drawerTaskId);
@@ -430,7 +453,11 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
   const statusLine = agent.paused ? "Paused" : running ? `Working on ${running}` : queued ? `${queued} in queue` : "Idle";
 
   return (
-    <div ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition }} className={cn("relative flex shrink-0 snap-start", isDragging && "z-(--z-overlay)")}>
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={cn("relative flex shrink-0 snap-start", isDragging && "z-(--z-overlay)")}
+    >
       <section
         ref={setDropRef}
         aria-label={agent.name}
@@ -446,7 +473,12 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
         )}
       >
         <header className="sticky top-0 z-2 shrink-0 rounded-t-3xl p-2" style={{ background: hue.soft }}>
-          <div className={cn("group/head flex items-center gap-2 rounded-2xl p-1.5 ps-1.5 transition-colors hover:bg-surface/60", isDragging && "bg-surface shadow-card ring-2 ring-accent/30")}>
+          <div
+            className={cn(
+              "group/head flex items-center gap-2 rounded-2xl p-1.5 ps-1.5 transition-colors hover:bg-surface/60",
+              isDragging && "bg-surface shadow-card ring-2 ring-accent/30",
+            )}
+          >
             <div
               ref={setActivatorNodeRef}
               {...attributes}
@@ -457,8 +489,14 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
                 isDragging ? "cursor-grabbing" : "cursor-grab",
               )}
             >
-              <span className="relative flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl" style={{ background: hue.pastel, color: hue.fg }}>
-                <Icon className="size-4.5 transition-all duration-200 group-hover/head:-translate-y-6 group-hover/head:opacity-0" strokeWidth={2.25} />
+              <span
+                className="relative flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl"
+                style={{ background: hue.pastel, color: hue.fg }}
+              >
+                <Icon
+                  className="size-4.5 transition-all duration-200 group-hover/head:-translate-y-6 group-hover/head:opacity-0"
+                  strokeWidth={2.25}
+                />
                 <GripVertical
                   className="absolute size-4.5 translate-y-6 opacity-0 transition-all duration-200 group-hover/head:translate-y-0 group-hover/head:opacity-100"
                   strokeWidth={2.25}
@@ -467,13 +505,14 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
               <div className="min-w-0 flex-1">
                 <h2 className="flex items-center gap-1.5">
                   <span className="truncate text-label">{agent.name}</span>
-                  <span className="tnum shrink-0 rounded-md px-1.5 text-caption font-semibold" style={{ background: hue.bg, color: hue.fg }}>
+                  <span
+                    className="tnum shrink-0 rounded-md px-1.5 text-caption font-semibold"
+                    style={{ background: hue.bg, color: hue.fg }}
+                  >
                     {tasks.length}
                   </span>
                 </h2>
-                <p className="text-caption text-ink-2">
-                  {statusLine}
-                </p>
+                <p className="text-caption text-ink-2">{statusLine}</p>
               </div>
             </div>
             <IconButton label={`Add task for ${agent.name}`} size="sm" onClick={onAddTask}>
@@ -561,7 +600,14 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
               </button>
               {showFinished &&
                 finished.map((task, i) => (
-                  <TaskCard key={task.id} index={i} task={task} agent={agent} approval={approvalByTask.get(task.id)} selected={drawerTaskId === task.id} />
+                  <TaskCard
+                    key={task.id}
+                    index={i}
+                    task={task}
+                    agent={agent}
+                    approval={approvalByTask.get(task.id)}
+                    selected={drawerTaskId === task.id}
+                  />
                 ))}
             </>
           )}

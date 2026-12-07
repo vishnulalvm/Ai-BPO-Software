@@ -106,7 +106,9 @@ export function Switch({ checked, onChange, label, disabled }: SwitchProps) {
         checked ? "bg-accent" : "bg-line-2",
       )}
     >
-      <span className={cn("size-4 rounded-full bg-white shadow-sm transition-transform", checked ? "translate-x-4.5" : "translate-x-0.5")} />
+      <span
+        className={cn("size-4 rounded-full bg-white shadow-sm transition-transform", checked ? "translate-x-4.5" : "translate-x-0.5")}
+      />
     </button>
   );
 }
@@ -135,7 +137,9 @@ export function Segmented<T extends string>({ value, onChange, options, label }:
             )}
           >
             {opt.label}
-            {opt.count !== undefined && <span className={cn("tnum text-caption font-normal", active ? "text-ink-2" : "text-ink-2")}>{opt.count}</span>}
+            {opt.count !== undefined && (
+              <span className={cn("tnum text-caption font-normal", active ? "text-ink-2" : "text-ink-2")}>{opt.count}</span>
+            )}
           </button>
         );
       })}

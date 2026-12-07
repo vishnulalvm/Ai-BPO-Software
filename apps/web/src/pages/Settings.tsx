@@ -40,7 +40,19 @@ function SectionShell({ title, summary, children, aside }: { title: string; summ
   );
 }
 
-function ToggleRow({ label, detail, checked, onChange, children }: { label: string; detail?: string; checked: boolean; onChange: (v: boolean) => void; children?: ReactNode }) {
+function ToggleRow({
+  label,
+  detail,
+  checked,
+  onChange,
+  children,
+}: {
+  label: string;
+  detail?: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  children?: ReactNode;
+}) {
   return (
     <li className="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0">
       <div className="min-w-0">
@@ -59,13 +71,21 @@ function CompanySection() {
   return (
     <SectionShell title="Company profile" summary="Shown in the company switcher and on reports. Changes save as you type.">
       <div className="grid gap-5 sm:grid-cols-2">
-        <Field label="Company name">{(id) => <TextInput id={id} value={company.name} onChange={(e) => update({ name: e.target.value })} />}</Field>
-        <Field label="Location">{(id) => <TextInput id={id} value={company.location} onChange={(e) => update({ location: e.target.value })} />}</Field>
+        <Field label="Company name">
+          {(id) => <TextInput id={id} value={company.name} onChange={(e) => update({ name: e.target.value })} />}
+        </Field>
+        <Field label="Location">
+          {(id) => <TextInput id={id} value={company.location} onChange={(e) => update({ location: e.target.value })} />}
+        </Field>
         <Field label="Industry" className="sm:col-span-2">
           {(id) => <TextInput id={id} value={company.industry} onChange={(e) => update({ industry: e.target.value })} />}
         </Field>
-        <Field label="Time zone">{(id) => <TextInput id={id} value={company.timezone} onChange={(e) => update({ timezone: e.target.value })} />}</Field>
-        <Field label="Currency" hint="Fixed to Indian rupees in this prototype.">{(id) => <TextInput id={id} value="INR, Indian rupee" disabled readOnly />}</Field>
+        <Field label="Time zone">
+          {(id) => <TextInput id={id} value={company.timezone} onChange={(e) => update({ timezone: e.target.value })} />}
+        </Field>
+        <Field label="Currency" hint="Fixed to Indian rupees in this prototype.">
+          {(id) => <TextInput id={id} value="INR, Indian rupee" disabled readOnly />}
+        </Field>
       </div>
     </SectionShell>
   );
@@ -95,7 +115,12 @@ function DepartmentsSection() {
           const used = agents.filter((a) => a.departmentId === dept.id).length;
           return (
             <li key={dept.id} className="flex items-center gap-3 py-2 first:pt-0">
-              <TextInput aria-label={`Name of the ${dept.name} department`} value={dept.name} onChange={(e) => rename(dept.id, e.target.value)} className="max-w-72" />
+              <TextInput
+                aria-label={`Name of the ${dept.name} department`}
+                value={dept.name}
+                onChange={(e) => rename(dept.id, e.target.value)}
+                className="max-w-72"
+              />
               <span className="flex-1 text-caption text-ink-2">{used ? `${used} ${used === 1 ? "agent" : "agents"}` : "No agents"}</span>
               <IconButton
                 label={used ? `${dept.name} has agents and can't be removed` : `Remove ${dept.name}`}
@@ -175,7 +200,13 @@ function RulesSection({ settings, update }: SectionProps) {
     <SectionShell title="Approval rules" summary="When a rule matches, the agent stops and sends the task to the Approvals inbox.">
       <ul className="divide-y divide-line">
         {settings.approvalRules.map((rule) => (
-          <ToggleRow key={rule.id} label={rule.label} detail={rule.detail} checked={rule.enabled} onChange={(enabled) => setRule(rule.id, { enabled })}>
+          <ToggleRow
+            key={rule.id}
+            label={rule.label}
+            detail={rule.detail}
+            checked={rule.enabled}
+            onChange={(enabled) => setRule(rule.id, { enabled })}
+          >
             {rule.threshold !== undefined && (
               <label className="mt-2 flex items-center gap-2 text-caption text-ink-2">
                 Amount in rupees
@@ -204,10 +235,30 @@ function NotificationsSection({ settings, update }: SectionProps) {
   return (
     <SectionShell title="Notifications" summary="Choose what reaches your inbox. No email is sent from the prototype.">
       <ul className="divide-y divide-line">
-        <ToggleRow label="Approval requests" detail="As soon as an agent stops and needs a decision." checked={n.approvals} onChange={(approvals) => set({ approvals })} />
-        <ToggleRow label="Failed tasks" detail="When a task stops after its retries run out." checked={n.failures} onChange={(failures) => set({ failures })} />
-        <ToggleRow label="Daily digest" detail="A summary of the day's work at 6:00 PM." checked={n.dailyDigest} onChange={(dailyDigest) => set({ dailyDigest })} />
-        <ToggleRow label="Integration alerts" detail="When a connection expires or stops syncing." checked={n.integrationAlerts} onChange={(integrationAlerts) => set({ integrationAlerts })} />
+        <ToggleRow
+          label="Approval requests"
+          detail="As soon as an agent stops and needs a decision."
+          checked={n.approvals}
+          onChange={(approvals) => set({ approvals })}
+        />
+        <ToggleRow
+          label="Failed tasks"
+          detail="When a task stops after its retries run out."
+          checked={n.failures}
+          onChange={(failures) => set({ failures })}
+        />
+        <ToggleRow
+          label="Daily digest"
+          detail="A summary of the day's work at 6:00 PM."
+          checked={n.dailyDigest}
+          onChange={(dailyDigest) => set({ dailyDigest })}
+        />
+        <ToggleRow
+          label="Integration alerts"
+          detail="When a connection expires or stops syncing."
+          checked={n.integrationAlerts}
+          onChange={(integrationAlerts) => set({ integrationAlerts })}
+        />
       </ul>
     </SectionShell>
   );
@@ -216,7 +267,10 @@ function NotificationsSection({ settings, update }: SectionProps) {
 function ProvidersSection({ settings, update }: SectionProps) {
   const providers = Object.keys(PROVIDER_LABEL) as ModelProvider[];
   return (
-    <SectionShell title="AI providers" summary="Which providers agents may use, and the default for new agents. The prototype never asks for API keys and makes no AI calls.">
+    <SectionShell
+      title="AI providers"
+      summary="Which providers agents may use, and the default for new agents. The prototype never asks for API keys and makes no AI calls."
+    >
       <Field label="Default provider for new agents" className="max-w-72">
         {(id) => (
           <Select id={id} value={settings.defaultProvider} onChange={(e) => update({ defaultProvider: e.target.value as ModelProvider })}>
@@ -235,7 +289,11 @@ function ProvidersSection({ settings, update }: SectionProps) {
           <ToggleRow
             key={p}
             label={PROVIDER_LABEL[p]}
-            detail={p === settings.defaultProvider ? "Default provider. Pick another default before switching this off." : "Available when configuring an agent."}
+            detail={
+              p === settings.defaultProvider
+                ? "Default provider. Pick another default before switching this off."
+                : "Available when configuring an agent."
+            }
             checked={settings.enabledProviders[p]}
             onChange={(on) => {
               if (!on && p === settings.defaultProvider) return;
@@ -286,8 +344,20 @@ function BillingSection({ settings, update }: SectionProps) {
           {modes.map((mode) => {
             const checked = settings.billingMode === mode.id;
             return (
-              <label key={mode.id} className={cn("flex cursor-pointer items-start gap-3 rounded-md border px-3 py-2.5 transition-colors", checked ? "border-accent bg-accent-soft/50" : "border-line-2 hover:bg-paper")}>
-                <input type="radio" name="billing-mode" className="mt-0.5 size-4 accent-(--color-accent)" checked={checked} onChange={() => update({ billingMode: mode.id })} />
+              <label
+                key={mode.id}
+                className={cn(
+                  "flex cursor-pointer items-start gap-3 rounded-md border px-3 py-2.5 transition-colors",
+                  checked ? "border-accent bg-accent-soft/50" : "border-line-2 hover:bg-paper",
+                )}
+              >
+                <input
+                  type="radio"
+                  name="billing-mode"
+                  className="mt-0.5 size-4 accent-(--color-accent)"
+                  checked={checked}
+                  onChange={() => update({ billingMode: mode.id })}
+                />
                 <span>
                   <span className="block text-label">{mode.label}</span>
                   <span className="block text-caption text-ink-2">{mode.detail}</span>
@@ -324,7 +394,10 @@ export function Settings({ section, onReset }: { section?: string | null; onRese
 
   return (
     <div className="mx-auto max-w-300 space-y-6 px-4 py-6 sm:px-6">
-      <PageHeader title="Settings" summary="Shape the workspace around your business: departments, agents, wording, rules and providers. Everything here is local demo state." />
+      <PageHeader
+        title="Settings"
+        summary="Shape the workspace around your business: departments, agents, wording, rules and providers. Everything here is local demo state."
+      />
 
       <div className="grid gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]">
         <nav aria-label="Settings sections" className="lg:sticky lg:top-6 lg:self-start">

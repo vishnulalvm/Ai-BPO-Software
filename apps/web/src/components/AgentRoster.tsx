@@ -18,10 +18,22 @@ export function AgentRoster() {
         {agents.map((agent, i) => (
           <li key={agent.id} className="flex items-center gap-3 py-2.5">
             <div className="flex flex-col">
-              <IconButton label={`Move ${agent.name} up`} size="sm" className="h-5" disabled={i === 0} onClick={() => moveAgent(agent.id, -1)}>
+              <IconButton
+                label={`Move ${agent.name} up`}
+                size="sm"
+                className="h-5"
+                disabled={i === 0}
+                onClick={() => moveAgent(agent.id, -1)}
+              >
                 <ArrowUp className="size-3.5" />
               </IconButton>
-              <IconButton label={`Move ${agent.name} down`} size="sm" className="h-5" disabled={i === agents.length - 1} onClick={() => moveAgent(agent.id, 1)}>
+              <IconButton
+                label={`Move ${agent.name} down`}
+                size="sm"
+                className="h-5"
+                disabled={i === agents.length - 1}
+                onClick={() => moveAgent(agent.id, 1)}
+              >
                 <ArrowDown className="size-3.5" />
               </IconButton>
             </div>

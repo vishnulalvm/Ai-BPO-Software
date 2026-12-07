@@ -112,7 +112,12 @@ function PanelSection({ title, children }: { title: string; children: ReactNode 
   const [open, setOpen] = useState(true);
   return (
     <section className="border-t border-line px-4 py-4">
-      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex w-full items-center justify-between text-label text-ink">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between text-label text-ink"
+      >
         {title}
         <ChevronUp className={cn("size-4 text-ink-2 transition-transform", !open && "rotate-180")} />
       </button>
@@ -178,7 +183,10 @@ function ConfigField({ field, value, onChange }: { field: NodeField; value: stri
               type="button"
               aria-pressed={value === opt}
               onClick={() => onChange(opt)}
-              className={cn("h-8 rounded-md text-label transition-colors", value === opt ? "bg-surface text-ink shadow-card" : "font-normal text-ink-2 hover:text-ink")}
+              className={cn(
+                "h-8 rounded-md text-label transition-colors",
+                value === opt ? "bg-surface text-ink shadow-card" : "font-normal text-ink-2 hover:text-ink",
+              )}
             >
               {opt}
             </button>
@@ -269,15 +277,29 @@ function NodePanel({ node, onChange, onRemoveBranch, onDuplicate, onDelete, onCl
       </div>
 
       <PanelSection title="General information">
-        <Field label="Title">{(id) => <TextInput id={id} value={data.title} onChange={(e) => onChange({ title: e.target.value })} />}</Field>
+        <Field label="Title">
+          {(id) => <TextInput id={id} value={data.title} onChange={(e) => onChange({ title: e.target.value })} />}
+        </Field>
         <Field label="Description">
-          {(id) => <Textarea id={id} value={data.description} placeholder="Type your description here…" onChange={(e) => onChange({ description: e.target.value })} />}
+          {(id) => (
+            <Textarea
+              id={id}
+              value={data.description}
+              placeholder="Type your description here…"
+              onChange={(e) => onChange({ description: e.target.value })}
+            />
+          )}
         </Field>
       </PanelSection>
 
       <PanelSection title={`${spec.label} settings`}>
         {spec.fields.map((field) => (
-          <ConfigField key={field.key} field={field} value={data.config[field.key] ?? ""} onChange={(v) => onChange({ config: { ...data.config, [field.key]: v } })} />
+          <ConfigField
+            key={field.key}
+            field={field}
+            value={data.config[field.key] ?? ""}
+            onChange={(v) => onChange({ config: { ...data.config, [field.key]: v } })}
+          />
         ))}
 
         {data.kind === "condition" && (
@@ -291,13 +313,24 @@ function NodePanel({ node, onChange, onRemoveBranch, onDuplicate, onDelete, onCl
                     value={branch}
                     onChange={(e) => onChange({ branches: branches.map((b, j) => (j === i ? e.target.value : b)) })}
                   />
-                  <IconButton label={`Remove branch ${branch || i + 1}`} size="sm" disabled={branches.length <= 2} onClick={() => onRemoveBranch(i)}>
+                  <IconButton
+                    label={`Remove branch ${branch || i + 1}`}
+                    size="sm"
+                    disabled={branches.length <= 2}
+                    onClick={() => onRemoveBranch(i)}
+                  >
                     <X className="size-4" />
                   </IconButton>
                 </li>
               ))}
             </ul>
-            <Button size="sm" variant="ghost" className="mt-2" icon={<Plus className="size-3.5" />} onClick={() => onChange({ branches: [...branches, `Option ${branches.length + 1}`] })}>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="mt-2"
+              icon={<Plus className="size-3.5" />}
+              onClick={() => onChange({ branches: [...branches, `Option ${branches.length + 1}`] })}
+            >
               Add branch
             </Button>
           </div>
@@ -312,7 +345,17 @@ function NodePanel({ node, onChange, onRemoveBranch, onDuplicate, onDelete, onCl
   );
 }
 
-function AgentPanel({ meta, onChange, error, onClose }: { meta: Meta; onChange: (patch: Partial<Meta>) => void; error: string; onClose: () => void }) {
+function AgentPanel({
+  meta,
+  onChange,
+  error,
+  onClose,
+}: {
+  meta: Meta;
+  onChange: (patch: Partial<Meta>) => void;
+  error: string;
+  onClose: () => void;
+}) {
   const departments = useStore((s) => s.company.departments);
   const integrations = useStore((s) => s.integrations);
   const enabledProviders = useStore((s) => s.settings.enabledProviders);
@@ -334,13 +377,26 @@ function AgentPanel({ meta, onChange, error, onClose }: { meta: Meta; onChange: 
         <Field label="Name">
           {(id) => (
             <>
-              <TextInput id={id} value={meta.name} aria-invalid={Boolean(error)} placeholder="Returns Agent" onChange={(e) => onChange({ name: e.target.value })} />
+              <TextInput
+                id={id}
+                value={meta.name}
+                aria-invalid={Boolean(error)}
+                placeholder="Returns Agent"
+                onChange={(e) => onChange({ name: e.target.value })}
+              />
               {error && <p className="text-caption text-bad">{error}</p>}
             </>
           )}
         </Field>
         <Field label="Description">
-          {(id) => <Textarea id={id} value={meta.description} placeholder="What does this agent do?" onChange={(e) => onChange({ description: e.target.value })} />}
+          {(id) => (
+            <Textarea
+              id={id}
+              value={meta.description}
+              placeholder="What does this agent do?"
+              onChange={(e) => onChange({ description: e.target.value })}
+            />
+          )}
         </Field>
         <Field label="Department">
           {(id) => (
@@ -392,7 +448,9 @@ function AgentPanel({ meta, onChange, error, onClose }: { meta: Meta; onChange: 
                   onChange={() => onChange({ tools: checked ? meta.tools.filter((t) => t !== tool.id) : [...meta.tools, tool.id] })}
                 />
                 <span className="flex-1 text-label font-normal">{tool.name}</span>
-                {tool.status !== "connected" && <span className="text-caption text-ink-3">{tool.status === "attention" ? "Needs attention" : "Not connected"}</span>}
+                {tool.status !== "connected" && (
+                  <span className="text-caption text-ink-3">{tool.status === "attention" ? "Needs attention" : "Not connected"}</span>
+                )}
               </label>
             );
           })}
@@ -412,7 +470,10 @@ function AgentPanel({ meta, onChange, error, onClose }: { meta: Meta; onChange: 
                 aria-label={AGENT_ICON_LABEL[key]}
                 title={AGENT_ICON_LABEL[key]}
                 onClick={() => onChange({ icon: key })}
-                className={cn("flex size-8 items-center justify-center rounded-md border transition-colors", meta.icon === key ? "border-accent bg-accent-soft text-accent" : "border-transparent text-ink-2 hover:bg-paper-2")}
+                className={cn(
+                  "flex size-8 items-center justify-center rounded-md border transition-colors",
+                  meta.icon === key ? "border-accent bg-accent-soft text-accent" : "border-transparent text-ink-2 hover:bg-paper-2",
+                )}
               >
                 <Icon className="size-4" />
               </button>
@@ -451,7 +512,11 @@ export function AgentBuilder({ agentId }: { agentId?: string }) {
   if (!exists) {
     return (
       <div className="p-6">
-        <EmptyState title="This agent doesn't exist" body="It may have been removed, or the demo data was reset." action={<Button onClick={() => navigate("/agents")}>Back to agents</Button>} />
+        <EmptyState
+          title="This agent doesn't exist"
+          body="It may have been removed, or the demo data was reset."
+          action={<Button onClick={() => navigate("/agents")}>Back to agents</Button>}
+        />
       </div>
     );
   }
@@ -535,7 +600,10 @@ function Builder({ agentId }: { agentId?: string }) {
 
   const insertNode = (node: WorkflowNode, connectFrom?: StepNode) => {
     const { id, x, y, ...data } = node;
-    setNodes((nds) => [...nds.map((n) => ({ ...n, selected: false })), { id, type: "step" as const, position: { x, y }, data, selected: true }]);
+    setNodes((nds) => [
+      ...nds.map((n) => ({ ...n, selected: false })),
+      { id, type: "step" as const, position: { x, y }, data, selected: true },
+    ]);
     if (connectFrom && connectFrom.data.kind !== "condition") {
       setEdges((eds) => [...eds, { id: uid("edge"), source: connectFrom.id, target: id, sourceHandle: null }]);
     }
@@ -545,7 +613,8 @@ function Builder({ agentId }: { agentId?: string }) {
 
   /** Click in the library: place the node after the selected one (and wire it), or after the right-most node. */
   const addFromLibrary = (kind: StepData["kind"]) => {
-    const anchor = selected ?? nodes.reduce<StepNode | undefined>((best, n) => (!best || n.position.x > best.position.x ? n : best), undefined);
+    const anchor =
+      selected ?? nodes.reduce<StepNode | undefined>((best, n) => (!best || n.position.x > best.position.x ? n : best), undefined);
     const x = anchor ? anchor.position.x + NODE_WIDTH + 64 : 0;
     const y = anchor ? anchor.position.y : 120;
     insertNode(makeNode(kind, x, y), selected);
@@ -630,7 +699,9 @@ function Builder({ agentId }: { agentId?: string }) {
           <ArrowLeft className="size-4" />
           <span className="max-sm:sr-only">Agents</span>
         </a>
-        <span aria-hidden="true" className="text-line-2">/</span>
+        <span aria-hidden="true" className="text-line-2">
+          /
+        </span>
         <AgentMark agent={meta} size="sm" />
         <h1 className="min-w-0 truncate text-label">{meta.name || "New agent"}</h1>
         {dirty && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-caption text-warn">Unsaved</span>}
@@ -690,7 +761,11 @@ function Builder({ agentId }: { agentId?: string }) {
             />
           </div>
         ) : (
-          <Button className="absolute start-3 top-3 z-(--z-sticky) shadow-card" icon={<Plus className="size-4" />} onClick={() => setLibraryOpen(true)}>
+          <Button
+            className="absolute start-3 top-3 z-(--z-sticky) shadow-card"
+            icon={<Plus className="size-4" />}
+            onClick={() => setLibraryOpen(true)}
+          >
             Add node
           </Button>
         )}

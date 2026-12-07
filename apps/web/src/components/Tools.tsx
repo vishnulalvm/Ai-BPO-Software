@@ -42,7 +42,11 @@ export function ToolStack({ toolIds, max = 3, size = "sm" }: { toolIds: string[]
         return (
           <span
             key={tool.id}
-            title={tool.status === "connected" ? tool.name : `${tool.name} (${tool.status === "attention" ? "needs attention" : "not connected"})`}
+            title={
+              tool.status === "connected"
+                ? tool.name
+                : `${tool.name} (${tool.status === "attention" ? "needs attention" : "not connected"})`
+            }
             className={cn("relative flex items-center justify-center rounded-full ring-2 ring-surface", box)}
             style={{ background: `${color}1a`, color }}
           >
@@ -51,7 +55,16 @@ export function ToolStack({ toolIds, max = 3, size = "sm" }: { toolIds: string[]
           </span>
         );
       })}
-      {extra > 0 && <span className={cn("flex items-center justify-center rounded-full bg-paper-2 text-[0.6875rem] font-medium text-ink-2 ring-2 ring-surface", box)}>+{extra}</span>}
+      {extra > 0 && (
+        <span
+          className={cn(
+            "flex items-center justify-center rounded-full bg-paper-2 text-[0.6875rem] font-medium text-ink-2 ring-2 ring-surface",
+            box,
+          )}
+        >
+          +{extra}
+        </span>
+      )}
     </span>
   );
 }

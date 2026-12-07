@@ -33,16 +33,7 @@ export const AGENT_STATUS_HELP: Record<AgentStatus, string> = {
   disabled: "Switched off. It takes no new tasks.",
 };
 
-const STATUS_ORDER: TaskStatus[] = [
-  "waiting_approval",
-  "failed",
-  "running",
-  "paused",
-  "queued",
-  "completed",
-  "rejected",
-  "cancelled",
-];
+const STATUS_ORDER: TaskStatus[] = ["waiting_approval", "failed", "running", "paused", "queued", "completed", "rejected", "cancelled"];
 
 export function byBoardOrder(a: Task, b: Task) {
   const diff = STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status);

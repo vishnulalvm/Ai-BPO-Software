@@ -3,7 +3,8 @@ import { useEffect, useId, useLayoutEffect, useRef, type ReactNode, type RefObje
 import { cn } from "../../lib/format";
 import { IconButton } from "./Button";
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Focus management shared by modals and the drawer: move focus in, trap Tab, close on Escape, restore focus. */
 export function useOverlay(ref: RefObject<HTMLElement | null>, onClose: () => void) {

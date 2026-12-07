@@ -58,8 +58,17 @@ export function TaskList({ tasks, agents }: { tasks: Task[]; agents: Agent[] }) 
               const active = sort.key === col.key;
               const Arrow = !active ? ArrowUpDown : sort.dir === 1 ? ArrowDown : ArrowUp;
               return (
-                <th key={col.key} scope="col" aria-sort={active ? (sort.dir === 1 ? "ascending" : "descending") : "none"} className={cn("h-10 px-3 text-start font-medium", col.className)}>
-                  <button type="button" onClick={() => toggle(col.key)} className={cn("group inline-flex items-center gap-1 rounded transition-colors hover:text-ink", active && "text-ink")}>
+                <th
+                  key={col.key}
+                  scope="col"
+                  aria-sort={active ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
+                  className={cn("h-10 px-3 text-start font-medium", col.className)}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggle(col.key)}
+                    className={cn("group inline-flex items-center gap-1 rounded transition-colors hover:text-ink", active && "text-ink")}
+                  >
                     {col.label}
                     <Arrow className={cn("size-3 transition-opacity", active ? "opacity-100" : "opacity-0 group-hover:opacity-60")} />
                   </button>
@@ -92,7 +101,11 @@ export function TaskList({ tasks, agents }: { tasks: Task[]; agents: Agent[] }) 
                     {/* The agent's colour as a thin rule, so rows group by eye. */}
                     <span aria-hidden="true" className="h-8 w-1 shrink-0 rounded-full" style={{ background: hue.pastel }} />
                     <div className="min-w-0">
-                      <button type="button" onClick={() => openTask(task.id)} className="block max-w-full truncate text-start text-label text-ink outline-none hover:underline hover:underline-offset-4 focus-visible:underline">
+                      <button
+                        type="button"
+                        onClick={() => openTask(task.id)}
+                        className="block max-w-full truncate text-start text-label text-ink outline-none hover:underline hover:underline-offset-4 focus-visible:underline"
+                      >
                         {task.title}
                       </button>
                       <p className="flex items-center gap-1.5 truncate text-caption text-ink-3">
@@ -125,8 +138,14 @@ export function TaskList({ tasks, agents }: { tasks: Task[]; agents: Agent[] }) 
                   <span className="flex items-center gap-2">
                     <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-paper-2">
                       <span
-                        className={cn("block h-full rounded-full transition-[width] duration-700", task.status === "running" && "bar-shimmer")}
-                        style={{ width: `${Math.max(percent, task.status === "queued" ? 0 : 4)}%`, background: barColor(task.status, hue.pastel) }}
+                        className={cn(
+                          "block h-full rounded-full transition-[width] duration-700",
+                          task.status === "running" && "bar-shimmer",
+                        )}
+                        style={{
+                          width: `${Math.max(percent, task.status === "queued" ? 0 : 4)}%`,
+                          background: barColor(task.status, hue.pastel),
+                        }}
                       />
                     </span>
                     <span className="tnum w-8 text-end text-caption text-ink-2">

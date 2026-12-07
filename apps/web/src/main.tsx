@@ -25,7 +25,8 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
         <div className="w-full max-w-md rounded-lg border border-line bg-surface p-6">
           <h1 className="text-heading">The prototype hit an error</h1>
           <p className="mt-2 text-body text-ink-2">
-            We couldn't draw this screen. Saved demo data in this browser may be out of date. Clear it and reload to start from a clean copy.
+            We couldn't draw this screen. Saved demo data in this browser may be out of date. Clear it and reload to start from a clean
+            copy.
           </p>
           <p className="mono mt-3 rounded-md bg-paper px-3 py-2 text-caption text-ink-2">{this.state.error.message}</p>
           <div className="mt-5 flex gap-2">
@@ -44,7 +45,11 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
             >
               Clear demo data and reload
             </button>
-            <button type="button" className="h-9 rounded-md border border-line-2 bg-surface px-3.5 text-label hover:bg-paper" onClick={() => window.location.reload()}>
+            <button
+              type="button"
+              className="h-9 rounded-md border border-line-2 bg-surface px-3.5 text-label hover:bg-paper"
+              onClick={() => window.location.reload()}
+            >
               Reload
             </button>
           </div>

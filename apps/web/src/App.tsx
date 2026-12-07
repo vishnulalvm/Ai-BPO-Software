@@ -49,16 +49,24 @@ export default function App() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-surface">
-      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:start-3 focus:top-3 focus:z-(--z-tooltip) focus:rounded-md focus:bg-ink focus:px-3 focus:py-2 focus:text-label focus:text-paper">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:absolute focus:start-3 focus:top-3 focus:z-(--z-tooltip) focus:rounded-md focus:bg-ink focus:px-3 focus:py-2 focus:text-label focus:text-paper"
+      >
         Skip to content
       </a>
 
       <Header page={route.page} />
 
-      <main id="main" tabIndex={-1} className={cn("quiet-scroll min-h-0 flex-1 outline-none", fill ? "overflow-hidden" : "overflow-y-auto")}>
+      <main
+        id="main"
+        tabIndex={-1}
+        className={cn("quiet-scroll min-h-0 flex-1 outline-none", fill ? "overflow-hidden" : "overflow-y-auto")}
+      >
         {route.page === "chat" && <ChatPage chatId={route.param} />}
         {route.page === "board" && <Board key={route.query.get("filter") ?? "all"} initialFilter={route.query.get("filter")} />}
-        {route.page === "agents" && (route.param ? <AgentBuilder key={route.param} agentId={route.param === "new" ? undefined : route.param} /> : <Agents />)}
+        {route.page === "agents" &&
+          (route.param ? <AgentBuilder key={route.param} agentId={route.param === "new" ? undefined : route.param} /> : <Agents />)}
         {route.page === "settings" && <Settings section={route.query.get("section")} onReset={() => setConfirmReset(true)} />}
       </main>
 

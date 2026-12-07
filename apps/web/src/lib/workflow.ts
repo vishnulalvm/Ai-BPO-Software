@@ -26,7 +26,12 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
     help: "Start the workflow",
     icon: Zap,
     fields: [
-      { key: "source", label: "Starts when", type: "select", options: ["New email arrives", "New file in folder", "On a schedule", "New row in a sheet", "Started by hand"] },
+      {
+        key: "source",
+        label: "Starts when",
+        type: "select",
+        options: ["New email arrives", "New file in folder", "On a schedule", "New row in a sheet", "Started by hand"],
+      },
       { key: "detail", label: "Details", type: "text", placeholder: "accounts@company.com, or every weekday at 9 AM" },
     ],
     defaults: { source: "New email arrives", detail: "" },
@@ -37,7 +42,12 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
     icon: Play,
     fields: [
       { key: "tool", label: "Tool", type: "tool" },
-      { key: "instruction", label: "Instruction", type: "textarea", placeholder: "Read the invoice and pull out the vendor, amount and due date." },
+      {
+        key: "instruction",
+        label: "Instruction",
+        type: "textarea",
+        placeholder: "Read the invoice and pull out the vendor, amount and due date.",
+      },
     ],
     defaults: { tool: "", instruction: "" },
   },
@@ -53,8 +63,18 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
     help: "Wait for a person",
     icon: CircleCheckBig,
     fields: [
-      { key: "approver", label: "Approver", type: "select", options: ["Operations manager", "Finance head", "Department lead", "Anyone on the team"] },
-      { key: "timeout", label: "If nobody answers", type: "select", options: ["Keep waiting", "Remind after 4 hours", "Reject after 1 day"] },
+      {
+        key: "approver",
+        label: "Approver",
+        type: "select",
+        options: ["Operations manager", "Finance head", "Department lead", "Anyone on the team"],
+      },
+      {
+        key: "timeout",
+        label: "If nobody answers",
+        type: "select",
+        options: ["Keep waiting", "Remind after 4 hours", "Reject after 1 day"],
+      },
     ],
     defaults: { approver: "Operations manager", timeout: "Remind after 4 hours" },
   },

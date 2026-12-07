@@ -20,7 +20,15 @@ const REPEAT_OPTIONS: { value: RepeatChoice; label: string }[] = [
   { value: "month", label: "Monthly" },
 ];
 
-export function NewTaskModal({ agentId, repeat: initialRepeat = "none", onClose }: { agentId?: string; repeat?: RepeatChoice; onClose: () => void }) {
+export function NewTaskModal({
+  agentId,
+  repeat: initialRepeat = "none",
+  onClose,
+}: {
+  agentId?: string;
+  repeat?: RepeatChoice;
+  onClose: () => void;
+}) {
   const agents = useStore((s) => s.agents).filter((a) => a.enabled);
   const addTask = useStore((s) => s.addTask);
   const addSchedule = useStore((s) => s.addSchedule);
@@ -61,7 +69,11 @@ export function NewTaskModal({ agentId, repeat: initialRepeat = "none", onClose 
   return (
     <Modal
       title={rule ? "Add a repeating task" : "Add a task"}
-      description={rule ? "The agent gets a fresh copy of this task on every run." : "The task joins the agent's queue. In this prototype it stays queued and nothing runs."}
+      description={
+        rule
+          ? "The agent gets a fresh copy of this task on every run."
+          : "The task joins the agent's queue. In this prototype it stays queued and nothing runs."
+      }
       onClose={onClose}
       footer={
         <>
@@ -187,7 +199,10 @@ export function NewTaskModal({ agentId, repeat: initialRepeat = "none", onClose 
                 role="radio"
                 aria-checked={repeat === opt.value}
                 onClick={() => setRepeat(opt.value)}
-                className={cn("h-8 rounded-lg text-label transition-colors", repeat === opt.value ? "bg-surface text-ink shadow-card" : "font-normal text-ink-2 hover:text-ink")}
+                className={cn(
+                  "h-8 rounded-lg text-label transition-colors",
+                  repeat === opt.value ? "bg-surface text-ink shadow-card" : "font-normal text-ink-2 hover:text-ink",
+                )}
               >
                 {opt.label}
               </button>
@@ -223,7 +238,9 @@ export function NewTaskModal({ agentId, repeat: initialRepeat = "none", onClose 
                     )}
                   </Field>
                 )}
-                <Field label="At">{(id) => <TextInput id={id} type="time" required value={time} onChange={(e) => setTime(e.target.value || "09:00")} />}</Field>
+                <Field label="At">
+                  {(id) => <TextInput id={id} type="time" required value={time} onChange={(e) => setTime(e.target.value || "09:00")} />}
+                </Field>
               </div>
               <p className="flex items-center gap-1.5 text-caption text-ink-2">
                 <CalendarClock className="size-3.5 shrink-0" />

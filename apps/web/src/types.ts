@@ -16,17 +16,7 @@ export interface Company {
   user: { name: string; role: string; email: string };
 }
 
-export type AgentIconKey =
-  | "calculator"
-  | "trending"
-  | "cart"
-  | "package"
-  | "users"
-  | "headset"
-  | "truck"
-  | "file"
-  | "megaphone"
-  | "wrench";
+export type AgentIconKey = "calculator" | "trending" | "cart" | "package" | "users" | "headset" | "truck" | "file" | "megaphone" | "wrench";
 
 export type AgentHue = "indigo" | "teal" | "amber" | "rose" | "green" | "blue" | "plum" | "slate";
 
@@ -87,15 +77,7 @@ export interface Workflow {
   edges: WorkflowEdge[];
 }
 
-export type TaskStatus =
-  | "queued"
-  | "running"
-  | "waiting_approval"
-  | "paused"
-  | "completed"
-  | "failed"
-  | "rejected"
-  | "cancelled";
+export type TaskStatus = "queued" | "running" | "waiting_approval" | "paused" | "completed" | "failed" | "rejected" | "cancelled";
 
 export type Priority = "low" | "medium" | "high" | "urgent";
 

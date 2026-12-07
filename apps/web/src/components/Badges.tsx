@@ -49,7 +49,11 @@ export function AgentMark({ agent, size = "md" }: { agent: Pick<Agent, "icon" | 
   const box = { sm: "size-6 rounded-[5px]", md: "size-8 rounded-md", lg: "size-11 rounded-lg" }[size];
   const icon = { sm: "size-3.5", md: "size-4", lg: "size-5.5" }[size];
   return (
-    <span aria-hidden="true" className={cn("inline-flex shrink-0 items-center justify-center", box)} style={{ background: hue.pastel, color: hue.fg }}>
+    <span
+      aria-hidden="true"
+      className={cn("inline-flex shrink-0 items-center justify-center", box)}
+      style={{ background: hue.pastel, color: hue.fg }}
+    >
       <Icon className={icon} strokeWidth={2} />
     </span>
   );
@@ -66,12 +70,13 @@ const TASK_TONE: Record<TaskStatus, string> = {
   cancelled: "bg-paper-2 text-ink-2",
 };
 
-
 /** Labels come from Settings so each business can use its own words. */
 export function StatusBadge({ status }: { status: TaskStatus }) {
   const label = useStore((s) => s.settings.statusLabels[status]);
   return (
-    <span className={cn("inline-flex h-5.5 items-center gap-1.5 rounded px-1.5 text-caption font-medium whitespace-nowrap", TASK_TONE[status])}>
+    <span
+      className={cn("inline-flex h-5.5 items-center gap-1.5 rounded px-1.5 text-caption font-medium whitespace-nowrap", TASK_TONE[status])}
+    >
       {label}
     </span>
   );
@@ -100,10 +105,15 @@ export function PriorityBadge({ priority, showLabel = true }: { priority: Priori
   );
 }
 
-
 export function AgentStatusLabel({ status }: { status: AgentStatus }) {
   return (
-    <span className={cn("inline-flex items-center gap-1.5 text-caption whitespace-nowrap", status === "attention" ? "font-medium text-bad" : "text-ink-2")} title={AGENT_STATUS_HELP[status]}>
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 text-caption whitespace-nowrap",
+        status === "attention" ? "font-medium text-bad" : "text-ink-2",
+      )}
+      title={AGENT_STATUS_HELP[status]}
+    >
       {AGENT_STATUS_LABEL[status]}
     </span>
   );

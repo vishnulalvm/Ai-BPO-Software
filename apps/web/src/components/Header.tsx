@@ -20,7 +20,14 @@ export function Logo() {
         </linearGradient>
       </defs>
       <rect width="32" height="32" rx="9" fill="url(#logo-grad)" />
-      <path d="M9 21V11h6.5a3.5 3.5 0 0 1 0 7H13" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="M9 21V11h6.5a3.5 3.5 0 0 1 0 7H13"
+        fill="none"
+        stroke="#fff"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
       <circle cx="22" cy="20.5" r="1.9" fill="#fff" />
     </svg>
   );

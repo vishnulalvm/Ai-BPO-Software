@@ -54,26 +54,40 @@ export function Agents() {
                 />
                 <div className="relative flex items-start gap-3 p-4 pb-0">
                   <span
-                    className={cn("flex size-11 shrink-0 items-center justify-center rounded-xl transition-transform duration-300 group-hover:scale-105 group-hover:-rotate-3", !agent.enabled && "grayscale")}
+                    className={cn(
+                      "flex size-11 shrink-0 items-center justify-center rounded-xl transition-transform duration-300 group-hover:scale-105 group-hover:-rotate-3",
+                      !agent.enabled && "grayscale",
+                    )}
                     style={{ background: hue.pastel, color: hue.fg }}
                   >
                     <Icon className="size-5" strokeWidth={2.25} />
                   </span>
                   <div className="min-w-0 flex-1">
                     <h2 className="flex items-center gap-1 text-heading">
-                      <a href={href(`/agents/${agent.id}`)} className="truncate outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:outline-2 focus-visible:after:outline-accent">
+                      <a
+                        href={href(`/agents/${agent.id}`)}
+                        className="truncate outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:outline-2 focus-visible:after:outline-accent"
+                      >
                         {agent.name}
                       </a>
                       <ArrowUpRight className="size-3.5 shrink-0 -translate-x-1 text-ink-3 opacity-0 transition-all group-hover:translate-x-0 group-hover:opacity-100" />
                     </h2>
-                    <p className="truncate text-caption text-ink-2">{departments.find((d) => d.id === agent.departmentId)?.name ?? "No department"}</p>
+                    <p className="truncate text-caption text-ink-2">
+                      {departments.find((d) => d.id === agent.departmentId)?.name ?? "No department"}
+                    </p>
                   </div>
                   <span className="relative z-1 pt-0.5">
-                    <Switch checked={agent.enabled} onChange={(enabled) => updateAgent(agent.id, { enabled })} label={`${agent.name} enabled`} />
+                    <Switch
+                      checked={agent.enabled}
+                      onChange={(enabled) => updateAgent(agent.id, { enabled })}
+                      label={`${agent.name} enabled`}
+                    />
                   </span>
                 </div>
 
-                <p className={cn("relative mt-3 line-clamp-2 min-h-10 flex-1 px-4 text-body", agent.enabled ? "text-ink-2" : "text-ink-3")}>{agent.description || "No description yet."}</p>
+                <p className={cn("relative mt-3 line-clamp-2 min-h-10 flex-1 px-4 text-body", agent.enabled ? "text-ink-2" : "text-ink-3")}>
+                  {agent.description || "No description yet."}
+                </p>
 
                 <dl className="relative mx-4 mt-4 grid grid-cols-3 divide-x divide-line rounded-xl bg-paper text-center">
                   <div className="py-2">
@@ -99,10 +113,14 @@ export function Agents() {
                     ) : (
                       <span className="rounded-md bg-paper-2 px-1.5 font-medium text-ink-3">Off</span>
                     )}
-                    <span aria-hidden="true" className="text-line-2">·</span>
+                    <span aria-hidden="true" className="text-line-2">
+                      ·
+                    </span>
                     <Workflow className="size-3.5" />
                     {pluralize(steps, "step")}
-                    <span aria-hidden="true" className="text-line-2">·</span>
+                    <span aria-hidden="true" className="text-line-2">
+                      ·
+                    </span>
                     {PROVIDER_LABEL[agent.provider]}
                   </span>
                   <ToolStack toolIds={agent.tools} max={3} />

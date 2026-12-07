@@ -1,4 +1,19 @@
-import { ArrowRightLeft, Ban, Bot, CircleAlert, CircleCheck, Copy, Eye, FileText, Pause, Play, RotateCcw, ShieldCheck, User, X } from "lucide-react";
+import {
+  ArrowRightLeft,
+  Ban,
+  Bot,
+  CircleAlert,
+  CircleCheck,
+  Copy,
+  Eye,
+  FileText,
+  Pause,
+  Play,
+  RotateCcw,
+  ShieldCheck,
+  User,
+  X,
+} from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { cn, fullTime, money, relative } from "../lib/format";
 import { href } from "../lib/route";
@@ -75,7 +90,12 @@ function ApprovalPanel({ approval, task }: { approval: Approval; task: Task }) {
 function DecisionNote({ approval }: { approval: Approval }) {
   const approved = approval.status === "approved";
   return (
-    <div className={cn("flex items-start gap-2.5 rounded-lg border px-4 py-3", approved ? "border-ok/25 bg-ok-soft/60" : "border-bad/25 bg-bad-soft/60")}>
+    <div
+      className={cn(
+        "flex items-start gap-2.5 rounded-lg border px-4 py-3",
+        approved ? "border-ok/25 bg-ok-soft/60" : "border-bad/25 bg-bad-soft/60",
+      )}
+    >
       {approved ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" /> : <CircleAlert className="mt-0.5 size-4 shrink-0 text-bad" />}
       <p className="text-label font-normal text-ink">
         <span className="font-medium">{approved ? "Approved" : "Rejected"}</span>
@@ -110,8 +130,12 @@ function HandoffHistory({ task }: { task: Task }) {
                 <p className="flex items-center gap-1 text-caption text-ink-2">
                   {h.by === "agent" ? <Bot className="size-3" /> : <User className="size-3" />}
                   {h.by === "agent" ? "Passed on by the agent" : "Moved by a person"}
-                  <span aria-hidden="true" className="px-1 text-line-2">·</span>
-                  <time dateTime={h.at} title={fullTime(h.at)}>{relative(h.at)}</time>
+                  <span aria-hidden="true" className="px-1 text-line-2">
+                    ·
+                  </span>
+                  <time dateTime={h.at} title={fullTime(h.at)}>
+                    {relative(h.at)}
+                  </time>
                 </p>
                 {h.note && <p className="mt-1 rounded-md bg-paper px-2.5 py-1.5 text-caption text-ink">“{h.note}”</p>}
               </div>
@@ -158,7 +182,9 @@ function DrawerBody({ task }: { task: Task }) {
   const toast = useStore((s) => s.toast);
   const agent = useStore((s) => s.agents.find((a) => a.id === task.agentId));
   const department = useStore((s) => s.company.departments.find((d) => d.id === agent?.departmentId)?.name);
-  const approval = useStore((s) => s.approvals.filter((a) => a.taskId === task.id).sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))[0]);
+  const approval = useStore(
+    (s) => s.approvals.filter((a) => a.taskId === task.id).sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))[0],
+  );
   const outputRef = useRef<HTMLDivElement>(null);
   useOverlay(ref, () => close(null));
 
@@ -213,7 +239,11 @@ function DrawerBody({ task }: { task: Task }) {
               <dt className="text-caption text-ink-2">Agent</dt>
               <dd className="mt-1">
                 {agent ? (
-                  <a href={href(`/agents/${agent.id}`)} onClick={() => close(null)} className="flex items-center gap-2 rounded hover:underline hover:underline-offset-4">
+                  <a
+                    href={href(`/agents/${agent.id}`)}
+                    onClick={() => close(null)}
+                    className="flex items-center gap-2 rounded hover:underline hover:underline-offset-4"
+                  >
                     <AgentMark agent={agent} size="sm" />
                     <span className="min-w-0">
                       <span className="block truncate text-label">{agent.name}</span>
@@ -230,17 +260,29 @@ function DrawerBody({ task }: { task: Task }) {
             </div>
             <div>
               <dt className="text-caption text-ink-2">Status</dt>
-              <dd className="mt-1 flex h-6 items-center"><StatusBadge status={task.status} /></dd>
+              <dd className="mt-1 flex h-6 items-center">
+                <StatusBadge status={task.status} />
+              </dd>
             </div>
             <div>
               <dt className="text-caption text-ink-2">Priority</dt>
-              <dd className="mt-1 flex h-6 items-center"><PriorityBadge priority={task.priority} /></dd>
+              <dd className="mt-1 flex h-6 items-center">
+                <PriorityBadge priority={task.priority} />
+              </dd>
             </div>
           </dl>
           <p className="mt-3 text-caption text-ink-2">
-            Created <time dateTime={task.createdAt} title={fullTime(task.createdAt)}>{relative(task.createdAt).toLowerCase()}</time>
-            <span aria-hidden="true" className="px-1.5 text-line-2">/</span>
-            Updated <time dateTime={task.updatedAt} title={fullTime(task.updatedAt)}>{relative(task.updatedAt).toLowerCase()}</time>
+            Created{" "}
+            <time dateTime={task.createdAt} title={fullTime(task.createdAt)}>
+              {relative(task.createdAt).toLowerCase()}
+            </time>
+            <span aria-hidden="true" className="px-1.5 text-line-2">
+              /
+            </span>
+            Updated{" "}
+            <time dateTime={task.updatedAt} title={fullTime(task.updatedAt)}>
+              {relative(task.updatedAt).toLowerCase()}
+            </time>
           </p>
         </header>
 
@@ -270,7 +312,15 @@ function DrawerBody({ task }: { task: Task }) {
               <Progress
                 value={task.progress}
                 label="Task progress"
-                tone={task.status === "failed" || task.status === "rejected" ? "bad" : task.status === "completed" ? "ok" : task.status === "waiting_approval" ? "warn" : "accent"}
+                tone={
+                  task.status === "failed" || task.status === "rejected"
+                    ? "bad"
+                    : task.status === "completed"
+                      ? "ok"
+                      : task.status === "waiting_approval"
+                        ? "warn"
+                        : "accent"
+                }
               />
               <span className="tnum w-10 shrink-0 text-end text-label">{task.progress}%</span>
             </div>
@@ -311,12 +361,20 @@ function DrawerBody({ task }: { task: Task }) {
               )}
               {task.validation && (
                 <p className={cn("mt-3 flex items-start gap-2 text-caption", task.validation.ok ? "text-ok" : "text-bad")}>
-                  {task.validation.ok ? <CircleCheck className="mt-px size-3.5 shrink-0" /> : <CircleAlert className="mt-px size-3.5 shrink-0" />}
+                  {task.validation.ok ? (
+                    <CircleCheck className="mt-px size-3.5 shrink-0" />
+                  ) : (
+                    <CircleAlert className="mt-px size-3.5 shrink-0" />
+                  )}
                   <span className="text-ink">{task.validation.text}</span>
                 </p>
               )}
               {task.output && (
-                <div ref={outputRef} tabIndex={-1} className="mt-3 rounded-md bg-paper px-3 py-2.5 outline-none focus:ring-2 focus:ring-accent/30">
+                <div
+                  ref={outputRef}
+                  tabIndex={-1}
+                  className="mt-3 rounded-md bg-paper px-3 py-2.5 outline-none focus:ring-2 focus:ring-accent/30"
+                >
                   <p className="text-caption text-ink-2">Result</p>
                   <p className="mt-0.5 text-label font-normal text-ink">{task.output}</p>
                 </div>
@@ -331,9 +389,13 @@ function DrawerBody({ task }: { task: Task }) {
 
         <footer className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3 sm:px-6">
           {task.status === "paused" ? (
-            <Button icon={<Play className="size-4" />} onClick={() => run(task.id, "resume")}>Resume task</Button>
+            <Button icon={<Play className="size-4" />} onClick={() => run(task.id, "resume")}>
+              Resume task
+            </Button>
           ) : (
-            <Button icon={<Pause className="size-4" />} disabled={!can.pause} onClick={() => run(task.id, "pause")}>Pause task</Button>
+            <Button icon={<Pause className="size-4" />} disabled={!can.pause} onClick={() => run(task.id, "pause")}>
+              Pause task
+            </Button>
           )}
           <Button
             icon={<ArrowRightLeft className="size-4" />}
@@ -343,7 +405,9 @@ function DrawerBody({ task }: { task: Task }) {
           >
             Hand off
           </Button>
-          <Button icon={<RotateCcw className="size-4" />} disabled={!can.retry} onClick={() => run(task.id, "retry")}>Retry</Button>
+          <Button icon={<RotateCcw className="size-4" />} disabled={!can.retry} onClick={() => run(task.id, "retry")}>
+            Retry
+          </Button>
           <Button
             icon={<Eye className="size-4" />}
             disabled={!can.output}
@@ -354,7 +418,13 @@ function DrawerBody({ task }: { task: Task }) {
           >
             View output
           </Button>
-          <Button variant="danger" className="ms-auto" icon={<Ban className="size-4" />} disabled={!can.cancel} onClick={() => run(task.id, "cancel")}>
+          <Button
+            variant="danger"
+            className="ms-auto"
+            icon={<Ban className="size-4" />}
+            disabled={!can.cancel}
+            onClick={() => run(task.id, "cancel")}
+          >
             Cancel task
           </Button>
         </footer>

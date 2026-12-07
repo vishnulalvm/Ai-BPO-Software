@@ -80,7 +80,10 @@ function HandoffForm({ taskId }: { taskId: string }) {
                   </span>
                 </span>
                 <span
-                  className={cn("flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors", checked ? "border-transparent text-white" : "border-line-2")}
+                  className={cn(
+                    "flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors",
+                    checked ? "border-transparent text-white" : "border-line-2",
+                  )}
                   style={checked ? { background: hue.fg } : undefined}
                 >
                   {checked && <Check className="size-3" strokeWidth={3} />}

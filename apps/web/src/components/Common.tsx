@@ -22,7 +22,19 @@ export function PageHeader({ title, summary, actions }: PageHeaderProps) {
 }
 
 /** A plain bordered surface. Sections are grouped by rules, not by shadows. */
-export function Panel({ title, aside, children, className, flush }: { title?: string; aside?: ReactNode; children: ReactNode; className?: string; flush?: boolean }) {
+export function Panel({
+  title,
+  aside,
+  children,
+  className,
+  flush,
+}: {
+  title?: string;
+  aside?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  flush?: boolean;
+}) {
   return (
     <section className={cn("rounded-lg border border-line bg-surface", className)}>
       {title && (

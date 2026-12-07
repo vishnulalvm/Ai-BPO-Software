@@ -1,4 +1,19 @@
-import { ArrowRightLeft, Ban, Check, ChevronRight, CircleAlert, Clock3, Flag, ListChecks, Paperclip, Pause, Play, Repeat, RotateCcw, Wrench } from "lucide-react";
+import {
+  ArrowRightLeft,
+  Ban,
+  Check,
+  ChevronRight,
+  CircleAlert,
+  Clock3,
+  Flag,
+  ListChecks,
+  Paperclip,
+  Pause,
+  Play,
+  Repeat,
+  RotateCcw,
+  Wrench,
+} from "lucide-react";
 import type { CSSProperties } from "react";
 import { cn, money, relative } from "../lib/format";
 import type { TaskAction } from "../store/useStore";
@@ -48,7 +63,10 @@ export function StatusChip({ task, agent, label }: { task: Task; agent: Agent; l
   switch (task.status) {
     case "running":
       return (
-        <span className="inline-flex h-6 items-center gap-1.5 rounded-md px-1.5 text-caption font-medium" style={{ background: hue.bg, color: hue.fg }}>
+        <span
+          className="inline-flex h-6 items-center gap-1.5 rounded-md px-1.5 text-caption font-medium"
+          style={{ background: hue.bg, color: hue.fg }}
+        >
           {label}
         </span>
       );
@@ -147,7 +165,9 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
       <p className="mt-0.5 truncate text-caption text-ink-2">
         {task.scheduleId && <Repeat aria-label="Repeating task" className="me-1 inline size-3 -translate-y-px text-accent" />}
         <span className="mono">{task.id}</span>
-        <span aria-hidden="true" className="px-1.5 text-line-2">·</span>
+        <span aria-hidden="true" className="px-1.5 text-line-2">
+          ·
+        </span>
         {task.category}
       </p>
       <HandoffTrail task={task} />
@@ -238,7 +258,11 @@ export function HandoffTrail({ task }: { task: Task }) {
               {i > 0 && <ChevronRight className="size-3 text-ink-3" />}
               <span
                 title={agent.name}
-                className={cn("flex size-5 items-center justify-center rounded-[5px] transition-opacity", stop.when === "next" && "border border-dashed opacity-70", stop.when === "past" && "opacity-55")}
+                className={cn(
+                  "flex size-5 items-center justify-center rounded-[5px] transition-opacity",
+                  stop.when === "next" && "border border-dashed opacity-70",
+                  stop.when === "past" && "opacity-55",
+                )}
                 style={stop.when === "next" ? { borderColor: hue.fg, color: hue.fg } : { background: hue.pastel, color: hue.fg }}
               >
                 <Icon className="size-3" strokeWidth={2.25} />
@@ -248,9 +272,7 @@ export function HandoffTrail({ task }: { task: Task }) {
         })}
       </span>
       <span className="truncate">{text}</span>
-      <span className="sr-only">
-        {stops.map((s) => agents.find((a) => a.id === s.id)?.name).join(", then ")}
-      </span>
+      <span className="sr-only">{stops.map((s) => agents.find((a) => a.id === s.id)?.name).join(", then ")}</span>
     </div>
   );
 }
@@ -260,7 +282,8 @@ export function HandoffTrail({ task }: { task: Task }) {
  */
 
 // relative z-1 lifts these above the title's full-card click layer.
-const PRESSABLE = "relative z-1 rounded-md outline-none transition-[filter,box-shadow] hover:brightness-95 focus-visible:ring-2 focus-visible:ring-accent/40";
+const PRESSABLE =
+  "relative z-1 rounded-md outline-none transition-[filter,box-shadow] hover:brightness-95 focus-visible:ring-2 focus-visible:ring-accent/40";
 
 function PriorityControl({ task }: { task: Task }) {
   const setPriority = useStore((s) => s.setTaskPriority);
@@ -271,7 +294,12 @@ function PriorityControl({ task }: { task: Task }) {
       width="w-44"
       heading="Priority"
       trigger={(props) => (
-        <button type="button" {...props} aria-label={`Priority: ${PRIORITY_LABEL[task.priority]}. Change priority`} className={cn("flex", PRESSABLE)}>
+        <button
+          type="button"
+          {...props}
+          aria-label={`Priority: ${PRIORITY_LABEL[task.priority]}. Change priority`}
+          className={cn("flex", PRESSABLE)}
+        >
           <PriorityPill priority={task.priority} />
         </button>
       )}
@@ -311,12 +339,19 @@ function StatusControl({ task, agent, label }: { task: Task; agent: Agent; label
       width="w-56"
       heading={label}
       trigger={(props) => (
-        <button type="button" {...props} aria-label={`Status: ${label}. Hand off, pause, resume or cancel`} className={cn("flex", PRESSABLE)}>
+        <button
+          type="button"
+          {...props}
+          aria-label={`Status: ${label}. Hand off, pause, resume or cancel`}
+          className={cn("flex", PRESSABLE)}
+        >
           <StatusChip task={task} agent={agent} label={label} />
         </button>
       )}
       items={[
-        ...(task.status === "waiting_approval" ? [] : [{ label: "Hand off to…", icon: <ArrowRightLeft />, hint: "Pass it to another agent", onSelect: () => startHandoff(task.id) }]),
+        ...(task.status === "waiting_approval"
+          ? []
+          : [{ label: "Hand off to…", icon: <ArrowRightLeft />, hint: "Pass it to another agent", onSelect: () => startHandoff(task.id) }]),
         ...actions.map((action) => ({ ...ACTION_ITEM[action], onSelect: () => run(task.id, action) })),
       ]}
     />
@@ -333,7 +368,12 @@ function ToolsControl({ toolIds }: { toolIds: string[] }) {
       width="w-64"
       heading="Connected apps"
       trigger={(props) => (
-        <button type="button" {...props} aria-label={`Connected apps: ${tools.map((t) => t.name).join(", ")}`} className={cn("flex rounded-full", PRESSABLE)}>
+        <button
+          type="button"
+          {...props}
+          aria-label={`Connected apps: ${tools.map((t) => t.name).join(", ")}`}
+          className={cn("flex rounded-full", PRESSABLE)}
+        >
           <ToolStack toolIds={toolIds} />
         </button>
       )}

@@ -85,10 +85,20 @@ interface Actions {
   advanceRelays: () => void;
 
   /** Sends a message to one or more agents. Creates a chat when chatId is null. Returns the chat id. */
-  sendChat: (chatId: string | null, input: { text: string; agentIds: string[]; attachments: Attachment[]; mode?: "each" | "relay" }) => string;
+  sendChat: (
+    chatId: string | null,
+    input: { text: string; agentIds: string[]; attachments: Attachment[]; mode?: "each" | "relay" },
+  ) => string;
   deleteChat: (chatId: string) => void;
 
-  addSchedule: (input: { title: string; description: string; agentId: string; priority: Priority; repeat: RepeatRule; runNow: boolean }) => void;
+  addSchedule: (input: {
+    title: string;
+    description: string;
+    agentId: string;
+    priority: Priority;
+    repeat: RepeatRule;
+    runNow: boolean;
+  }) => void;
   updateSchedule: (scheduleId: string, patch: Partial<Pick<Schedule, "paused" | "priority" | "repeat">>) => void;
   deleteSchedule: (scheduleId: string) => void;
   runScheduleNow: (scheduleId: string) => void;
@@ -189,9 +199,7 @@ export const useStore = create<State>()(
       const record = (event: Omit<ActivityEvent, "id" | "at">) =>
         set((s) => ({
           activity: [{ ...event, id: uid("EVT"), at: nowIso() }, ...s.activity],
-          agents: event.agentId
-            ? s.agents.map((a) => (a.id === event.agentId ? { ...a, lastActivityAt: nowIso() } : a))
-            : s.agents,
+          agents: event.agentId ? s.agents.map((a) => (a.id === event.agentId ? { ...a, lastActivityAt: nowIso() } : a)) : s.agents,
         }));
 
       const patchTask = (taskId: string, fn: (task: Task) => Task) =>
@@ -215,8 +223,7 @@ export const useStore = create<State>()(
 
         openTask: (taskId) => set({ drawerTaskId: taskId }),
 
-        toast: (message, tone = "success") =>
-          set((s) => ({ toasts: [...s.toasts.slice(-2), { id: uid("toast"), tone, message }] })),
+        toast: (message, tone = "success") => set((s) => ({ toasts: [...s.toasts.slice(-2), { id: uid("toast"), tone, message }] })),
 
         dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
@@ -279,7 +286,11 @@ export const useStore = create<State>()(
           const task = get().tasks.find((t) => t.id === taskId);
           if (!task || task.priority === priority) return;
           const label = { low: "Low", medium: "Medium", high: "High", urgent: "Urgent" }[priority];
-          patchTask(taskId, (t) => ({ ...t, priority, log: [...t.log, taskEvent(`Priority set to ${label} by ${get().company.user.name}`, "info")] }));
+          patchTask(taskId, (t) => ({
+            ...t,
+            priority,
+            log: [...t.log, taskEvent(`Priority set to ${label} by ${get().company.user.name}`, "info")],
+          }));
           get().toast(`Priority set to ${label}`, "info");
         },
 
@@ -311,7 +322,18 @@ export const useStore = create<State>()(
           get().toast(outcome.toast, "info");
         },
 
-        addTask: ({ title, description, agentId, priority, attachments, channel = "Workspace", quiet, scheduleId, category = "Manual task", route: chosen }) => {
+        addTask: ({
+          title,
+          description,
+          agentId,
+          priority,
+          attachments,
+          channel = "Workspace",
+          quiet,
+          scheduleId,
+          category = "Manual task",
+          route: chosen,
+        }) => {
           const prefix = agentId.slice(0, 3).toUpperCase();
           const id = `${prefix}-${Math.floor(1000 + Math.random() * 9000)}`;
           const at = nowIso();
@@ -364,10 +386,26 @@ export const useStore = create<State>()(
             set((s) => ({ typing: { ...s.typing, [id]: [first] } }));
             window.setTimeout(() => {
               const agents = get().agents;
-              const taskId = get().addTask({ title, description: text.trim(), agentId: first, priority: "medium", attachments, channel: "Chat", quiet: true, route: rest });
+              const taskId = get().addTask({
+                title,
+                description: text.trim(),
+                agentId: first,
+                priority: "medium",
+                attachments,
+                channel: "Chat",
+                quiet: true,
+                route: rest,
+              });
               const names = rest.map((a) => agents.find((x) => x.id === a)?.name ?? "the next agent");
               const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and then ${names[names.length - 1]}` : names[0];
-              const reply: ChatMessage = { id: uid("msg"), at: nowIso(), role: "agent", agentId: first, taskId, text: `Got it. I'll do my part first, then hand it to ${list}.` };
+              const reply: ChatMessage = {
+                id: uid("msg"),
+                at: nowIso(),
+                role: "agent",
+                agentId: first,
+                taskId,
+                text: `Got it. I'll do my part first, then hand it to ${list}.`,
+              };
               set((s) => ({
                 chats: s.chats.map((c) => (c.id === id ? { ...c, updatedAt: reply.at, messages: [...c.messages, reply] } : c)),
                 typing: { ...s.typing, [id]: [] },
@@ -378,24 +416,39 @@ export const useStore = create<State>()(
 
           // Each agent queues a task and answers after a short, staggered pause, so the thread feels alive.
           agentIds.forEach((agentId, i) => {
-            window.setTimeout(() => {
-              const agent = get().agents.find((a) => a.id === agentId);
-              if (!agent) return;
-              const taskId = get().addTask({ title, description: text.trim(), agentId, priority: "medium", attachments, channel: "Chat", quiet: true });
-              const files = attachments.length ? ` I'll work from ${attachments.length === 1 ? "the attached file" : `the ${attachments.length} attached files`}.` : "";
-              const reply: ChatMessage = {
-                id: uid("msg"),
-                at: nowIso(),
-                role: "agent",
-                agentId,
-                taskId,
-                text: agent.paused ? `I'm paused right now, so I've queued this and will start when I'm resumed.${files}` : `Got it. I've added this to my queue.${files}`,
-              };
-              set((s) => ({
-                chats: s.chats.map((c) => (c.id === id ? { ...c, updatedAt: reply.at, messages: [...c.messages, reply] } : c)),
-                typing: { ...s.typing, [id]: (s.typing[id] ?? []).filter((a) => a !== agentId) },
-              }));
-            }, 700 + i * 450);
+            window.setTimeout(
+              () => {
+                const agent = get().agents.find((a) => a.id === agentId);
+                if (!agent) return;
+                const taskId = get().addTask({
+                  title,
+                  description: text.trim(),
+                  agentId,
+                  priority: "medium",
+                  attachments,
+                  channel: "Chat",
+                  quiet: true,
+                });
+                const files = attachments.length
+                  ? ` I'll work from ${attachments.length === 1 ? "the attached file" : `the ${attachments.length} attached files`}.`
+                  : "";
+                const reply: ChatMessage = {
+                  id: uid("msg"),
+                  at: nowIso(),
+                  role: "agent",
+                  agentId,
+                  taskId,
+                  text: agent.paused
+                    ? `I'm paused right now, so I've queued this and will start when I'm resumed.${files}`
+                    : `Got it. I've added this to my queue.${files}`,
+                };
+                set((s) => ({
+                  chats: s.chats.map((c) => (c.id === id ? { ...c, updatedAt: reply.at, messages: [...c.messages, reply] } : c)),
+                  typing: { ...s.typing, [id]: (s.typing[id] ?? []).filter((a) => a !== agentId) },
+                }));
+              },
+              700 + i * 450,
+            );
           });
           return id;
         },
@@ -472,7 +525,9 @@ export const useStore = create<State>()(
               get().handoffTask(task.id, nextAgent, { by: "agent", note: workflowNote(agents, task.agentId, nextAgent) });
               continue;
             }
-            const chain = [...(task.handoffs ?? []).map((h) => h.from), task.agentId].map((id) => agents.find((a) => a.id === id)?.name ?? "an agent");
+            const chain = [...(task.handoffs ?? []).map((h) => h.from), task.agentId].map(
+              (id) => agents.find((a) => a.id === id)?.name ?? "an agent",
+            );
             patchTask(task.id, (t) => ({
               ...t,
               status: "completed",
@@ -535,7 +590,9 @@ export const useStore = create<State>()(
             scheduleId,
             quiet: true,
           });
-          set((s) => ({ schedules: s.schedules.map((sc) => (sc.id === scheduleId ? { ...sc, lastRunAt: nowIso(), runCount: sc.runCount + 1 } : sc)) }));
+          set((s) => ({
+            schedules: s.schedules.map((sc) => (sc.id === scheduleId ? { ...sc, lastRunAt: nowIso(), runCount: sc.runCount + 1 } : sc)),
+          }));
         },
 
         runDueSchedules: () => {
@@ -544,7 +601,11 @@ export const useStore = create<State>()(
             if (schedule.paused || new Date(schedule.nextRunAt) > now) continue;
             // One task per check, even if the app was closed through several due times: no flood of catch-up tasks.
             get().runScheduleNow(schedule.id);
-            set((s) => ({ schedules: s.schedules.map((sc) => (sc.id === schedule.id ? { ...sc, nextRunAt: nextRun(sc.repeat, now).toISOString() } : sc)) }));
+            set((s) => ({
+              schedules: s.schedules.map((sc) =>
+                sc.id === schedule.id ? { ...sc, nextRunAt: nextRun(sc.repeat, now).toISOString() } : sc,
+              ),
+            }));
             const agent = get().agents.find((a) => a.id === schedule.agentId);
             get().toast(`${agent?.name ?? "An agent"} picked up “${schedule.title}”`, "info");
           }
@@ -566,8 +627,7 @@ export const useStore = create<State>()(
           return id;
         },
 
-        updateAgent: (agentId, patch) =>
-          set((s) => ({ agents: s.agents.map((a) => (a.id === agentId ? { ...a, ...patch } : a)) })),
+        updateAgent: (agentId, patch) => set((s) => ({ agents: s.agents.map((a) => (a.id === agentId ? { ...a, ...patch } : a)) })),
 
         moveAgent: (agentId, direction) =>
           set((s) => {

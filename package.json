@@ -12,9 +12,11 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "prepare": "lefthook install || true"
   },
   "devDependencies": {
+    "lefthook": "^2.3.1",
     "prettier": "^3.10.2"
   }
 }

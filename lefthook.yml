@@ -1,0 +1,12 @@
+# Git hooks. Installed by `pnpm install` (prepare script) or `lefthook install`.
+pre-commit:
+  parallel: true
+  commands:
+    prettier:
+      glob: "*.{ts,tsx,js,json,css,yml,yaml}"
+      run: pnpm exec prettier --write {staged_files}
+      stage_fixed: true
+    eslint:
+      root: "apps/web/"
+      glob: "*.{ts,tsx}"
+      run: pnpm exec eslint --max-warnings=50 {staged_files}

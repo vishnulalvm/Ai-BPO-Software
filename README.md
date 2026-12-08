@@ -2,7 +2,7 @@
 
 A desktop-first platform where AI agents run business operations (accounts, sales, purchasing, inventory, support) for a company, and people approve the risky actions.
 
-**Current state: agents work on tasks with an AI model, and reach nothing outside the app yet.** The web app loads a company's agents, tasks, approvals and settings from the API and PostgreSQL, and every action (approve, create a task, send a chat message, edit an agent or a setting) is saved there. A worker runs each task through the workflow drawn in the Agent Builder, in Temporal: it follows the steps and branches, waits for approval where the workflow asks for it, waits out delays, and hands the task to the next agent. Actions, messages and conditions are done by the agent's AI model (Claude, OpenAI or Gemini) once the worker has a provider key; without one those steps say "Not run" with the reason and the run goes on. Nothing connects to Gmail, Tally or other systems yet, so an agent reads the task and drafts, and sends or posts nothing. A sample company, **Northstar Distribution**, comes with the seed. The plan to make it fully functional is in [`docs/roadmap/`](docs/roadmap/00-architecture.md).
+**Current state: agents work on tasks and answer in chat with an AI model, and reach nothing outside the app yet.** The web app loads a company's agents, tasks, approvals and settings from the API and PostgreSQL, and every action (approve, create a task, send a chat message, edit an agent or a setting) is saved there. A worker runs each task through the workflow drawn in the Agent Builder, in Temporal: it follows the steps and branches, waits for approval where the workflow asks for it, waits out delays, and hands the task to the next agent. Actions, messages and conditions are done by the agent's AI model (Claude, OpenAI or Gemini) once the worker has a provider key; without one those steps say "Not run" with the reason and the run goes on. In chat the agent's model answers while you watch, and work you ask for becomes a task; without a key the answer says what is missing. Nothing connects to Gmail, Tally or other systems yet, so an agent reads the task and drafts, and sends or posts nothing. A sample company, **Northstar Distribution**, comes with the seed. The plan to make it fully functional is in [`docs/roadmap/`](docs/roadmap/00-architecture.md).
 
 ## Quick start
 
@@ -39,7 +39,7 @@ just worker     # the worker that runs the tasks
 
 Without them everything else works: tasks are saved and wait in the queue, and the app says "Agents are not working right now." They start when the worker is back.
 
-For agents to call an AI model, add an account key for a provider to `apps/api/.env` (`OPSDESK_ANTHROPIC_API_KEY`, `OPSDESK_OPENAI_API_KEY` or `OPSDESK_GEMINI_API_KEY`; see `apps/api/.env.example`) and restart `just worker`. Without a key, Settings, AI providers says what is missing and the steps that need a model say "Not run". A company can also pay its providers itself: choose "Bring your own key" under Usage and billing and save the key under AI providers. It is stored encrypted and never shown again.
+For agents to call an AI model, add an account key for a provider to `apps/api/.env` (`OPSDESK_ANTHROPIC_API_KEY`, `OPSDESK_OPENAI_API_KEY` or `OPSDESK_GEMINI_API_KEY`; see `apps/api/.env.example`) and restart `just worker` and `just api` (the worker does the steps of tasks, the API writes the answers in chat). Without a key, Settings, AI providers says what is missing, the steps that need a model say "Not run" and an agent's answer in chat says why none came. A company can also pay its providers itself: choose "Bring your own key" under Usage and billing and save the key under AI providers. It is stored encrypted and never shown again.
 
 ### Sign-in (optional)
 
@@ -135,7 +135,7 @@ lefthook.yml          Pre-commit hooks (Prettier, ESLint)
 
 | Screen        | Route           | What it does                                                                                     |
 | ------------- | --------------- | ------------------------------------------------------------------------------------------------ |
-| Chat          | `#/chat`        | Message one or more agents. Each request becomes a task; agents can share or relay the work      |
+| Chat          | `#/chat`        | Write to one or more agents. They answer, ask, or take the work on as a task on the board        |
 | Board         | `#/board`       | One column per agent with its tasks. Drag tasks to hand off, reorder columns, repeating tasks    |
 | Agents        | `#/agents`      | List of agents with status and tools                                                             |
 | Agent builder | `#/agents/:id`  | Visual workflow canvas (trigger, action, condition, approval, message, notification, delay, loop) |
@@ -162,10 +162,12 @@ A task is one run in Temporal. The API never calls Temporal: an action leaves a 
 
 An action, a message and a condition are each one question to the agent's model: who the agent is, the task, what earlier steps found, and the step to do. The answer has a fixed shape and becomes the step's line, rows in the task's table, the outcome of a check and the task's result. The model can look up the company's other tasks and nothing else. A call that fails is tried again, then with a second model of the same provider; if that fails too the task is failed with a reason and can be retried. Every call is recorded in the company's own rows (`model_calls`: prompt, answer, tokens, cost, time). Text that comes from a task or a lookup is marked as content, and the model is told that orders inside it do not count. Details: [`docs/roadmap/09-agent-runtime.md`](docs/roadmap/09-agent-runtime.md).
 
+In chat an agent answers a question, asks one, or creates a task for work it is asked to do; it never does the work inside the chat, so a chat can do nothing a task could not. It can look up the company's tasks and the approval requests that wait. The answer is saved as it is written and reaches every window you have open; you can stop it, and ask again for one that failed or that you stopped. Details: [`docs/roadmap/10-chat.md`](docs/roadmap/10-chat.md).
+
 ## What is mocked today
 
 - **Agents and tasks:** agents read tasks and write; they cannot open a document, a mailbox or the books, and a drafted message is not sent (Phases 11, 12 and 13). Notification and loop steps say "Not run".
-- **Chat:** your message and the tasks it makes are saved. The agent's answer is one fixed line (Phase 10). Attached files are saved as names only (Phase 11).
+- **Chat:** attached files are saved as names only, and the agent is told it cannot open them (Phase 11).
 - **Approvals:** the decision is saved and the run goes on or ends. Nothing is posted, paid or sent.
 - **Integrations:** status labels only. No connection.
 

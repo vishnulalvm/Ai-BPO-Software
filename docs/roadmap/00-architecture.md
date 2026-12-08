@@ -107,7 +107,7 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 | 07 | [Real-time updates](07-realtime.md) | 06 | Live board/drawer via SSE | ✅ Done |
 | 08 | [Workflow engine](08-workflow-engine.md) | 06, 07 | Builder graphs run in Temporal | Done |
 | 09 | [Agent runtime](09-agent-runtime.md) | 08 | LLM-powered steps | Done |
-| 10 | [Chat](10-chat.md) | 09 | Real agent conversations | Proposed |
+| 10 | [Chat](10-chat.md) | 09 | Real agent conversations | Done |
 | 11 | [Files and documents](11-files-documents.md) | 06 | Uploads, extraction | Proposed |
 | 12 | [Cloud integrations](12-cloud-integrations.md) | 08 | Gmail, Sheets, Excel, CRM | Proposed |
 | 13 | [Local connector](13-local-connector.md) | 08 | Tally, local folders | Proposed |
@@ -129,8 +129,8 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | What | Why it is blocked | Where |
 | --- | --- | --- |
 | Create the Clerk application, add its keys, add the three session-token claims | Needs a Clerk account. Until then sign-in has never run against Clerk, and Phase 04 stays In progress | [04](04-auth-tenancy.md), section 9 |
-| Push the branches and open pull requests | Nothing is on GitHub. Nine phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
-| Add a provider key to `apps/api/.env` (`OPSDESK_ANTHROPIC_API_KEY`) and restart the worker | No agent has called a real model yet: there is no key on the development machine | [09](09-agent-runtime.md), Not verified |
+| Push the branches and open pull requests | Nothing is on GitHub. Ten phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
+| Add a provider key to `apps/api/.env` (`OPSDESK_ANTHROPIC_API_KEY`) and restart the worker and the API | No agent has called a real model yet, in a task or in a chat: there is no key on the development machine | [09](09-agent-runtime.md) and [10](10-chat.md), Not verified |
 | Decide who may create a company | Today anyone who can sign in can. Needed before a public launch | Phase 15 |
 
 **Not verified yet**
@@ -140,6 +140,7 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | The real Clerk token against `core/auth.py`, Clerk's sign-in screens in the app, the invitation email call | Tests with locally signed tokens and the documented claims | The owner's Clerk keys exist: sign in, invite a second address, then add a Playwright sign-in test with `@clerk/testing` and set Phase 04 to Done |
 | The CI workflow on GitHub: the API job's database (Phases 03 and 04), the web job's PostgreSQL service, uv, role password and contract check (Phase 05), the end-to-end tests that load the demo company before each run (Phase 06), and the Temporal CLI that the web job installs and the SDK's test server that the API job downloads (Phase 08) | `just ci` runs the same steps locally and passes | The first push |
 | A real AI provider: Claude, OpenAI and Gemini through their SDKs, the model ids and prices in `runtime/registry.py`, and the evals (Phase 09) | Each adapter against the provider's documented wire format; the whole path, worker included, against a local stand-in for the Messages API. `just evals` is skipped without a key | The owner's provider key exists: run a task, then `just evals` |
+| A real model in chat: how soon its first words arrive (the target is 2 seconds), and whether it keeps to the chat's rules, such as creating a task only for work (Phase 10) | The adapters' streaming against the documented wire formats; browser, API and SDK against the stand-in, which streams the way the Messages API does | The owner's provider key exists: chat with an agent, then write evals for chat |
 | Temporal Cloud, and a worker restarted by hand in the middle of a run (Phase 08) | Tests against Temporal's test server and the local dev server; a terminated execution is picked up again | A staging environment exists (Phase 18) |
 | Live updates behind a corporate proxy and in the Tauri webview (Phase 07) | The stream is plain HTTP with a ping every 15 seconds; tested in Chromium against the real API | A customer network or the desktop shell (Phase 19) exists to try it in |
 
@@ -158,8 +159,9 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | Webhook and event triggers (a new email, a file, a sheet row) | 12, 13 |
 | Long-waiting runs need continue-as-new, and changes to the workflow code need replay tests, before real customers have runs that last months | 18 |
 | Finished tasks load a page at a time and long lists are not virtualised | When lists grow |
-| Agents answer in chat with one fixed line. Typing indicators and streamed answers (moved from Phase 07) | 10 |
-| File attachments on tasks and chat messages are names only, so an agent cannot read a document. A chat message shows its files until the page reloads | 11 |
+| File attachments on tasks and chat messages are names only, so an agent cannot read a document | 11 |
+| Chat has no evals, no `search_activity` tool and no summary of a chat that outgrows what the agent is shown (the newest 40 messages) | Open |
+| An API process that stops loses the chat answers it was writing (they say so and can be asked for again), and nothing limits how many answers are asked for at once | 15 (limits); a queue for answers if deploys make it hurt |
 | Integrations cannot be connected or changed from the app | 12 |
 | Agents cannot be deleted, only switched off. Sign-ins are not written to the activity feed (role changes, removals and invitations are) | 14 |
 | Invitation emails come from Clerk and do not name the company or the inviter | 16 |

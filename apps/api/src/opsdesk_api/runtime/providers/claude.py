@@ -1,0 +1,130 @@
+"""Claude, through Anthropic's Messages API.
+
+What this adapter knows about the current models (Claude Sonnet 5.5, Claude Haiku 5.5):
+
+- Thinking is on and is not configured here; ``output_config.effort`` says how much of it a step is worth.
+- A tool call cannot be forced (``tool_choice`` stays "auto"). The final answer is held to its schema with
+  ``output_config.format`` instead.
+- Sampling settings (temperature and the like) are refused, so none is sent.
+- An assistant turn goes back exactly as it came: its thinking blocks are signed for the conversation they
+  were made in.
+"""
+
+from typing import Any
+
+import anthropic
+
+from opsdesk_api.modules.agents.enums import ModelProvider
+from opsdesk_api.runtime.chat import (
+    BadRequestError,
+    BusyError,
+    ChatReply,
+    ChatRequest,
+    KeyRejectedError,
+    ModelError,
+    ModelUnavailableError,
+    Stop,
+    ToolCall,
+    Turn,
+)
+from opsdesk_api.runtime.registry import Spent
+
+PROVIDER = ModelProvider.CLAUDE
+STOPS: dict[str | None, Stop] = {"tool_use": "tools", "max_tokens": "length", "refusal": "refused"}
+
+
+def _retry_after(error: anthropic.APIStatusError) -> float | None:
+    try:
+        return float(error.response.headers.get("retry-after", ""))
+    except ValueError:
+        return None
+
+
+def _message(turn: Turn) -> dict[str, Any]:
+    if turn.role == "tools":
+        return {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": result.call.id,
+                    "content": result.text,
+                    "is_error": result.failed,
+                }
+                for result in turn.results
+            ],
+        }
+    if turn.role == "user":
+        return {"role": "user", "content": turn.text}
+    if turn.native is not None:
+        return {"role": "assistant", "content": turn.native}
+    blocks: list[dict[str, Any]] = [{"type": "text", "text": turn.text}] if turn.text else []
+    blocks += [{"type": "tool_use", "id": call.id, "name": call.name, "input": call.args} for call in turn.calls]
+    return {"role": "assistant", "content": blocks}
+
+
+class ClaudeModel:
+    def __init__(self, key: str, *, timeout: float, http_client: Any = None) -> None:
+        self.client = anthropic.AsyncAnthropic(api_key=key, timeout=timeout, max_retries=0, http_client=http_client)
+
+    async def close(self) -> None:
+        await self.client.close()
+
+    async def complete(self, request: ChatRequest) -> ChatReply:
+        output: dict[str, Any] = {"effort": request.effort}
+        if request.answer is not None:
+            output["format"] = {"type": "json_schema", "schema": request.answer}
+        params: dict[str, Any] = {
+            "model": request.model,
+            "max_tokens": request.max_tokens,
+            "system": request.system,
+            "messages": [_message(turn) for turn in request.turns],
+            "output_config": output,
+            # The instructions and the tools are the same for every call of a step, and a step that uses
+            # tools calls several times: from the second call on they are read from the cache.
+            "cache_control": {"type": "ephemeral"},
+        }
+        if request.tools:
+            params["tools"] = [
+                {"name": tool.name, "description": tool.description, "input_schema": tool.schema, "strict": True}
+                for tool in request.tools
+            ]
+        try:
+            message: anthropic.types.Message = await self.client.messages.create(**params)
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as error:
+            raise KeyRejectedError(PROVIDER, str(error)) from error
+        except anthropic.NotFoundError as error:
+            raise ModelUnavailableError(PROVIDER, str(error)) from error
+        except anthropic.RateLimitError as error:
+            raise BusyError(PROVIDER, str(error), _retry_after(error)) from error
+        except anthropic.APIStatusError as error:
+            raise self._status_error(error) from error
+        except anthropic.APIConnectionError as error:  # a timeout is one of these
+            raise BusyError(PROVIDER, str(error) or type(error).__name__) from error
+
+        calls = [
+            ToolCall(block.id, block.name, dict(block.input)) for block in message.content if block.type == "tool_use"
+        ]
+        usage = message.usage
+        return ChatReply(
+            text="".join(block.text for block in message.content if block.type == "text"),
+            calls=calls,
+            stop=STOPS.get(message.stop_reason, "end"),
+            spent=Spent(
+                tokens_in=usage.input_tokens,
+                tokens_out=usage.output_tokens,
+                cache_read=usage.cache_read_input_tokens or 0,
+                cache_write=usage.cache_creation_input_tokens or 0,
+            ),
+            model=message.model,
+            request_id=getattr(message, "_request_id", None),
+            native=message.content,
+        )
+
+    @staticmethod
+    def _status_error(error: anthropic.APIStatusError) -> ModelError:
+        if error.status_code == 402:  # the account cannot pay
+            return KeyRejectedError(PROVIDER, str(error))
+        if error.status_code in (408, 409) or error.status_code >= 500:  # 529: overloaded
+            return BusyError(PROVIDER, str(error), _retry_after(error))
+        return BadRequestError(PROVIDER, str(error))

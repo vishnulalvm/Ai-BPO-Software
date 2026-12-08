@@ -1,0 +1,578 @@
+"""The three provider adapters, against what each provider's API sends over the wire.
+
+Nothing here reaches a provider: the HTTP layer of each SDK is replaced, so a test reads the exact request
+the SDK would have sent and answers with a response in the provider's own format.
+"""
+
+import json
+from typing import Any
+
+import anthropic
+import httpx2
+import openai
+import pytest
+
+from opsdesk_api.modules.agents.enums import ModelProvider
+from opsdesk_api.runtime.chat import (
+    BadRequestError,
+    BusyError,
+    ChatModel,
+    ChatRequest,
+    KeyRejectedError,
+    ModelError,
+    ModelUnavailableError,
+    ToolCall,
+    ToolResult,
+    ToolSpec,
+    Turn,
+)
+from opsdesk_api.runtime.providers import make_model
+from opsdesk_api.runtime.registry import Spent
+
+Answer = tuple[int, dict[str, Any]] | tuple[int, dict[str, Any], dict[str, str]] | Exception
+
+LOOKUP = ToolSpec(
+    "find_tasks",
+    "Search the company's tasks.",
+    {
+        "type": "object",
+        "properties": {"words": {"type": "string"}},
+        "required": ["words"],
+        "additionalProperties": False,
+    },
+)
+SHAPE = {
+    "type": "object",
+    "properties": {"done": {"type": "boolean"}},
+    "required": ["done"],
+    "additionalProperties": False,
+}
+
+
+class Wire:
+    """Stands in for a provider's server: keeps what was sent and answers from a list."""
+
+    def __init__(self, *answers: Answer) -> None:
+        self.answers = list(answers)
+        self.requests: list[httpx2.Request] = []
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        self.requests.append(request)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        status, body, *headers = answer
+        return httpx2.Response(status, json=body, headers=headers[0] if headers else None)
+
+    def sent(self, index: int = -1) -> dict[str, Any]:
+        body: dict[str, Any] = json.loads(self.requests[index].content)
+        return body
+
+
+def model_on(provider: ModelProvider, wire: Wire) -> ChatModel:
+    transport = httpx2.MockTransport(wire)
+    client: Any
+    if provider is ModelProvider.CLAUDE:
+        client = anthropic.DefaultAsyncHttpxClient(transport=transport)
+    elif provider is ModelProvider.OPENAI:
+        client = openai.DefaultAsyncHttpxClient(transport=transport)
+    else:
+        client = httpx2.AsyncClient(transport=transport)
+    return make_model(provider, "the-key", timeout=5, http_client=client)
+
+
+def request(model: str, *turns: Turn, tools: bool = True, answer: bool = True) -> ChatRequest:
+    return ChatRequest(
+        system="You are the Accounts Agent.",
+        turns=turns or (Turn("user", "Read the invoice."),),
+        tools=(LOOKUP,) if tools else (),
+        answer=SHAPE if answer else None,
+        answer_name="ActionAnswer",
+        model=model,
+        max_tokens=4000,
+        effort="low",
+    )
+
+
+# Claude
+
+CLAUDE_THINKING = {"type": "thinking", "thinking": "The task names an invoice.", "signature": "c2lnbmVk"}
+
+
+def claude_message(*content: dict[str, Any], stop: str = "end_turn", **usage: int) -> dict[str, Any]:
+    return {
+        "id": "msg_01",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-sonnet-5-5",
+        "content": list(content),
+        "stop_reason": stop,
+        "stop_sequence": None,
+        "usage": {"input_tokens": 120, "output_tokens": 40} | usage,
+    }
+
+
+async def test_claude_is_asked_in_the_form_its_current_models_take() -> None:
+    wire = Wire((200, claude_message({"type": "text", "text": '{"done": true}'})))
+    model = model_on(ModelProvider.CLAUDE, wire)
+
+    await model.complete(request("claude-sonnet-5-5"))
+    await model.close()
+
+    sent = wire.requests[0]
+    assert sent.url.path == "/v1/messages"
+    assert sent.headers["authorization"] == "Bearer the-key"
+    assert wire.sent() == {
+        "model": "claude-sonnet-5-5",
+        "max_tokens": 4000,
+        "system": "You are the Accounts Agent.",
+        "messages": [{"role": "user", "content": "Read the invoice."}],
+        "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": SHAPE}},
+        "cache_control": {"type": "ephemeral"},
+        "tools": [
+            {
+                "name": "find_tasks",
+                "description": "Search the company's tasks.",
+                "input_schema": LOOKUP.schema,
+                "strict": True,
+            }
+        ],
+    }  # and nothing else: these models refuse sampling settings, a thinking budget and a forced tool
+
+
+async def test_claude_free_text_without_tools_sends_neither() -> None:
+    wire = Wire((200, claude_message({"type": "text", "text": "Hello"})))
+
+    reply = await model_on(ModelProvider.CLAUDE, wire).complete(request("claude-haiku-5-5", tools=False, answer=False))
+
+    assert "tools" not in wire.sent()
+    assert wire.sent()["output_config"] == {"effort": "low"}
+    assert (reply.text, reply.stop, list(reply.calls)) == ("Hello", "end", [])
+
+
+async def test_claudes_answer_is_read_with_what_it_used() -> None:
+    answer = claude_message(
+        CLAUDE_THINKING,
+        {"type": "text", "text": '{"done": '},
+        {"type": "text", "text": "true}"},
+        cache_read_input_tokens=900,
+        cache_creation_input_tokens=30,
+    )
+    wire = Wire((200, answer, {"request-id": "req_011"}))
+
+    reply = await model_on(ModelProvider.CLAUDE, wire).complete(request("claude-sonnet-5-5"))
+
+    assert reply.text == '{"done": true}'  # the thinking is not part of the answer
+    assert reply.stop == "end"
+    assert reply.spent == Spent(tokens_in=120, tokens_out=40, cache_read=900, cache_write=30)
+    assert (reply.model, reply.request_id) == ("claude-sonnet-5-5", "req_011")
+
+
+async def test_claudes_tool_calls_come_back_and_its_turn_is_sent_again_as_it_was() -> None:
+    use = {"type": "tool_use", "id": "toolu_01", "name": "find_tasks", "input": {"words": "INV-2041"}}
+    wire = Wire(
+        (200, claude_message(CLAUDE_THINKING, use, stop="tool_use")),
+        (200, claude_message({"type": "text", "text": '{"done": true}'})),
+    )
+    model = model_on(ModelProvider.CLAUDE, wire)
+    first = request("claude-sonnet-5-5")
+
+    reply = await model.complete(first)
+    call = ToolCall("toolu_01", "find_tasks", {"words": "INV-2041"})
+    results = Turn("tools", results=[ToolResult(call, "No other task mentions it."), ToolResult(call, "No.", True)])
+    await model.complete(request("claude-sonnet-5-5", *first.turns, reply.turn(), results))
+
+    assert (reply.stop, list(reply.calls)) == ("tools", [call])
+    assert wire.sent()["messages"] == [
+        {"role": "user", "content": "Read the invoice."},
+        # With its thinking and the signature: a turn that was rebuilt from its text would be refused.
+        {"role": "assistant", "content": [CLAUDE_THINKING, use]},
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "toolu_01",
+                    "content": "No other task mentions it.",
+                    "is_error": False,
+                },
+                {"type": "tool_result", "tool_use_id": "toolu_01", "content": "No.", "is_error": True},
+            ],
+        },
+    ]
+
+
+async def test_a_turn_claude_did_not_make_itself_is_written_out() -> None:
+    wire = Wire((200, claude_message({"type": "text", "text": "ok"})))
+    said = Turn("assistant", "Let me look.", [ToolCall("call-1", "find_tasks", {"words": "x"})])
+
+    await model_on(ModelProvider.CLAUDE, wire).complete(request("claude-sonnet-5", Turn("user", "Go"), said))
+
+    assert wire.sent()["messages"][1] == {
+        "role": "assistant",
+        "content": [
+            {"type": "text", "text": "Let me look."},
+            {"type": "tool_use", "id": "call-1", "name": "find_tasks", "input": {"words": "x"}},
+        ],
+    }
+
+
+@pytest.mark.parametrize(("stop", "ours"), [("max_tokens", "length"), ("refusal", "refused"), ("end_turn", "end")])
+async def test_why_claude_stopped(stop: str, ours: str) -> None:
+    wire = Wire((200, claude_message({"type": "text", "text": "…"}, stop=stop)))
+
+    assert (await model_on(ModelProvider.CLAUDE, wire).complete(request("claude-sonnet-5-5"))).stop == ours
+
+
+def claude_error(kind: str) -> dict[str, Any]:
+    return {"type": "error", "error": {"type": kind, "message": "No."}}
+
+
+@pytest.mark.parametrize(
+    ("status", "kind", "error"),
+    [
+        (401, "authentication_error", KeyRejectedError),
+        (403, "permission_error", KeyRejectedError),
+        (402, "billing_error", KeyRejectedError),
+        (404, "not_found_error", ModelUnavailableError),
+        (400, "invalid_request_error", BadRequestError),
+        (413, "request_too_large", BadRequestError),
+        (429, "rate_limit_error", BusyError),
+        (500, "api_error", BusyError),
+        (529, "overloaded_error", BusyError),
+    ],
+)
+async def test_what_claude_refuses(status: int, kind: str, error: type[ModelError]) -> None:
+    wire = Wire((status, claude_error(kind)))
+
+    with pytest.raises(error) as raised:
+        await model_on(ModelProvider.CLAUDE, wire).complete(request("claude-sonnet-5-5"))
+
+    assert raised.value.provider is ModelProvider.CLAUDE
+    assert len(wire.requests) == 1  # the SDK does not try again by itself: the router does, and counts
+    assert "the-key" not in str(raised.value)
+
+
+async def test_claude_says_how_long_to_wait() -> None:
+    wire = Wire((429, claude_error("rate_limit_error"), {"retry-after": "7"}), (529, claude_error("overloaded_error")))
+    model = model_on(ModelProvider.CLAUDE, wire)
+
+    with pytest.raises(BusyError) as limited:
+        await model.complete(request("claude-sonnet-5-5"))
+    with pytest.raises(BusyError) as overloaded:
+        await model.complete(request("claude-sonnet-5-5"))
+
+    assert (limited.value.retry_after, overloaded.value.retry_after) == (7.0, None)
+
+
+@pytest.mark.parametrize("provider", list(ModelProvider))
+@pytest.mark.parametrize("failure", [httpx2.ConnectError("no route"), httpx2.ReadTimeout("too slow")])
+async def test_a_provider_that_cannot_be_reached_is_busy(provider: ModelProvider, failure: Exception) -> None:
+    with pytest.raises(BusyError):
+        await model_on(provider, Wire(failure)).complete(request("a-model"))
+
+
+# OpenAI
+
+REASONING = {"type": "reasoning", "id": "rs_01", "summary": [], "encrypted_content": "gAAAAAB-encrypted"}
+
+
+def openai_message(text: str, kind: str = "output_text") -> dict[str, Any]:
+    part = (
+        {"type": "output_text", "text": text, "annotations": []}
+        if kind == "output_text"
+        else {"type": "refusal", "refusal": text}
+    )
+    return {"type": "message", "id": "msg_01", "role": "assistant", "status": "completed", "content": [part]}
+
+
+def openai_response(*output: dict[str, Any], incomplete: str | None = None) -> dict[str, Any]:
+    return {
+        "id": "resp_01",
+        "object": "response",
+        "created_at": 1765152000,
+        "status": "incomplete" if incomplete else "completed",
+        "model": "gpt-6.2-sol-2026-11-02",
+        "output": list(output),
+        "parallel_tool_calls": True,
+        "tool_choice": "auto",
+        "tools": [],
+        "incomplete_details": {"reason": incomplete} if incomplete else None,
+        "usage": {
+            "input_tokens": 1000,
+            "input_tokens_details": {"cached_tokens": 800},
+            "output_tokens": 90,
+            "output_tokens_details": {"reasoning_tokens": 40},
+            "total_tokens": 1090,
+        },
+    }
+
+
+async def test_openai_is_asked_through_the_responses_api_and_keeps_nothing() -> None:
+    wire = Wire((200, openai_response(REASONING, openai_message('{"done": true}')), {"x-request-id": "req_o1"}))
+    model = model_on(ModelProvider.OPENAI, wire)
+
+    reply = await model.complete(request("gpt-6.2-sol"))
+    await model.close()
+
+    sent = wire.requests[0]
+    assert sent.url.path == "/v1/responses"
+    assert sent.headers["authorization"] == "Bearer the-key"
+    assert wire.sent() == {
+        "model": "gpt-6.2-sol",
+        "instructions": "You are the Accounts Agent.",
+        "input": [{"role": "user", "content": "Read the invoice."}],
+        "max_output_tokens": 4000,
+        "store": False,
+        "include": ["reasoning.encrypted_content"],
+        "tools": [
+            {
+                "type": "function",
+                "name": "find_tasks",
+                "description": "Search the company's tasks.",
+                "parameters": LOOKUP.schema,
+                "strict": True,
+            }
+        ],
+        "text": {"format": {"type": "json_schema", "name": "ActionAnswer", "schema": SHAPE, "strict": True}},
+    }
+    assert (reply.text, reply.stop) == ('{"done": true}', "end")
+    # Cached input is billed apart: it is not counted twice.
+    assert reply.spent == Spent(tokens_in=200, tokens_out=90, cache_read=800)
+    assert (reply.model, reply.request_id) == ("gpt-6.2-sol-2026-11-02", "req_o1")
+
+
+async def test_openais_tool_calls_come_back_and_its_reasoning_is_sent_again() -> None:
+    asked = {
+        "type": "function_call",
+        "id": "fc_01",
+        "call_id": "call_abc",
+        "name": "find_tasks",
+        "arguments": '{"words": "INV-2041"}',
+        "status": "completed",
+    }
+    wire = Wire((200, openai_response(REASONING, asked)), (200, openai_response(openai_message('{"done": true}'))))
+    model = model_on(ModelProvider.OPENAI, wire)
+    first = request("gpt-6.2-sol", answer=False, tools=False)
+
+    reply = await model.complete(first)
+    call = ToolCall("call_abc", "find_tasks", {"words": "INV-2041"})
+    results = Turn("tools", results=[ToolResult(call, "No other task mentions it.")])
+    await model.complete(request("gpt-6.2-sol", *first.turns, reply.turn(), results, answer=False, tools=False))
+
+    assert (reply.stop, list(reply.calls)) == ("tools", [call])
+    assert "tools" not in wire.sent(0)
+    assert "text" not in wire.sent(0)
+    again = wire.sent()["input"]
+    assert again[0] == {"role": "user", "content": "Read the invoice."}
+    assert again[1]["type"] == "reasoning"
+    assert again[1]["encrypted_content"] == "gAAAAAB-encrypted"  # nothing is stored there, so it travels with us
+    assert (again[2]["type"], again[2]["call_id"], again[2]["arguments"]) == (
+        "function_call",
+        "call_abc",
+        '{"words": "INV-2041"}',
+    )
+    assert again[3] == {"type": "function_call_output", "call_id": "call_abc", "output": "No other task mentions it."}
+
+
+async def test_a_turn_openai_did_not_make_itself_is_written_out() -> None:
+    wire = Wire((200, openai_response(openai_message("ok"))))
+    said = Turn("assistant", "Let me look.", [ToolCall("call-1", "find_tasks", {"words": "x"})])
+
+    await model_on(ModelProvider.OPENAI, wire).complete(request("gpt-6-luna", Turn("user", "Go"), said))
+
+    assert wire.sent()["input"][1:] == [
+        {"role": "assistant", "content": "Let me look."},
+        {"type": "function_call", "call_id": "call-1", "name": "find_tasks", "arguments": '{"words": "x"}'},
+    ]
+
+
+async def test_why_openai_stopped() -> None:
+    wire = Wire(
+        (200, openai_response(openai_message("I can't help with that.", "refusal"))),
+        (200, openai_response(incomplete="content_filter")),
+        (200, openai_response(openai_message('{"done": tr'), incomplete="max_output_tokens")),
+    )
+    model = model_on(ModelProvider.OPENAI, wire)
+
+    stops = [(await model.complete(request("gpt-6.2-sol"))).stop for _ in range(3)]
+
+    assert stops == ["refused", "refused", "length"]
+
+
+def openai_error(code: str | None = None) -> dict[str, Any]:
+    return {"error": {"message": "No.", "type": "invalid_request_error", "param": None, "code": code}}
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "error"),
+    [
+        (401, "invalid_api_key", KeyRejectedError),
+        (403, None, KeyRejectedError),
+        (402, None, KeyRejectedError),
+        (404, "model_not_found", ModelUnavailableError),
+        (400, None, BadRequestError),
+        (429, "rate_limit_exceeded", BusyError),
+        (429, "insufficient_quota", KeyRejectedError),  # out of credit: waiting does not help
+        (500, None, BusyError),
+        (503, None, BusyError),
+    ],
+)
+async def test_what_openai_refuses(status: int, code: str | None, error: type[ModelError]) -> None:
+    wire = Wire((status, openai_error(code)))
+
+    with pytest.raises(error) as raised:
+        await model_on(ModelProvider.OPENAI, wire).complete(request("gpt-6.2-sol"))
+
+    assert raised.value.provider is ModelProvider.OPENAI
+    assert len(wire.requests) == 1
+    assert "the-key" not in str(raised.value)
+
+
+async def test_openai_says_how_long_to_wait() -> None:
+    wire = Wire((429, openai_error("rate_limit_exceeded"), {"retry-after": "12"}), (503, openai_error()))
+    model = model_on(ModelProvider.OPENAI, wire)
+
+    with pytest.raises(BusyError) as limited:
+        await model.complete(request("gpt-6.2-sol"))
+    with pytest.raises(BusyError) as down:
+        await model.complete(request("gpt-6.2-sol"))
+
+    assert (limited.value.retry_after, down.value.retry_after) == (12.0, None)
+
+
+# Gemini
+
+
+def gemini_response(*parts: dict[str, Any], finish: str = "STOP") -> dict[str, Any]:
+    return {
+        "candidates": [{"content": {"role": "model", "parts": list(parts)}, "finishReason": finish, "index": 0}],
+        "usageMetadata": {
+            "promptTokenCount": 500,
+            "cachedContentTokenCount": 100,
+            "candidatesTokenCount": 30,
+            "thoughtsTokenCount": 12,
+            "totalTokenCount": 542,
+        },
+        "modelVersion": "gemini-4-hydrogen",
+        "responseId": "resp-g1",
+    }
+
+
+async def test_gemini_is_asked_with_its_own_names_for_things() -> None:
+    thought = {"text": "The task names an invoice.", "thought": True}
+    wire = Wire((200, gemini_response(thought, {"text": '{"done": true}'})))
+    model = model_on(ModelProvider.GEMINI, wire)
+
+    reply = await model.complete(request("gemini-4-hydrogen"))
+    await model.close()
+
+    sent = wire.requests[0]
+    assert sent.url.path.endswith("/models/gemini-4-hydrogen:generateContent")
+    assert sent.headers["x-goog-api-key"] == "the-key"
+    assert "the-key" not in str(sent.url)
+    body = wire.sent()
+    assert body["contents"] == [{"role": "user", "parts": [{"text": "Read the invoice."}]}]
+    assert body["systemInstruction"] == {"parts": [{"text": "You are the Accounts Agent."}], "role": "user"}
+    assert body["tools"] == [
+        {
+            "functionDeclarations": [
+                {
+                    "name": "find_tasks",
+                    "description": "Search the company's tasks.",
+                    "parameters_json_schema": LOOKUP.schema,  # the SDK sends this name as it is
+                }
+            ]
+        }
+    ]
+    assert body["generationConfig"] == {
+        "maxOutputTokens": 4000,
+        "responseMimeType": "application/json",
+        "responseJsonSchema": SHAPE,
+    }
+    assert (reply.text, reply.stop) == ('{"done": true}', "end")  # without the thinking
+    # Thinking is billed as output; cached input is not counted twice.
+    assert reply.spent == Spent(tokens_in=400, tokens_out=42, cache_read=100)
+    assert (reply.model, reply.request_id) == ("gemini-4-hydrogen", "resp-g1")
+
+
+async def test_geminis_tool_calls_are_numbered_and_its_turn_is_sent_again_as_it_was() -> None:
+    asked = {"functionCall": {"name": "find_tasks", "args": {"words": "INV-2041"}}, "thoughtSignature": "c2lnbmVk"}
+    wire = Wire((200, gemini_response(asked)), (200, gemini_response({"text": '{"done": true}'})))
+    model = model_on(ModelProvider.GEMINI, wire)
+    first = request("gemini-4-hydrogen", tools=False, answer=False)
+
+    reply = await model.complete(first)
+    call = ToolCall("call-1", "find_tasks", {"words": "INV-2041"})
+    results = Turn("tools", results=[ToolResult(call, "No other task mentions it."), ToolResult(call, "No.", True)])
+    await model.complete(request("gemini-4-hydrogen", *first.turns, reply.turn(), results, tools=False, answer=False))
+
+    assert (reply.stop, list(reply.calls)) == ("tools", [call])
+    assert "tools" not in wire.sent(0)
+    assert wire.sent(0)["generationConfig"] == {"maxOutputTokens": 4000}
+    assert wire.sent()["contents"][1:] == [
+        {"role": "model", "parts": [asked]},  # with the signature of its thinking
+        {
+            "role": "user",
+            "parts": [
+                {"functionResponse": {"name": "find_tasks", "response": {"result": "No other task mentions it."}}},
+                {"functionResponse": {"name": "find_tasks", "response": {"error": "No."}}},
+            ],
+        },
+    ]
+
+
+async def test_a_turn_gemini_did_not_make_itself_is_written_out() -> None:
+    wire = Wire((200, gemini_response({"text": "ok"})))
+    said = Turn("assistant", "Let me look.", [ToolCall("call-1", "find_tasks", {"words": "x"})])
+
+    await model_on(ModelProvider.GEMINI, wire).complete(request("gemini-3.8-flash", Turn("user", "Go"), said))
+
+    assert wire.sent()["contents"][1] == {
+        "role": "model",
+        "parts": [{"text": "Let me look."}, {"functionCall": {"name": "find_tasks", "args": {"words": "x"}}}],
+    }
+
+
+async def test_why_gemini_stopped() -> None:
+    blocked = {"promptFeedback": {"blockReason": "SAFETY"}, "usageMetadata": {"promptTokenCount": 80}}
+    wire = Wire(
+        (200, gemini_response({"text": "…"}, finish="SAFETY")),
+        (200, blocked),
+        (200, gemini_response({"text": '{"done": tr'}, finish="MAX_TOKENS")),
+    )
+    model = model_on(ModelProvider.GEMINI, wire)
+
+    replies = [await model.complete(request("gemini-4-hydrogen")) for _ in range(3)]
+
+    assert [reply.stop for reply in replies] == ["refused", "refused", "length"]
+    assert replies[1].spent == Spent(tokens_in=80)
+    assert replies[1].model == "gemini-4-hydrogen"  # the answer did not name one: the one that was asked
+
+
+def gemini_error(code: int, status: str, reason: str | None = None) -> dict[str, Any]:
+    details = [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": reason}] if reason else []
+    return {"error": {"code": code, "message": "No.", "status": status, "details": details}}
+
+
+@pytest.mark.parametrize(
+    ("status", "name", "reason", "error"),
+    [
+        (400, "INVALID_ARGUMENT", "API_KEY_INVALID", KeyRejectedError),  # how Google answers a wrong key
+        (403, "PERMISSION_DENIED", None, KeyRejectedError),
+        (404, "NOT_FOUND", None, ModelUnavailableError),
+        (400, "INVALID_ARGUMENT", None, BadRequestError),
+        (429, "RESOURCE_EXHAUSTED", None, BusyError),
+        (500, "INTERNAL", None, BusyError),
+        (503, "UNAVAILABLE", None, BusyError),
+    ],
+)
+async def test_what_gemini_refuses(status: int, name: str, reason: str | None, error: type[ModelError]) -> None:
+    wire = Wire((status, gemini_error(status, name, reason)))
+
+    with pytest.raises(error) as raised:
+        await model_on(ModelProvider.GEMINI, wire).complete(request("gemini-4-hydrogen"))
+
+    assert raised.value.provider is ModelProvider.GEMINI
+    assert len(wire.requests) == 1
+    assert "the-key" not in str(raised.value)

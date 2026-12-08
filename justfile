@@ -18,6 +18,15 @@ dev:
 api:
     cd apps/api && uv run uvicorn --factory opsdesk_api.main:create_app --reload --port 8000
 
+# Start Temporal at localhost:7233 (its own screen at http://localhost:8233). Install once: brew install temporal
+temporal:
+    mkdir -p .temporal
+    temporal server start-dev --db-filename .temporal/dev.db --log-level warn
+
+# Start the worker that runs the tasks. Needs `just temporal`
+worker:
+    cd apps/api && uv run python -m opsdesk_api.engine
+
 # Create the local databases and the API's restricted role (PostgreSQL must be running: brew services start postgresql@15)
 db-create:
     createdb opsdesk 2>/dev/null || true

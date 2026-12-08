@@ -48,6 +48,27 @@ class Settings(BaseSettings):
         default=24, ge=1, description="How long sent events are kept for reconnecting clients."
     )
 
+    # The workflow engine (`python -m opsdesk_api.engine`). The API itself never talks to Temporal.
+    temporal_address: str = Field(default="localhost:7233", description="host:port of the Temporal server.")
+    temporal_namespace: str = "default"
+    temporal_task_queue: str = "opsdesk"
+    temporal_api_key: SecretStr | None = Field(default=None, description="For Temporal Cloud. Turns TLS on.")
+    engine_sweep_seconds: float = Field(
+        default=5, gt=0, description="How often the dispatcher looks for notes whose notification did not arrive."
+    )
+    engine_clock_seconds: float = Field(
+        default=20, gt=0, description="How often the engine hands out repeating tasks that are due."
+    )
+    engine_step_seconds: float | None = Field(
+        default=None,
+        ge=0,
+        description="Seconds to wait before a step that does not do real work yet, so a run can be followed "
+        "on screen. Defaults to 2 in local development and to 0 elsewhere.",
+    )
+    engine_alive_seconds: float = Field(
+        default=30, gt=0, description="A worker that has not been heard from for this long counts as not running."
+    )
+
     # Sign-in (Clerk, or any OIDC provider that signs RS256 tokens and publishes a JWKS).
     auth_issuer: str | None = Field(
         default=None, description="The token issuer. For Clerk: the Frontend API URL, e.g. https://x.clerk.accounts.dev"
@@ -69,6 +90,12 @@ class Settings(BaseSettings):
     @property
     def docs_enabled(self) -> bool:
         return self.env in ("local", "test")
+
+    @property
+    def step_seconds(self) -> float:
+        if self.engine_step_seconds is not None:
+            return self.engine_step_seconds
+        return 2.0 if self.env == "local" else 0.0
 
     @property
     def json_logs(self) -> bool:

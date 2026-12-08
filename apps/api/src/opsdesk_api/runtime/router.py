@@ -48,7 +48,9 @@ CLIP = 20_000
 
 
 class MakeModel(Protocol):
-    def __call__(self, provider: ModelProvider, key: str, *, timeout: float) -> ChatModel: ...
+    def __call__(
+        self, provider: ModelProvider, key: str, *, timeout: float, base_url: str | None = None
+    ) -> ChatModel: ...
 
 
 @dataclass
@@ -111,7 +113,12 @@ class ModelRouter:
         name = (access.provider, access.key)
         model = self._models.pop(name, None)
         if model is None:
-            model = self._make(access.provider, access.key, timeout=self.settings.ai_timeout_seconds)
+            model = self._make(
+                access.provider,
+                access.key,
+                timeout=self.settings.ai_timeout_seconds,
+                base_url=self.settings.ai_base_urls.get(access.provider.value),
+            )
             while len(self._models) >= MAX_CLIENTS:
                 await self._models.pop(next(iter(self._models))).close()  # the one unused for longest
         self._models[name] = model

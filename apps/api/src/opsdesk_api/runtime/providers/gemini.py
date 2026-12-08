@@ -55,8 +55,8 @@ def _content(turn: Turn) -> types.Content:
 
 
 class GeminiModel:
-    def __init__(self, key: str, *, timeout: float, http_client: Any = None) -> None:
-        options = types.HttpOptions(timeout=int(timeout * 1000), httpx_async_client=http_client)
+    def __init__(self, key: str, *, timeout: float, base_url: str | None = None, http_client: Any = None) -> None:
+        options = types.HttpOptions(timeout=int(timeout * 1000), base_url=base_url, httpx_async_client=http_client)
         self.client = genai.Client(api_key=key, http_options=options)
 
     async def close(self) -> None:

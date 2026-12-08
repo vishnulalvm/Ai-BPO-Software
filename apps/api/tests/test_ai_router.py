@@ -348,14 +348,17 @@ async def test_a_client_is_made_once_for_a_key_and_closed_at_the_end(
     demo: Member, app_db: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     made: list[tuple[ModelProvider, str, float, Scripted]] = []
+    where: list[str | None] = []
 
-    def make(provider: ModelProvider, key: str, *, timeout: float) -> ChatModel:
+    def make(provider: ModelProvider, key: str, *, timeout: float, base_url: str | None = None) -> ChatModel:
         model = Scripted(says("ok"))
         made.append((provider, key, timeout, model))
+        where.append(base_url)
         return model
 
     monkeypatch.setattr(routing, "MAX_CLIENTS", 2)
-    router = ModelRouter(app_db, settings, make=make, sleep=Naps())
+    gateway = settings.model_copy(update={"ai_base_urls": {"openai": "https://gateway.internal/openai"}})
+    router = ModelRouter(app_db, gateway, make=make, sleep=Naps())
     other = Access(ModelProvider.CLAUDE, "sk-a-company-key", KeySource.COMPANY)
     openai = Access(ModelProvider.OPENAI, "sk-openai", KeySource.PLATFORM)
 
@@ -367,6 +370,7 @@ async def test_a_client_is_made_once_for_a_key_and_closed_at_the_end(
         (ModelProvider.CLAUDE, "sk-a-company-key", 120),
         (ModelProvider.OPENAI, "sk-openai", 120),
     ]
+    assert where == [None, None, "https://gateway.internal/openai"]  # a deployment's gateway, where it names one
     assert [model.closed for *_, model in made] == [False, True, False]  # room was made: the one unused for longest
     await router.close()
     assert [model.closed for *_, model in made] == [True, True, True]

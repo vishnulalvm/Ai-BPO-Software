@@ -88,14 +88,14 @@ class Naps:
         self.taken.append(seconds)
 
 
-def no_model(provider: ModelProvider, key: str, *, timeout: float) -> ChatModel:
+def no_model(provider: ModelProvider, key: str, *, timeout: float, base_url: str | None = None) -> ChatModel:
     raise AssertionError(f"This test would have called {provider.value} for real. Give it a model.")
 
 
 def router_with(db: Database, settings: Settings, model: ChatModel | None, naps: Naps | None = None) -> ModelRouter:
     """A router whose every provider is the given model."""
 
-    def make(provider: ModelProvider, key: str, *, timeout: float) -> ChatModel:
+    def make(provider: ModelProvider, key: str, *, timeout: float, base_url: str | None = None) -> ChatModel:
         assert model is not None
         return model
 

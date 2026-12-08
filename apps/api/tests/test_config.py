@@ -36,6 +36,20 @@ def test_reads_prefixed_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.database_url.get_secret_value() == DEPLOYED_DB
 
 
+def test_secrets_need_their_own_key_when_deployed() -> None:
+    with pytest.raises(ValidationError, match="OPSDESK_SECRETS_KEY must be set"):
+        deployed(secrets_key=None)
+    assert make(env="local").secrets_key is None  # a developer's machine uses a fixed one
+
+
+def test_a_gateway_is_named_for_a_provider_that_exists() -> None:
+    assert make(ai_base_urls={"claude": "https://gateway.internal"}).ai_base_urls == {
+        "claude": "https://gateway.internal"
+    }
+    with pytest.raises(ValidationError, match='OPSDESK_AI_BASE_URLS: "mistral" is not a provider'):
+        make(ai_base_urls={"mistral": "https://gateway.internal"})
+
+
 def test_json_logs_default_on_outside_local() -> None:
     assert make(env="local").json_logs is False
     assert deployed().json_logs is True

@@ -69,7 +69,7 @@ class Wire:
         return body
 
 
-def model_on(provider: ModelProvider, wire: Wire) -> ChatModel:
+def model_on(provider: ModelProvider, wire: Wire, base_url: str | None = None) -> ChatModel:
     transport = httpx2.MockTransport(wire)
     client: Any
     if provider is ModelProvider.CLAUDE:
@@ -78,7 +78,7 @@ def model_on(provider: ModelProvider, wire: Wire) -> ChatModel:
         client = openai.DefaultAsyncHttpxClient(transport=transport)
     else:
         client = httpx2.AsyncClient(transport=transport)
-    return make_model(provider, "the-key", timeout=5, http_client=client)
+    return make_model(provider, "the-key", timeout=5, base_url=base_url, http_client=client)
 
 
 def request(model: str, *turns: Turn, tools: bool = True, answer: bool = True) -> ChatRequest:
@@ -270,6 +270,28 @@ async def test_claude_says_how_long_to_wait() -> None:
 async def test_a_provider_that_cannot_be_reached_is_busy(provider: ModelProvider, failure: Exception) -> None:
     with pytest.raises(BusyError):
         await model_on(provider, Wire(failure)).complete(request("a-model"))
+
+
+async def test_a_deployment_can_put_a_gateway_in_front_of_a_provider() -> None:
+    answers = {
+        ModelProvider.CLAUDE: claude_message({"type": "text", "text": "ok"}),
+        ModelProvider.OPENAI: openai_response(openai_message("ok")),
+        ModelProvider.GEMINI: gemini_response({"text": "ok"}),
+    }
+    paths = {}
+    for provider, answer in answers.items():
+        wire = Wire((200, answer))
+        reply = await model_on(provider, wire, f"https://gateway.internal/{provider.value}").complete(
+            request("a-model")
+        )
+        assert reply.text == "ok"
+        assert wire.requests[0].url.host == "gateway.internal"
+        paths[provider] = wire.requests[0].url.path
+
+    assert paths[ModelProvider.CLAUDE] == "/claude/v1/messages"
+    assert paths[ModelProvider.OPENAI] == "/openai/responses"
+    assert paths[ModelProvider.GEMINI].startswith("/gemini/")
+    assert paths[ModelProvider.GEMINI].endswith(":generateContent")
 
 
 # OpenAI

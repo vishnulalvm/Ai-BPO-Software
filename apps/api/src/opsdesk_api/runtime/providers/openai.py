@@ -53,8 +53,10 @@ def _items(turn: Turn) -> list[Any]:
 
 
 class OpenAIModel:
-    def __init__(self, key: str, *, timeout: float, http_client: Any = None) -> None:
-        self.client = openai.AsyncOpenAI(api_key=key, timeout=timeout, max_retries=0, http_client=http_client)
+    def __init__(self, key: str, *, timeout: float, base_url: str | None = None, http_client: Any = None) -> None:
+        self.client = openai.AsyncOpenAI(
+            api_key=key, timeout=timeout, max_retries=0, base_url=base_url, http_client=http_client
+        )
 
     async def close(self) -> None:
         await self.client.close()

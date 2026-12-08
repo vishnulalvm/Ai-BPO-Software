@@ -7,6 +7,7 @@ from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Environment = Literal["local", "test", "staging", "production"]
+AI_PROVIDERS = ("claude", "openai", "gemini")  # as in modules.agents.enums.ModelProvider
 DATABASE_DRIVER = "postgresql+asyncpg://"
 # The API connects as the restricted role: row-level security applies to it.
 LOCAL_DATABASE_URL = f"{DATABASE_DRIVER}opsdesk_app@localhost/opsdesk"
@@ -83,6 +84,12 @@ class Settings(BaseSettings):
     ai_models: dict[str, str] = Field(
         default_factory=dict,
         description="Model ids that replace the built-in ones, by provider and kind of work (fast, standard).",
+    )
+    # JSON object in the environment, e.g. OPSDESK_AI_BASE_URLS='{"claude": "https://gateway.internal/anthropic"}'
+    ai_base_urls: dict[str, str] = Field(
+        default_factory=dict,
+        description="Where to reach a provider (claude, openai, gemini) in place of its own address: a gateway "
+        "in front of it. Every call to that provider goes there, with the key.",
     )
     ai_timeout_seconds: float = Field(default=120, gt=0, description="How long one model call may take.")
     ai_attempts: int = Field(default=3, ge=1, description="Tries per model when the provider is busy or down.")
@@ -164,6 +171,9 @@ class Settings(BaseSettings):
             raise ValueError("OPSDESK_AUTH_ISSUER must be set in staging and production")
         if self.env in ("staging", "production") and self.secrets_key is None:
             raise ValueError("OPSDESK_SECRETS_KEY must be set in staging and production")
+        for name in self.ai_base_urls:
+            if name not in AI_PROVIDERS:
+                raise ValueError(f'OPSDESK_AI_BASE_URLS: "{name}" is not a provider. Use claude, openai or gemini.')
         if self.database_admin_url and not self.database_admin_url.get_secret_value().startswith(DATABASE_DRIVER):
             raise ValueError(f"OPSDESK_DATABASE_ADMIN_URL must start with {DATABASE_DRIVER}")
         if not self.database_url.get_secret_value().startswith(DATABASE_DRIVER):

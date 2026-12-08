@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
-import { API_PORT, API_URL, WEB_PORT, apiEnv } from "./e2e/env";
+import { API_PORT, API_URL, TEMPORAL_PORT, WEB_PORT, apiEnv, workerEnv } from "./e2e/env";
+
+const CHROMIUM = { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } };
 
 export default defineConfig({
   testDir: "./e2e",
@@ -13,8 +15,22 @@ export default defineConfig({
     trace: "on-first-retry",
   },
   // Chromium only: keeps local disk and RAM use low on the 8 GB dev machine.
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } }],
+  projects: [
+    { name: "chromium", use: CHROMIUM, testIgnore: /engine\.spec\.ts/ },
+    // Tasks that agents run make and close approval requests by themselves. They run after the tests that
+    // count requests on screen, not next to them.
+    { name: "engine", use: CHROMIUM, testMatch: /engine\.spec\.ts/, dependencies: ["chromium"] },
+  ],
+  // Started in this order, each when the one before it is ready.
   webServer: [
+    {
+      // Temporal, which keeps the runs of the tasks. In memory: every start is a clean one. Needs the
+      // Temporal CLI (brew install temporal).
+      command: `temporal server start-dev --port ${TEMPORAL_PORT} --headless --log-level error`,
+      port: TEMPORAL_PORT,
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+    },
     {
       // The demo company is loaded by e2e/global-setup.ts, before every run.
       command: ["uv run alembic upgrade head", `uv run uvicorn --factory opsdesk_api.main:create_app --port ${API_PORT}`].join(" && "),
@@ -23,6 +39,15 @@ export default defineConfig({
       url: `${API_URL}/api/v1/health/ready`,
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
+    },
+    {
+      // The worker that runs the tasks. A second one next to a worker left by an earlier run does no harm.
+      command: "uv run python -m opsdesk_api.engine",
+      cwd: "../api",
+      env: workerEnv,
+      wait: { stderr: /engine_started/ },
+      stderr: "pipe",
+      timeout: 60_000,
     },
     {
       // Test the production build, not the dev server.

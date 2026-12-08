@@ -74,6 +74,12 @@ jobs:
       - name: Build
         run: pnpm build
 
+      # The end-to-end tests start a Temporal server and the worker that runs the tasks.
+      - name: Install the Temporal CLI
+        run: |
+          curl -sSf https://temporal.download/cli.sh | sh
+          echo "$HOME/.temporalio/bin" >> "$GITHUB_PATH"
+
       - name: Install Playwright browser
         run: pnpm --filter @opsdesk/web exec playwright install --with-deps --only-shell chromium
 

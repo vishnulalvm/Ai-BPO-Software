@@ -1,3 +1,7 @@
 packages:
   - "apps/*"
   - "packages/*"
+# Install scripts run only for packages listed as true. Lefthook's own script is not needed:
+# the root `prepare` script installs the git hooks.
+allowBuilds:
+  lefthook: false

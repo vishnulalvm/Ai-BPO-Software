@@ -24,9 +24,12 @@ test("an approval is saved: it is still decided after the page loads again", asy
   await expect(page.getByText(`Approved: ${title}`)).toBeVisible();
   await expect(request).toBeHidden();
   await expect(drawer.getByText(/Approved by Meera Kulkarni.*Matches the purchase order/)).toBeVisible();
+  // Approved, the agent goes on with the task and finishes it: wait for that, so the task is in one known place.
+  await expect(drawer.getByText("Task completed")).toBeVisible({ timeout: 20_000 });
 
   await page.reload();
 
+  await page.getByRole("button", { name: /^Completed \d+$/ }).click();
   const again = await openTask(page, title);
   // The log comes from the server now, and it holds the decision.
   await expect(again.drawer.getByText(/Approved by Meera Kulkarni.*Matches the purchase order/)).toBeVisible();

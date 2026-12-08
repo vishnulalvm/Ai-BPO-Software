@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { API_PORT, API_URL, TEMPORAL_PORT, WEB_PORT, apiEnv, workerEnv } from "./e2e/env";
+import { API_PORT, API_URL, MODEL_PORT, TEMPORAL_PORT, WEB_PORT, apiEnv, workerEnv } from "./e2e/env";
 
 const CHROMIUM = { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } };
 
@@ -16,10 +16,12 @@ export default defineConfig({
   },
   // Chromium only: keeps local disk and RAM use low on the 8 GB dev machine.
   projects: [
-    { name: "chromium", use: CHROMIUM, testIgnore: /engine\.spec\.ts/ },
+    { name: "chromium", use: CHROMIUM, testIgnore: /(engine|providers)\.spec\.ts/ },
     // Tasks that agents run make and close approval requests by themselves. They run after the tests that
     // count requests on screen, not next to them.
     { name: "engine", use: CHROMIUM, testMatch: /engine\.spec\.ts/, dependencies: ["chromium"] },
+    // Changes how the whole company pays its AI providers, which every agent's work depends on: last, and alone.
+    { name: "providers", use: CHROMIUM, testMatch: /providers\.spec\.ts/, dependencies: ["engine"] },
   ],
   // Started in this order, each when the one before it is ready.
   webServer: [
@@ -30,6 +32,13 @@ export default defineConfig({
       port: TEMPORAL_PORT,
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,
+    },
+    {
+      // Stands in for the AI provider. The worker reaches it through the official SDK.
+      command: `node e2e/model.mjs ${MODEL_PORT}`,
+      port: MODEL_PORT,
+      reuseExistingServer: !process.env.CI,
+      timeout: 30_000,
     },
     {
       // The demo company is loaded by e2e/global-setup.ts, before every run.

@@ -50,7 +50,10 @@ test("a task runs through its agent's workflow: it stops for a person, and finis
   const request = myDrawer.getByRole("region", { name: "Approval request" });
   await expect(request).toBeVisible(RUN);
   await expect(myDrawer.getByText("Waiting for approval: Save the result")).toBeVisible();
-  await expect(myDrawer.getByText("Not run: agents cannot use tools yet")).toBeVisible();
+  // What the agent's model answered is under the step, and its result is on the task.
+  await expect(myDrawer.getByText("Read the task and noted what it asks for.")).toBeVisible();
+  await expect(myDrawer.getByText("Took “Yes”: The stand-in model sends every task to a person.")).toBeVisible();
+  await expect(myDrawer.getByText(`The stand-in model read “${title}”.`)).toBeVisible();
   // The other window has followed, without a reload.
   await expect(theirDrawer.getByRole("region", { name: "Approval request" })).toBeVisible(RUN);
 
@@ -58,8 +61,9 @@ test("a task runs through its agent's workflow: it stops for a person, and finis
   await request.getByRole("button", { name: "Approve" }).click();
   await expect(mine.getByText(`Approved: ${title}`)).toBeVisible();
 
-  // The run goes on from the approval to its end, in both windows.
+  // The run goes on from the approval to its end, in both windows. A step the agent could not do says so.
   await expect(myDrawer.getByText("Task completed")).toBeVisible(RUN);
+  await expect(myDrawer.getByText("Not run: Nothing is connected to save the result to.")).toBeVisible();
   await expect(theirDrawer.getByText(/Approved by Meera Kulkarni.*The amount matches the bill/)).toBeVisible(RUN);
   await expect(theirDrawer.getByText("Task completed")).toBeVisible(RUN);
 

@@ -4,6 +4,8 @@ export const API_PORT = 8010;
 export const API_URL = `http://localhost:${API_PORT}`;
 // Not 7233: a developer's own `just temporal` keeps running, with its own tasks.
 export const TEMPORAL_PORT = 7243;
+// A stand-in for the AI provider (e2e/model.mjs). No test reaches a real one.
+export const MODEL_PORT = 8012;
 
 /**
  * The tests run against the real API and a database of their own (`opsdesk_e2e`, made by `just db-create`).
@@ -18,6 +20,14 @@ export const apiEnv = {
   // Empty on purpose: a developer's own apps/api/.env may turn Clerk on, and the two cannot be combined.
   OPSDESK_AUTH_ISSUER: "",
   OPSDESK_CORS_ORIGINS: JSON.stringify([`http://localhost:${WEB_PORT}`]),
+  // Opsdesk's "account" with Claude is the stand-in model: the worker calls it as it would call Anthropic.
+  // The other two are empty on purpose: a developer's own apps/api/.env may hold real keys, and a test must
+  // never spend them.
+  OPSDESK_ANTHROPIC_API_KEY: "e2e-platform-key",
+  OPSDESK_OPENAI_API_KEY: "",
+  OPSDESK_GEMINI_API_KEY: "",
+  OPSDESK_AI_BASE_URLS: JSON.stringify({ claude: `http://localhost:${MODEL_PORT}` }),
+  OPSDESK_AI_MODELS: "{}",
 };
 
 /** The worker that runs the tasks: the same settings as the API, and where Temporal is. */

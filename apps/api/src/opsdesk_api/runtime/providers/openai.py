@@ -15,6 +15,7 @@ from opsdesk_api.runtime.chat import (
     BusyError,
     ChatReply,
     ChatRequest,
+    Hear,
     KeyRejectedError,
     ModelError,
     ModelUnavailableError,
@@ -25,6 +26,8 @@ from opsdesk_api.runtime.chat import (
 from opsdesk_api.runtime.registry import Spent
 
 PROVIDER = ModelProvider.OPENAI
+# Why a response that began could not be finished, when trying again can help.
+PASSING = frozenset({"server_error", "rate_limit_exceeded", "vector_store_timeout"})
 
 
 def _retry_after(error: openai.APIStatusError) -> float | None:
@@ -61,7 +64,7 @@ class OpenAIModel:
     async def close(self) -> None:
         await self.client.close()
 
-    async def complete(self, request: ChatRequest) -> ChatReply:
+    async def complete(self, request: ChatRequest, hear: Hear | None = None) -> ChatReply:
         extra: dict[str, Any] = {}
         if request.tools:
             extra["tools"] = [
@@ -83,16 +86,22 @@ class OpenAIModel:
                     "strict": True,
                 }
             }
+        params: dict[str, Any] = {
+            "model": request.model,
+            "instructions": request.system,
+            "input": [item for turn in request.turns for item in _items(turn)],
+            "max_output_tokens": request.max_tokens,
+            "store": False,
+            "include": ["reasoning.encrypted_content"],
+            **extra,
+        }
+        request_id: str | None
         try:
-            response = await self.client.responses.create(
-                model=request.model,
-                instructions=request.system,
-                input=[item for turn in request.turns for item in _items(turn)],
-                max_output_tokens=request.max_tokens,
-                store=False,
-                include=["reasoning.encrypted_content"],
-                **extra,
-            )
+            if hear is None:
+                response = await self.client.responses.create(**params)
+                request_id = getattr(response, "_request_id", None)
+            else:
+                response, request_id = await self._streamed(params, hear)
         except (openai.AuthenticationError, openai.PermissionDeniedError) as error:
             raise KeyRejectedError(PROVIDER, str(error)) from error
         except openai.NotFoundError as error:
@@ -138,9 +147,32 @@ class OpenAIModel:
                 cache_read=cached,
             ),
             model=response.model,
-            request_id=getattr(response, "_request_id", None),
+            request_id=request_id,
             native=response.output,
         )
+
+    async def _streamed(self, params: dict[str, Any], hear: Hear) -> tuple[Any, str | None]:
+        """The same response, read as a stream: its text is passed on as it comes, and the event that ends
+        the stream carries the whole response."""
+        final: Any = None
+        async with await self.client.responses.create(**params, stream=True) as stream:
+            async for event in stream:
+                if event.type == "response.output_text.delta":
+                    hear(event.delta)
+                elif event.type in ("response.completed", "response.incomplete"):
+                    final = event.response
+                elif event.type == "response.failed":
+                    problem = event.response.error
+                    detail = f"{problem.code}: {problem.message}" if problem else "the response failed"
+                    if problem is None or problem.code in PASSING:
+                        raise BusyError(PROVIDER, detail)
+                    raise BadRequestError(PROVIDER, detail)
+                elif event.type == "error":
+                    raise BusyError(PROVIDER, f"{event.code}: {event.message}")
+            request_id: str | None = stream.response.headers.get("x-request-id")
+        if final is None:
+            raise BusyError(PROVIDER, "the stream ended before the response was complete")
+        return final, request_id
 
     @staticmethod
     def _status_error(error: openai.APIStatusError) -> ModelError:

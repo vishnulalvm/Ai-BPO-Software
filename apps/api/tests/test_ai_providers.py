@@ -29,7 +29,7 @@ from opsdesk_api.runtime.chat import (
 from opsdesk_api.runtime.providers import make_model
 from opsdesk_api.runtime.registry import Spent
 
-Answer = tuple[int, dict[str, Any]] | tuple[int, dict[str, Any], dict[str, str]] | Exception
+Answer = tuple[int, dict[str, Any]] | tuple[int, dict[str, Any], dict[str, str]] | Exception | httpx2.Response
 
 LOOKUP = ToolSpec(
     "find_tasks",
@@ -61,12 +61,31 @@ class Wire:
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
+        if isinstance(answer, httpx2.Response):
+            return answer
         status, body, *headers = answer
         return httpx2.Response(status, json=body, headers=headers[0] if headers else None)
 
     def sent(self, index: int = -1) -> dict[str, Any]:
         body: dict[str, Any] = json.loads(self.requests[index].content)
         return body
+
+
+def streamed(*events: dict[str, Any], named: bool = True, headers: dict[str, str] | None = None) -> httpx2.Response:
+    """An answer that comes as server-sent events. ``named``: each event is announced by its type, as
+    Anthropic and OpenAI do; Gemini sends the data alone."""
+    lines = [(f"event: {event['type']}\n" if named else "") + f"data: {json.dumps(event)}\n\n" for event in events]
+    return httpx2.Response(200, content="".join(lines), headers={"content-type": "text/event-stream"} | (headers or {}))
+
+
+class Heard:
+    """Keeps the pieces of an answer as they arrive."""
+
+    def __init__(self) -> None:
+        self.pieces: list[str] = []
+
+    def __call__(self, piece: str) -> None:
+        self.pieces.append(piece)
 
 
 def model_on(provider: ModelProvider, wire: Wire, base_url: str | None = None) -> ChatModel:
@@ -200,6 +219,76 @@ async def test_claudes_tool_calls_come_back_and_its_turn_is_sent_again_as_it_was
             ],
         },
     ]
+
+
+def claude_stream(*blocks: dict[str, Any], stop: str = "end_turn") -> list[dict[str, Any]]:
+    """The events Anthropic sends for a message with these content blocks. Text arrives in two pieces, a
+    tool's arguments as pieces of JSON."""
+    start = claude_message(stop="end_turn", output_tokens=1, cache_read_input_tokens=900) | {"stop_reason": None}
+    events: list[dict[str, Any]] = [{"type": "message_start", "message": start}]
+    for index, block in enumerate(blocks):
+        deltas: list[dict[str, Any]]
+        if block["type"] == "text":
+            empty, half = block | {"text": ""}, len(block["text"]) // 2
+            deltas = [{"type": "text_delta", "text": piece} for piece in (block["text"][:half], block["text"][half:])]
+        elif block["type"] == "thinking":
+            empty = block | {"thinking": "", "signature": ""}
+            deltas = [
+                {"type": "thinking_delta", "thinking": block["thinking"]},
+                {"type": "signature_delta", "signature": block["signature"]},
+            ]
+        else:
+            empty = block | {"input": {}}
+            deltas = [{"type": "input_json_delta", "partial_json": json.dumps(block["input"])}]
+        events.append({"type": "content_block_start", "index": index, "content_block": empty})
+        events += [{"type": "content_block_delta", "index": index, "delta": delta} for delta in deltas]
+        events.append({"type": "content_block_stop", "index": index})
+    events.append(
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": stop, "stop_sequence": None},
+            "usage": {"output_tokens": 40},
+        }
+    )
+    return [*events, {"type": "message_stop"}]
+
+
+async def test_claudes_answer_can_be_heard_while_it_is_written() -> None:
+    call = {"type": "tool_use", "id": "toolu_01", "name": "find_tasks", "input": {"words": "INV-2041"}}
+    events = claude_stream(CLAUDE_THINKING, {"type": "text", "text": "Let me look."}, call, stop="tool_use")
+    wire = Wire(streamed(*events, headers={"request-id": "req_012"}))
+    heard = Heard()
+
+    reply = await model_on(ModelProvider.CLAUDE, wire).complete(request("claude-sonnet-5-5", answer=False), heard)
+
+    assert wire.sent()["stream"] is True
+    assert heard.pieces == ["Let me", " look."]  # the thinking is not passed on
+    assert (reply.text, reply.stop) == ("Let me look.", "tools")
+    assert reply.calls == [ToolCall("toolu_01", "find_tasks", {"words": "INV-2041"})]
+    assert reply.spent == Spent(tokens_in=120, tokens_out=40, cache_read=900)
+    assert (reply.model, reply.request_id) == ("claude-sonnet-5-5", "req_012")
+    # The turn that goes back with the tool's result is whole: the thinking with its signature, then the rest.
+    assert [block.type for block in reply.native] == ["thinking", "text", "tool_use"]
+    assert reply.native[0].signature == "c2lnbmVk"
+
+
+@pytest.mark.parametrize(
+    ("kind", "error"),
+    [
+        ("overloaded_error", BusyError),
+        ("billing_error", KeyRejectedError),
+        ("invalid_request_error", BadRequestError),
+    ],
+)
+async def test_claude_can_fail_after_it_began_to_answer(kind: str, error: type[ModelError]) -> None:
+    events = claude_stream({"type": "text", "text": "Let me look."})[:3]
+    wire = Wire(streamed(*events, {"type": "error", "error": {"type": kind, "message": "It went wrong"}}))
+    heard = Heard()
+
+    with pytest.raises(error):
+        await model_on(ModelProvider.CLAUDE, wire).complete(request("claude-sonnet-5-5", answer=False), heard)
+
+    assert heard.pieces == ["Let me"]
 
 
 async def test_a_turn_claude_did_not_make_itself_is_written_out() -> None:
@@ -397,6 +486,81 @@ async def test_openais_tool_calls_come_back_and_its_reasoning_is_sent_again() ->
     assert again[3] == {"type": "function_call_output", "call_id": "call_abc", "output": "No other task mentions it."}
 
 
+def openai_stream(response: dict[str, Any], *pieces: str, ends: str = "response.completed") -> list[dict[str, Any]]:
+    began = response | {"status": "in_progress", "output": [], "usage": None}
+    deltas = [
+        {
+            "type": "response.output_text.delta",
+            "sequence_number": number,
+            "item_id": "msg_01",
+            "output_index": 0,
+            "content_index": 0,
+            "delta": piece,
+            "logprobs": [],
+        }
+        for number, piece in enumerate(pieces, start=1)
+    ]
+    return [
+        {"type": "response.created", "sequence_number": 0, "response": began},
+        *deltas,
+        {"type": ends, "sequence_number": len(pieces) + 1, "response": response},
+    ]
+
+
+async def test_openais_answer_can_be_heard_while_it_is_written() -> None:
+    call = {"type": "function_call", "id": "fc_01", "call_id": "call_9", "name": "find_tasks", "arguments": "{}"}
+    whole = openai_response(openai_message("Let me look."), call)
+    wire = Wire(streamed(*openai_stream(whole, "Let me", " look."), headers={"x-request-id": "req_o2"}))
+    heard = Heard()
+
+    reply = await model_on(ModelProvider.OPENAI, wire).complete(request("gpt-6.2-sol", answer=False), heard)
+
+    assert wire.sent()["stream"] is True
+    assert heard.pieces == ["Let me", " look."]
+    assert (reply.text, reply.stop, reply.request_id) == ("Let me look.", "tools", "req_o2")
+    assert reply.calls == [ToolCall("call_9", "find_tasks", {})]
+    assert reply.spent == Spent(tokens_in=200, tokens_out=90, cache_read=800)
+    assert [item.type for item in reply.native] == ["message", "function_call"]
+
+
+async def test_an_openai_answer_that_was_cut_off_is_still_read_from_the_stream() -> None:
+    whole = openai_response(openai_message("The invoice is"), incomplete="max_output_tokens")
+    wire = Wire(streamed(*openai_stream(whole, "The invoice is", ends="response.incomplete")))
+
+    reply = await model_on(ModelProvider.OPENAI, wire).complete(request("gpt-6.2-sol", answer=False), Heard())
+
+    assert (reply.text, reply.stop) == ("The invoice is", "length")
+
+
+@pytest.mark.parametrize(
+    ("last", "error"),
+    [
+        ({"type": "response.failed", "response": {"error": {"code": "server_error", "message": "Later"}}}, BusyError),
+        ({"type": "response.failed", "response": {"error": None}}, BusyError),
+        (
+            {"type": "response.failed", "response": {"error": {"code": "invalid_prompt", "message": "No"}}},
+            BadRequestError,
+        ),
+        ({"type": "error", "code": "server_error", "message": "Try again", "param": None}, BusyError),
+        (None, BusyError),  # the connection closed before the response was complete
+    ],
+)
+async def test_openai_can_fail_after_it_began_to_answer(last: dict[str, Any] | None, error: type[ModelError]) -> None:
+    began = openai_stream(openai_response(openai_message("Let me look.")), "Let me")[:2]
+    if last is not None:
+        failed = {"sequence_number": 2} | last
+        if "response" in failed:
+            failed["response"] = openai_response() | {"status": "failed"} | failed["response"]
+        began.append(failed)
+    wire = Wire(streamed(*began))
+    heard = Heard()
+
+    with pytest.raises(error):
+        await model_on(ModelProvider.OPENAI, wire).complete(request("gpt-6.2-sol", answer=False), heard)
+
+    assert heard.pieces == ["Let me"]
+
+
 async def test_a_turn_openai_did_not_make_itself_is_written_out() -> None:
     wire = Wire((200, openai_response(openai_message("ok"))))
     said = Turn("assistant", "Let me look.", [ToolCall("call-1", "find_tasks", {"words": "x"})])
@@ -542,6 +706,39 @@ async def test_geminis_tool_calls_are_numbered_and_its_turn_is_sent_again_as_it_
             ],
         },
     ]
+
+
+async def test_geminis_answer_can_be_heard_while_it_is_written() -> None:
+    thought = {"text": "The task names an invoice.", "thought": True}
+    call = {"functionCall": {"name": "find_tasks", "args": {"words": "INV-2041"}}, "thoughtSignature": "c2lnbmVk"}
+    chunks = [
+        gemini_response(thought, {"text": "Let me"}) | {"usageMetadata": {"promptTokenCount": 500}},
+        gemini_response({"text": " look."}) | {"usageMetadata": {"promptTokenCount": 500}},
+        gemini_response(call),
+    ]
+    for chunk in chunks[:2]:
+        del chunk["candidates"][0]["finishReason"]
+    wire = Wire(streamed(*chunks, named=False))
+    heard = Heard()
+
+    reply = await model_on(ModelProvider.GEMINI, wire).complete(request("gemini-4-hydrogen", answer=False), heard)
+
+    assert wire.requests[-1].url.path.endswith("/models/gemini-4-hydrogen:streamGenerateContent")
+    assert heard.pieces == ["Let me", " look."]  # the thinking is not passed on
+    assert (reply.text, reply.stop) == ("Let me look.", "tools")
+    assert reply.calls == [ToolCall("call-4", "find_tasks", {"words": "INV-2041"})]  # numbered by its part
+    assert reply.spent == Spent(tokens_in=400, tokens_out=42, cache_read=100)  # as the last chunk counts it
+    assert (reply.model, reply.request_id) == ("gemini-4-hydrogen", "resp-g1")
+    # The turn that goes back is whole: every part of every chunk, with the signature of the thinking.
+    assert [bool(part.thought) for part in reply.native.parts] == [True, False, False, False]
+    assert reply.native.parts[-1].thought_signature == b"signed"
+
+
+async def test_a_gemini_stream_that_ends_at_once_gave_no_answer() -> None:
+    wire = Wire(streamed(named=False))
+
+    with pytest.raises(BusyError):
+        await model_on(ModelProvider.GEMINI, wire).complete(request("gemini-4-hydrogen", answer=False), Heard())
 
 
 async def test_a_turn_gemini_did_not_make_itself_is_written_out() -> None:

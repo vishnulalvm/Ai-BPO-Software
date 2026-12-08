@@ -8,6 +8,7 @@ What this adapter knows about the current models (Claude Sonnet 5.5, Claude Haik
 - Sampling settings (temperature and the like) are refused, so none is sent.
 - An assistant turn goes back exactly as it came: its thinking blocks are signed for the conversation they
   were made in.
+- Streamed, the same request gives the same message: the SDK puts it together from the events.
 """
 
 from typing import Any
@@ -20,6 +21,7 @@ from opsdesk_api.runtime.chat import (
     BusyError,
     ChatReply,
     ChatRequest,
+    Hear,
     KeyRejectedError,
     ModelError,
     ModelUnavailableError,
@@ -31,6 +33,10 @@ from opsdesk_api.runtime.registry import Spent
 
 PROVIDER = ModelProvider.CLAUDE
 STOPS: dict[str | None, Stop] = {"tool_use": "tools", "max_tokens": "length", "refusal": "refused"}
+# An error that arrives inside a stream has no HTTP status of its own (the response began with 200): its
+# type says what happened.
+STREAM_BUSY = frozenset({"overloaded_error", "api_error", "rate_limit_error", "timeout_error"})
+STREAM_KEY = frozenset({"authentication_error", "permission_error", "billing_error"})
 
 
 def _retry_after(error: anthropic.APIStatusError) -> float | None:
@@ -72,7 +78,7 @@ class ClaudeModel:
     async def close(self) -> None:
         await self.client.close()
 
-    async def complete(self, request: ChatRequest) -> ChatReply:
+    async def complete(self, request: ChatRequest, hear: Hear | None = None) -> ChatReply:
         output: dict[str, Any] = {"effort": request.effort}
         if request.answer is not None:
             output["format"] = {"type": "json_schema", "schema": request.answer}
@@ -91,8 +97,17 @@ class ClaudeModel:
                 {"name": tool.name, "description": tool.description, "input_schema": tool.schema, "strict": True}
                 for tool in request.tools
             ]
+        request_id: str | None
         try:
-            message: anthropic.types.Message = await self.client.messages.create(**params)
+            if hear is None:
+                message: anthropic.types.Message = await self.client.messages.create(**params)
+                request_id = getattr(message, "_request_id", None)
+            else:
+                async with self.client.messages.stream(**params) as stream:
+                    async for text in stream.text_stream:
+                        hear(text)
+                    message = await stream.get_final_message()
+                    request_id = stream.request_id
         except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as error:
             raise KeyRejectedError(PROVIDER, str(error)) from error
         except anthropic.NotFoundError as error:
@@ -119,12 +134,20 @@ class ClaudeModel:
                 cache_write=usage.cache_creation_input_tokens or 0,
             ),
             model=message.model,
-            request_id=getattr(message, "_request_id", None),
+            request_id=request_id,
             native=message.content,
         )
 
     @staticmethod
     def _status_error(error: anthropic.APIStatusError) -> ModelError:
+        if error.status_code < 400:
+            inner = error.body.get("error") if isinstance(error.body, dict) else None
+            kind = inner.get("type") if isinstance(inner, dict) else None
+            if kind in STREAM_KEY:
+                return KeyRejectedError(PROVIDER, str(error))
+            if kind in STREAM_BUSY or kind is None:  # an error nobody named: the stream broke
+                return BusyError(PROVIDER, str(error))
+            return BadRequestError(PROVIDER, str(error))
         if error.status_code == 402:  # the account cannot pay
             return KeyRejectedError(PROVIDER, str(error))
         if error.status_code in (408, 409) or error.status_code >= 500:  # 529: overloaded

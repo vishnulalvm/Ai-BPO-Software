@@ -4,7 +4,7 @@ The adapters in ``providers`` turn this into each provider's own API. Nothing ab
 provider it talks to.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
@@ -81,8 +81,24 @@ class ChatReply:
         return Turn("assistant", self.text, self.calls, native=self.native)
 
 
+# Called with each piece of the answer's text as the model writes it. The pieces together are the reply's text.
+Hear = Callable[[str], None]
+
+
+class Listener(Protocol):
+    """Follows an answer while it is written, across the router's tries."""
+
+    def piece(self, text: str) -> None: ...
+
+    def restart(self) -> None:
+        """The try that was being heard gave no answer: what it said so far does not count."""
+
+
 class ChatModel(Protocol):
-    async def complete(self, request: ChatRequest) -> ChatReply: ...
+    async def complete(self, request: ChatRequest, hear: Hear | None = None) -> ChatReply:
+        """The model's reply. With ``hear``, the provider streams and the text is passed on as it comes;
+        the reply that is returned is the same either way."""
+        ...
 
     async def close(self) -> None: ...
 

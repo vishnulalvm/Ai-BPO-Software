@@ -5,6 +5,8 @@
 - Gemini gives a tool call no id of its own on this API, so the adapter numbers the calls. An answer goes
   back by the tool's name.
 - A model turn goes back exactly as it came: it carries the signatures of the model's thinking.
+- Streamed, the answer comes in chunks that each hold some parts. The parts of all chunks, in order, are
+  the turn.
 """
 
 from typing import Any
@@ -19,6 +21,7 @@ from opsdesk_api.runtime.chat import (
     BusyError,
     ChatReply,
     ChatRequest,
+    Hear,
     KeyRejectedError,
     ModelError,
     ModelUnavailableError,
@@ -62,7 +65,7 @@ class GeminiModel:
     async def close(self) -> None:
         await self.client.aio.aclose()
 
-    async def complete(self, request: ChatRequest) -> ChatReply:
+    async def complete(self, request: ChatRequest, hear: Hear | None = None) -> ChatReply:
         config = types.GenerateContentConfig(
             system_instruction=request.system,
             max_output_tokens=request.max_tokens,
@@ -82,10 +85,14 @@ class GeminiModel:
         if request.answer is not None:
             config.response_mime_type = "application/json"
             config.response_json_schema = request.answer
+        contents = [_content(turn) for turn in request.turns]
         try:
-            response = await self.client.aio.models.generate_content(
-                model=request.model, contents=[_content(turn) for turn in request.turns], config=config
-            )
+            if hear is None:
+                response = await self.client.aio.models.generate_content(
+                    model=request.model, contents=contents, config=config
+                )
+            else:
+                response = await self._streamed(request.model, contents, config, hear)
         except errors.APIError as error:
             raise self._api_error(error) from error
         except httpx2.TransportError as error:  # no connection, or no answer in time
@@ -123,6 +130,34 @@ class GeminiModel:
             request_id=response.response_id,
             native=candidate.content if candidate else None,
         )
+
+    async def _streamed(
+        self, model: str, contents: list[types.Content], config: types.GenerateContentConfig, hear: Hear
+    ) -> types.GenerateContentResponse:
+        """The same response, read as a stream and put together again: every chunk's parts in order, and
+        from the last chunk that has them the reason it ended and what it used."""
+        whole: types.GenerateContentResponse | None = None
+        parts: list[types.Part] = []
+        stream = await self.client.aio.models.generate_content_stream(model=model, contents=contents, config=config)
+        async for chunk in stream:
+            candidate = chunk.candidates[0] if chunk.candidates else None
+            for part in (candidate.content.parts if candidate and candidate.content else None) or []:
+                parts.append(part)
+                if part.text and not part.thought:
+                    hear(part.text)
+            if whole is None:
+                whole = chunk
+                continue
+            if candidate is not None:
+                whole.candidates = [candidate]
+            whole.usage_metadata = chunk.usage_metadata or whole.usage_metadata
+            whole.model_version = chunk.model_version or whole.model_version
+            whole.response_id = chunk.response_id or whole.response_id
+        if whole is None:
+            raise BusyError(PROVIDER, "the stream ended before it gave an answer")
+        if whole.candidates:
+            whole.candidates[0].content = types.Content(role="model", parts=parts)
+        return whole
 
     @staticmethod
     def _api_error(error: errors.APIError) -> ModelError:

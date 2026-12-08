@@ -21,6 +21,7 @@ from opsdesk_api.runtime.chat import (
     ChatModel,
     ChatReply,
     ChatRequest,
+    Hear,
     KeyRejectedError,
     ModelError,
     ModelUnavailableError,
@@ -33,7 +34,7 @@ from opsdesk_api.runtime.chat import (
 from opsdesk_api.runtime.registry import Registry, Spent, Tier
 from opsdesk_api.runtime.router import ModelRouter, Trace
 
-from .ai import Naps, Scripted, asks, router_with, says
+from .ai import Broken, Naps, Scripted, asks, router_with, says
 from .conftest import Member, with_keys
 
 pytestmark = pytest.mark.usefixtures("clean_database")
@@ -254,6 +255,47 @@ async def test_a_model_that_declines_gives_way_to_the_second(
         await router_with(app_db, settings, silent).complete(CLAUDE, Tier.STANDARD, ASK, trace(demo))
 
 
+class Listening:
+    """Follows an answer the way a chat does: keeps what was said, and forgets a try that came to nothing."""
+
+    def __init__(self) -> None:
+        self.text = ""
+        self.restarts = 0
+
+    def piece(self, text: str) -> None:
+        self.text += text
+
+    def restart(self) -> None:
+        self.text = ""
+        self.restarts += 1
+
+
+async def test_an_answer_is_passed_on_while_it_is_written(demo: Member, app_db: Database, settings: Settings) -> None:
+    model = Scripted(says("The invoice is paid."))
+    router = router_with(app_db, settings, model)
+    heard = Listening()
+
+    reply = await router.complete(CLAUDE, Tier.STANDARD, ASK, trace(demo), heard)
+    await router.complete(CLAUDE, Tier.STANDARD, ASK, trace(demo))
+
+    assert (reply.text, heard.text, heard.restarts) == ("The invoice is paid.", "The invoice is paid.", 0)
+    assert model.streamed == [True, False]  # nobody listening: the provider is asked for the whole answer
+
+
+async def test_what_was_heard_from_a_try_that_failed_does_not_count(
+    demo: Member, app_db: Database, admin_db: Database, settings: Settings
+) -> None:
+    refusal = says("I cannot help with", stop="refused")
+    model = Scripted(Broken("The invoice", BUSY), refusal, says("The invoice is paid."))
+    heard = Listening()
+
+    reply = await router_with(app_db, settings, model).complete(CLAUDE, Tier.STANDARD, ASK, trace(demo), heard)
+
+    assert (reply.text, heard.text) == ("The invoice is paid.", "The invoice is paid.")
+    assert heard.restarts == 2  # after the try that broke off, and after the model that declined
+    assert [row.status for row in await calls(admin_db)] == [CallStatus.ERROR, CallStatus.REFUSED, CallStatus.OK]
+
+
 @pytest.mark.parametrize("error", [KeyRejectedError, BadRequestError])
 async def test_what_trying_again_cannot_mend_ends_the_call(
     demo: Member, app_db: Database, admin_db: Database, settings: Settings, error: type[ModelError]
@@ -380,7 +422,7 @@ async def test_a_worker_makes_only_so_many_calls_at_once(demo: Member, app_db: D
     class Slow:
         now = most = 0
 
-        async def complete(self, request: ChatRequest) -> ChatReply:
+        async def complete(self, request: ChatRequest, hear: Hear | None = None) -> ChatReply:
             self.now += 1
             self.most = max(self.most, self.now)
             await asyncio.sleep(0.02)

@@ -26,6 +26,7 @@ from opsdesk_api.runtime.chat import (
     BusyError,
     ChatReply,
     ChatRequest,
+    Hear,
     KeyRejectedError,
     ModelError,
     ModelUnavailableError,
@@ -432,7 +433,7 @@ async def test_a_step_that_takes_too_long_is_stopped(desk: Any, monkeypatch: pyt
     class Stuck:
         stopped = False
 
-        async def complete(self, request: ChatRequest) -> ChatReply:
+        async def complete(self, request: ChatRequest, hear: Hear | None = None) -> ChatReply:
             try:
                 await asyncio.sleep(60)
             except asyncio.CancelledError:

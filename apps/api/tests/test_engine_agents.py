@@ -12,7 +12,7 @@ from opsdesk_api.core.db import Database
 from opsdesk_api.engine import activities
 from opsdesk_api.models import ModelCall, UsageRecord
 from opsdesk_api.modules.agents.enums import ModelProvider
-from opsdesk_api.runtime.chat import ChatReply, ChatRequest, KeyRejectedError
+from opsdesk_api.runtime.chat import ChatReply, ChatRequest, Hear, KeyRejectedError
 
 from .ai import Mine, assistant, did, says
 from .conftest import Member
@@ -140,7 +140,7 @@ class Thinking:
         self.title = title
         self.started, self.stopped = asyncio.Event(), asyncio.Event()
 
-    async def complete(self, request: ChatRequest) -> ChatReply:
+    async def complete(self, request: ChatRequest, hear: Hear | None = None) -> ChatReply:
         if f"Title: {self.title}\n" not in request.turns[0].text:
             return assistant(request)
         self.started.set()

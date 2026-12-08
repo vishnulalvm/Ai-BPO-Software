@@ -9,11 +9,26 @@ from typing import Any
 from opsdesk_api.core.config import Settings
 from opsdesk_api.core.db import Database
 from opsdesk_api.modules.agents.enums import ModelProvider
-from opsdesk_api.runtime.chat import ChatModel, ChatReply, ChatRequest, ModelError, Stop, ToolCall
+from opsdesk_api.runtime.chat import ChatModel, ChatReply, ChatRequest, Hear, ModelError, Stop, ToolCall
 from opsdesk_api.runtime.registry import Spent
 from opsdesk_api.runtime.router import ModelRouter
 
-Line = ChatReply | ModelError | Callable[[ChatRequest], "ChatReply | ModelError"]
+
+@dataclasses.dataclass(frozen=True)
+class Broken:
+    """A try that begins to answer and then fails."""
+
+    began: str
+    error: ModelError
+
+
+Line = ChatReply | ModelError | Broken | Callable[[ChatRequest], "ChatReply | ModelError | Broken"]
+
+
+def pieces(text: str) -> list[str]:
+    """A text the way a provider streams it: a few characters at a time, here word by word."""
+    words = text.split(" ")
+    return [word if number == 0 else f" {word}" for number, word in enumerate(words)] if text else []
 
 
 def says(answer: object, *, stop: Stop = "end", spent: Spent | None = None, model: str = "") -> ChatReply:
@@ -40,16 +55,28 @@ class Scripted:
         assert script, "Give the model something to say"
         self.script = list(script)
         self.asked: list[ChatRequest] = []
+        # For each call, whether the answer was listened to while it was written.
+        self.streamed: list[bool] = []
         self.closed = False
 
-    async def complete(self, request: ChatRequest) -> ChatReply:
+    async def complete(self, request: ChatRequest, hear: Hear | None = None) -> ChatReply:
         self.asked.append(request)
+        self.streamed.append(hear is not None)
         line = self.script.pop(0) if len(self.script) > 1 else self.script[0]
         if callable(line):
             line = line(request)
         if isinstance(line, ModelError):
             raise line
+        if hear is not None:
+            for piece in pieces(line.began if isinstance(line, Broken) else line.text):
+                hear(piece)
+                await self.between()
+        if isinstance(line, Broken):
+            raise line.error
         return dataclasses.replace(line, model=line.model or request.model)
+
+    async def between(self) -> None:
+        """Between two pieces of a streamed answer. A test that needs the answer to take time replaces it."""
 
     async def close(self) -> None:
         self.closed = True
@@ -111,9 +138,9 @@ class Mine:
         self.mine = Scripted(*script)
         self.others = Scripted(assistant)
 
-    async def complete(self, request: ChatRequest) -> ChatReply:
+    async def complete(self, request: ChatRequest, hear: Hear | None = None) -> ChatReply:
         mine = any(f"Title: {self.title}\n" in turn.text for turn in request.turns)
-        return await (self.mine if mine else self.others).complete(request)
+        return await (self.mine if mine else self.others).complete(request, hear)
 
     async def close(self) -> None: ...
 

@@ -30,6 +30,7 @@ from .chat import (
     ChatModel,
     ChatReply,
     ChatRequest,
+    Listener,
     ModelError,
     ModelUnavailableError,
     RefusedError,
@@ -129,12 +130,17 @@ class ModelRouter:
             await model.close()
         self._models.clear()
 
-    async def complete(self, access: Access, tier: Tier, request: ChatRequest, trace: Trace) -> ChatReply:
+    async def complete(
+        self, access: Access, tier: Tier, request: ChatRequest, trace: Trace, hear: Listener | None = None
+    ) -> ChatReply:
         """The model's reply. Raises ``ModelError`` when no model gave one.
 
         A busy provider is tried again, then the tier's second model. A model the account cannot use, or one
         that declines, goes straight to the second model. A rejected key or request ends it at once: the
         same call would get the same answer.
+
+        ``hear`` follows the answer while it is written. A try that fails after it began to answer is
+        followed by ``hear.restart()``: what was heard from it does not count.
         """
         chat = await self._model(access)
         last: ModelError = ModelUnavailableError(access.provider, "no model is set for this kind of work")
@@ -144,8 +150,10 @@ class ModelRouter:
                 started = time.monotonic()
                 try:
                     async with self._slots:
-                        reply = await chat.complete(asked)
+                        reply = await (chat.complete(asked, hear.piece) if hear else chat.complete(asked))
                 except ModelError as error:
+                    if hear:
+                        hear.restart()
                     await self._record(trace, access, asked, started, error=error)
                     last = error
                     if isinstance(error, BusyError) and attempt < self.settings.ai_attempts:
@@ -157,6 +165,8 @@ class ModelRouter:
                 await self._record(trace, access, asked, started, reply=reply)
                 if reply.stop != "refused":
                     return reply
+                if hear:
+                    hear.restart()
                 last = RefusedError(access.provider, reply.text or "the model declined to answer")
                 break
         raise last

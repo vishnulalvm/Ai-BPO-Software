@@ -11,7 +11,7 @@ from .modules.agents.models import Agent, AgentTool
 from .modules.approvals.models import Approval, ApprovalRule
 from .modules.chats.models import Chat, ChatMessage
 from .modules.companies.models import Company, CompanySettings, Department
-from .modules.identity.models import Membership, User
+from .modules.identity.models import Invitation, Membership, User
 from .modules.integrations.models import Integration
 from .modules.tasks.models import Schedule, Task, TaskEvent, TaskHandoff, TaskStep
 from .modules.usage.models import UsageRecord
@@ -29,6 +29,7 @@ __all__ = [
     "CompanySettings",
     "Department",
     "Integration",
+    "Invitation",
     "Membership",
     "Schedule",
     "Task",

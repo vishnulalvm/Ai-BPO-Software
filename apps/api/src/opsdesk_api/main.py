@@ -9,11 +9,13 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .api.v1.health import ReadinessCheck
 from .api.v1.router import router as v1_router
+from .core.auth import TokenVerifier
 from .core.config import Settings, get_settings
 from .core.db import Database
 from .core.errors import register_exception_handlers
 from .core.logging import configure_logging
 from .core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
+from .modules.identity.invitation_email import invitation_mailer
 
 API_PREFIX = "/api"
 
@@ -45,6 +47,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_overflow=settings.database_max_overflow,
     )
     add_readiness_check(app, "database", app.state.db.ping)
+    app.state.token_verifier = TokenVerifier.from_settings(settings)
+    app.state.invitation_mailer = invitation_mailer(settings)
 
     # Starlette runs the last-added middleware first: request context wraps CORS and everything else.
     app.add_middleware(

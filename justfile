@@ -18,10 +18,11 @@ dev:
 api:
     cd apps/api && uv run uvicorn --factory opsdesk_api.main:create_app --reload --port 8000
 
-# Create the local databases (PostgreSQL must be running: brew services start postgresql@15)
+# Create the local databases and the API's restricted role (PostgreSQL must be running: brew services start postgresql@15)
 db-create:
     createdb opsdesk 2>/dev/null || true
     createdb opsdesk_test 2>/dev/null || true
+    psql -d postgres -qc "CREATE ROLE opsdesk_app LOGIN" 2>/dev/null || psql -d postgres -qc "ALTER ROLE opsdesk_app LOGIN"
 
 # Apply database migrations to the local database
 migrate:
@@ -31,7 +32,7 @@ migrate:
 migration message:
     cd apps/api && uv run alembic revision --autogenerate -m "{{ message }}"
 
-# Load the demo company (pass --reset to delete it and load it again)
+# Load the demo company (--reset: delete it and load it again; --owner you@example.com: give that sign-in access)
 seed *args:
     cd apps/api && uv run python -m opsdesk_api.seed {{ args }}
 

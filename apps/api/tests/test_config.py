@@ -12,12 +12,19 @@ def make(**env: Any) -> Settings:
 
 
 DEPLOYED_DB = "postgresql+asyncpg://opsdesk:secret@db.internal/opsdesk"
+ISSUER = "https://clerk.example.com"
+
+
+def deployed(env: str = "production", **values: Any) -> Settings:
+    """Settings as a deployed environment needs them: the database and the token issuer are given."""
+    return make(**({"env": env, "database_url": DEPLOYED_DB, "auth_issuer": ISSUER} | values))
 
 
 def test_reads_prefixed_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPSDESK_ENV", "staging")
     monkeypatch.setenv("OPSDESK_CORS_ORIGINS", '["https://app.example.com"]')
     monkeypatch.setenv("OPSDESK_DATABASE_URL", DEPLOYED_DB)
+    monkeypatch.setenv("OPSDESK_AUTH_ISSUER", ISSUER)
     settings = Settings(_env_file=None)
     assert settings.env == "staging"
     assert settings.cors_origins == ["https://app.example.com"]
@@ -26,23 +33,55 @@ def test_reads_prefixed_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_json_logs_default_on_outside_local() -> None:
     assert make(env="local").json_logs is False
-    assert make(env="production", database_url=DEPLOYED_DB).json_logs is True
-    assert make(env="production", database_url=DEPLOYED_DB, log_json=False).json_logs is False
+    assert deployed().json_logs is True
+    assert deployed(log_json=False).json_logs is False
 
 
 def test_rejects_wildcard_cors_in_production() -> None:
     with pytest.raises(ValidationError, match="wildcard"):
-        make(env="production", database_url=DEPLOYED_DB, cors_origins=["*"])
+        deployed(cors_origins=["*"])
 
 
 def test_database_url_defaults_to_the_local_database() -> None:
-    assert make(env="local").database_url.get_secret_value() == "postgresql+asyncpg://localhost/opsdesk"
+    local = make(env="local")
+    assert local.database_url.get_secret_value() == "postgresql+asyncpg://opsdesk_app@localhost/opsdesk"
+    assert local.admin_database_url == "postgresql+asyncpg://localhost/opsdesk"
+
+
+def test_admin_database_url_falls_back_to_the_database_url() -> None:
+    assert deployed().admin_database_url == DEPLOYED_DB
+    assert make(env="local", database_url=DEPLOYED_DB).admin_database_url == DEPLOYED_DB
+    owner = "postgresql+asyncpg://owner:secret@db.internal/opsdesk"
+    assert deployed(database_admin_url=owner).admin_database_url == owner
+
+
+def test_admin_database_url_must_use_the_async_driver() -> None:
+    with pytest.raises(ValidationError, match="OPSDESK_DATABASE_ADMIN_URL must start with"):
+        make(database_admin_url="postgresql://localhost/opsdesk")
 
 
 @pytest.mark.parametrize("env", ["staging", "production"])
 def test_database_url_is_required_when_deployed(env: str) -> None:
     with pytest.raises(ValidationError, match="OPSDESK_DATABASE_URL must be set"):
-        make(env=env)
+        make(env=env, auth_issuer=ISSUER)
+
+
+@pytest.mark.parametrize("env", ["staging", "production"])
+def test_auth_issuer_is_required_when_deployed(env: str) -> None:
+    with pytest.raises(ValidationError, match="OPSDESK_AUTH_ISSUER must be set"):
+        make(env=env, database_url=DEPLOYED_DB)
+
+
+def test_jwks_url_and_authorized_parties_have_defaults() -> None:
+    assert make().jwks_url is None
+    settings = make(auth_issuer="https://x.clerk.accounts.dev/", cors_origins=["https://app.example.com"])
+    assert settings.jwks_url == "https://x.clerk.accounts.dev/.well-known/jwks.json"
+    assert settings.authorized_parties == ["https://app.example.com"]
+    custom = make(
+        auth_issuer=ISSUER, auth_jwks_url="https://keys.example.com/jwks", auth_authorized_parties=["https://a"]
+    )
+    assert custom.jwks_url == "https://keys.example.com/jwks"
+    assert custom.authorized_parties == ["https://a"]
 
 
 def test_database_url_must_use_the_async_driver() -> None:
@@ -51,7 +90,9 @@ def test_database_url_must_use_the_async_driver() -> None:
 
 
 def test_database_password_is_not_shown_when_settings_are_printed() -> None:
-    assert "secret" not in repr(make(env="production", database_url=DEPLOYED_DB))
+    shown = repr(deployed(database_admin_url=DEPLOYED_DB, clerk_secret_key="sk_live_abc123"))
+    assert ":secret@" not in shown
+    assert "sk_live_abc123" not in shown
 
 
 def test_rejects_unknown_environment() -> None:
@@ -61,6 +102,6 @@ def test_rejects_unknown_environment() -> None:
 
 def test_docs_only_outside_deployed_environments() -> None:
     assert create_app(make(env="local")).docs_url == "/api/docs"
-    deployed = create_app(make(env="production", database_url=DEPLOYED_DB))
-    assert deployed.docs_url is None
-    assert deployed.openapi_url == "/api/openapi.json"
+    app = create_app(deployed())
+    assert app.docs_url is None
+    assert app.openapi_url == "/api/openapi.json"

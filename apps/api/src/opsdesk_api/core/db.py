@@ -7,8 +7,9 @@ from enum import StrEnum
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, SessionTransaction, mapped_column
 from sqlalchemy.pool import NullPool
 
 from .ids import uuid7
@@ -67,6 +68,55 @@ def enum_column[E: StrEnum](enum: type[E], name: str) -> sa.Enum:
         values_callable=lambda members: [member.value for member in members],
         validate_strings=True,
     )
+
+
+# Row-level security (see migration 0002). The policies read these three settings; an empty value matches no row.
+_SET_CONTEXT = sa.text(
+    "SELECT set_config('app.user_id', :user_id, true), "
+    "set_config('app.user_email', :user_email, true), "
+    "set_config('app.company_id', :company_id, true)"
+)
+_CONTEXT_KEY = "rls_context"
+
+
+class _Keep:
+    """Default for ``set_rls_context`` arguments: leave the value as it is."""
+
+
+_KEEP = _Keep()
+
+
+async def set_rls_context(
+    session: AsyncSession,
+    *,
+    user_id: UUID | _Keep | None = _KEEP,
+    user_email: str | _Keep | None = _KEEP,
+    company_id: UUID | _Keep | None = _KEEP,
+) -> None:
+    """Tell the database who is asking and for which company, for the rest of this session.
+
+    Pass only what changes; ``None`` clears a value. The values are transaction-local in Postgres (they never
+    leak to the next request on a pooled connection) and are set again whenever this session starts a new
+    transaction. All three are written every time, so nothing is inherited from an earlier use of the connection.
+
+    ``user_email`` must be a verified address: it makes invitations sent to that address visible.
+    """
+    context = dict(session.info.get(_CONTEXT_KEY) or {"user_id": "", "user_email": "", "company_id": ""})
+    if not isinstance(user_id, _Keep):
+        context["user_id"] = str(user_id) if user_id else ""
+    if not isinstance(user_email, _Keep):
+        context["user_email"] = (user_email or "").lower()
+    if not isinstance(company_id, _Keep):
+        context["company_id"] = str(company_id) if company_id else ""
+    session.info[_CONTEXT_KEY] = context
+    await session.execute(_SET_CONTEXT, context)
+
+
+@sa.event.listens_for(Session, "after_begin")
+def _restore_rls_context(session: Session, transaction: SessionTransaction, connection: Connection) -> None:
+    context = session.info.get(_CONTEXT_KEY)
+    if context is not None:
+        connection.execute(_SET_CONTEXT, context)
 
 
 class Database:

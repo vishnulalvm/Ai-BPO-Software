@@ -1,7 +1,8 @@
 """Alembic environment: runs migrations through the async engine.
 
-The database URL is, in order: ``config.attributes["database_url"]`` (set by tests), then ``OPSDESK_DATABASE_URL``
-from the application settings.
+Migrations connect as the owner of the tables, not as the API's restricted role. The URL is, in order:
+``config.attributes["database_url"]`` (set by tests), then ``OPSDESK_DATABASE_ADMIN_URL``, then the local
+default (local development only), then ``OPSDESK_DATABASE_URL``.
 """
 
 import asyncio
@@ -20,7 +21,7 @@ target_metadata = Base.metadata
 
 def database_url() -> str:
     override: str | None = config.attributes.get("database_url")
-    return override or get_settings().database_url.get_secret_value()
+    return override or get_settings().admin_database_url
 
 
 def run_migrations_offline() -> None:

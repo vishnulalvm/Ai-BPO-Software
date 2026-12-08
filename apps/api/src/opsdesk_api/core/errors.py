@@ -18,6 +18,7 @@ class AppError(Exception):
     status: int = 400
     code: str = "bad-request"
     title: str = "Bad request"
+    headers: dict[str, str] | None = None
 
     def __init__(self, detail: str | None = None, **extra: Any) -> None:
         super().__init__(detail or self.title)
@@ -35,6 +36,7 @@ class ConflictError(AppError):
 
 class UnauthorizedError(AppError):
     status, code, title = 401, "unauthorized", "Unauthorized"
+    headers = {"WWW-Authenticate": "Bearer"}  # noqa: RUF012 (a constant, never mutated)
 
 
 class ForbiddenError(AppError):
@@ -76,6 +78,7 @@ async def _app_error(request: Request, exc: Exception) -> JSONResponse:
         detail=exc.detail,
         instance=request.url.path,
         request_id=_request_id(request),
+        headers=exc.headers,
         **exc.extra,
     )
 

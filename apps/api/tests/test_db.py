@@ -56,7 +56,7 @@ async def test_updated_at_moves_on_update(session: AsyncSession) -> None:
 
 @pytest.fixture
 async def db(migrated: None, settings: Settings) -> Database:
-    return Database(settings.database_url.get_secret_value(), pooled=False)
+    return Database(settings.admin_database_url, pooled=False)
 
 
 async def add_then_fail(db: Database) -> None:

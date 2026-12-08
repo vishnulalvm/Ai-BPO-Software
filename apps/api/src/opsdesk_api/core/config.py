@@ -8,7 +8,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Environment = Literal["local", "test", "staging", "production"]
 DATABASE_DRIVER = "postgresql+asyncpg://"
-LOCAL_DATABASE_URL = f"{DATABASE_DRIVER}localhost/opsdesk"
+# The API connects as the restricted role: row-level security applies to it.
+LOCAL_DATABASE_URL = f"{DATABASE_DRIVER}opsdesk_app@localhost/opsdesk"
+# Migrations and the seed connect as the owner of the tables (locally: your own Postgres user).
+LOCAL_DATABASE_ADMIN_URL = f"{DATABASE_DRIVER}localhost/opsdesk"
 
 
 class Settings(BaseSettings):
@@ -23,8 +26,26 @@ class Settings(BaseSettings):
     database_url: SecretStr = Field(
         default=SecretStr(LOCAL_DATABASE_URL), description="Must be set explicitly in staging and production."
     )
+    database_admin_url: SecretStr | None = Field(
+        default=None,
+        description="Owner connection for migrations and the seed. The API itself never uses it. "
+        "Defaults to the local database in local development, otherwise to database_url.",
+    )
     database_pool_size: int = Field(default=5, ge=1)
     database_max_overflow: int = Field(default=5, ge=0)
+
+    # Sign-in (Clerk, or any OIDC provider that signs RS256 tokens and publishes a JWKS).
+    auth_issuer: str | None = Field(
+        default=None, description="The token issuer. For Clerk: the Frontend API URL, e.g. https://x.clerk.accounts.dev"
+    )
+    auth_jwks_url: str | None = Field(default=None, description="Defaults to <auth_issuer>/.well-known/jwks.json")
+    # Origins allowed in the token's azp claim. Defaults to cors_origins.
+    auth_authorized_parties: list[str] | None = None
+    auth_audience: str | None = Field(default=None, description="Checked only when set. Clerk tokens have none.")
+    clerk_secret_key: SecretStr | None = Field(
+        default=None, description="Optional. When set, Clerk emails people who are invited to a company."
+    )
+    app_url: str = Field(default="http://localhost:5173", description="Where the web app is served.")
 
     @property
     def docs_enabled(self) -> bool:
@@ -34,12 +55,35 @@ class Settings(BaseSettings):
     def json_logs(self) -> bool:
         return self.log_json if self.log_json is not None else self.env != "local"
 
+    @property
+    def admin_database_url(self) -> str:
+        """The owner connection string for migrations and the seed."""
+        if self.database_admin_url is not None:
+            return self.database_admin_url.get_secret_value()
+        if self.env == "local" and "database_url" not in self.model_fields_set:
+            return LOCAL_DATABASE_ADMIN_URL
+        return self.database_url.get_secret_value()
+
+    @property
+    def jwks_url(self) -> str | None:
+        if self.auth_jwks_url:
+            return self.auth_jwks_url
+        return f"{self.auth_issuer.rstrip('/')}/.well-known/jwks.json" if self.auth_issuer else None
+
+    @property
+    def authorized_parties(self) -> list[str]:
+        return self.cors_origins if self.auth_authorized_parties is None else self.auth_authorized_parties
+
     @model_validator(mode="after")
     def _check_production(self) -> Self:
         if self.env in ("staging", "production") and "*" in self.cors_origins:
             raise ValueError("A wildcard CORS origin is not allowed in staging or production")
         if self.env in ("staging", "production") and "database_url" not in self.model_fields_set:
             raise ValueError("OPSDESK_DATABASE_URL must be set in staging and production")
+        if self.env in ("staging", "production") and not self.auth_issuer:
+            raise ValueError("OPSDESK_AUTH_ISSUER must be set in staging and production")
+        if self.database_admin_url and not self.database_admin_url.get_secret_value().startswith(DATABASE_DRIVER):
+            raise ValueError(f"OPSDESK_DATABASE_ADMIN_URL must start with {DATABASE_DRIVER}")
         if not self.database_url.get_secret_value().startswith(DATABASE_DRIVER):
             raise ValueError(f"OPSDESK_DATABASE_URL must start with {DATABASE_DRIVER}")
         return self

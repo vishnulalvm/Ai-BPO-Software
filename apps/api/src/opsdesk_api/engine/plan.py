@@ -1,0 +1,287 @@
+"""A workflow graph in the form the engine runs, and where a run stands in it.
+
+Pure: no database, no clock, no Temporal. The workflow imports this module, and workflow code must give the
+same answer every time it is replayed. The API uses the same functions to list a task's steps.
+
+A plan never fails to be made. Whatever was saved in the builder runs: a step runs once at most, a step with
+several next steps runs them one after the other from top to bottom, and a path that leads nowhere ends.
+"""
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+TRIGGER, ACTION, CONDITION, APPROVAL = "trigger", "action", "condition", "approval"
+MESSAGE, NOTIFICATION, DELAY, LOOP, HANDOFF = "message", "notification", "delay", "loop", "handoff"
+# A step of a task that was listed before the engine existed: it has a label and nothing else.
+STEP = "step"
+
+KIND_LABEL = {
+    TRIGGER: "Task received",
+    ACTION: "Action",
+    CONDITION: "Condition",
+    APPROVAL: "Approval",
+    MESSAGE: "Message",
+    NOTIFICATION: "Notification",
+    DELAY: "Delay",
+    LOOP: "Loop",
+    HANDOFF: "Hand off",
+    STEP: "Step",
+}
+
+# Steps that will take real time once they do real work. The workflow waits a moment before each of them
+# (``Begun.pace``), so a run can be followed on screen.
+PACED = frozenset({ACTION, STEP, MESSAGE, NOTIFICATION, LOOP})
+
+SEND_AFTER_APPROVAL = "Send after approval"
+UNIT_SECONDS = {"minutes": 60.0, "hours": 3600.0, "days": 86400.0}
+MAX_DELAY_SECONDS = 365 * 86400.0
+# The builder's choices for an approval nobody answers: what happens, and after how long.
+PATIENCE = {"Remind after 4 hours": ("remind", 4 * 3600.0), "Reject after 1 day": ("reject", 86400.0)}
+
+
+@dataclass(frozen=True)
+class Node:
+    id: str
+    kind: str
+    title: str = ""
+    config: dict[str, str] = field(default_factory=dict)
+    # Condition steps only: the name of each way out.
+    branches: list[str] = field(default_factory=list)
+    # The steps that follow, in the order they run: one list, or one per branch of a condition.
+    exits: list[list[str]] = field(default_factory=list)
+
+    @property
+    def label(self) -> str:
+        """What the step is called in a task's list of steps."""
+        if self.kind == TRIGGER:
+            return KIND_LABEL[TRIGGER]  # the builder's title says when the workflow starts, not what happened
+        return self.title.strip() or KIND_LABEL.get(self.kind, KIND_LABEL[STEP])
+
+    @property
+    def gated(self) -> bool:
+        """Whether a person must say yes before this step is done."""
+        return self.kind == APPROVAL or (self.kind == MESSAGE and self.config.get("send") == SEND_AFTER_APPROVAL)
+
+
+@dataclass(frozen=True)
+class Plan:
+    start: str | None
+    nodes: dict[str, Node] = field(default_factory=dict)
+
+
+def delay_seconds(amount: str, unit: str) -> float | None:
+    """How long a delay step waits. None when the amount is not a number the engine can wait for."""
+    try:
+        number = float(amount.strip().replace(",", "."))
+    except ValueError:
+        return None
+    seconds = number * UNIT_SECONDS.get(unit.strip().lower(), UNIT_SECONDS["hours"])
+    if not math.isfinite(seconds) or seconds < 0 or seconds > MAX_DELAY_SECONDS:
+        return None
+    return seconds
+
+
+def wait_of(node: Node) -> float:
+    """Seconds a delay step waits. A delay that was saved without a usable time does not wait."""
+    return delay_seconds(node.config.get("amount", ""), node.config.get("unit", "")) or 0.0
+
+
+def patience_of(node: Node) -> tuple[str, float]:
+    """What an approval step does when nobody answers: ("wait", 0), ("remind", seconds) or ("reject", seconds)."""
+    return PATIENCE.get(node.config.get("timeout", ""), ("wait", 0.0))
+
+
+def compile_plan(graph: Mapping[str, Any] | None) -> Plan:
+    """The plan for a graph as the builder stores it: ``{"nodes": [...], "edges": [...]}``."""
+    raw = [node for node in (graph or {}).get("nodes", []) if isinstance(node.get("id"), str)]
+    # Top to bottom, then left to right, then the order they were drawn in.
+    place = {
+        node["id"]: (float(node.get("y") or 0), float(node.get("x") or 0), index) for index, node in enumerate(raw)
+    }
+    by_handle: dict[str, dict[str | None, list[str]]] = {node_id: {} for node_id in place}
+    incoming: set[str] = set()
+    for edge in (graph or {}).get("edges", []):
+        source, target = edge.get("source"), edge.get("target")
+        if source not in place or target not in place or source == target:
+            continue
+        targets = by_handle[source].setdefault(edge.get("sourceHandle") or None, [])
+        if target not in targets:
+            targets.append(target)
+        incoming.add(target)
+
+    nodes: dict[str, Node] = {}
+    for node in raw:
+        node_id, kind = node["id"], str(node.get("kind") or ACTION)
+        ways = by_handle[node_id]
+        branches = [str(branch) for branch in node.get("branches") or []] if kind == CONDITION else []
+        if kind == CONDITION:
+            exits = [sorted(ways.get(f"b{index}", []), key=place.__getitem__) for index in range(len(branches))]
+        else:
+            exits = [sorted({target for targets in ways.values() for target in targets}, key=place.__getitem__)]
+        config = {str(key): str(value) for key, value in (node.get("config") or {}).items()}
+        nodes[node_id] = Node(node_id, kind, str(node.get("title") or ""), config, branches, exits)
+
+    triggers = [node["id"] for node in raw if node.get("kind") == TRIGGER]
+    loose = [node["id"] for node in raw if node["id"] not in incoming]
+    start = (triggers or loose or [node["id"] for node in raw] or [None])[0]
+    return Plan(start, nodes)
+
+
+def linear_plan(steps: Sequence[tuple[str, str, bool]]) -> Plan:
+    """A plan that goes through the given steps in order. Each is (key, label, whether it waits for approval)."""
+    nodes = {
+        key: Node(
+            key, APPROVAL if gated else STEP, label, exits=[[steps[index + 1][0]] if index + 1 < len(steps) else []]
+        )
+        for index, (key, label, gated) in enumerate(steps)
+    }
+    return Plan(steps[0][0] if steps else None, nodes)
+
+
+def standard_graph(description: str, approval_policy: str) -> dict[str, Any]:
+    """The workflow of an agent that has none saved.
+
+    The same flow as the builder draws for such an agent (``defaultWorkflow`` in ``apps/web/src/lib/workflow.ts``):
+    keep the two in step. The ids are fixed, so a task's steps still match after a restart.
+    """
+
+    def node(node_id: str, kind: str, title: str, x: int, y: int = 120, **config: str) -> dict[str, Any]:
+        return {"id": node_id, "kind": kind, "x": x, "y": y, "title": title, "description": "", "config": config}
+
+    def edge(source: str, target: str, handle: str | None = None) -> dict[str, Any]:
+        return {"id": f"{source}-{target}", "source": source, "target": target, "sourceHandle": handle}
+
+    start = node("start", TRIGGER, "Started by hand", 0, source="Started by hand", detail="")
+    work = node("work", ACTION, "Do the work", 320, tool="", instruction=description)
+    report = node("report", NOTIFICATION, "Report back", 1600, to="Operations manager", via="In-app")
+    save = node("save", ACTION, "Save the result", 1280, tool="", instruction="")
+    if approval_policy == "autonomous":
+        return {
+            "nodes": [start, work, save, report],
+            "edges": [edge("start", "work"), edge("work", "save"), edge("save", "report")],
+        }
+    question = "Changes outside data?" if approval_policy == "always" else "Matches an approval rule?"
+    check = node("check", CONDITION, question, 680, 100, rule="") | {"branches": ["Yes", "No"]}
+    approval = node(
+        "approval", APPROVAL, "Approval", 980, 300, approver="Operations manager", timeout="Remind after 4 hours"
+    )
+    return {
+        "nodes": [start, work, check, approval, save, report],
+        "edges": [
+            edge("start", "work"),
+            edge("work", "check"),
+            edge("check", "approval", "b0"),
+            edge("check", "save", "b1"),
+            edge("approval", "save"),
+            edge("save", "report"),
+        ],
+    }
+
+
+class Walk:
+    """Where a run stands in its plan: the steps that are done, the one that runs now, and those in line."""
+
+    def __init__(self, plan: Plan) -> None:
+        self.plan = plan
+        self.done: list[str] = []
+        self.cursor: str | None = plan.start if plan.start in plan.nodes else None
+        self._line: list[str] = []  # steps that wait their turn; the next one is last
+
+    @classmethod
+    def resume(cls, plan: Plan, done: Sequence[str], cursor: str | None) -> "Walk":
+        """The walk of a run that is under way, from what the task's list of steps says.
+
+        Goes through the plan again along the finished steps. At a condition it takes the branch that leads
+        to a step the run reached.
+        """
+        walk = cls(plan)
+        reached = {*done, cursor}
+        while walk.cursor is not None and walk.cursor != cursor and walk.cursor in reached:
+            node = plan.nodes[walk.cursor]
+            took = next((index for index, way in enumerate(node.exits) if reached.intersection(way)), None)
+            # A handoff the run went past was skipped: with None the walk would end there.
+            walk.finish(took if node.kind in (CONDITION, HANDOFF) else None)
+        if walk.cursor != cursor:
+            # The list of steps does not follow the plan (the plan changed, or rows were edited by hand).
+            # The list is what people see: go on from the step it names.
+            walk.done = [step for step in done if step in plan.nodes]
+            walk.cursor = cursor if cursor in plan.nodes else None
+        return walk
+
+    @property
+    def node(self) -> Node | None:
+        return self.plan.nodes[self.cursor] if self.cursor is not None else None
+
+    def copy(self) -> "Walk":
+        other = Walk(self.plan)
+        other.done, other.cursor, other._line = list(self.done), self.cursor, list(self._line)
+        return other
+
+    def finish(self, branch: int | None = None) -> str | None:
+        """The current step is done: move to the next one and return it. None: nothing is left to run."""
+        node = self.node
+        if node is None:
+            return None
+        self.done.append(node.id)
+        if node.kind == CONDITION:
+            way = node.exits[min(max(branch or 0, 0), len(node.exits) - 1)] if node.exits else []
+        elif node.kind == HANDOFF and branch is None:
+            way = []  # the task went to another agent: this agent's part ends here. 0: the handoff was skipped
+        else:
+            way = node.exits[0] if node.exits else []
+        self._line.extend(reversed(way))
+        self.cursor = None
+        finished = set(self.done)
+        while self._line:
+            candidate = self._line.pop()
+            if candidate in self.plan.nodes and candidate not in finished:
+                self.cursor = candidate
+                break
+        return self.cursor
+
+    def ahead(self) -> list[str]:
+        """The steps that are sure to come after the current one, in order.
+
+        Stops after the first condition or handoff: what follows depends on how that step turns out.
+        """
+        walk = self.copy()
+        steps: list[str] = []
+        while walk.node is not None and walk.node.kind not in (CONDITION, HANDOFF):
+            following = walk.finish()
+            if following is None:
+                break
+            steps.append(following)
+        return steps
+
+    def remaining(self) -> int:
+        """About how many steps are still to run, the current one included. At a condition: its longest branch."""
+        nodes = self.plan.nodes
+        found: dict[str, frozenset[str]] = {}
+
+        def reach(node_id: str, path: frozenset[str]) -> frozenset[str]:
+            if node_id in found:
+                return found[node_id]
+            node = nodes.get(node_id)
+            if node is None or node_id in path:
+                return frozenset()
+            inner = path | {node_id}
+            ways = [frozenset[str]().union(*(reach(target, inner) for target in way)) for way in node.exits]
+            if node.kind == HANDOFF or not ways:
+                beyond: frozenset[str] = frozenset()
+            elif node.kind == CONDITION:
+                beyond = max(ways, key=len)
+            else:
+                beyond = ways[0]
+            found[node_id] = frozenset({node_id}) | beyond
+            return found[node_id]
+
+        waiting = [*self._line, *([self.cursor] if self.cursor is not None else [])]
+        left = frozenset[str]().union(*(reach(node_id, frozenset()) for node_id in waiting))
+        return len(left - set(self.done))
+
+    def progress(self) -> int:
+        """0 to 100: the share of this run's steps that are done."""
+        total = len(self.done) + self.remaining()
+        return round(len(self.done) / total * 100) if total else 100

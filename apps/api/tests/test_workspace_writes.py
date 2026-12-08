@@ -498,6 +498,21 @@ def test_workflow_rules() -> None:
         ("h", "An agent cannot hand off to itself. Choose another agent.")
     ]
 
+    def waiting(amount: str, unit: str = "Hours") -> dict[str, Any]:
+        return graph(TRIGGER, {"id": "d", "kind": "delay", "config": {"amount": amount, "unit": unit}})
+
+    how_long = ("d", "Enter how long to wait as a number, like 2. The longest wait is 365 days.")
+    assert problems(waiting("2")) == problems(waiting("1,5", "Days")) == []
+    assert problems(waiting("")) == problems(waiting("soon")) == problems(waiting("366", "Days")) == [how_long]
+
+    # The engine runs each step once, so a connection back to an earlier step would never be followed.
+    once = "This step leads back to an earlier one. A workflow runs each step once: remove that connection."
+    second = {"id": "b", "kind": "action"}
+    third = {"id": "c", "kind": "action"}
+    circle = graph(TRIGGER, ACTION, second, third, edges=[("t", "a"), ("a", "b"), ("b", "c"), ("c", "a"), ("a", "c")])
+    assert problems(circle) == [("c", once)]
+    assert problems(graph(TRIGGER, ACTION, second, third, edges=[("t", "a"), ("a", "b"), ("a", "c"), ("b", "c")])) == []
+
     many = [{"id": f"n{i}", "kind": "action"} for i in range(MAX_NODES)]
     assert problems(graph(TRIGGER, *many)) == [
         (None, f"A workflow can have up to {MAX_NODES} steps. Remove some and save again.")

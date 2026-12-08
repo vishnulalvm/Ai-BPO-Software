@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from opsdesk_api.core.errors import AppError
+from opsdesk_api.engine.plan import delay_seconds
 
 from .schemas import WorkflowGraph
 
@@ -56,6 +57,7 @@ def check_graph(graph: WorkflowGraph, *, agent_ids: Collection[UUID], own_id: UU
         GraphProblem("A workflow starts from one trigger. Remove this one.", extra.id) for extra in triggers[1:]
     )
 
+    loops_back = _steps_that_loop_back(graph)
     incoming = Counter(edge.target for edge in graph.edges if edge.source in nodes and edge.source != edge.target)
     handles = {(edge.source, edge.source_handle) for edge in graph.edges if edge.target in nodes}
 
@@ -83,4 +85,43 @@ def check_graph(graph: WorkflowGraph, *, agent_ids: Collection[UUID], own_id: UU
                 problems.append(GraphProblem("An agent cannot hand off to itself. Choose another agent.", node.id))
             elif target not in agent_ids:
                 problems.append(GraphProblem("Choose an agent that exists in this company.", node.id))
+        if node.kind == "delay" and delay_seconds(node.config.get("amount", ""), node.config.get("unit", "")) is None:
+            problems.append(
+                GraphProblem("Enter how long to wait as a number, like 2. The longest wait is 365 days.", node.id)
+            )
+        if node.id in loops_back:
+            problems.append(
+                GraphProblem(
+                    "This step leads back to an earlier one. A workflow runs each step once: remove that connection.",
+                    node.id,
+                )
+            )
     return problems
+
+
+def _steps_that_loop_back(graph: WorkflowGraph) -> set[str]:
+    """The steps with a connection that closes a circle. A step connected to itself is reported elsewhere."""
+    following: dict[str, list[str]] = {node.id: [] for node in graph.nodes}
+    for edge in graph.edges:
+        if edge.source in following and edge.target in following and edge.source != edge.target:
+            following[edge.source].append(edge.target)
+    found: set[str] = set()
+    finished: set[str] = set()
+    for start in following:
+        # Depth first, without recursion: a workflow may be 200 steps in a line.
+        path, on_path = [(start, iter(following[start]))], {start}
+        if start in finished:
+            continue
+        while path:
+            node_id, targets = path[-1]
+            target = next(targets, None)
+            if target is None:
+                path.pop()
+                on_path.discard(node_id)
+                finished.add(node_id)
+            elif target in on_path:
+                found.add(node_id)
+            elif target not in finished:
+                path.append((target, iter(following[target])))
+                on_path.add(target)
+    return found

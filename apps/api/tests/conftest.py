@@ -4,6 +4,7 @@ import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import jwt
 import pytest
@@ -21,6 +22,11 @@ from opsdesk_api.core.auth import TokenVerifier
 from opsdesk_api.core.config import Settings
 from opsdesk_api.core.db import Database
 from opsdesk_api.main import create_app
+from opsdesk_api.models import Membership, User
+from opsdesk_api.modules.identity.enums import Role
+from opsdesk_api.seed.loader import grant_demo_access, seed_demo_company
+
+from .factories import make_user
 
 API_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TEST_DATABASE_URL = "postgresql+asyncpg://localhost/opsdesk_test"
@@ -183,3 +189,78 @@ async def clean_database(admin_db: Database) -> AsyncIterator[None]:
     async with admin_db.session() as session:
         await session.execute(sa.text("DELETE FROM companies"))  # cascades to everything a company owns
         await session.execute(sa.text("DELETE FROM users"))
+
+
+V1 = "/api/v1"
+
+
+class Member:
+    """A signed-in person acting in one company, over HTTP. Asha unless another name is given."""
+
+    def __init__(self, client: AsyncClient, signer: TokenSigner, company_id: UUID, who: str = "asha") -> None:
+        self.client = client
+        self.signer = signer
+        self.headers = signer.headers(f"user_{who}", company_id=company_id)
+        self.company_id = company_id
+
+    def as_(self, who: str) -> "Member":
+        """The same company through another member's eyes."""
+        return Member(self.client, self.signer, self.company_id, who)
+
+    async def send(
+        self, method: str, path: str, expect: int, *, json: Any = None, key: str | None = None, **params: Any
+    ) -> Any:
+        headers = self.headers | ({"Idempotency-Key": key} if key else {})
+        response = await self.client.request(method, f"{V1}{path}", headers=headers, params=params, json=json)
+        assert response.status_code == expect, response.text
+        return response.json() if response.content else None
+
+    async def get(self, path: str, expect: int = 200, **params: Any) -> Any:
+        return await self.send("GET", path, expect, **params)
+
+    async def post(self, path: str, json: Any = None, expect: int = 200, key: str | None = None) -> Any:
+        return await self.send("POST", path, expect, json=json, key=key)
+
+    async def patch(self, path: str, json: Any, expect: int = 200) -> Any:
+        return await self.send("PATCH", path, expect, json=json)
+
+    async def put(self, path: str, json: Any, expect: int = 200) -> Any:
+        return await self.send("PUT", path, expect, json=json)
+
+    async def delete(self, path: str, expect: int = 204) -> Any:
+        return await self.send("DELETE", path, expect)
+
+    async def all_pages(self, path: str, limit: int, **params: Any) -> list[list[dict[str, Any]]]:
+        pages, cursor = [], None
+        while True:
+            page = await self.get(path, limit=limit, **params, **({"cursor": cursor} if cursor else {}))
+            pages.append(page["items"])
+            cursor = page["nextCursor"]
+            if cursor is None:
+                return pages
+
+
+@pytest.fixture
+async def demo(client: AsyncClient, signer: TokenSigner, admin_db: Database) -> Member:
+    """The demo company, with Asha as an owner."""
+    async with admin_db.session() as session:
+        result = await seed_demo_company(session)
+        assert result is not None
+        await grant_demo_access(session, "asha@example.com")
+    return Member(client, signer, result.company_id)
+
+
+@pytest.fixture
+async def acme(client: AsyncClient, signer: TokenSigner, migrated: None) -> Member:
+    """A company Asha has just created: no agents, no tasks."""
+    response = await client.post(f"{V1}/companies", headers=signer.headers("user_asha"), json={"name": "Acme Traders"})
+    assert response.status_code == 201, response.text
+    return Member(client, signer, UUID(response.json()["company"]["id"]))
+
+
+async def add_member(db: Database, company_id: UUID, email: str, role: Role) -> User:
+    """A member whose token ``signer.headers("user_<name>")`` matches by email (<name>@example.com)."""
+    async with db.session() as session:
+        user = await make_user(session, email)
+        session.add(Membership(user_id=user.id, company_id=company_id, role=role))
+    return user

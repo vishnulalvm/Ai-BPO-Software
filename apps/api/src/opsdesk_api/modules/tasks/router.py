@@ -1,18 +1,61 @@
+from datetime import time
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from opsdesk_api.core.errors import NotFoundError
 from opsdesk_api.core.pagination import DEFAULT_LIMIT, Cursor, Limit, Page
-from opsdesk_api.deps import CompanyContextDep, SessionDep
+from opsdesk_api.deps import CompanyContextDep, SessionDep, require
+from opsdesk_api.modules.approvals.schemas import ApprovalOut
+from opsdesk_api.modules.identity.context import CompanyContext
+from opsdesk_api.modules.identity.permissions import Permission
+from opsdesk_api.modules.system.idempotency import IdempotencyDep, Reply
 
 from .enums import Priority, TaskStatus
 from .models import Schedule
 from .repository import ScheduleRepository, TaskRepository, TaskSort
-from .schemas import RepeatRuleOut, ScheduleOut, TaskDetail, TaskOut
+from .schemas import (
+    RepeatRuleIn,
+    RepeatRuleOut,
+    ScheduleCreate,
+    ScheduleOut,
+    ScheduleRunOut,
+    ScheduleUpdate,
+    TaskActionIn,
+    TaskChangeOut,
+    TaskCreate,
+    TaskDetail,
+    TaskHandoffIn,
+    TaskOut,
+    TaskUpdate,
+)
+from .service import NewTask, Rule, ScheduleRun, ScheduleService, TaskChange, TaskService
+from .state import Command
 
 router = APIRouter(tags=["tasks"])
+
+CreatesTasks = Annotated[CompanyContext, Depends(require(Permission.TASKS_CREATE))]
+ManagesTasks = Annotated[CompanyContext, Depends(require(Permission.TASKS_MANAGE))]
+ManagesSchedules = Annotated[CompanyContext, Depends(require(Permission.SCHEDULES_MANAGE))]
+
+
+def task_change_out(change: TaskChange) -> TaskChangeOut:
+    return TaskChangeOut(
+        task=TaskDetail.model_validate(change.task),
+        approvals=[ApprovalOut.model_validate(approval) for approval in change.approvals],
+    )
+
+
+def schedule_run_out(run: ScheduleRun) -> ScheduleRunOut:
+    return ScheduleRunOut(
+        schedules=[schedule_out(schedule) for schedule in run.schedules],
+        tasks=[TaskDetail.model_validate(task) for task in run.tasks],
+    )
+
+
+def rule_of(repeat: RepeatRuleIn) -> Rule:
+    return Rule(repeat.every, time.fromisoformat(repeat.time), weekday=repeat.weekday, month_day=repeat.month_day)
 
 
 def schedule_out(schedule: Schedule) -> ScheduleOut:
@@ -77,3 +120,110 @@ async def list_schedules(context: CompanyContextDep, session: SessionDep) -> lis
     """Repeating tasks, the next to run first."""
     schedules = await ScheduleRepository(session).list(context.company_id)
     return [schedule_out(schedule) for schedule in schedules]
+
+
+@router.post("/tasks", status_code=status.HTTP_201_CREATED, response_model=TaskDetail)
+async def create_task(
+    body: TaskCreate, context: CreatesTasks, session: SessionDep, idempotency: IdempotencyDep
+) -> Reply:
+    """Add a task to an agent's queue. The reference ("ACC-7843") is the next one for the agent's prefix."""
+
+    async def work() -> TaskDetail:
+        task = await TaskService(session, context).create(
+            NewTask(
+                title=body.title,
+                description=body.description,
+                agent_id=body.agent_id,
+                priority=body.priority,
+                route=body.route,
+                documents=body.documents,
+            )
+        )
+        return TaskDetail.model_validate(task)
+
+    return await idempotency.run(work, status_code=status.HTTP_201_CREATED)
+
+
+@router.post("/tasks/{task_id}/actions")
+async def act_on_task(task_id: UUID, body: TaskActionIn, context: ManagesTasks, session: SessionDep) -> TaskChangeOut:
+    """Pause, resume, retry or cancel. 409 when the task's status does not allow it.
+
+    Cancelling a task that waits for approval also closes its approval request.
+    """
+    return task_change_out(await TaskService(session, context).act(task_id, Command(body.action)))
+
+
+@router.patch("/tasks/{task_id}")
+async def update_task(task_id: UUID, body: TaskUpdate, context: ManagesTasks, session: SessionDep) -> TaskDetail:
+    task = await TaskService(session, context).set_priority(task_id, body.priority)
+    return TaskDetail.model_validate(task)
+
+
+@router.post("/tasks/{task_id}/handoff")
+async def hand_off_task(task_id: UUID, body: TaskHandoffIn, context: ManagesTasks, session: SessionDep) -> TaskDetail:
+    """Move the task to another agent, who starts it from the top. Not while it waits for approval."""
+    task = await TaskService(session, context).hand_off(task_id, body.to_agent_id, body.note)
+    return TaskDetail.model_validate(task)
+
+
+@router.post("/schedules", status_code=status.HTTP_201_CREATED, response_model=ScheduleRunOut)
+async def create_schedule(
+    body: ScheduleCreate, context: ManagesSchedules, session: SessionDep, idempotency: IdempotencyDep
+) -> Reply:
+    """Make a task repeat. The next run is worked out in the company's time zone."""
+
+    async def work() -> ScheduleRunOut:
+        run = await ScheduleService(session, context).create(
+            title=body.title,
+            description=body.description,
+            agent_id=body.agent_id,
+            priority=body.priority,
+            rule=rule_of(body.repeat),
+            run_now=body.run_now,
+        )
+        return schedule_run_out(run)
+
+    return await idempotency.run(work, status_code=status.HTTP_201_CREATED)
+
+
+# Before "/schedules/{schedule_id}", so "run-due" is not read as an id.
+@router.post("/schedules/run-due")
+async def run_due_schedules(context: CompanyContextDep, session: SessionDep) -> ScheduleRunOut:
+    """Create one task for every schedule whose time has come. Safe to call at any time, by any member.
+
+    A stopgap: the web app calls this when it sees a due schedule, until the workflow engine keeps time itself.
+    """
+    return schedule_run_out(await ScheduleService(session, context).run_due())
+
+
+@router.patch("/schedules/{schedule_id}")
+async def update_schedule(
+    schedule_id: UUID, body: ScheduleUpdate, context: ManagesSchedules, session: SessionDep
+) -> ScheduleOut:
+    """Pause or resume, or change the priority or the rule. A new rule or a resume counts from now."""
+    schedule = await ScheduleService(session, context).update(
+        schedule_id,
+        paused=body.paused,
+        priority=body.priority,
+        rule=rule_of(body.repeat) if body.repeat else None,
+    )
+    return schedule_out(schedule)
+
+
+@router.delete("/schedules/{schedule_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_schedule(schedule_id: UUID, context: ManagesSchedules, session: SessionDep) -> Response:
+    """Stop repeating. Tasks the schedule already created stay."""
+    await ScheduleService(session, context).delete(schedule_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/schedules/{schedule_id}/run", response_model=ScheduleRunOut)
+async def run_schedule(
+    schedule_id: UUID, context: ManagesSchedules, session: SessionDep, idempotency: IdempotencyDep
+) -> Reply:
+    """Create a task from the schedule now. Its next run stays where it was."""
+
+    async def work() -> ScheduleRunOut:
+        return schedule_run_out(await ScheduleService(session, context).run_now(schedule_id))
+
+    return await idempotency.run(work)

@@ -10,7 +10,7 @@ from httpx import AsyncClient
 
 from opsdesk_api.core.db import Database, utcnow
 from opsdesk_api.core.pagination import InvalidCursorError, decode_cursor, encode_cursor
-from opsdesk_api.models import Agent, Chat, ChatMessage, Company, Membership, Schedule, User
+from opsdesk_api.models import Agent, Chat, ChatMessage, Company, Schedule, User
 from opsdesk_api.modules.agents.enums import AgentStatus
 from opsdesk_api.modules.agents.models import Workflow
 from opsdesk_api.modules.agents.service import TaskCounts, agent_status, start_of_today
@@ -18,67 +18,18 @@ from opsdesk_api.modules.chats.enums import ChatRole
 from opsdesk_api.modules.identity.enums import Role
 from opsdesk_api.modules.tasks.enums import RepeatEvery, TaskStatus
 from opsdesk_api.modules.usage.router import month_bounds
-from opsdesk_api.seed.loader import grant_demo_access, seed_demo_company
 
-from .conftest import TokenSigner
-from .factories import make_agent, make_task, make_user
+from .conftest import Member, TokenSigner, add_member
+from .factories import make_agent, make_task
 
 pytestmark = pytest.mark.usefixtures("clean_database")
 V1 = "/api/v1"
 
 
-class Reader:
-    """Asha, signed in and reading one company."""
-
-    def __init__(self, client: AsyncClient, signer: TokenSigner, company_id: UUID, who: str = "asha") -> None:
-        self.client = client
-        self.headers = signer.headers(f"user_{who}", company_id=company_id)
-        self.company_id = company_id
-
-    async def get(self, path: str, expect: int = 200, **params: Any) -> Any:
-        response = await self.client.get(f"{V1}{path}", headers=self.headers, params=params)
-        assert response.status_code == expect, response.text
-        return response.json()
-
-    async def all_pages(self, path: str, limit: int, **params: Any) -> list[list[dict[str, Any]]]:
-        pages, cursor = [], None
-        while True:
-            page = await self.get(path, limit=limit, **params, **({"cursor": cursor} if cursor else {}))
-            pages.append(page["items"])
-            cursor = page["nextCursor"]
-            if cursor is None:
-                return pages
-
-
-@pytest.fixture
-async def demo(client: AsyncClient, signer: TokenSigner, admin_db: Database) -> Reader:
-    """The demo company, with Asha as an owner."""
-    async with admin_db.session() as session:
-        result = await seed_demo_company(session)
-        assert result is not None
-        await grant_demo_access(session, "asha@example.com")
-    return Reader(client, signer, result.company_id)
-
-
-@pytest.fixture
-async def acme(client: AsyncClient, signer: TokenSigner, migrated: None) -> Reader:
-    """A company Asha has just created: no agents, no tasks."""
-    response = await client.post(f"{V1}/companies", headers=signer.headers("user_asha"), json={"name": "Acme Traders"})
-    assert response.status_code == 201, response.text
-    return Reader(client, signer, UUID(response.json()["company"]["id"]))
-
-
-async def add_member(db: Database, company_id: UUID, email: str, role: Role) -> User:
-    async with db.session() as session:
-        user = await make_user(session, email)
-        session.add(Membership(user_id=user.id, company_id=company_id, role=role))
-    return user
-
-
 # Company and settings
 
 
-async def test_company_comes_with_its_departments(demo: Reader) -> None:
+async def test_company_comes_with_its_departments(demo: Member) -> None:
     company = await demo.get("/company")
 
     assert company["name"] == "Northstar Distribution"
@@ -87,7 +38,7 @@ async def test_company_comes_with_its_departments(demo: Reader) -> None:
     assert set(company["departments"][0]) == {"id", "name"}
 
 
-async def test_settings_carry_labels_rules_and_limits(demo: Reader) -> None:
+async def test_settings_carry_labels_rules_and_limits(demo: Member) -> None:
     settings = await demo.get("/settings")
 
     assert settings["statusLabels"]["waiting_approval"] == "Waiting for approval"
@@ -106,7 +57,7 @@ async def test_settings_carry_labels_rules_and_limits(demo: Reader) -> None:
     assert rules["hr"]["thresholdMinor"] is None
 
 
-async def test_a_new_company_reads_as_empty_not_as_an_error(acme: Reader) -> None:
+async def test_a_new_company_reads_as_empty_not_as_an_error(acme: Member) -> None:
     settings = await acme.get("/settings")
     assert settings["statusLabels"]["queued"] == "Queued"
     assert settings["enabledProviders"] == {"claude": True, "openai": False, "gemini": False}
@@ -138,7 +89,7 @@ def test_agent_status_follows_the_board_rules() -> None:
     assert agent_status(Agent(enabled=False, paused=True), TaskCounts(running=1, open=1)) is AgentStatus.DISABLED
 
 
-async def test_agents_come_in_board_order_with_status_tools_and_statistics(demo: Reader) -> None:
+async def test_agents_come_in_board_order_with_status_tools_and_statistics(demo: Member) -> None:
     agents = await demo.get("/agents")
     integrations = {integration["id"] for integration in await demo.get("/integrations")}
 
@@ -158,7 +109,7 @@ async def test_agents_come_in_board_order_with_status_tools_and_statistics(demo:
     assert one == agents[0]
 
 
-async def test_agent_statistics_count_the_company_day_and_the_last_week(acme: Reader, admin_db: Database) -> None:
+async def test_agent_statistics_count_the_company_day_and_the_last_week(acme: Member, admin_db: Database) -> None:
     now = utcnow()
     async with admin_db.session() as session:
         company = await session.get_one(Company, acme.company_id)
@@ -190,7 +141,7 @@ def test_today_starts_at_midnight_where_the_company_is() -> None:
     assert start_of_today("Not/AZone", late_evening_utc).isoformat() == "2026-12-08T00:00:00+00:00"
 
 
-async def test_workflows_are_read_per_agent_and_all_at_once(acme: Reader, admin_db: Database) -> None:
+async def test_workflows_are_read_per_agent_and_all_at_once(acme: Member, admin_db: Database) -> None:
     condition_node = {
         "id": "n2",
         "kind": "condition",
@@ -234,7 +185,7 @@ async def test_workflows_are_read_per_agent_and_all_at_once(acme: Reader, admin_
 # Tasks
 
 
-async def test_tasks_page_through_everything_once_most_recently_changed_first(demo: Reader) -> None:
+async def test_tasks_page_through_everything_once_most_recently_changed_first(demo: Member) -> None:
     pages = await demo.all_pages("/tasks", limit=7)
 
     assert [len(page) for page in pages] == [7, 7, 6]
@@ -243,7 +194,7 @@ async def test_tasks_page_through_everything_once_most_recently_changed_first(de
     assert [task["updatedAt"] for task in tasks] == sorted((task["updatedAt"] for task in tasks), reverse=True)
 
 
-async def test_a_listed_task_has_its_steps_but_not_its_log(demo: Reader) -> None:
+async def test_a_listed_task_has_its_steps_but_not_its_log(demo: Member) -> None:
     page = await demo.get("/tasks", q="ACC-7842")
 
     (task,) = page["items"]
@@ -258,7 +209,7 @@ async def test_a_listed_task_has_its_steps_but_not_its_log(demo: Reader) -> None
     assert [event["at"] for event in detail["events"]] == sorted(event["at"] for event in detail["events"])
 
 
-async def test_tasks_filter_by_status_agent_priority_and_text(demo: Reader) -> None:
+async def test_tasks_filter_by_status_agent_priority_and_text(demo: Member) -> None:
     everything = (await demo.get("/tasks", limit=200))["items"]
     agent_id = everything[0]["agentId"]
 
@@ -282,7 +233,7 @@ async def test_tasks_filter_by_status_agent_priority_and_text(demo: Reader) -> N
     assert (await demo.get("/tasks", q="%"))["items"] == []
 
 
-async def test_tasks_can_be_sorted_by_creation(demo: Reader) -> None:
+async def test_tasks_can_be_sorted_by_creation(demo: Member) -> None:
     pages = await demo.all_pages("/tasks", limit=9, sort="created")
 
     created = [task["createdAt"] for page in pages for task in page]
@@ -290,7 +241,7 @@ async def test_tasks_can_be_sorted_by_creation(demo: Reader) -> None:
     assert created == sorted(created, reverse=True)
 
 
-async def test_rows_with_the_same_timestamp_are_neither_skipped_nor_repeated(acme: Reader, admin_db: Database) -> None:
+async def test_rows_with_the_same_timestamp_are_neither_skipped_nor_repeated(acme: Member, admin_db: Database) -> None:
     same_moment = utcnow()
     async with admin_db.session() as session:
         company = await session.get_one(Company, acme.company_id)
@@ -304,7 +255,7 @@ async def test_rows_with_the_same_timestamp_are_neither_skipped_nor_repeated(acm
     assert len({task["ref"] for page in pages for task in page}) == 5
 
 
-async def test_bad_paging_input_is_refused_clearly(demo: Reader) -> None:
+async def test_bad_paging_input_is_refused_clearly(demo: Member) -> None:
     problem = await demo.get("/tasks", expect=400, cursor="not-a-cursor")
     assert problem["type"] == "/problems/invalid-cursor"
     assert problem["detail"] == "This cursor is not valid. Start again from the first page."
@@ -324,7 +275,7 @@ def test_cursors_round_trip_and_reject_garbage() -> None:
             decode_cursor(garbage)
 
 
-async def test_an_unknown_task_is_not_found(demo: Reader) -> None:
+async def test_an_unknown_task_is_not_found(demo: Member) -> None:
     problem = await demo.get(f"/tasks/{uuid4()}", expect=404)
 
     assert problem["detail"] == "This task does not exist."
@@ -334,7 +285,7 @@ async def test_an_unknown_task_is_not_found(demo: Reader) -> None:
 # Approvals, activity, integrations, usage
 
 
-async def test_approvals_list_newest_first_and_filter_by_status(demo: Reader) -> None:
+async def test_approvals_list_newest_first_and_filter_by_status(demo: Member) -> None:
     pages = await demo.all_pages("/approvals", limit=4)
     approvals = [approval for page in pages for approval in page]
 
@@ -351,7 +302,7 @@ async def test_approvals_list_newest_first_and_filter_by_status(demo: Reader) ->
     assert {a["taskId"] for a in pending} <= waiting
 
 
-async def test_activity_pages_newest_first(demo: Reader) -> None:
+async def test_activity_pages_newest_first(demo: Member) -> None:
     pages = await demo.all_pages("/activity", limit=8)
     events = [event for page in pages for event in page]
 
@@ -360,7 +311,7 @@ async def test_activity_pages_newest_first(demo: Reader) -> None:
     assert set(events[0]) == {"id", "at", "type", "agentId", "taskId", "message", "outcome"}
 
 
-async def test_integrations_never_include_a_credential(demo: Reader) -> None:
+async def test_integrations_never_include_a_credential(demo: Member) -> None:
     integrations = await demo.get("/integrations")
 
     assert len(integrations) == 7
@@ -368,7 +319,7 @@ async def test_integrations_never_include_a_credential(demo: Reader) -> None:
     assert set(integrations[0]) == expected
 
 
-async def test_usage_covers_this_month_against_the_limit(demo: Reader) -> None:
+async def test_usage_covers_this_month_against_the_limit(demo: Member) -> None:
     usage = await demo.get("/usage")
 
     actions = [row["actions"] for row in usage["byAgent"]]
@@ -393,7 +344,7 @@ def test_a_month_runs_from_its_first_midnight_to_the_next() -> None:
 # Schedules and chats
 
 
-async def test_schedules_list_the_next_to_run_first(acme: Reader, admin_db: Database) -> None:
+async def test_schedules_list_the_next_to_run_first(acme: Member, admin_db: Database) -> None:
     now = utcnow()
     async with admin_db.session() as session:
         company = await session.get_one(Company, acme.company_id)
@@ -412,7 +363,7 @@ async def test_schedules_list_the_next_to_run_first(acme: Reader, admin_db: Data
 
 
 async def test_chats_are_private_to_the_person_who_started_them(
-    acme: Reader, admin_db: Database, client: AsyncClient, signer: TokenSigner
+    acme: Member, admin_db: Database, client: AsyncClient, signer: TokenSigner
 ) -> None:
     await add_member(admin_db, acme.company_id, "vikram@example.com", Role.ADMIN)
     now = utcnow()
@@ -440,7 +391,7 @@ async def test_chats_are_private_to_the_person_who_started_them(
     assert detail["messages"][0]["agentIds"] == [str(agent.id)]
     assert detail["messages"][1]["agentId"] == str(agent.id)
 
-    vikram = Reader(client, signer, acme.company_id, who="vikram")
+    vikram = Member(client, signer, acme.company_id, who="vikram")
     assert await vikram.get("/chats") == []
     await vikram.get(f"/chats/{chat.id}", expect=404)
 
@@ -463,16 +414,16 @@ READS = (
 
 
 async def test_a_viewer_can_read_every_screen(
-    demo: Reader, admin_db: Database, client: AsyncClient, signer: TokenSigner
+    demo: Member, admin_db: Database, client: AsyncClient, signer: TokenSigner
 ) -> None:
     await add_member(admin_db, demo.company_id, "vera@example.com", Role.VIEWER)
-    viewer = Reader(client, signer, demo.company_id, who="vera")
+    viewer = Member(client, signer, demo.company_id, who="vera")
 
     for path in READS:
         await viewer.get(path)
 
 
-async def test_reads_need_a_sign_in_and_a_company(client: AsyncClient, signer: TokenSigner, demo: Reader) -> None:
+async def test_reads_need_a_sign_in_and_a_company(client: AsyncClient, signer: TokenSigner, demo: Member) -> None:
     for path in READS:
         assert (await client.get(f"{V1}{path}")).status_code == 401, path
         no_company = await client.get(f"{V1}{path}", headers=signer.headers("user_asha"))
@@ -480,11 +431,11 @@ async def test_reads_need_a_sign_in_and_a_company(client: AsyncClient, signer: T
 
 
 async def test_rows_of_one_company_never_reach_another(
-    demo: Reader, admin_db: Database, client: AsyncClient, signer: TokenSigner
+    demo: Member, admin_db: Database, client: AsyncClient, signer: TokenSigner
 ) -> None:
     # Bina owns a second company with one agent and one task.
     response = await client.post(f"{V1}/companies", headers=signer.headers("user_bina"), json={"name": "Bina Foods"})
-    bina = Reader(client, signer, UUID(response.json()["company"]["id"]), who="bina")
+    bina = Member(client, signer, UUID(response.json()["company"]["id"]), who="bina")
     async with admin_db.session() as session:
         company = await session.get_one(Company, bina.company_id)
         agent = await make_agent(session, company, name="Bina's agent")
@@ -506,6 +457,6 @@ async def test_rows_of_one_company_never_reach_another(
     await bina.get(f"/tasks/{northstar_task}", expect=404)
 
     # Naming the other company in the header is refused outright.
-    outsider = Reader(client, signer, demo.company_id, who="bina")
+    outsider = Member(client, signer, demo.company_id, who="bina")
     problem = await outsider.get("/tasks", expect=403)
     assert problem["detail"] == "You are not a member of this company."

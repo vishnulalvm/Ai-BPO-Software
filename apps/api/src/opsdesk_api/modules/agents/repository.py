@@ -20,6 +20,12 @@ class AgentRepository(Repository):
         query = select(Agent).where(Agent.company_id == company_id, Agent.id == agent_id)
         return await self.session.scalar(query.options(selectinload(Agent.tools)))
 
+    async def lock(self, company_id: UUID, agent_id: UUID) -> Agent | None:
+        query = select(Agent).where(Agent.company_id == company_id, Agent.id == agent_id).with_for_update()
+        return await self.session.scalar(
+            query.options(selectinload(Agent.tools)).execution_options(populate_existing=True)
+        )
+
     async def set_tools(self, agent: Agent, integration_ids: Sequence[UUID]) -> None:
         """Replace the integrations the agent may use."""
         await self.session.execute(delete(AgentTool).where(AgentTool.agent_id == agent.id))

@@ -1,8 +1,10 @@
 from collections.abc import Collection, Sequence
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import Integer, cast, func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import selectinload
 
 from opsdesk_api.core.db import utcnow
@@ -10,7 +12,7 @@ from opsdesk_api.core.pagination import paginate
 from opsdesk_api.core.repository import Repository
 
 from .enums import EventTone, Priority, TaskStatus
-from .models import Schedule, Task, TaskEvent
+from .models import Schedule, Task, TaskEvent, TaskRefCounter
 
 # "updated": most recently changed first. "created": newest first.
 TaskSort = Literal["updated", "created"]
@@ -54,6 +56,39 @@ class TaskRepository(Repository):
         query = select(Task).where(Task.company_id == company_id, Task.id == task_id)
         return await self.session.scalar(query.options(*_DETAIL))
 
+    async def lock(self, company_id: UUID, task_id: UUID) -> Task | None:
+        """The task with everything on it, locked until the transaction ends: one change at a time."""
+        query = select(Task).where(Task.company_id == company_id, Task.id == task_id).with_for_update()
+        return await self.session.scalar(query.options(*_DETAIL).execution_options(populate_existing=True))
+
+    async def reload(self, task: Task) -> Task:
+        """Read the task again after changing its steps, log or handoffs, so the collections match the database."""
+        await self.session.flush()
+        query = select(Task).where(Task.id == task.id).options(*_DETAIL).execution_options(populate_existing=True)
+        return (await self.session.scalars(query)).one()
+
+    async def next_ref(self, company_id: UUID, prefix: str) -> str:
+        """The next reference for the prefix: "ACC-7843" after "ACC-7842". Safe when two tasks are made at once.
+
+        The first use of a prefix starts after the highest number already on a task (the demo data has some),
+        or at 1001.
+        """
+        highest = (
+            select(func.coalesce(func.max(cast(func.substring(Task.ref, r"-(\d+)$"), Integer)), 1000))
+            .where(Task.company_id == company_id, Task.ref.like(f"{prefix}-%"))
+            .scalar_subquery()
+        )
+        statement = (
+            insert(TaskRefCounter)
+            .values(company_id=company_id, prefix=prefix, last_number=highest + 1)
+            .on_conflict_do_update(
+                index_elements=["company_id", "prefix"], set_={"last_number": TaskRefCounter.last_number + 1}
+            )
+            .returning(TaskRefCounter.last_number)
+        )
+        number = await self.session.scalar(statement)
+        return f"{prefix}-{number}"
+
     async def get_by_ref(self, company_id: UUID, ref: str) -> Task | None:
         query = select(Task).where(Task.company_id == company_id, Task.ref == ref)
         return await self.session.scalar(query.options(*_DETAIL))
@@ -81,3 +116,15 @@ class ScheduleRepository(Repository):
     async def get(self, company_id: UUID, schedule_id: UUID) -> Schedule | None:
         query = select(Schedule).where(Schedule.company_id == company_id, Schedule.id == schedule_id)
         return await self.session.scalar(query)
+
+    async def lock(self, company_id: UUID, schedule_id: UUID) -> Schedule | None:
+        query = select(Schedule).where(Schedule.company_id == company_id, Schedule.id == schedule_id)
+        return await self.session.scalar(query.with_for_update().execution_options(populate_existing=True))
+
+    async def lock_due(self, company_id: UUID, now: datetime) -> Sequence[Schedule]:
+        """Schedules whose time has come, locked. One that another request is running right now is skipped."""
+        query = select(Schedule).where(
+            Schedule.company_id == company_id, Schedule.paused.is_(False), Schedule.next_run_at <= now
+        )
+        query = query.order_by(Schedule.next_run_at).with_for_update(skip_locked=True)
+        return (await self.session.scalars(query.execution_options(populate_existing=True))).all()

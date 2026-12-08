@@ -1,7 +1,10 @@
 from datetime import datetime
+from typing import Annotated, Literal
 from uuid import UUID
 
-from opsdesk_api.core.schemas import ApiModel
+from pydantic import StringConstraints
+
+from opsdesk_api.core.schemas import ApiInput, ApiModel
 
 from .enums import ApprovalStatus
 
@@ -22,3 +25,9 @@ class ApprovalOut(ApiModel):
     decided_at: datetime | None
     decided_by: UUID | None
     comment: str | None
+
+
+class DecisionIn(ApiInput):
+    decision: Literal["approved", "rejected"]
+    # Shown in the task's log next to the decision.
+    comment: Annotated[str, StringConstraints(max_length=500)] | None = None

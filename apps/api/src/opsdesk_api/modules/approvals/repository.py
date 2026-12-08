@@ -33,6 +33,16 @@ class ApprovalRepository(Repository):
         query = select(Approval).where(Approval.company_id == company_id, Approval.id == approval_id)
         return await self.session.scalar(query)
 
+    async def lock(self, company_id: UUID, approval_id: UUID) -> Approval | None:
+        query = select(Approval).where(Approval.company_id == company_id, Approval.id == approval_id)
+        return await self.session.scalar(query.with_for_update().execution_options(populate_existing=True))
+
+    async def lock_pending_for_task(self, company_id: UUID, task_id: UUID) -> Sequence[Approval]:
+        query = select(Approval).where(
+            Approval.company_id == company_id, Approval.task_id == task_id, Approval.status == ApprovalStatus.PENDING
+        )
+        return (await self.session.scalars(query.with_for_update().execution_options(populate_existing=True))).all()
+
     async def list_rules(self, company_id: UUID) -> Sequence[ApprovalRule]:
         query = select(ApprovalRule).where(ApprovalRule.company_id == company_id)
         return (await self.session.scalars(query.order_by(ApprovalRule.sort_order, ApprovalRule.key))).all()

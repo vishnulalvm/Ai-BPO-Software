@@ -1,7 +1,11 @@
 from datetime import datetime
+from typing import Annotated, Literal
 from uuid import UUID
 
-from opsdesk_api.core.schemas import ApiModel
+from pydantic import Field, StringConstraints
+
+from opsdesk_api.core.schemas import ApiInput, ApiModel
+from opsdesk_api.modules.approvals.schemas import ApprovalOut
 
 from .enums import EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
 
@@ -109,3 +113,73 @@ class ScheduleOut(ApiModel):
     next_run_at: datetime
     last_run_at: datetime | None
     run_count: int
+
+
+# Requests
+
+Title = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+LongText = Annotated[str, StringConstraints(max_length=4000)]
+FileName = Annotated[str, StringConstraints(min_length=1, max_length=255)]
+ClockTime = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
+
+
+class TaskCreate(ApiInput):
+    title: Title
+    description: LongText = ""
+    agent_id: UUID
+    priority: Priority = Priority.MEDIUM
+    # Agents to hand off to after the first one, in order. Empty: follow the agent's workflow.
+    route: list[UUID] = Field(default_factory=list, max_length=10)
+    # Names of the files the request came with. The files themselves are not stored yet.
+    documents: list[FileName] = Field(default_factory=list, max_length=10)
+
+
+class TaskActionIn(ApiInput):
+    action: Literal["pause", "resume", "retry", "cancel"]
+
+
+class TaskUpdate(ApiInput):
+    priority: Priority
+
+
+class TaskHandoffIn(ApiInput):
+    to_agent_id: UUID
+    note: Annotated[str, StringConstraints(max_length=500)] | None = None
+
+
+class TaskChangeOut(ApiModel):
+    task: TaskDetail
+    # Approval requests that changed with the task: closed when their task is cancelled, or the one decided.
+    approvals: list[ApprovalOut]
+
+
+class RepeatRuleIn(ApiInput):
+    every: RepeatEvery
+    # 24-hour "HH:MM" in the company's time zone.
+    time: ClockTime
+    # For "week": 0 = Sunday … 6 = Saturday.
+    weekday: int | None = Field(default=None, ge=0, le=6)
+    # For "month": 1 to 28, so every month has that day.
+    month_day: int | None = Field(default=None, ge=1, le=28)
+
+
+class ScheduleCreate(ApiInput):
+    title: Title
+    description: LongText = ""
+    agent_id: UUID
+    priority: Priority = Priority.MEDIUM
+    repeat: RepeatRuleIn
+    # Also create the first task right away.
+    run_now: bool = False
+
+
+class ScheduleUpdate(ApiInput):
+    paused: bool | None = None
+    priority: Priority | None = None
+    repeat: RepeatRuleIn | None = None
+
+
+class ScheduleRunOut(ApiModel):
+    # The schedules that changed, and the tasks they created.
+    schedules: list[ScheduleOut]
+    tasks: list[TaskDetail]

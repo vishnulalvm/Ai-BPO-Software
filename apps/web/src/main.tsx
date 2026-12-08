@@ -4,6 +4,7 @@ import { Component, StrictMode, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "@xyflow/react/dist/style.css";
 import App from "./App";
+import { AuthGate } from "./auth/AuthGate";
 import "./index.css";
 
 /** Last-resort error screen. Offers the one fix that always works in a local-state prototype. */
@@ -65,7 +66,9 @@ if (!root) throw new Error("Missing #root element");
 createRoot(root).render(
   <StrictMode>
     <ErrorBoundary>
-      <App />
+      <AuthGate>
+        <App />
+      </AuthGate>
     </ErrorBoundary>
   </StrictMode>,
 );

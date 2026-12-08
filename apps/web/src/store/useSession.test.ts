@@ -1,0 +1,130 @@
+import { renderHook } from "@testing-library/react";
+import { beforeEach, describe, expect, it } from "vitest";
+import { api } from "../lib/api";
+import { ASHA, membership, mockApi, problem, signInAs } from "../test/api";
+import { useCan, useMembership, useSession } from "./useSession";
+
+const state = () => useSession.getState();
+const northstar = membership("manager");
+const acme = membership("owner", "Acme Traders", "company-acme");
+
+describe("demo mode", () => {
+  it("allows everything and has no user", () => {
+    expect(state().status).toBe("demo");
+    expect(renderHook(() => useCan("company.delete")).result.current).toBe(true);
+    expect(renderHook(() => useMembership()).result.current).toBeNull();
+  });
+});
+
+describe("load", () => {
+  beforeEach(() => useSession.setState({ status: "idle" }));
+
+  it("loads the user and opens their first company", async () => {
+    const calls = mockApi({ "GET /me": { body: { user: ASHA, memberships: [northstar, acme] } }, "GET /members": { body: [] } });
+
+    await state().load();
+
+    expect(state()).toMatchObject({ status: "ready", user: ASHA, companyId: "company-northstar" });
+    expect(localStorage.getItem("opsdesk-company")).toBe("company-northstar");
+
+    // The first request is about no company; later ones are about the one that opened.
+    await api("/members");
+    expect(calls[0]?.headers).not.toHaveProperty("X-Company-ID");
+    expect(calls[1]?.headers["X-Company-ID"]).toBe("company-northstar");
+  });
+
+  it("reopens the company used last time", async () => {
+    localStorage.setItem("opsdesk-company", "company-acme");
+    mockApi({ "GET /me": { body: { user: ASHA, memberships: [northstar, acme] } } });
+
+    await state().load();
+
+    expect(state().companyId).toBe("company-acme");
+  });
+
+  it("ignores a remembered company the user is no longer in", async () => {
+    localStorage.setItem("opsdesk-company", "company-gone");
+    mockApi({ "GET /me": { body: { user: ASHA, memberships: [northstar] } } });
+
+    await state().load();
+
+    expect(state().companyId).toBe("company-northstar");
+  });
+
+  it("is ready with no company for someone who has none", async () => {
+    mockApi({ "GET /me": { body: { user: ASHA, memberships: [] } } });
+
+    await state().load();
+
+    expect(state()).toMatchObject({ status: "ready", companyId: null, memberships: [] });
+  });
+
+  it("keeps the server's message when loading fails", async () => {
+    mockApi({ "GET /me": problem(403, "email-not-verified", "Verify your email address, then sign in again.") });
+
+    await state().load();
+
+    expect(state()).toMatchObject({ status: "failed", error: "Verify your email address, then sign in again.", user: null });
+  });
+});
+
+describe("companies", () => {
+  it("switches company and sends the new one with later requests", async () => {
+    useSession.setState({ status: "ready", user: ASHA, memberships: [northstar, acme], companyId: "company-northstar" });
+
+    state().switchCompany("company-acme");
+    const calls = mockApi({ "GET /members": { body: [] } });
+    await api("/members");
+
+    expect(state().companyId).toBe("company-acme");
+    expect(calls[0]?.headers["X-Company-ID"]).toBe("company-acme");
+    expect(localStorage.getItem("opsdesk-company")).toBe("company-acme");
+  });
+
+  it("refuses to switch to a company the user is not in", () => {
+    signInAs("manager");
+
+    state().switchCompany("company-other");
+
+    expect(state().companyId).toBe("company-northstar");
+  });
+
+  it("creates a company and moves into it as owner", async () => {
+    signInAs("viewer");
+    const calls = mockApi({ "POST /companies": { status: 201, body: acme } });
+
+    await state().createCompany("Acme Traders");
+
+    expect(calls[0]?.body).toEqual({ name: "Acme Traders" });
+    expect(state().companyId).toBe("company-acme");
+    expect(state().memberships).toHaveLength(2);
+    expect(renderHook(() => useCan("company.delete")).result.current).toBe(true);
+  });
+});
+
+describe("useCan", () => {
+  it("follows the role in the active company", () => {
+    useSession.setState({ status: "ready", user: ASHA, memberships: [northstar, acme], companyId: "company-northstar" });
+    const { result, rerender } = renderHook(() => [useCan("approvals.decide"), useCan("agents.edit")]);
+    expect(result.current).toEqual([true, false]);
+
+    state().switchCompany("company-acme");
+    rerender();
+
+    expect(result.current).toEqual([true, true]);
+  });
+
+  it("allows nothing before the account has loaded", () => {
+    useSession.setState({ status: "loading" });
+
+    expect(renderHook(() => useCan("tasks.create")).result.current).toBe(false);
+  });
+
+  it("forgets the user on sign-out", () => {
+    signInAs("owner");
+
+    state().clear();
+
+    expect(state()).toMatchObject({ user: null, memberships: [], companyId: null });
+  });
+});

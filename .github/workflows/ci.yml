@@ -11,9 +11,28 @@ concurrency:
 
 jobs:
   web:
-    name: Web (lint, types, unit, build, e2e)
+    name: Web (API types, lint, types, unit, build, e2e)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    # The end-to-end tests run the built web app against the real API and this database.
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: opsdesk
+          POSTGRES_PASSWORD: opsdesk
+          POSTGRES_DB: opsdesk_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U opsdesk -d opsdesk_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Read by apps/web/playwright.config.ts. The first is the API's restricted role, the second the owner.
+      OPSDESK_E2E_DATABASE_URL: postgresql+asyncpg://opsdesk_app:opsdesk_app@localhost:5432/opsdesk_e2e
+      OPSDESK_E2E_DATABASE_ADMIN_URL: postgresql+asyncpg://opsdesk:opsdesk@localhost:5432/opsdesk_e2e
     steps:
       - uses: actions/checkout@v4
 
@@ -24,7 +43,21 @@ jobs:
           node-version: 24
           cache: pnpm
 
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
       - run: pnpm install --frozen-lockfile
+
+      - run: uv sync --all-packages --locked
+
+      # The same two commands as `just contracts`. A difference means an endpoint or schema changed
+      # and packages/contracts was not regenerated.
+      - name: API types are up to date
+        run: |
+          (cd apps/api && uv run python -m opsdesk_api.openapi > ../../packages/contracts/openapi.json)
+          pnpm --filter @opsdesk/contracts generate
+          git diff --exit-code -- packages/contracts
 
       - name: Lint
         run: pnpm lint
@@ -43,6 +76,15 @@ jobs:
 
       - name: Install Playwright browser
         run: pnpm --filter @opsdesk/web exec playwright install --with-deps --only-shell chromium
+
+      # The migrations create the role opsdesk_app without a password. Give it one so the API can connect.
+      - name: Prepare the end-to-end database
+        working-directory: apps/api
+        env:
+          OPSDESK_DATABASE_ADMIN_URL: ${{ env.OPSDESK_E2E_DATABASE_ADMIN_URL }}
+        run: |
+          uv run alembic upgrade head
+          psql "postgresql://opsdesk:opsdesk@localhost:5432/opsdesk_e2e" -c "ALTER ROLE opsdesk_app LOGIN PASSWORD 'opsdesk_app'"
 
       - name: End-to-end tests
         run: pnpm --filter @opsdesk/web e2e

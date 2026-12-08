@@ -34,6 +34,21 @@ class ConflictError(AppError):
     status, code, title = 409, "conflict", "Conflict"
 
 
+class StaleVersionError(ConflictError):
+    """The row changed after the client read it. See ``core.db.VersionMixin``."""
+
+    code = "stale-version"
+
+    def __init__(self, what: str = "This") -> None:
+        super().__init__(f"{what} changed after you opened it. Reload to see the changes, then make yours again.")
+
+
+class InvalidError(AppError):
+    """The request is well formed but breaks a rule that only the data can tell (an agent that is switched off)."""
+
+    status, code, title = 422, "invalid", "Not valid"
+
+
 class UnauthorizedError(AppError):
     status, code, title = 401, "unauthorized", "Unauthorized"
     headers = {"WWW-Authenticate": "Bearer"}  # noqa: RUF012 (a constant, never mutated)

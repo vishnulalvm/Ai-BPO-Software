@@ -6,13 +6,13 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column, utcnow
+from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, VersionMixin, enum_column, utcnow
 from opsdesk_api.modules.integrations.models import Integration
 
 from .enums import ApprovalPolicy, ModelProvider
 
 
-class Agent(IdMixin, TenantMixin, TimestampMixin, Base):
+class Agent(IdMixin, TenantMixin, TimestampMixin, VersionMixin, Base):
     """An AI worker. Its status and statistics are derived from its flags and tasks, never stored."""
 
     __tablename__ = "agents"

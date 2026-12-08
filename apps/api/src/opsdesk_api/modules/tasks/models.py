@@ -84,6 +84,16 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
     handoffs: Mapped[list["TaskHandoff"]] = relationship(lazy="raise", order_by="TaskHandoff.at")
 
 
+class TaskRefCounter(TenantMixin, Base):
+    """The last number handed out for a reference prefix: "ACC" at 7842 makes the next task ACC-7843."""
+
+    __tablename__ = "task_ref_counters"
+
+    company_id: Mapped[UUID] = mapped_column(sa.ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True)
+    prefix: Mapped[str] = mapped_column(sa.String(8), primary_key=True)
+    last_number: Mapped[int]
+
+
 class TaskStep(IdMixin, TenantMixin, Base):
     __tablename__ = "task_steps"
     __table_args__ = (

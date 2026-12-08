@@ -4,13 +4,13 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column
+from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, VersionMixin, enum_column
 from opsdesk_api.modules.agents.enums import ModelProvider
 
 from .enums import BillingMode
 
 
-class Company(IdMixin, TimestampMixin, Base):
+class Company(IdMixin, TimestampMixin, VersionMixin, Base):
     """A tenant. Every other tenant-owned table points here through ``company_id``."""
 
     __tablename__ = "companies"
@@ -36,7 +36,7 @@ class Department(IdMixin, TenantMixin, Base):
     sort_order: Mapped[int] = mapped_column(default=0)
 
 
-class CompanySettings(TimestampMixin, Base):
+class CompanySettings(TimestampMixin, VersionMixin, Base):
     """One row per company. JSONB values are replaced whole: in-place edits are not tracked."""
 
     __tablename__ = "company_settings"

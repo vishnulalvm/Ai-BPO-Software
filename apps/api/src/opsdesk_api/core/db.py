@@ -47,6 +47,22 @@ class TimestampMixin:
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow, server_default=sa.func.now())
 
 
+class VersionMixin:
+    """A counter that goes up with every saved edit. A client sends back the number it read; when the row has
+    moved on, the edit is refused (409) and nobody's change is overwritten without being seen."""
+
+    version: Mapped[int] = mapped_column(default=1, server_default="1")
+
+
+def check_version(row: VersionMixin, expected: int, what: str = "This") -> None:
+    """Refuse an edit made from an old copy, then count this one. Lock the row first (``FOR UPDATE``)."""
+    from .errors import StaleVersionError  # here to keep this module free of web concerns at import time
+
+    if row.version != expected:
+        raise StaleVersionError(what)
+    row.version = expected + 1
+
+
 class TenantMixin:
     """Every tenant-owned row names its company. Row-level security (Phase 04) filters on this column."""
 

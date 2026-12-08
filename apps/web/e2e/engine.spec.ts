@@ -93,3 +93,29 @@ test("a paused task waits, and goes on when it is resumed", async ({ browser }) 
   await drawer.getByRole("button", { name: "Resume task" }).click();
   await expect(drawer.getByText("Task completed")).toBeVisible(RUN);
 });
+
+test("work asked for in chat becomes a task: the agent says so, and the board in another window shows it", async ({ browser }) => {
+  // The stand-in model takes a message that begins with "Please" as work (e2e/model.mjs).
+  const text = `Please score the new leads ${Date.now()}`;
+  const theirs = await openBoard(browser);
+  const mine = await (await browser.newContext()).newPage();
+  await mine.goto("/#/chat");
+
+  await mine.getByRole("group", { name: "Send to" }).getByRole("button", { name: "Sales Operations Agent" }).click();
+  await mine.getByLabel("Message to your agents").fill(text);
+  await mine.getByRole("button", { name: "Send", exact: true }).click();
+
+  // The other window's board has the task, without a reload.
+  await expect(theirs.getByRole("button", { name: text, exact: true }).first()).toBeVisible(RUN);
+  // The agent says which task it created, and the task is under its answer.
+  await expect(mine.getByText(/I created task [A-Z]+-\d+ for this\./)).toBeVisible(RUN);
+  // (The chat's own buttons in the list carry its title too, after "Rename chat" and "Delete chat".)
+  const link = mine.getByRole("button", { name: new RegExp(`^${text}`) });
+  await expect(link).toBeVisible();
+
+  // From the chat the task opens. It was created as the person who asked, and it runs like any other.
+  await link.click();
+  const drawer = mine.getByRole("dialog", { name: new RegExp(text) });
+  await expect(drawer.getByText(/Task created by Meera/)).toBeVisible();
+  await expect(drawer.getByText("Task completed")).toBeVisible(RUN);
+});

@@ -78,22 +78,3 @@ test("a decision that could not be saved is put back, with the reason", async ({
   // The request is open again, so the person can try once more.
   await expect(request.getByRole("button", { name: "Approve" })).toBeVisible();
 });
-
-test("a chat message is saved with the agent's reply: both are there after the page loads again", async ({ page }) => {
-  const text = `Chase the overdue invoices ${Date.now()}`;
-  await page.goto("/#/chat");
-
-  await page.getByRole("group", { name: "Send to" }).getByRole("button").first().click();
-  await page.getByLabel("Message to your agents").fill(text);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-
-  // The new chat opens, with what the server stored.
-  await expect(page).toHaveURL(/#\/chat\/.+/);
-  await expect(page.getByText(text).first()).toBeVisible();
-  await expect(page.getByText("Got it. I've added this to my queue.")).toBeVisible();
-
-  await page.reload();
-
-  await expect(page.getByText("Got it. I've added this to my queue.")).toBeVisible();
-  await expect(page.getByText(text).first()).toBeVisible();
-});

@@ -1,6 +1,7 @@
 from typing import Any
 
 import pytest
+from cryptography.fernet import Fernet
 from pydantic import ValidationError
 
 from opsdesk_api.core.config import Settings
@@ -13,11 +14,14 @@ def make(**env: Any) -> Settings:
 
 DEPLOYED_DB = "postgresql+asyncpg://opsdesk:secret@db.internal/opsdesk"
 ISSUER = "https://clerk.example.com"
+SECRETS_KEY = Fernet.generate_key().decode()
 
 
 def deployed(env: str = "production", **values: Any) -> Settings:
-    """Settings as a deployed environment needs them: the database and the token issuer are given."""
-    return make(**({"env": env, "database_url": DEPLOYED_DB, "auth_issuer": ISSUER} | values))
+    """Settings as a deployed environment needs them: the database, the token issuer and the key that
+    encrypts saved secrets are given."""
+    given = {"env": env, "database_url": DEPLOYED_DB, "auth_issuer": ISSUER, "secrets_key": SECRETS_KEY}
+    return make(**(given | values))
 
 
 def test_reads_prefixed_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -25,6 +29,7 @@ def test_reads_prefixed_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPSDESK_CORS_ORIGINS", '["https://app.example.com"]')
     monkeypatch.setenv("OPSDESK_DATABASE_URL", DEPLOYED_DB)
     monkeypatch.setenv("OPSDESK_AUTH_ISSUER", ISSUER)
+    monkeypatch.setenv("OPSDESK_SECRETS_KEY", SECRETS_KEY)
     settings = Settings(_env_file=None)
     assert settings.env == "staging"
     assert settings.cors_origins == ["https://app.example.com"]

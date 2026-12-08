@@ -157,6 +157,13 @@ class Database:
                 await session.rollback()
                 raise
 
+    @asynccontextmanager
+    async def acting_for(self, company_id: UUID) -> AsyncIterator[AsyncSession]:
+        """A unit of work for code that acts in one company with no person behind it (the worker)."""
+        async with self.session() as session:
+            await set_rls_context(session, user_id=None, user_email=None, company_id=company_id)
+            yield session
+
     async def ping(self) -> None:
         async with self.engine.connect() as connection:
             await connection.execute(sa.text("SELECT 1"))

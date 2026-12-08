@@ -16,6 +16,7 @@ from .core.db import Database
 from .core.errors import register_exception_handlers
 from .core.logging import configure_logging
 from .core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
+from .core.secrets import Vault
 from .modules.identity.invitation_email import invitation_mailer
 from .modules.system.live import Hub, Relay, closing_on_exit_signals
 
@@ -63,6 +64,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.token_verifier = TokenVerifier.from_settings(settings)
     app.state.invitation_mailer = invitation_mailer(settings)
+    # Encrypts the API keys companies save for AI providers. The API stores them; only the worker uses them.
+    app.state.vault = Vault.from_settings(settings)
 
     # Starlette runs the last-added middleware first: request context wraps CORS and everything else.
     app.add_middleware(

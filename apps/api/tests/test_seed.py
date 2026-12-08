@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
+from cryptography.fernet import Fernet
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from opsdesk_api.core.config import Settings
@@ -342,6 +343,7 @@ def test_command_refuses_to_run_when_deployed(
         env=env,
         database_url="postgresql+asyncpg://db.internal/opsdesk",
         auth_issuer="https://clerk.example.com",
+        secrets_key=Fernet.generate_key().decode(),
         _env_file=None,
     )
     monkeypatch.setattr(cli, "get_settings", lambda: deployed)

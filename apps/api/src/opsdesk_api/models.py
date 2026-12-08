@@ -8,6 +8,7 @@ and that relationships between modules can resolve.
 from .core.db import Base
 from .modules.activity.models import ActivityEvent
 from .modules.agents.models import Agent, AgentTool
+from .modules.ai.models import ModelCall, ProviderKey
 from .modules.approvals.models import Approval, ApprovalRule
 from .modules.chats.models import Chat, ChatMessage
 from .modules.companies.models import Company, CompanySettings, Department
@@ -34,7 +35,9 @@ __all__ = [
     "Integration",
     "Invitation",
     "Membership",
+    "ModelCall",
     "OutboxEvent",
+    "ProviderKey",
     "Schedule",
     "Task",
     "TaskEvent",

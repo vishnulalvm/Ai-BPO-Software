@@ -69,6 +69,30 @@ class Settings(BaseSettings):
         default=30, gt=0, description="A worker that has not been heard from for this long counts as not running."
     )
 
+    # AI models. Only the worker calls them. Each key is the platform's own account with that provider, used
+    # for companies whose AI usage is "platform-managed". All are secrets.
+    anthropic_api_key: SecretStr | None = None
+    openai_api_key: SecretStr | None = None
+    gemini_api_key: SecretStr | None = None
+    secrets_key: SecretStr | None = Field(
+        default=None,
+        description="Encrypts the API keys companies save (Fernet). Several keys separated by commas: the first "
+        "encrypts, all decrypt, which is how a key is replaced. Required in staging and production.",
+    )
+    # JSON object in the environment, e.g. OPSDESK_AI_MODELS='{"claude.standard": "claude-sonnet-5-5"}'
+    ai_models: dict[str, str] = Field(
+        default_factory=dict,
+        description="Model ids that replace the built-in ones, by provider and kind of work (fast, standard).",
+    )
+    ai_timeout_seconds: float = Field(default=120, gt=0, description="How long one model call may take.")
+    ai_attempts: int = Field(default=3, ge=1, description="Tries per model when the provider is busy or down.")
+    ai_max_concurrent: int = Field(default=4, ge=1, description="Model calls one worker makes at the same time.")
+    ai_usd_inr: float = Field(
+        default=90,
+        gt=0,
+        description="Rupees per US dollar, to show what model usage cost. Providers price in dollars.",
+    )
+
     # Sign-in (Clerk, or any OIDC provider that signs RS256 tokens and publishes a JWKS).
     auth_issuer: str | None = Field(
         default=None, description="The token issuer. For Clerk: the Frontend API URL, e.g. https://x.clerk.accounts.dev"
@@ -138,6 +162,8 @@ class Settings(BaseSettings):
             raise ValueError("OPSDESK_DATABASE_URL must be set in staging and production")
         if self.env in ("staging", "production") and not self.auth_issuer:
             raise ValueError("OPSDESK_AUTH_ISSUER must be set in staging and production")
+        if self.env in ("staging", "production") and self.secrets_key is None:
+            raise ValueError("OPSDESK_SECRETS_KEY must be set in staging and production")
         if self.database_admin_url and not self.database_admin_url.get_secret_value().startswith(DATABASE_DRIVER):
             raise ValueError(f"OPSDESK_DATABASE_ADMIN_URL must start with {DATABASE_DRIVER}")
         if not self.database_url.get_secret_value().startswith(DATABASE_DRIVER):

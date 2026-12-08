@@ -14,6 +14,7 @@ from alembic.config import Config
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -86,6 +87,16 @@ def migrated(database_url: str) -> None:
     asyncio.run(enable_login())
 
 
+# No account with any AI provider, whatever the machine's environment holds: no test may call one.
+NO_KEYS: dict[str, Any] = {"anthropic_api_key": None, "openai_api_key": None, "gemini_api_key": None}
+
+
+def with_keys(settings: Settings, **more: Any) -> Settings:
+    """These settings on a server that has an account with every provider. The keys open nothing."""
+    keys = {name: SecretStr(f"test-{name}") for name in NO_KEYS}
+    return settings.model_copy(update=keys | more)
+
+
 @pytest.fixture
 def settings(database_url: str, app_database_url: str) -> Settings:
     return Settings(
@@ -95,6 +106,7 @@ def settings(database_url: str, app_database_url: str) -> Settings:
         database_admin_url=database_url,
         auth_issuer=ISSUER,
         _env_file=None,
+        **NO_KEYS,
     )
 
 

@@ -155,6 +155,9 @@ const TRIGGER_BY_TOOL: Record<string, string> = {
 /**
  * A sensible starting flow for an agent that has no saved workflow yet.
  *
+ * The engine runs the same flow for such an agent (`standard_graph` in `apps/api/src/opsdesk_api/engine/plan.py`):
+ * change the steps or their order in both places.
+ *
  * `kindOf` says what kind of system a tool is ("gmail", "tally"): an agent's tools are integration ids.
  */
 export function defaultWorkflow(

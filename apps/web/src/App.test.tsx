@@ -1,4 +1,5 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import App from "./App";
 import { mockApi, problem, signInAs } from "./test/api";
@@ -41,6 +42,29 @@ describe("App", () => {
       expect(screen.getByRole("button", { current: "page" })).toBeInTheDocument();
     }
     expect(screen.getByText(/actions used, no monthly limit/)).toBeInTheDocument();
+  });
+
+  it("says so when nothing is running the tasks, and stays quiet while agents work", async () => {
+    const own = signInAs("owner");
+    let running = true;
+    mockApi({ ...workspaceRoutes(emptyReplies()), "GET /engine": () => ({ body: { running } }) });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={client}>
+        <App />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(client.getQueryData(["engine", own.company.id])).toEqual({ running: true }));
+    expect(screen.queryByText("Agents are not working right now.")).not.toBeInTheDocument();
+
+    // The worker stops. The page asks again every 20 seconds; the test does not wait for that.
+    running = false;
+    await act(() => client.invalidateQueries({ queryKey: ["engine"] }));
+
+    expect(await screen.findByText("Agents are not working right now.")).toBeInTheDocument();
+    expect(screen.getByText("Tasks keep their place and go on when the agents are back.")).toBeInTheDocument();
   });
 
   it("keeps the header and says why when the company's data cannot be loaded", async () => {

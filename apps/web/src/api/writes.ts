@@ -53,8 +53,6 @@ export const runSchedule = (scheduleId: string) =>
     unwrap(client.POST("/api/v1/schedules/{schedule_id}/run", { params: { ...params, path: { schedule_id: scheduleId } } })),
   );
 
-export const runDueSchedules = () => unwrap(client.POST("/api/v1/schedules/run-due"));
-
 // Chats
 
 export const sendChatMessage = (chatId: string | null, body: Schemas["ChatSend"]) =>

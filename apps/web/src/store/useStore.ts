@@ -126,11 +126,6 @@ interface Actions {
   updateSchedule: (scheduleId: string, patch: Partial<Pick<Schedule, "paused" | "priority" | "repeat">>) => Promise<void>;
   deleteSchedule: (scheduleId: string) => Promise<void>;
   runScheduleNow: (scheduleId: string) => Promise<void>;
-  /**
-   * Asks the server to hand out every repeating task whose time has come. Called on load and every 30 seconds,
-   * and does nothing unless a loaded schedule is due. A stand-in until the server keeps time itself (Phase 08).
-   */
-  runDueSchedules: () => Promise<void>;
 
   /** Saves the builder's draft: a new agent when agentId is null. Gives back the agent's id. */
   saveAgent: (agentId: string | null, draft: AgentDraft) => Promise<Saved<string>>;
@@ -405,18 +400,6 @@ export const useStore = create<State>()((set, get) => {
     write: (agent: Agent) => set((s) => ({ agents: s.agents.map((a) => (a.id === agentId ? agent : a)) })),
   });
 
-  /** The agent finished a task: its counters go up without waiting for the next load. */
-  const countCompleted = (before: Task | undefined, after: Task | undefined) => {
-    if (!after || after.status !== "completed" || before?.status === "completed") return;
-    set((s) => ({
-      agents: s.agents.map((a) =>
-        a.id === after.agentId
-          ? { ...a, stats: { ...a.stats, completedToday: a.stats.completedToday + 1, succeeded7d: a.stats.succeeded7d + 1 } }
-          : a,
-      ),
-    }));
-  };
-
   const saveOrder = () =>
     inOrder("agents:order", async () => {
       try {
@@ -428,8 +411,6 @@ export const useStore = create<State>()((set, get) => {
         if (!(error instanceof ApiError && error.outOfDate)) get().reload();
       }
     });
-
-  let checkingSchedules = false;
 
   return {
     ...emptyWorkspace(),
@@ -469,10 +450,6 @@ export const useStore = create<State>()((set, get) => {
         putApprovals([approval]);
         return;
       }
-      countCompleted(
-        before,
-        get().tasks.find((t) => t.id === approval.taskId),
-      );
       get().toast(decision === "approved" ? `Approved: ${title}` : `Rejected: ${title}`, decision === "approved" ? "success" : "info");
     },
 
@@ -646,25 +623,6 @@ export const useStore = create<State>()((set, get) => {
         }
       } catch (error) {
         failed(error);
-      }
-    },
-
-    runDueSchedules: async () => {
-      const now = Date.now();
-      if (checkingSchedules || !get().schedules.some((sc) => !sc.paused && Date.parse(sc.nextRunAt) <= now)) return;
-      checkingSchedules = true;
-      try {
-        const run = await api.runDueSchedules();
-        putSchedules(run.schedules.map(toSchedule));
-        putTasks(run.tasks.map(toTaskDetail));
-        for (const task of run.tasks) {
-          const agent = get().agents.find((a) => a.id === task.agentId);
-          get().toast(`${agent?.name ?? "An agent"} picked up “${task.title}”`, "info");
-        }
-      } catch {
-        // Nobody asked for this, so nobody is told. The next check, half a minute on, tries again.
-      } finally {
-        checkingSchedules = false;
       }
     },
 

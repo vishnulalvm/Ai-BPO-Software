@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { WorkspaceGate } from "./api/WorkspaceGate";
+import { EngineNotice } from "./components/EngineNotice";
 import { HandoffModal } from "./components/HandoffModal";
 import { Header } from "./components/Header";
 import { TaskDetailDrawer } from "./components/TaskDetailDrawer";
@@ -11,7 +12,6 @@ import { Agents } from "./pages/Agents";
 import { Board } from "./pages/Board";
 import { ChatPage } from "./pages/Chat";
 import { Settings } from "./pages/Settings";
-import { useStore } from "./store/useStore";
 
 const TITLES: Record<PageId, string> = {
   chat: "Chat",
@@ -22,15 +22,6 @@ const TITLES: Record<PageId, string> = {
 
 /** The screens, shown once the company's data has loaded. */
 function Workspace({ route }: { route: Route }) {
-  // Until the server keeps time itself (Phase 08), an open browser asks it to hand out repeating tasks that
-  // are due. The server makes sure each run happens once, however many browsers ask.
-  const runDueSchedules = useStore((s) => s.runDueSchedules);
-  useEffect(() => {
-    void runDueSchedules();
-    const timer = window.setInterval(() => void runDueSchedules(), 30_000);
-    return () => window.clearInterval(timer);
-  }, [runDueSchedules]);
-
   return (
     <>
       {route.page === "chat" && <ChatPage chatId={route.param} />}
@@ -64,6 +55,7 @@ export default function App() {
       </a>
 
       <Header page={route.page} />
+      <EngineNotice />
       <main
         id="main"
         tabIndex={-1}

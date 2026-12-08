@@ -83,7 +83,7 @@ export function NewTaskModal({
       description={
         rule
           ? "The agent gets a fresh copy of this task on every run."
-          : "The task joins the agent's queue. Agents do not run tasks yet, so it stays queued."
+          : "The task joins the agent's queue. The agent works through its steps and asks for approval where its workflow says so."
       }
       onClose={onClose}
       footer={

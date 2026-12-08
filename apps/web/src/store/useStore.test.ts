@@ -64,17 +64,6 @@ describe("decideApproval", () => {
     expect(lastToast()).toMatchObject({ tone: "success", message: "Approved: Pay Sharma Traders" });
   });
 
-  it("counts a task that the approval completed", async () => {
-    mockApi({
-      "POST /approvals/approval-1/decision": { body: { task: stored({ status: "completed" }), approvals: [decided("approved")] } },
-    });
-    const before = agent().stats.completedToday;
-
-    await state().decideApproval("approval-1", "approved");
-
-    expect(agent().stats.completedToday).toBe(before + 1);
-  });
-
   it("puts everything back and says why when the server fails", async () => {
     mockApi({ "POST /approvals/approval-1/decision": DOWN });
     const before = { approval: approval(), task: task() };
@@ -443,40 +432,6 @@ describe("schedules", () => {
     expect(state().schedules[0]).toMatchObject({ runCount: 1, lastRunAt: AT });
     expect(state().tasks[0]!.id).toBe("task-2");
     expect(lastToast()?.message).toBe("Added “Send the weekly cash report” to Accounts agent's queue");
-  });
-
-  it("asks the server for due tasks only when a schedule is due", async () => {
-    const calls = mockApi({
-      "POST /schedules/run-due": {
-        body: {
-          schedules: [schedule({ nextRunAt: "2999-01-01T03:30:00Z", runCount: 1 })],
-          tasks: [stored({ id: "task-2", title: "Send the weekly cash report" })],
-        },
-      },
-    });
-
-    useStore.setState({ schedules: [{ ...state().schedules[0]!, nextRunAt: "2999-01-01T03:30:00Z" }] });
-    await state().runDueSchedules();
-    expect(calls).toHaveLength(0);
-
-    useStore.setState({ schedules: [{ ...state().schedules[0]!, nextRunAt: "2020-01-01T03:30:00Z", paused: true }] });
-    await state().runDueSchedules();
-    expect(calls).toHaveLength(0);
-
-    useStore.setState({ schedules: [{ ...state().schedules[0]!, paused: false }] });
-    await state().runDueSchedules();
-    expect(calls).toHaveLength(1);
-    expect(state().schedules[0]!.nextRunAt).toBe("2999-01-01T03:30:00Z");
-    expect(lastToast()?.message).toBe("Accounts agent picked up “Send the weekly cash report”");
-  });
-
-  it("stays quiet when the check for due tasks fails", async () => {
-    mockApi({ "POST /schedules/run-due": DOWN });
-    useStore.setState({ schedules: [{ ...state().schedules[0]!, nextRunAt: "2020-01-01T03:30:00Z" }] });
-
-    await state().runDueSchedules();
-
-    expect(state().toasts).toHaveLength(0);
   });
 });
 

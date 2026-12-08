@@ -87,9 +87,12 @@ export function eventStream() {
 
 /**
  * Replaces `fetch` with a table of replies keyed by "METHOD /path" (the path after `/api/v1`, no query string).
- * Returns the calls made, in order. A request with no reply fails the test with a clear message. The one
- * exception is the event stream, which is quiet (open, up to date, no events) unless the test gives its own.
+ * Returns the calls made, in order. A request with no reply fails the test with a clear message. The
+ * exceptions: the event stream is quiet (open, up to date, no events) and the engine is running, unless the
+ * test gives its own.
  */
+const ENGINE_RUNNING: Answer = { body: { running: true } };
+
 export function mockApi(routes: Record<string, Reply>): Call[] {
   const calls: Call[] = [];
   const quiet = eventStream();
@@ -109,7 +112,7 @@ export function mockApi(routes: Record<string, Reply>): Call[] {
       };
       calls.push(call);
       const key = `${call.method} ${call.path}`;
-      const route = routes[key] ?? (key === "GET /stream" ? quiet.reply : undefined);
+      const route = routes[key] ?? (key === "GET /stream" ? quiet.reply : key === "GET /engine" ? ENGINE_RUNNING : undefined);
       if (!route) throw new Error(`No mocked reply for ${call.method} ${call.path}`);
       const reply = typeof route === "function" ? await route(call) : route;
       if (reply instanceof Response) return reply;

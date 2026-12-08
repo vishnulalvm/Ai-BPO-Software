@@ -71,6 +71,9 @@ export const fetchApproval = (approvalId: string) =>
 export const fetchChat = (chatId: string, signal?: AbortSignal) =>
   unwrap(client.GET("/api/v1/chats/{chat_id}", { params: { path: { chat_id: chatId } }, signal }));
 
+/** Whether anything is running the tasks right now. */
+export const fetchEngine = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/engine", { signal }));
+
 export const fetchCompany = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/company", { signal }));
 export const fetchSettings = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/settings", { signal }));
 export const fetchIntegrations = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/integrations", { signal }));
@@ -147,3 +150,10 @@ export const taskQuery = (companyId: string, taskId: string) =>
 
 export const chatMessagesQuery = (companyId: string, chatId: string) =>
   queryOptions({ queryKey: ["company", companyId, "chat", chatId], queryFn: ({ signal }) => fetchChat(chatId, signal), ...WORKING_COPY });
+
+/**
+ * Not part of the working copy: asked again every 20 seconds while the page is in view. The server calls the
+ * engine stopped half a minute after it last heard from a worker.
+ */
+export const engineQuery = (companyId: string) =>
+  queryOptions({ queryKey: ["engine", companyId], queryFn: ({ signal }) => fetchEngine(signal), refetchInterval: 20_000 });

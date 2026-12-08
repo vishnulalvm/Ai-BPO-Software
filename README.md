@@ -133,6 +133,12 @@ React 19, TypeScript (strict), Vite 8, Tailwind CSS 4, Zustand, TanStack Query, 
 
 TypeScript 7 runs `tsc`. Because typescript-eslint does not support TypeScript 7 yet, the `typescript` package in `apps/web` is aliased to `@typescript/typescript6` for tooling, and TypeScript 7 is installed as `@typescript/native`. Remove the alias once typescript-eslint supports TypeScript 7.
 
+## Live updates
+
+What another person does (or you, in another window) shows up without a reload. The API writes an event with every change; the browser keeps one stream open (`GET /api/v1/stream`, server-sent events), reads again whatever an event names, and catches up on what it missed after a lost connection. The dot in the header is green while this works, and says "Reconnecting…" when it does not. Between API processes the events travel through PostgreSQL (`LISTEN/NOTIFY`); there is no Redis. Details: [`docs/roadmap/07-realtime.md`](docs/roadmap/07-realtime.md).
+
+The board loads every open task and the newest 100 finished ones. Older ones load with "Show older tasks" or when you search.
+
 ## What is mocked today
 
 - **Agents and tasks:** a task is saved and stays queued. Nothing runs it and no AI model is called (Phases 08 and 09).

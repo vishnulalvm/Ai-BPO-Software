@@ -28,9 +28,9 @@ Turn the Opsdesk frontend prototype into a production system where AI agents rea
               FastAPI API (apps/api) ─────── OIDC provider (Auth0 / Clerk)
          /        |          |        \
   PostgreSQL   Redis     Object store   Temporal server
-  (RLS per    (pub/sub,  (S3 / R2,       |
-   tenant)    cache,     local disk     Temporal worker (apps/worker)
-              limits)    in dev)         |  activities
+  (RLS per    (cache,    (S3 / R2,       |
+   tenant,    limits;    local disk     Temporal worker (apps/worker)
+   events)    not yet)   in dev)         |  activities
                                          ├─ LangGraph agent runtime ── Claude / OpenAI / Gemini
                                          ├─ Cloud connectors (Gmail, Sheets, Excel, CRM)
                                          └─ Connector gateway ⇄ Local connector (apps/connector)
@@ -49,7 +49,7 @@ Turn the Opsdesk frontend prototype into a production system where AI agents rea
 | D6 | Agent reasoning | **LangGraph** inside Temporal activities | Graph-based, tool calling, checkpoints, multi-provider | Raw SDK loops (more code), CrewAI (less control) |
 | D7 | Frontend server state | **TanStack Query** + generated client (`openapi-typescript` + `openapi-fetch`) | Caching, optimistic updates, retries; types cannot drift from backend | RTK Query, SWR |
 | D8 | Client state | **Zustand** kept for UI-only state | Already in place | — |
-| D9 | Live updates | **Server-Sent Events** | One-way server→client is all we need; works through proxies; simple | WebSockets (bidirectional not needed yet) |
+| D9 | Live updates | **Server-Sent Events**, fanned out between API processes by PostgreSQL `LISTEN/NOTIFY` (Phase 07, D1) | One-way server→client is all we need; works through proxies; simple; no extra service | WebSockets (bidirectional not needed yet), Redis Pub/Sub (one more service to run) |
 | D10 | Auth | **Managed OIDC** (Auth0 or Clerk), backend validates JWT via JWKS | No password handling, SSO later, zero RAM locally | Keycloak (heavy to self-host on 8 GB), hand-rolled auth |
 | D11 | Tenancy | Shared DB, `company_id` on every row + **Postgres RLS** | Cheapest to run, strong isolation | DB-per-tenant (ops heavy early) |
 | D12 | Monorepo | **pnpm workspaces** (JS) + **uv workspace** (Python), **just** as task runner | Fast, disk-efficient, de-facto standard | Nx (heavy), separate repos (contract drift) |
@@ -84,7 +84,7 @@ Measured on 2026-12-05: 49 GB disk free, 8 GB RAM, ~3 GB swap in use. Disk is fi
 | FastAPI (uvicorn --reload) | 150 MB | — |
 | Temporal worker | 200 MB | — |
 | PostgreSQL | 100–200 MB | Homebrew `postgresql@15` (already installed), not Docker |
-| Redis | 20 MB | Homebrew |
+| Redis | 20 MB | Homebrew. Not installed yet: nothing uses it before the limits of Phase 15 and 17 |
 | Temporal dev server | 150 MB | `temporal server start-dev` (single binary, SQLite) |
 | Browser + IDE | 2–3 GB | Close unused tabs |
 | **Total** | ~4 GB | Leaves headroom |
@@ -105,7 +105,7 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 | 04 | [Auth and tenancy](04-auth-tenancy.md) | 03 | Login, roles, RLS | In progress |
 | 05 | [API contract and reads](05-api-contract-reads.md) | 04 | Frontend reads from API | ✅ Done |
 | 06 | [Mutations](06-mutations.md) | 05 | All actions persist server-side | ✅ Done |
-| 07 | [Real-time updates](07-realtime.md) | 06 | Live board/drawer via SSE | Proposed |
+| 07 | [Real-time updates](07-realtime.md) | 06 | Live board/drawer via SSE | ✅ Done |
 | 08 | [Workflow engine](08-workflow-engine.md) | 06, 07 | Builder graphs run in Temporal | Proposed |
 | 09 | [Agent runtime](09-agent-runtime.md) | 08 | LLM-powered steps | Proposed |
 | 10 | [Chat](10-chat.md) | 09 | Real agent conversations | Proposed |
@@ -130,7 +130,7 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | What | Why it is blocked | Where |
 | --- | --- | --- |
 | Create the Clerk application, add its keys, add the three session-token claims | Needs a Clerk account. Until then sign-in has never run against Clerk, and Phase 04 stays In progress | [04](04-auth-tenancy.md), section 9 |
-| Push the branches and open pull requests | Nothing is on GitHub. Six phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
+| Push the branches and open pull requests | Nothing is on GitHub. Seven phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
 | Decide who may create a company | Today anyone who can sign in can. Needed before a public launch | Phase 15 |
 
 **Not verified yet**
@@ -139,6 +139,7 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | --- | --- | --- |
 | The real Clerk token against `core/auth.py`, Clerk's sign-in screens in the app, the invitation email call | Tests with locally signed tokens and the documented claims | The owner's Clerk keys exist: sign in, invite a second address, then add a Playwright sign-in test with `@clerk/testing` and set Phase 04 to Done |
 | The CI workflow on GitHub: the API job's database (Phases 03 and 04), the web job's PostgreSQL service, uv, role password and contract check (Phase 05), and the end-to-end tests that load the demo company before each run (Phase 06) | `just ci` runs the same steps locally and passes | The first push |
+| Live updates behind a corporate proxy and in the Tauri webview (Phase 07) | The stream is plain HTTP with a ping every 15 seconds; tested in Chromium against the real API | A customer network or the desktop shell (Phase 19) exists to try it in |
 
 **Carried into later phases**
 
@@ -147,14 +148,15 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | Tasks stay queued: nothing runs them. Task actions and approvals change the status only | 08 |
 | Repeating tasks are made by the server, but only when a browser that has the app open asks (`POST /schedules/run-due`). The server needs its own clock | 08 |
 | Agent status and "completed today" are worked out in the browser from the loaded tasks | 08 |
-| Outbox rows are written with every change, never read and never deleted. They need the relay | 07 |
-| The first load fetches every task and approval (pages of 100, at most 2,000 each). The board needs filtered, paged queries, and long lists need virtual scrolling | 07, then when lists grow |
-| Another person's change appears only after a reload, or when one of your own saves is refused as out of date | 07 |
-| Agents answer in chat with one fixed line | 10 |
+| The screens follow people's actions live. Nothing changes by itself until tasks run, and the workflow engine must write the same events (`Journal.record`) | 08 |
+| Finished tasks load a page at a time and long lists are not virtualised | When lists grow |
+| Agents answer in chat with one fixed line. Typing indicators and streamed answers (moved from Phase 07) | 10 |
 | File attachments on tasks and chat messages are names only. A chat message shows its files until the page reloads | 11 |
 | Integrations cannot be connected or changed from the app | 12 |
 | Agents cannot be deleted, only switched off. Sign-ins are not written to the activity feed (role changes, removals and invitations are) | 14 |
 | Invitation emails come from Clerk and do not name the company or the inviter | 16 |
+| A hidden tab holds no live connection, so notifications need their own delivery | 16 |
+| The relay's `LISTEN` needs a direct database connection, not a transaction-mode pooler | 18 |
 | Composite foreign keys so a row cannot point at another company's row (row-level security and repository filters cover it today) | Open; decide in 17 |
 
 ## 8. Cross-cutting conventions

@@ -20,6 +20,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 import structlog
@@ -30,6 +31,7 @@ from opsdesk_api.core.db import Database, utcnow
 from opsdesk_api.engine.executors import NOT_RUN, Job, StepFailedError
 from opsdesk_api.engine.messages import Outcome
 from opsdesk_api.modules.agents.enums import ApprovalPolicy
+from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.ai.access import Access, NoAccess
 from opsdesk_api.modules.ai.enums import KeySource
 from opsdesk_api.modules.approvals.models import ApprovalRule
@@ -301,6 +303,33 @@ def unfenced(text: str) -> str:
     return text
 
 
+async def read_brief(db: Database, company_id: UUID, agent: Agent) -> Brief:
+    """What an agent of this company is told about where it works."""
+    async with db.acting_for(company_id) as session:
+        company = await session.get(Company, company_id)
+        assert company is not None  # an agent's company cannot be gone while the agent is there
+        query = sa.select(ApprovalRule).where(ApprovalRule.company_id == company_id, ApprovalRule.enabled)
+        rules = (await session.scalars(query.order_by(ApprovalRule.sort_order))).all()
+    about = ", ".join(part for part in (company.industry.strip(), company.location.strip()) if part)
+    now: datetime = utcnow().astimezone(zone_of(company.timezone))
+    return Brief(
+        company=company.name,
+        about=f" ({about})" if about else "",
+        currency=company.currency,
+        today=f"{now:%A}, {now.day} {now:%B %Y}",
+        connections=[tool.name for tool in agent.tools],
+        rules=[
+            (
+                f"{rule.label} (above {rupees(rule.threshold_minor, company.currency)})"
+                if rule.threshold_minor is not None
+                else rule.label
+            )
+            + (f": {rule.detail}" if rule.detail else "")
+            for rule in rules
+        ],
+    )
+
+
 class AgentRuntime:
     def __init__(self, db: Database, settings: Settings, router: ModelRouter | None = None) -> None:
         self.db = db
@@ -384,30 +413,7 @@ class AgentRuntime:
     # How
 
     async def _brief(self, job: Job) -> Brief:
-        company_id = job.task.company_id
-        async with self.db.acting_for(company_id) as session:
-            company = await session.get(Company, company_id)
-            assert company is not None  # a task's company cannot be gone while the task is there
-            query = sa.select(ApprovalRule).where(ApprovalRule.company_id == company_id, ApprovalRule.enabled)
-            rules = (await session.scalars(query.order_by(ApprovalRule.sort_order))).all()
-        about = ", ".join(part for part in (company.industry.strip(), company.location.strip()) if part)
-        now: datetime = utcnow().astimezone(zone_of(company.timezone))
-        return Brief(
-            company=company.name,
-            about=f" ({about})" if about else "",
-            currency=company.currency,
-            today=f"{now:%A}, {now.day} {now:%B %Y}",
-            connections=[tool.name for tool in job.agent.tools],
-            rules=[
-                (
-                    f"{rule.label} (above {rupees(rule.threshold_minor, company.currency)})"
-                    if rule.threshold_minor is not None
-                    else rule.label
-                )
-                + (f": {rule.detail}" if rule.detail else "")
-                for rule in rules
-            ],
-        )
+        return await read_brief(self.db, job.task.company_id, job.agent)
 
     @staticmethod
     def _connection(job: Job) -> str | None:

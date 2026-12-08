@@ -70,7 +70,8 @@ class Reach:
 
     db: Database
     company_id: UUID
-    task_id: UUID
+    # The task the step belongs to. None in a chat, which belongs to no task.
+    task_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -150,13 +151,15 @@ async def find_tasks(reach: Reach, args: FindTasks) -> str:
     if not words:
         return "Give at least one word to look for."
     haystack = sa.func.concat_ws(" ", Task.ref, Task.title, Task.description, Task.output)
-    query = sa.select(Task).where(Task.company_id == reach.company_id, Task.id != reach.task_id)
+    query = sa.select(Task).where(Task.company_id == reach.company_id)
+    if reach.task_id is not None:
+        query = query.where(Task.id != reach.task_id)
     for word in words:
         query = query.where(haystack.icontains(word, autoescape=True))
     async with reach.db.acting_for(reach.company_id) as session:
         tasks = (await session.scalars(query.order_by(Task.created_at.desc()).limit(FOUND_AT_MOST + 1))).all()
     if not tasks:
-        return f"No other task mentions {args.words!r}."
+        return f"No {'other ' if reach.task_id else ''}task mentions {args.words!r}."
     lines = [
         f"{task.ref} | {_short(task.title, 100)} | {task.status.value} | created {task.created_at:%Y-%m-%d}"
         + (f" | result: {_short(task.output, 160)}" if task.output else "")

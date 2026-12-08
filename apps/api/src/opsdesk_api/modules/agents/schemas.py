@@ -1,11 +1,11 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, StringConstraints
 from pydantic.alias_generators import to_camel
 
-from opsdesk_api.core.schemas import ApiModel
+from opsdesk_api.core.schemas import ApiInput, ApiModel
 
 from .enums import AgentStatus, ApprovalPolicy, ModelProvider
 
@@ -39,6 +39,8 @@ class AgentOut(ApiModel):
     last_activity_at: datetime | None
     status: AgentStatus
     stats: AgentStats
+    # Goes up with every saved edit. Send it back with PATCH /agents/{id}.
+    version: int
 
 
 NodeKind = Literal["trigger", "action", "condition", "approval", "message", "notification", "delay", "loop", "handoff"]
@@ -82,3 +84,56 @@ class WorkflowOut(ApiModel):
     version: int
     graph: WorkflowGraph
     created_at: datetime
+
+
+# Requests
+
+AgentName = Annotated[str, StringConstraints(min_length=2, max_length=60)]
+Token = Annotated[str, StringConstraints(min_length=1, max_length=40, pattern=r"^[a-z0-9-]+$")]
+Prose = Annotated[str, StringConstraints(max_length=1000)]
+
+
+class AgentCreate(ApiInput):
+    name: AgentName
+    description: Prose = ""
+    department_id: UUID
+    enabled: bool = True
+    provider: ModelProvider
+    approval_policy: ApprovalPolicy
+    # Ids of the integrations the agent may use.
+    tools: list[UUID] = Field(default_factory=list, max_length=50)
+    icon: Token
+    hue: Token
+    # The workflow from the builder. Saved as version 1.
+    workflow: WorkflowGraph | None = None
+
+
+class AgentUpdate(ApiInput):
+    """Only the fields sent are changed."""
+
+    # The agent's version when you read it. 409 when someone saved an edit since.
+    version: int
+    name: AgentName | None = None
+    description: Prose | None = None
+    purpose: Prose | None = None
+    department_id: UUID | None = None
+    enabled: bool | None = None
+    paused: bool | None = None
+    provider: ModelProvider | None = None
+    approval_policy: ApprovalPolicy | None = None
+    tools: list[UUID] | None = Field(default=None, max_length=50)
+    icon: Token | None = None
+    hue: Token | None = None
+    # Saved as the agent's next workflow version, in the same step as the other fields.
+    workflow: WorkflowGraph | None = None
+
+
+class AgentChangeOut(ApiModel):
+    agent: AgentOut
+    # The workflow the agent runs now. Null until one is saved.
+    workflow: WorkflowOut | None
+
+
+class AgentOrder(ApiInput):
+    # Every agent of the company, in the order the board should show them.
+    agent_ids: list[UUID] = Field(max_length=500)

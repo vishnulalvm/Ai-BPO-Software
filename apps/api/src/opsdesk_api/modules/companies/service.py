@@ -1,19 +1,33 @@
 import re
 import secrets
+from uuid import UUID
+from zoneinfo import available_timezones
 
+import sqlalchemy as sa
 import structlog
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from opsdesk_api.core.db import set_rls_context
-from opsdesk_api.core.errors import ConflictError
+from opsdesk_api.core.db import check_version, set_rls_context, utcnow
+from opsdesk_api.core.errors import ConflictError, ForbiddenError, InvalidError, NotFoundError
 from opsdesk_api.core.ids import uuid7
+from opsdesk_api.modules.activity.enums import ActivityType
+from opsdesk_api.modules.activity.service import Journal
 from opsdesk_api.modules.agents.enums import ModelProvider
+from opsdesk_api.modules.agents.models import Agent
+from opsdesk_api.modules.approvals.models import ApprovalRule
+from opsdesk_api.modules.approvals.repository import ApprovalRepository
+from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.enums import Role
 from opsdesk_api.modules.identity.models import Membership, User
+from opsdesk_api.modules.identity.permissions import Permission
+from opsdesk_api.modules.tasks.models import Schedule
+from opsdesk_api.modules.tasks.schedule import next_run, zone_of
 
 from .enums import BillingMode
-from .models import Company, CompanySettings
+from .models import Company, CompanySettings, Department
+from .repository import CompanyRepository
+from .schemas import CompanyUpdate, SettingsUpdate
 
 log = structlog.get_logger("opsdesk.companies")
 _SLUG_ATTEMPTS = 4
@@ -54,3 +68,164 @@ class CompanyService:
             log.info("company_created", company_id=str(company.id), user_id=str(user.id))
             return membership, company
         raise ConflictError("Could not find a free address for this company name. Try a different name.")
+
+
+PROVIDER_NAME = {ModelProvider.CLAUDE: "Claude", ModelProvider.OPENAI: "OpenAI", ModelProvider.GEMINI: "Gemini"}
+
+
+class DepartmentInUseError(ConflictError):
+    code = "department-in-use"
+
+    def __init__(self, name: str, agents: int) -> None:
+        who = "1 agent is" if agents == 1 else f"{agents} agents are"
+        super().__init__(f"{who} in {name}. Move them to another department first.", agents=agents)
+
+
+class WorkspaceService:
+    """Editing a company's profile, departments and settings. Callers have checked ``settings.edit``."""
+
+    def __init__(self, session: AsyncSession, context: CompanyContext) -> None:
+        self.session = session
+        self.context = context
+        self.company_id = context.company_id
+        self.companies = CompanyRepository(session)
+        self.journal = Journal(session, context)
+
+    async def _note(self, message: str, topic: str, entity_id: UUID | None = None) -> None:
+        await self.journal.record(
+            ActivityType.SYSTEM, f"{self.journal.who} {message}", topic=topic, entity_id=entity_id
+        )
+
+    # Profile
+
+    async def update_company(self, data: CompanyUpdate) -> Company:
+        company = await self.companies.lock(self.company_id)
+        if company is None:  # pragma: no cover (the membership check passed)
+            raise NotFoundError("This company does not exist.")
+        check_version(company, data.version, "The company profile")
+        if data.timezone is not None and data.timezone not in available_timezones():
+            raise InvalidError('Choose a time zone from the list, such as "Asia/Kolkata".', field="timezone")
+        moved = data.timezone is not None and data.timezone != company.timezone
+        for name in ("name", "industry", "location", "timezone"):
+            value = getattr(data, name)
+            if value is not None:
+                setattr(company, name, value)
+        if moved:
+            await self._move_schedules(company.timezone)
+        await self._note("changed the company profile", "company.updated", company.id)
+        return company
+
+    async def _move_schedules(self, timezone: str) -> None:
+        """A repeating task runs at a clock time where the company is: 09:00 stays 09:00 in the new zone."""
+        zone, now = zone_of(timezone), utcnow()
+        query = sa.select(Schedule).where(Schedule.company_id == self.company_id).with_for_update()
+        for schedule in (await self.session.scalars(query)).all():
+            schedule.next_run_at = next_run(
+                schedule.repeat_every,
+                schedule.time_of_day,
+                weekday=schedule.weekday,
+                month_day=schedule.month_day,
+                zone=zone,
+                after=now,
+            )
+
+    # Departments
+
+    async def _check_department_name(self, name: str, except_id: UUID | None = None) -> None:
+        if await self.companies.department_name_taken(self.company_id, name, except_id=except_id):
+            raise InvalidError(f"There is already a department called {name}.", field="name")
+
+    async def _department(self, department_id: UUID) -> Department:
+        department = await self.companies.get_department(self.company_id, department_id)
+        if department is None:
+            raise NotFoundError("This department does not exist.")
+        return department
+
+    async def add_department(self, name: str) -> Department:
+        await self._check_department_name(name)
+        department = await self.companies.add(
+            Department(
+                company_id=self.company_id,
+                name=name,
+                sort_order=await self.companies.next_department_order(self.company_id),
+            )
+        )
+        await self._note(f"added the {name} department", "department.created", department.id)
+        return department
+
+    async def rename_department(self, department_id: UUID, name: str) -> Department:
+        department = await self._department(department_id)
+        if name != department.name:
+            await self._check_department_name(name, except_id=department.id)
+            await self._note(f"renamed the {department.name} department to {name}", "department.updated", department.id)
+            department.name = name
+            await self.session.flush()
+        return department
+
+    async def remove_department(self, department_id: UUID) -> None:
+        department = await self._department(department_id)
+        count = sa.select(sa.func.count()).select_from(Agent)
+        agents = await self.session.scalar(
+            count.where(Agent.company_id == self.company_id, Agent.department_id == department.id)
+        )
+        if agents:
+            raise DepartmentInUseError(department.name, agents)
+        await self._note(f"removed the {department.name} department", "department.deleted", department.id)
+        await self.companies.delete(department)
+
+    # Settings
+
+    async def update_settings(self, data: SettingsUpdate) -> tuple[CompanySettings, list[ApprovalRule]]:
+        settings = await self.companies.lock_settings(self.company_id)
+        if settings is None:  # pragma: no cover (created together with the company)
+            raise NotFoundError("This company has no settings.")
+        check_version(settings, data.version, "The settings")
+        approvals = ApprovalRepository(self.session)
+
+        if data.billing_mode is not None and data.billing_mode is not settings.billing_mode:
+            if not self.context.can(Permission.BILLING_MANAGE):
+                raise ForbiddenError(
+                    "Only an owner can change how AI usage is billed.", permission=Permission.BILLING_MANAGE.value
+                )
+            settings.billing_mode = data.billing_mode
+
+        # JSONB values are replaced whole: an edit in place would not be saved.
+        if data.status_labels is not None:
+            settings.status_labels = settings.status_labels | {
+                status.value: label for status, label in data.status_labels.items()
+            }
+        if data.notifications is not None:
+            settings.notifications = settings.notifications | data.notifications.model_dump(exclude_none=True)
+
+        default = data.default_provider or settings.default_provider
+        enabled = {
+            provider: bool(settings.enabled_providers.get(provider, provider is settings.default_provider))
+            for provider in ModelProvider
+        } | (data.enabled_providers or {})
+        if not enabled[default]:
+            name = PROVIDER_NAME[default]
+            if data.default_provider is not None:
+                raise InvalidError(f"Switch {name} on before making it the default.", field="defaultProvider")
+            raise InvalidError(
+                f"{name} is the default provider. Choose another default before switching it off.",
+                field="enabledProviders",
+            )
+        settings.default_provider = default
+        settings.enabled_providers = {provider.value: on for provider, on in enabled.items()}
+
+        rules = {rule.id: rule for rule in await approvals.list_rules(self.company_id)}
+        for change in data.approval_rules or []:
+            rule = rules.get(change.id)
+            if rule is None:
+                raise InvalidError(
+                    "One of the approval rules no longer exists. Reload and try again.", field="approvalRules"
+                )
+            if change.enabled is not None:
+                rule.enabled = change.enabled
+            if change.threshold_minor is not None:
+                if rule.threshold_minor is None:
+                    raise InvalidError(f"“{rule.label}” has no amount to set.", field="approvalRules")
+                rule.threshold_minor = change.threshold_minor
+
+        await self._note("changed the workspace settings", "settings.updated", self.company_id)
+        return settings, list(rules.values())

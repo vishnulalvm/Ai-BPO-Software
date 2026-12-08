@@ -1,18 +1,67 @@
-from fastapi import APIRouter, status
+from collections.abc import Sequence
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Response, status
 
 from opsdesk_api.core.errors import NotFoundError
-from opsdesk_api.deps import CompanyContextDep, CurrentUser, SessionDep
+from opsdesk_api.deps import CompanyContextDep, CurrentUser, SessionDep, require
 from opsdesk_api.modules.agents.enums import ModelProvider
+from opsdesk_api.modules.approvals.models import ApprovalRule
 from opsdesk_api.modules.approvals.repository import ApprovalRepository
+from opsdesk_api.modules.identity.context import CompanyContext
+from opsdesk_api.modules.identity.permissions import Permission
 from opsdesk_api.modules.identity.router import membership_out
 from opsdesk_api.modules.identity.schemas import MembershipOut
 from opsdesk_api.modules.tasks.enums import DEFAULT_STATUS_LABELS, TaskStatus
 
+from .models import Company, CompanySettings
 from .repository import CompanyRepository
-from .schemas import ApprovalRuleOut, CompanyCreate, CompanyDetail, CompanyOut, DepartmentOut, SettingsOut
-from .service import CompanyService
+from .schemas import (
+    ApprovalRuleOut,
+    CompanyCreate,
+    CompanyDetail,
+    CompanyOut,
+    CompanyUpdate,
+    DepartmentIn,
+    DepartmentOut,
+    SettingsOut,
+    SettingsUpdate,
+)
+from .service import CompanyService, WorkspaceService
 
 router = APIRouter(tags=["companies"])
+
+EditsSettings = Annotated[CompanyContext, Depends(require(Permission.SETTINGS_EDIT))]
+
+
+async def company_detail(session: SessionDep, company: Company) -> CompanyDetail:
+    departments = await CompanyRepository(session).list_departments(company.id)
+    return CompanyDetail(
+        **CompanyOut.model_validate(company).model_dump(),
+        departments=[DepartmentOut.model_validate(department) for department in departments],
+        version=company.version,
+    )
+
+
+def settings_out(settings: CompanySettings, rules: Sequence[ApprovalRule]) -> SettingsOut:
+    return SettingsOut(
+        # Every status has a label, even one added after the company saved its wording.
+        status_labels={
+            status: settings.status_labels.get(status, DEFAULT_STATUS_LABELS[status]) for status in TaskStatus
+        },
+        approval_rules=[ApprovalRuleOut.model_validate(rule) for rule in rules],
+        notifications=settings.notifications,
+        default_provider=settings.default_provider,
+        # The default provider is on unless the company switched it off.
+        enabled_providers={
+            provider: bool(settings.enabled_providers.get(provider, provider is settings.default_provider))
+            for provider in ModelProvider
+        },
+        billing_mode=settings.billing_mode,
+        monthly_action_limit=settings.monthly_action_limit,
+        version=settings.version,
+    )
 
 
 @router.post("/companies", status_code=status.HTTP_201_CREATED)
@@ -29,11 +78,34 @@ async def get_company(context: CompanyContextDep, session: SessionDep) -> Compan
     company = await companies.get(context.company_id)
     if company is None:  # the membership check passed, so this cannot happen short of a race with deletion
         raise NotFoundError("This company does not exist.")
-    departments = await companies.list_departments(context.company_id)
-    return CompanyDetail(
-        **CompanyOut.model_validate(company).model_dump(),
-        departments=[DepartmentOut.model_validate(department) for department in departments],
-    )
+    return await company_detail(session, company)
+
+
+@router.patch("/company")
+async def update_company(body: CompanyUpdate, context: EditsSettings, session: SessionDep) -> CompanyDetail:
+    """Change the company profile. 409 `stale-version` when someone saved an edit after `version` was read."""
+    return await company_detail(session, await WorkspaceService(session, context).update_company(body))
+
+
+@router.post("/departments", status_code=status.HTTP_201_CREATED)
+async def add_department(body: DepartmentIn, context: EditsSettings, session: SessionDep) -> DepartmentOut:
+    department = await WorkspaceService(session, context).add_department(body.name)
+    return DepartmentOut.model_validate(department)
+
+
+@router.patch("/departments/{department_id}")
+async def rename_department(
+    department_id: UUID, body: DepartmentIn, context: EditsSettings, session: SessionDep
+) -> DepartmentOut:
+    department = await WorkspaceService(session, context).rename_department(department_id, body.name)
+    return DepartmentOut.model_validate(department)
+
+
+@router.delete("/departments/{department_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_department(department_id: UUID, context: EditsSettings, session: SessionDep) -> Response:
+    """Remove a department. 409 `department-in-use` while agents are in it."""
+    await WorkspaceService(session, context).remove_department(department_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/settings")
@@ -42,20 +114,15 @@ async def get_settings(context: CompanyContextDep, session: SessionDep) -> Setti
     settings = await CompanyRepository(session).get_settings(context.company_id)
     if settings is None:  # created together with the company
         raise NotFoundError("This company has no settings.")
-    rules = await ApprovalRepository(session).list_rules(context.company_id)
-    return SettingsOut(
-        # Every status has a label, even one added after the company saved its wording.
-        status_labels={
-            status: settings.status_labels.get(status, DEFAULT_STATUS_LABELS[status]) for status in TaskStatus
-        },
-        approval_rules=[ApprovalRuleOut.model_validate(rule) for rule in rules],
-        notifications=settings.notifications,
-        default_provider=settings.default_provider,
-        # The default provider is on unless the company switched it off.
-        enabled_providers={
-            provider: bool(settings.enabled_providers.get(provider, provider is settings.default_provider))
-            for provider in ModelProvider
-        },
-        billing_mode=settings.billing_mode,
-        monthly_action_limit=settings.monthly_action_limit,
-    )
+    return settings_out(settings, await ApprovalRepository(session).list_rules(context.company_id))
+
+
+@router.patch("/settings")
+async def update_settings(body: SettingsUpdate, context: EditsSettings, session: SessionDep) -> SettingsOut:
+    """Change what is sent: a status label, a notification switch, a provider, an approval rule.
+
+    409 `stale-version` when someone saved an edit after `version` was read. The billing mode needs
+    `billing.manage`.
+    """
+    settings, rules = await WorkspaceService(session, context).update_settings(body)
+    return settings_out(settings, rules)

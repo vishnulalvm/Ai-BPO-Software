@@ -1,3 +1,4 @@
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
@@ -7,12 +8,21 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from opsdesk_api.core.db import utcnow
+from opsdesk_api.core.db import check_version, utcnow
+from opsdesk_api.core.errors import ConflictError, InvalidError, NotFoundError
+from opsdesk_api.modules.activity.enums import ActivityType
+from opsdesk_api.modules.activity.service import Journal
+from opsdesk_api.modules.companies.repository import CompanyRepository
+from opsdesk_api.modules.identity.context import CompanyContext
+from opsdesk_api.modules.integrations.repository import IntegrationRepository
 from opsdesk_api.modules.tasks.enums import OPEN_STATUSES, TaskStatus
 from opsdesk_api.modules.tasks.models import Task
 
-from .enums import AgentStatus
-from .models import Agent
+from .enums import AgentStatus, ModelProvider
+from .graph import InvalidWorkflowError, check_graph
+from .models import Agent, Workflow
+from .repository import AgentRepository
+from .schemas import AgentCreate, AgentUpdate, WorkflowGraph
 
 
 @dataclass(frozen=True)
@@ -83,3 +93,171 @@ class AgentStatsService:
             query = query.where(Task.agent_id.in_(agent_ids))
         rows = (await self.session.execute(query)).all()
         return {agent_id: TaskCounts(*(int(value) for value in values)) for agent_id, *values in rows}
+
+
+PROVIDER_NAME = {ModelProvider.CLAUDE: "Claude", ModelProvider.OPENAI: "OpenAI", ModelProvider.GEMINI: "Gemini"}
+
+
+def task_prefix_of(name: str) -> str:
+    """ "Vendor Payments Agent" → "VEN". The start of the agent's task references."""
+    letters = re.sub(r"[^A-Za-z]", "", name)[:3].upper()
+    return letters if len(letters) >= 2 else "TSK"
+
+
+class AgentsChangedError(ConflictError):
+    code = "agents-changed"
+
+    def __init__(self) -> None:
+        super().__init__("The list of agents changed after you opened it. Reload to see it, then move the agent again.")
+
+
+@dataclass
+class AgentChange:
+    agent: Agent
+    # The workflow the agent runs after the change.
+    workflow: Workflow | None
+
+
+class AgentService:
+    """Adding and editing agents. Callers have checked ``agents.edit``."""
+
+    def __init__(self, session: AsyncSession, context: CompanyContext) -> None:
+        self.session = session
+        self.context = context
+        self.company_id = context.company_id
+        self.agents = AgentRepository(session)
+        self.journal = Journal(session, context)
+
+    # Checks that need the database
+
+    async def _check_name(self, name: str, except_id: UUID | None = None) -> None:
+        if await self.agents.name_taken(self.company_id, name, except_id=except_id):
+            raise InvalidError(f"Another agent is already called {name}. Choose a different name.", field="name")
+
+    async def _check_department(self, department_id: UUID) -> None:
+        departments = await CompanyRepository(self.session).list_departments(self.company_id)
+        if department_id not in {department.id for department in departments}:
+            raise InvalidError("Choose a department that exists in this company.", field="departmentId")
+
+    async def _check_provider(self, provider: ModelProvider) -> None:
+        settings = await CompanyRepository(self.session).get_settings(self.company_id)
+        if settings is None:  # pragma: no cover (created together with the company)
+            return
+        if not settings.enabled_providers.get(provider, provider is settings.default_provider):
+            name = PROVIDER_NAME[provider]
+            raise InvalidError(
+                f"{name} is switched off for this company. Switch it on in Settings, or pick another provider.",
+                field="provider",
+            )
+
+    async def _check_tools(self, tools: Sequence[UUID]) -> None:
+        known = {integration.id for integration in await IntegrationRepository(self.session).list(self.company_id)}
+        if not set(tools) <= known:
+            raise InvalidError("Choose tools from this company's integrations.", field="tools")
+
+    async def _save_workflow(self, agent: Agent, graph: WorkflowGraph) -> Workflow:
+        agent_ids = {other.id for other in await self.agents.list(self.company_id)}
+        problems = check_graph(graph, agent_ids=agent_ids, own_id=agent.id)
+        if problems:
+            raise InvalidWorkflowError(problems)
+        stored = graph.model_dump(mode="json", by_alias=True, exclude_none=True)
+        return await self.agents.save_workflow(agent, stored, created_by=self.context.user.id)
+
+    # Commands
+
+    async def create(self, data: AgentCreate) -> AgentChange:
+        await self._check_name(data.name)
+        await self._check_department(data.department_id)
+        await self._check_provider(data.provider)
+        await self._check_tools(data.tools)
+        agent = await self.agents.add(
+            Agent(
+                company_id=self.company_id,
+                department_id=data.department_id,
+                name=data.name,
+                description=data.description,
+                purpose=data.description,
+                icon=data.icon,
+                hue=data.hue,
+                enabled=data.enabled,
+                provider=data.provider,
+                approval_policy=data.approval_policy,
+                task_prefix=task_prefix_of(data.name),
+                sort_order=await self.agents.next_sort_order(self.company_id),
+            )
+        )
+        await self.agents.set_tools(agent, data.tools)
+        workflow = await self._save_workflow(agent, data.workflow) if data.workflow else None
+        await self.journal.record(
+            ActivityType.AGENT,
+            f"{agent.name} added to the workspace",
+            topic="agent.created",
+            entity_id=agent.id,
+            agent_id=agent.id,
+        )
+        return AgentChange(await self._fresh(agent), workflow)
+
+    async def update(self, agent_id: UUID, data: AgentUpdate) -> AgentChange:
+        agent = await self.agents.lock(self.company_id, agent_id)
+        if agent is None:
+            raise NotFoundError("This agent does not exist.")
+        check_version(agent, data.version, "This agent")
+        sent, who = data.model_fields_set, self.journal.who
+        messages: list[str] = []
+
+        if data.name is not None and data.name != agent.name:
+            await self._check_name(data.name, except_id=agent.id)
+            agent.name = data.name
+        if data.department_id is not None and data.department_id != agent.department_id:
+            await self._check_department(data.department_id)
+            agent.department_id = data.department_id
+        if data.provider is not None and data.provider is not agent.provider:
+            await self._check_provider(data.provider)
+            agent.provider = data.provider
+        if data.enabled is not None and data.enabled != agent.enabled:
+            agent.enabled = data.enabled
+            messages.append(f"{agent.name} switched {'on' if data.enabled else 'off'} by {who}")
+        if data.paused is not None and data.paused != agent.paused:
+            agent.paused = data.paused
+            messages.append(f"{agent.name} {'paused' if data.paused else 'resumed'} by {who}")
+        for name in ("description", "purpose", "approval_policy", "icon", "hue"):
+            value = getattr(data, name)
+            if value is not None:
+                setattr(agent, name, value)
+        if data.tools is not None:
+            await self._check_tools(data.tools)
+            await self.agents.set_tools(agent, data.tools)
+
+        workflow = None
+        if data.workflow is not None:
+            workflow = await self._save_workflow(agent, data.workflow)
+            messages.append(f"{who} saved version {workflow.version} of {agent.name}'s workflow")
+        if not messages and sent - {"version", "enabled", "paused", "workflow"}:
+            messages.append(f"{who} changed {agent.name}'s settings")
+
+        for message in messages:
+            await self.journal.record(
+                ActivityType.AGENT, message, topic="agent.updated", entity_id=agent.id, agent_id=agent.id
+            )
+        await self.session.flush()
+        workflow = workflow or await self.agents.get_active_workflow(self.company_id, agent.id)
+        return AgentChange(await self._fresh(agent), workflow)
+
+    async def reorder(self, agent_ids: Sequence[UUID]) -> None:
+        """Put the board's columns in this order. The list must name every agent once."""
+        agents = {agent.id: agent for agent in await self.agents.lock_all(self.company_id)}
+        if len(agent_ids) != len(agents) or set(agent_ids) != set(agents):
+            raise AgentsChangedError
+        if list(agents) == list(agent_ids):
+            return
+        for position, agent_id in enumerate(agent_ids):
+            agents[agent_id].sort_order = position
+        await self.journal.record(
+            ActivityType.AGENT, f"{self.journal.who} changed the order of the agents", topic="agents.reordered"
+        )
+
+    async def _fresh(self, agent: Agent) -> Agent:
+        """The agent as the database has it now: the journal stamps its last activity with SQL."""
+        fresh = await self.agents.lock(self.company_id, agent.id)
+        assert fresh is not None
+        return fresh

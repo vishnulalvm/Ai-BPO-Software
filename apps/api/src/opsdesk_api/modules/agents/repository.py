@@ -26,6 +26,20 @@ class AgentRepository(Repository):
             query.options(selectinload(Agent.tools)).execution_options(populate_existing=True)
         )
 
+    async def lock_all(self, company_id: UUID) -> Sequence[Agent]:
+        query = select(Agent).where(Agent.company_id == company_id).order_by(Agent.sort_order, Agent.name)
+        return (await self.session.scalars(query.with_for_update().execution_options(populate_existing=True))).all()
+
+    async def name_taken(self, company_id: UUID, name: str, *, except_id: UUID | None = None) -> bool:
+        query = select(Agent.id).where(Agent.company_id == company_id, func.lower(Agent.name) == name.lower())
+        if except_id is not None:
+            query = query.where(Agent.id != except_id)
+        return await self.session.scalar(query.limit(1)) is not None
+
+    async def next_sort_order(self, company_id: UUID) -> int:
+        highest = await self.session.scalar(select(func.max(Agent.sort_order)).where(Agent.company_id == company_id))
+        return 0 if highest is None else highest + 1
+
     async def set_tools(self, agent: Agent, integration_ids: Sequence[UUID]) -> None:
         """Replace the integrations the agent may use."""
         await self.session.execute(delete(AgentTool).where(AgentTool.agent_id == agent.id))

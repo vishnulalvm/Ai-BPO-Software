@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import selectinload
 
 from opsdesk_api.core.repository import Repository
@@ -19,3 +19,13 @@ class ChatRepository(Repository):
         """One chat with its messages. A chat is private to its user."""
         query = select(Chat).where(Chat.company_id == company_id, Chat.user_id == user_id, Chat.id == chat_id)
         return await self.session.scalar(query.options(selectinload(Chat.messages)))
+
+    async def lock(self, company_id: UUID, user_id: UUID, chat_id: UUID) -> Chat | None:
+        """The chat without its messages, locked: two messages sent at once land one after the other."""
+        query = select(Chat).where(Chat.company_id == company_id, Chat.user_id == user_id, Chat.id == chat_id)
+        return await self.session.scalar(query.with_for_update().execution_options(populate_existing=True))
+
+    async def remove(self, chat: Chat) -> None:
+        """Delete the chat with one statement: the database removes its messages (ON DELETE CASCADE)."""
+        await self.session.execute(delete(Chat).where(Chat.company_id == chat.company_id, Chat.id == chat.id))
+        self.session.expunge(chat)

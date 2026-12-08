@@ -37,7 +37,11 @@ export interface paths {
          */
         get: operations["list_agents_api_v1_agents_get"];
         put?: never;
-        post?: never;
+        /**
+         * Create Agent
+         * @description Add an agent, with its workflow when the builder sends one. 422 `invalid-workflow` lists what to fix.
+         */
+        post: operations["create_agent_api_v1_agents_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -58,7 +62,13 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Agent
+         * @description Change the fields sent. With `workflow`, the graph becomes the agent's next version in the same step.
+         *
+         *     409 `stale-version` when someone saved an edit after `version` was read.
+         */
+        patch: operations["update_agent_api_v1_agents__agent_id__patch"];
         trace?: never;
     };
     "/api/v1/agents/{agent_id}/workflow": {
@@ -74,6 +84,26 @@ export interface paths {
          */
         get: operations["get_agent_workflow_api_v1_agents__agent_id__workflow_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Order Agents
+         * @description Set the order of the board's columns. 409 when the list is not every agent, once.
+         */
+        put: operations["order_agents_api_v1_agents_order_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -101,6 +131,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/approvals/{approval_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Approval
+         * @description Approve or reject a request. The task moves on in the same step: running again, completed or rejected.
+         *
+         *     409 when the request was already decided, or its task no longer waits for approval.
+         */
+        post: operations["decide_approval_api_v1_approvals__approval_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chats": {
         parameters: {
             query?: never;
@@ -114,7 +166,11 @@ export interface paths {
          */
         get: operations["list_chats_api_v1_chats_get"];
         put?: never;
-        post?: never;
+        /**
+         * Start Chat
+         * @description Start a chat with a first message. Each agent named gets a task and answers that it has it.
+         */
+        post: operations["start_chat_api_v1_chats_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -132,6 +188,30 @@ export interface paths {
         get: operations["get_chat_api_v1_chats__chat_id__get"];
         put?: never;
         post?: never;
+        /**
+         * Delete Chat
+         * @description Delete one of your chats. The tasks it created stay.
+         */
+        delete: operations["delete_chat_api_v1_chats__chat_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chats/{chat_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Message
+         * @description Add a message to one of your chats. The reply holds only what this request added.
+         */
+        post: operations["send_message_api_v1_chats__chat_id__messages_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -175,7 +255,49 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
+        /**
+         * Update Company
+         * @description Change the company profile. 409 `stale-version` when someone saved an edit after `version` was read.
+         */
+        patch: operations["update_company_api_v1_company_patch"];
+        trace?: never;
+    };
+    "/api/v1/departments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Department */
+        post: operations["add_department_api_v1_departments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/departments/{department_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Department
+         * @description Remove a department. 409 `department-in-use` while agents are in it.
+         */
+        delete: operations["remove_department_api_v1_departments__department_id__delete"];
+        options?: never;
+        head?: never;
+        /** Rename Department */
+        patch: operations["rename_department_api_v1_departments__department_id__patch"];
         trace?: never;
     };
     "/api/v1/health/live": {
@@ -341,7 +463,77 @@ export interface paths {
          */
         get: operations["list_schedules_api_v1_schedules_get"];
         put?: never;
+        /**
+         * Create Schedule
+         * @description Make a task repeat. The next run is worked out in the company's time zone.
+         */
+        post: operations["create_schedule_api_v1_schedules_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schedules/{schedule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
         post?: never;
+        /**
+         * Delete Schedule
+         * @description Stop repeating. Tasks the schedule already created stay.
+         */
+        delete: operations["delete_schedule_api_v1_schedules__schedule_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Schedule
+         * @description Pause or resume, or change the priority or the rule. A new rule or a resume counts from now.
+         */
+        patch: operations["update_schedule_api_v1_schedules__schedule_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/schedules/{schedule_id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Schedule
+         * @description Create a task from the schedule now. Its next run stays where it was.
+         */
+        post: operations["run_schedule_api_v1_schedules__schedule_id__run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schedules/run-due": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Due Schedules
+         * @description Create one task for every schedule whose time has come. Safe to call at any time, by any member.
+         *
+         *     A stopgap: the web app calls this when it sees a due schedule, until the workflow engine keeps time itself.
+         */
+        post: operations["run_due_schedules_api_v1_schedules_run_due_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -365,7 +557,14 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Settings
+         * @description Change what is sent: a status label, a notification switch, a provider, an approval rule.
+         *
+         *     409 `stale-version` when someone saved an edit after `version` was read. The billing mode needs
+         *     `billing.manage`.
+         */
+        patch: operations["update_settings_api_v1_settings_patch"];
         trace?: never;
     };
     "/api/v1/tasks": {
@@ -381,7 +580,11 @@ export interface paths {
          */
         get: operations["list_tasks_api_v1_tasks_get"];
         put?: never;
-        post?: never;
+        /**
+         * Create Task
+         * @description Add a task to an agent's queue. The reference ("ACC-7843") is the next one for the agent's prefix.
+         */
+        post: operations["create_task_api_v1_tasks_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -399,6 +602,49 @@ export interface paths {
         get: operations["get_task_api_v1_tasks__task_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Task */
+        patch: operations["update_task_api_v1_tasks__task_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Act On Task
+         * @description Pause, resume, retry or cancel. 409 when the task's status does not allow it.
+         *
+         *     Cancelling a task that waits for approval also closes its approval request.
+         */
+        post: operations["act_on_task_api_v1_tasks__task_id__actions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}/handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hand Off Task
+         * @description Move the task to another agent, who starts it from the top. Not while it waits for approval.
+         */
+        post: operations["hand_off_task_api_v1_tasks__task_id__handoff_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -475,6 +721,45 @@ export interface components {
          * @enum {string}
          */
         ActivityType: "task" | "approval" | "agent" | "integration" | "system";
+        /** AgentChangeOut */
+        AgentChangeOut: {
+            agent: components["schemas"]["AgentOut"];
+            workflow: components["schemas"]["WorkflowOut"] | null;
+        };
+        /** AgentCreate */
+        AgentCreate: {
+            approvalPolicy: components["schemas"]["ApprovalPolicy"];
+            /**
+             * Departmentid
+             * Format: uuid
+             */
+            departmentId: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Hue */
+            hue: string;
+            /** Icon */
+            icon: string;
+            /** Name */
+            name: string;
+            provider: components["schemas"]["ModelProvider"];
+            /** Tools */
+            tools?: string[];
+            workflow?: components["schemas"]["WorkflowGraph"] | null;
+        };
+        /** AgentOrder */
+        AgentOrder: {
+            /** Agentids */
+            agentIds: string[];
+        };
         /** AgentOut */
         AgentOut: {
             approvalPolicy: components["schemas"]["ApprovalPolicy"];
@@ -511,6 +796,8 @@ export interface components {
             taskPrefix: string;
             /** Tools */
             tools: string[];
+            /** Version */
+            version: number;
         };
         /** AgentStats */
         AgentStats: {
@@ -529,6 +816,35 @@ export interface components {
          * @enum {string}
          */
         AgentStatus: "working" | "ready" | "idle" | "paused" | "attention" | "disabled";
+        /**
+         * AgentUpdate
+         * @description Only the fields sent are changed.
+         */
+        AgentUpdate: {
+            approvalPolicy?: components["schemas"]["ApprovalPolicy"] | null;
+            /** Departmentid */
+            departmentId?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Hue */
+            hue?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Paused */
+            paused?: boolean | null;
+            provider?: components["schemas"]["ModelProvider"] | null;
+            /** Purpose */
+            purpose?: string | null;
+            /** Tools */
+            tools?: string[] | null;
+            /** Version */
+            version: number;
+            workflow?: components["schemas"]["WorkflowGraph"] | null;
+        };
         /** AgentUsageOut */
         AgentUsageOut: {
             /** Actions */
@@ -598,6 +914,18 @@ export interface components {
             label: string;
             /** Thresholdminor */
             thresholdMinor: number | null;
+        };
+        /** ApprovalRuleUpdate */
+        ApprovalRuleUpdate: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Thresholdminor */
+            thresholdMinor?: number | null;
         };
         /**
          * ApprovalStatus
@@ -678,6 +1006,32 @@ export interface components {
          * @enum {string}
          */
         ChatRole: "user" | "agent";
+        /** ChatSend */
+        ChatSend: {
+            /** Agentids */
+            agentIds: string[];
+            /** Attachments */
+            attachments?: string[];
+            /**
+             * Mode
+             * @default each
+             * @enum {string}
+             */
+            mode: "each" | "relay";
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+        };
+        /** ChatSentOut */
+        ChatSentOut: {
+            chat: components["schemas"]["ChatOut"];
+            /** Messages */
+            messages: components["schemas"]["ChatMessageOut"][];
+            /** Tasks */
+            tasks: components["schemas"]["TaskDetail"][];
+        };
         /** CompanyCreate */
         CompanyCreate: {
             /** Name */
@@ -706,6 +1060,8 @@ export interface components {
             slug: string;
             /** Timezone */
             timezone: string;
+            /** Version */
+            version: number;
         };
         /** CompanyOut */
         CompanyOut: {
@@ -728,6 +1084,37 @@ export interface components {
             slug: string;
             /** Timezone */
             timezone: string;
+        };
+        /**
+         * CompanyUpdate
+         * @description Only the fields sent are changed.
+         */
+        CompanyUpdate: {
+            /** Industry */
+            industry?: string | null;
+            /** Location */
+            location?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Timezone */
+            timezone?: string | null;
+            /** Version */
+            version: number;
+        };
+        /** DecisionIn */
+        DecisionIn: {
+            /** Comment */
+            comment?: string | null;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approved" | "rejected";
+        };
+        /** DepartmentIn */
+        DepartmentIn: {
+            /** Name */
+            name: string;
         };
         /** DepartmentOut */
         DepartmentOut: {
@@ -945,6 +1332,17 @@ export interface components {
              */
             integrationAlerts: boolean;
         };
+        /** NotificationUpdate */
+        NotificationUpdate: {
+            /** Approvals */
+            approvals?: boolean | null;
+            /** Dailydigest */
+            dailyDigest?: boolean | null;
+            /** Failures */
+            failures?: boolean | null;
+            /** Integrationalerts */
+            integrationAlerts?: boolean | null;
+        };
         /** Page[ActivityEventOut] */
         Page_ActivityEventOut_: {
             /** Items */
@@ -993,6 +1391,16 @@ export interface components {
          * @enum {string}
          */
         RepeatEvery: "day" | "weekday" | "week" | "month";
+        /** RepeatRuleIn */
+        RepeatRuleIn: {
+            every: components["schemas"]["RepeatEvery"];
+            /** Monthday */
+            monthDay?: number | null;
+            /** Time */
+            time: string;
+            /** Weekday */
+            weekday?: number | null;
+        };
         /** RepeatRuleOut */
         RepeatRuleOut: {
             every: components["schemas"]["RepeatEvery"];
@@ -1009,6 +1417,29 @@ export interface components {
          * @enum {string}
          */
         Role: "owner" | "admin" | "manager" | "operator" | "viewer";
+        /** ScheduleCreate */
+        ScheduleCreate: {
+            /**
+             * Agentid
+             * Format: uuid
+             */
+            agentId: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** @default medium */
+            priority: components["schemas"]["Priority"];
+            repeat: components["schemas"]["RepeatRuleIn"];
+            /**
+             * Runnow
+             * @default false
+             */
+            runNow: boolean;
+            /** Title */
+            title: string;
+        };
         /** ScheduleOut */
         ScheduleOut: {
             /**
@@ -1044,6 +1475,20 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** ScheduleRunOut */
+        ScheduleRunOut: {
+            /** Schedules */
+            schedules: components["schemas"]["ScheduleOut"][];
+            /** Tasks */
+            tasks: components["schemas"]["TaskDetail"][];
+        };
+        /** ScheduleUpdate */
+        ScheduleUpdate: {
+            /** Paused */
+            paused?: boolean | null;
+            priority?: components["schemas"]["Priority"] | null;
+            repeat?: components["schemas"]["RepeatRuleIn"] | null;
+        };
         /** SettingsOut */
         SettingsOut: {
             /** Approvalrules */
@@ -1061,12 +1506,70 @@ export interface components {
             statusLabels: {
                 [key: string]: string;
             };
+            /** Version */
+            version: number;
+        };
+        /**
+         * SettingsUpdate
+         * @description Only what is sent changes: one status label, one notification switch, one rule.
+         */
+        SettingsUpdate: {
+            /** Approvalrules */
+            approvalRules?: components["schemas"]["ApprovalRuleUpdate"][] | null;
+            billingMode?: components["schemas"]["BillingMode"] | null;
+            defaultProvider?: components["schemas"]["ModelProvider"] | null;
+            /** Enabledproviders */
+            enabledProviders?: {
+                [key: string]: boolean;
+            } | null;
+            notifications?: components["schemas"]["NotificationUpdate"] | null;
+            /** Statuslabels */
+            statusLabels?: {
+                [key: string]: string;
+            } | null;
+            /** Version */
+            version: number;
         };
         /**
          * StepState
          * @enum {string}
          */
         StepState: "done" | "current" | "pending" | "failed";
+        /** TaskActionIn */
+        TaskActionIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "pause" | "resume" | "retry" | "cancel";
+        };
+        /** TaskChangeOut */
+        TaskChangeOut: {
+            /** Approvals */
+            approvals: components["schemas"]["ApprovalOut"][];
+            task: components["schemas"]["TaskDetail"];
+        };
+        /** TaskCreate */
+        TaskCreate: {
+            /**
+             * Agentid
+             * Format: uuid
+             */
+            agentId: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Documents */
+            documents?: string[];
+            /** @default medium */
+            priority: components["schemas"]["Priority"];
+            /** Route */
+            route?: string[];
+            /** Title */
+            title: string;
+        };
         /** TaskDetail */
         TaskDetail: {
             /**
@@ -1157,6 +1660,16 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** TaskHandoffIn */
+        TaskHandoffIn: {
+            /** Note */
+            note?: string | null;
+            /**
+             * Toagentid
+             * Format: uuid
+             */
+            toAgentId: string;
+        };
         /** TaskOut */
         TaskOut: {
             /**
@@ -1238,6 +1751,10 @@ export interface components {
             /** Label */
             label: string;
             state: components["schemas"]["StepState"];
+        };
+        /** TaskUpdate */
+        TaskUpdate: {
+            priority: components["schemas"]["Priority"];
         };
         /** TaskValidation */
         TaskValidation: {
@@ -1444,6 +1961,44 @@ export interface operations {
             };
         };
     };
+    create_agent_api_v1_agents_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A value you make up, unique to this action (a UUID). Send the same one when you retry. */
+                "Idempotency-Key"?: string | null;
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentChangeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_agent_api_v1_agents__agent_id__get: {
         parameters: {
             query?: never;
@@ -1465,6 +2020,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_agent_api_v1_agents__agent_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentChangeOut"];
                 };
             };
             /** @description Validation Error */
@@ -1500,6 +2093,40 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WorkflowOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    order_agents_api_v1_agents_order_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentOrder"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -1550,6 +2177,46 @@ export interface operations {
             };
         };
     };
+    decide_approval_api_v1_approvals__approval_id__decision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A value you make up, unique to this action (a UUID). Send the same one when you retry. */
+                "Idempotency-Key"?: string | null;
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_chats_api_v1_chats_get: {
         parameters: {
             query?: never;
@@ -1569,6 +2236,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_chat_api_v1_chats_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A value you make up, unique to this action (a UUID). Send the same one when you retry. */
+                "Idempotency-Key"?: string | null;
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatSend"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSentOut"];
                 };
             };
             /** @description Validation Error */
@@ -1603,6 +2308,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_chat_api_v1_chats__chat_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_message_api_v1_chats__chat_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A value you make up, unique to this action (a UUID). Send the same one when you retry. */
+                "Idempotency-Key"?: string | null;
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatSend"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSentOut"];
                 };
             };
             /** @description Validation Error */
@@ -1668,6 +2445,148 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompanyDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_company_api_v1_company_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_department_api_v1_departments_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DepartmentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DepartmentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_department_api_v1_departments__department_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                department_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_department_api_v1_departments__department_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                department_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DepartmentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DepartmentOut"];
                 };
             };
             /** @description Validation Error */
@@ -2016,6 +2935,182 @@ export interface operations {
             };
         };
     };
+    create_schedule_api_v1_schedules_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A value you make up, unique to this action (a UUID). Send the same one when you retry. */
+                "Idempotency-Key"?: string | null;
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_schedule_api_v1_schedules__schedule_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_schedule_api_v1_schedules__schedule_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_schedule_api_v1_schedules__schedule_id__run_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A value you make up, unique to this action (a UUID). Send the same one when you retry. */
+                "Idempotency-Key"?: string | null;
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_due_schedules_api_v1_schedules_run_due_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_settings_api_v1_settings_get: {
         parameters: {
             query?: never;
@@ -2027,6 +3122,42 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_settings_api_v1_settings_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsUpdate"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -2093,6 +3224,44 @@ export interface operations {
             };
         };
     };
+    create_task_api_v1_tasks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A value you make up, unique to this action (a UUID). Send the same one when you retry. */
+                "Idempotency-Key"?: string | null;
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_task_api_v1_tasks__task_id__get: {
         parameters: {
             query?: never;
@@ -2106,6 +3275,120 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_task_api_v1_tasks__task_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    act_on_task_api_v1_tasks__task_id__actions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskActionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskChangeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hand_off_task_api_v1_tasks__task_id__handoff_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskHandoffIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

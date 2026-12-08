@@ -9,6 +9,8 @@ from opsdesk_api.core.auth import Principal
 from opsdesk_api.core.db import set_rls_context, utcnow
 from opsdesk_api.core.errors import ConflictError, ForbiddenError, NotFoundError, UnauthorizedError
 from opsdesk_api.core.ids import uuid7
+from opsdesk_api.modules.activity.enums import ActivityType
+from opsdesk_api.modules.activity.service import Journal
 from opsdesk_api.modules.companies.models import Company
 
 from .context import CompanyContext
@@ -130,6 +132,10 @@ class IdentityService:
         return await self.users.list_companies(user.id)
 
 
+def a_role(role: Role) -> str:
+    return f"an {role.value}" if role.value[0] in "aeiou" else f"a {role.value}"
+
+
 class MemberService:
     """Who is in a company, with which role, and who is invited. Callers have checked ``members.manage``."""
 
@@ -143,15 +149,20 @@ class MemberService:
             raise ForbiddenError("You cannot give a role above your own.")
         if membership.role is Role.OWNER and role is not Role.OWNER:
             await self._keep_an_owner(context.company_id, user_id)
-        membership.role = role
+        if membership.role is not role:
+            membership.role = role
+            await self._note(context, f"made {user.name or user.email} {a_role(role)}", "member.updated", user.id)
         await self.session.flush()
         return membership, user
 
     async def remove(self, context: CompanyContext, user_id: UUID) -> None:
         """Remove a member. Anyone may remove themselves (leave); otherwise it needs ``members.manage``."""
-        membership, _ = await self._editable(context, user_id, allow_self=True)
+        membership, user = await self._editable(context, user_id, allow_self=True)
         if membership.role is Role.OWNER:
             await self._keep_an_owner(context.company_id, user_id)
+        left = user_id == context.user.id
+        message = "left the company" if left else f"removed {user.name or user.email} from the company"
+        await self._note(context, message, "member.removed", user.id)
         await self.session.delete(membership)
         await self.session.flush()
 
@@ -170,6 +181,8 @@ class MemberService:
             invitation.invited_by = context.user.id
             await self.session.flush()
             return invitation
+        # The address stays out of the feed, which every member reads. The invitation itself records it.
+        await self._note(context, f"invited someone as {a_role(role)}", "invitation.created")
         return await self.members.add(
             Invitation(
                 company_id=context.company_id,
@@ -186,6 +199,11 @@ class MemberService:
         if invitation is None or invitation.accepted_at is not None:
             raise NotFoundError("This invitation does not exist or was already accepted.")
         await self.members.delete(invitation)
+
+    async def _note(self, context: CompanyContext, message: str, topic: str, entity_id: UUID | None = None) -> None:
+        """A line in the company's activity feed: who changed the team, and how."""
+        journal = Journal(self.session, context)
+        await journal.record(ActivityType.SYSTEM, f"{journal.who} {message}", topic=topic, entity_id=entity_id)
 
     async def _editable(
         self, context: CompanyContext, user_id: UUID, *, allow_self: bool = False

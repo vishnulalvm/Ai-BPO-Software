@@ -122,7 +122,7 @@ class TaskService:
             raise NotFoundError("This task does not exist.")
         return task
 
-    async def _agent(self, agent_id: UUID, *, role: str = "agent") -> Agent:
+    async def agent(self, agent_id: UUID, *, role: str = "agent") -> Agent:
         agent = await self.agents.get(self.company_id, agent_id)
         if agent is None:
             raise InvalidError(f"Choose an {role} that exists in this company.", field="agentId")
@@ -130,7 +130,7 @@ class TaskService:
             raise InvalidError(f"{agent.name} is switched off. Switch it on, or pick another agent.", field="agentId")
         return agent
 
-    async def _enabled_agents(self) -> dict[UUID, Agent]:
+    async def enabled_agents(self) -> dict[UUID, Agent]:
         return {agent.id: agent for agent in await self.agents.list(self.company_id) if agent.enabled}
 
     # Building blocks, shared with the approval service
@@ -157,8 +157,8 @@ class TaskService:
     # Commands
 
     async def create(self, new: NewTask) -> Task:
-        agent = await self._agent(new.agent_id)
-        enabled = await self._enabled_agents()
+        agent = await self.agent(new.agent_id)
+        enabled = await self.enabled_agents()
         route = list(dict.fromkeys(agent_id for agent_id in new.route if agent_id != agent.id))
         for agent_id in route:
             if agent_id not in enabled:
@@ -265,7 +265,7 @@ class TaskService:
         task = await self.locked(task_id)
         if to_agent_id == task.agent_id:
             raise InvalidError("This task is already with that agent. Pick another one.", field="toAgentId")
-        to = await self._agent(to_agent_id)
+        to = await self.agent(to_agent_id)
         self.set_status(task, transition(task.status, Command.HANDOFF))
 
         from_agent = await self.agents.get(self.company_id, task.agent_id)
@@ -275,7 +275,7 @@ class TaskService:
         route = [agent_id for agent_id in task.route if agent_id != to.id]
         if not route:
             # The planned chain has run out: the new agent's workflow may pass the task on again.
-            enabled = await self._enabled_agents()
+            enabled = await self.enabled_agents()
             workflow = await self.agents.get_active_workflow(self.company_id, to.id)
             route = workflow_route(workflow.graph if workflow else None, to.id, set(enabled), visited)
 
@@ -383,7 +383,7 @@ class ScheduleService:
         self, *, title: str, description: str, agent_id: UUID, priority: Priority, rule: Rule, run_now: bool
     ) -> ScheduleRun:
         rule = rule.checked()
-        agent = await self.tasks._agent(agent_id)
+        agent = await self.tasks.agent(agent_id)
         schedule = Schedule(
             company_id=self.company_id,
             agent_id=agent.id,
@@ -467,7 +467,7 @@ class ScheduleService:
         """
         now = utcnow()
         run = ScheduleRun()
-        enabled = await self.tasks._enabled_agents()
+        enabled = await self.tasks.enabled_agents()
         for schedule in await self.schedules.lock_due(self.company_id, now):
             # One task however many runs were missed while nobody had the app open.
             rule = Rule(schedule.repeat_every, schedule.time_of_day, schedule.weekday, schedule.month_day)

@@ -10,7 +10,8 @@ from opsdesk_api.core.db import Base, IdMixin, TenantMixin
 class UsageRecord(IdMixin, TenantMixin, Base):
     """Metered work: actions and model tokens, with their cost. Append-only.
 
-    Phase 15 writes one row per agent step. Until then the seed holds one summary row per agent.
+    The agent runtime writes one row for every step that called a model (``ModelRouter.settle``): one
+    action, the tokens of all its calls and what they cost. The seed holds one summary row per agent.
     """
 
     __tablename__ = "usage_records"

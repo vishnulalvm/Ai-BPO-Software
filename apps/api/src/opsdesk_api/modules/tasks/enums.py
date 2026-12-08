@@ -47,3 +47,21 @@ class RepeatEvery(StrEnum):
     WEEKDAY = "weekday"
     WEEK = "week"
     MONTH = "month"
+
+
+# What a status is called until a company chooses its own wording (Settings → Task statuses).
+DEFAULT_STATUS_LABELS: dict[TaskStatus, str] = {
+    TaskStatus.QUEUED: "Queued",
+    TaskStatus.RUNNING: "Running",
+    TaskStatus.WAITING_APPROVAL: "Waiting for approval",
+    TaskStatus.PAUSED: "Paused",
+    TaskStatus.COMPLETED: "Completed",
+    TaskStatus.FAILED: "Failed",
+    TaskStatus.REJECTED: "Rejected",
+    TaskStatus.CANCELLED: "Cancelled",
+}
+
+# Statuses that still need work or a decision. "failed" is here because a failed task waits for a retry.
+OPEN_STATUSES = frozenset(
+    {TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.WAITING_APPROVAL, TaskStatus.PAUSED, TaskStatus.FAILED}
+)

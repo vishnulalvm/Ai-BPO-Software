@@ -44,6 +44,9 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
         sa.UniqueConstraint("company_id", "ref"),
         sa.Index("ix_tasks_company_id_status", "company_id", "status"),
         sa.Index("ix_tasks_company_id_agent_id", "company_id", "agent_id"),
+        # The task list pages through a company's tasks newest first, by either timestamp.
+        sa.Index("ix_tasks_company_id_updated_at", "company_id", "updated_at"),
+        sa.Index("ix_tasks_company_id_created_at", "company_id", "created_at"),
         sa.CheckConstraint("progress BETWEEN 0 AND 100", name="progress_range"),
         sa.CheckConstraint("eta_minutes >= 0", name="eta_not_negative"),
         sa.CheckConstraint(

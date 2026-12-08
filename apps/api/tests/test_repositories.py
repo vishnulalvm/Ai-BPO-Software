@@ -150,10 +150,24 @@ async def test_tasks_filter_by_status_and_agent(session: AsyncSession) -> None:
     await make_task(session, accounts, "ACC-2", status=TaskStatus.QUEUED, updated_at=now - timedelta(minutes=1))
     await make_task(session, sales, "SAL-1", status=TaskStatus.RUNNING, updated_at=now)
 
-    assert [t.ref for t in await tasks.list(company.id)] == ["SAL-1", "ACC-2", "ACC-1"]
-    assert [t.ref for t in await tasks.list(company.id, status=TaskStatus.RUNNING)] == ["SAL-1", "ACC-1"]
-    assert [t.ref for t in await tasks.list(company.id, agent_id=accounts.id)] == ["ACC-2", "ACC-1"]
-    assert [t.ref for t in await tasks.list(company.id, limit=1, offset=1)] == ["ACC-2"]
+    async def refs(**filters: Any) -> list[str]:
+        page, _ = await tasks.list(company.id, **filters)
+        return [task.ref for task in page]
+
+    assert await refs() == ["SAL-1", "ACC-2", "ACC-1"]
+    assert await refs(statuses=[TaskStatus.RUNNING]) == ["SAL-1", "ACC-1"]
+    assert await refs(agent_id=accounts.id) == ["ACC-2", "ACC-1"]
+    assert await refs(search="acc-2") == ["ACC-2"]
+
+    first, cursor = await tasks.list(company.id, limit=2)
+    assert [task.ref for task in first] == ["SAL-1", "ACC-2"]
+    assert cursor is not None
+    second, end = await tasks.list(company.id, limit=2, cursor=cursor)
+    assert ([task.ref for task in second], end) == (["ACC-1"], None)
+    # A listed task has what a card shows. Reading its log would need a second query, which raises.
+    assert first[0].steps == []
+    with pytest.raises(InvalidRequestError):
+        _ = first[0].events
 
 
 async def test_task_detail_has_steps_and_log_in_order(session: AsyncSession) -> None:
@@ -407,7 +421,7 @@ async def test_one_company_never_sees_another_companys_rows(session: AsyncSessio
     assert await AgentRepository(session).get(mine.id, their_agent.id) is None
     assert await AgentRepository(session).get_active_workflow(mine.id, their_agent.id) is None
     assert await AgentRepository(session).get_workflow(mine.id, their_workflow.id) is None
-    assert await TaskRepository(session).list(mine.id) == []
+    assert await TaskRepository(session).list(mine.id) == ([], None)
     assert await TaskRepository(session).get(mine.id, their_task.id) is None
     assert await TaskRepository(session).get_by_ref(mine.id, their_task.ref) is None
     assert await ApprovalRepository(session).list(mine.id) == []

@@ -3,6 +3,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
+from opsdesk_api.core.pagination import paginate
 from opsdesk_api.core.repository import Repository
 
 from .enums import ApprovalStatus
@@ -16,6 +17,17 @@ class ApprovalRepository(Repository):
         if status is not None:
             query = query.where(Approval.status == status)
         return (await self.session.scalars(query.order_by(Approval.requested_at.desc(), Approval.id))).all()
+
+    async def page(
+        self, company_id: UUID, *, status: ApprovalStatus | None = None, cursor: str | None = None, limit: int = 50
+    ) -> tuple[Sequence[Approval], str | None]:
+        """One page, newest request first, and the cursor for the next page."""
+        query = select(Approval).where(Approval.company_id == company_id)
+        if status is not None:
+            query = query.where(Approval.status == status)
+        return await paginate(
+            self.session, query, newest_first=Approval.requested_at, row_id=Approval.id, cursor=cursor, limit=limit
+        )
 
     async def get(self, company_id: UUID, approval_id: UUID) -> Approval | None:
         query = select(Approval).where(Approval.company_id == company_id, Approval.id == approval_id)

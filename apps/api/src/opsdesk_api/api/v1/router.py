@@ -1,7 +1,14 @@
 from fastapi import APIRouter
 
+from opsdesk_api.modules.activity.router import router as activity_router
+from opsdesk_api.modules.agents.router import router as agents_router
+from opsdesk_api.modules.approvals.router import router as approvals_router
+from opsdesk_api.modules.chats.router import router as chats_router
 from opsdesk_api.modules.companies.router import router as companies_router
 from opsdesk_api.modules.identity.router import router as identity_router
+from opsdesk_api.modules.integrations.router import router as integrations_router
+from opsdesk_api.modules.tasks.router import router as tasks_router
+from opsdesk_api.modules.usage.router import router as usage_router
 
 from . import health
 
@@ -9,3 +16,10 @@ router = APIRouter()
 router.include_router(health.router)
 router.include_router(identity_router)
 router.include_router(companies_router)
+router.include_router(agents_router)
+router.include_router(tasks_router)
+router.include_router(approvals_router)
+router.include_router(activity_router)
+router.include_router(integrations_router)
+router.include_router(usage_router)
+router.include_router(chats_router)

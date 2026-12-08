@@ -18,6 +18,7 @@ class Approval(IdMixin, TenantMixin, Base):
     __table_args__ = (
         sa.UniqueConstraint("company_id", "ref"),
         sa.Index("ix_approvals_company_id_status", "company_id", "status"),
+        sa.Index("ix_approvals_company_id_requested_at", "company_id", "requested_at"),
         sa.CheckConstraint("(status = 'pending') = (decided_at IS NULL)", name="decided_at_matches_status"),
         sa.CheckConstraint("amount_minor >= 0", name="amount_not_negative"),
     )

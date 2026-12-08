@@ -36,6 +36,10 @@ class AgentRepository(Repository):
         )
         return await self.session.scalar(query)
 
+    async def list_active_workflows(self, company_id: UUID) -> Sequence[Workflow]:
+        query = select(Workflow).where(Workflow.company_id == company_id, Workflow.is_active)
+        return (await self.session.scalars(query.order_by(Workflow.agent_id))).all()
+
     async def get_workflow(self, company_id: UUID, workflow_id: UUID) -> Workflow | None:
         query = select(Workflow).where(Workflow.company_id == company_id, Workflow.id == workflow_id)
         return await self.session.scalar(query)

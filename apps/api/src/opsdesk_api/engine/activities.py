@@ -4,6 +4,8 @@ Each opens a short transaction as the API's restricted database role, with the t
 row-level-security context, and hands over to ``RunService``.
 """
 
+import asyncio
+import contextlib
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from uuid import UUID
@@ -12,27 +14,29 @@ import structlog
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from opsdesk_api.core.db import Database, set_rls_context
+from opsdesk_api.core.db import Database
 
-from .executors import EXECUTORS, Executor, StepFailedError
+from .executors import Executor, StepFailedError
 from .messages import At, Begun, Move, Outcome, Ref, View, Work
 from .runs import RunService
 
 log = structlog.get_logger("opsdesk.engine")
 
 STEP_FAILED = "StepFailed"  # the error type of a step that failed for a reason people can read
+# How often a step that is at work tells Temporal so. Temporal's answer is how the step hears that its task
+# was cancelled: a model call that nobody waits for any more is stopped instead of paid for.
+HEARTBEAT_SECONDS = 2.0
 
 
 class Activities:
-    def __init__(self, db: Database, *, pace: float = 0.0, executors: Mapping[str, Executor] = EXECUTORS) -> None:
+    def __init__(self, db: Database, executors: Mapping[str, Executor], *, pace: float = 0.0) -> None:
         self.db = db
         self.pace = pace
         self.executors = dict(executors)
 
     @asynccontextmanager
     async def _run(self, ref: Ref) -> AsyncIterator[RunService]:
-        async with self.db.session() as session:
-            await set_rls_context(session, user_id=None, user_email=None, company_id=UUID(ref.company_id))
+        async with self.db.acting_for(UUID(ref.company_id)) as session:
             yield RunService(session, ref)
 
     @activity.defn(name="begin")
@@ -47,15 +51,30 @@ class Activities:
 
     @activity.defn(name="perform")
     async def perform(self, work: Work) -> Outcome:
+        async with self._run(work.ref) as run:
+            job = await run.job(work, self.db)
+        if job is None:
+            return Outcome()
+        executor = self.executors.get(work.node.kind) or self.executors["action"]
+        beating = asyncio.create_task(self._heartbeat())
         try:
-            async with self._run(work.ref) as run:
-                return await run.perform(work, self.executors)
+            return await executor(job)
         except StepFailedError as error:
             # Its message is for people, and trying again would give the same answer.
             raise ApplicationError(str(error), type=STEP_FAILED, non_retryable=True) from error
         except Exception:
             log.exception("step_error", task_id=work.ref.task_id, node=work.node.id, kind=work.node.kind)
             raise
+        finally:
+            beating.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await beating
+
+    @staticmethod
+    async def _heartbeat() -> None:
+        while True:
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+            activity.heartbeat()
 
     @activity.defn(name="move")
     async def move(self, ref: Ref, move: Move) -> View | None:

@@ -2,6 +2,7 @@
 run's history as JSON, and the workflow must be able to import this module without anything else."""
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from .plan import Node, Plan
 
@@ -69,6 +70,12 @@ class Outcome:
     # A handoff step: the agent the task goes to, and the note it goes with.
     hand_to: str | None = None
     hand_note: str | None = None
+    # What the step found, for the task itself. Rows for its table of fields (``{"label", "value"}``; a row
+    # with a label the task has already replaces it), the outcome of a check (``{"ok", "text"}``), and the
+    # task's result. None keeps what is there.
+    fields: list[dict[str, str]] | None = None
+    validation: dict[str, Any] | None = None
+    output: str | None = None
 
 
 @dataclass(frozen=True)

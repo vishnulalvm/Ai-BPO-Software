@@ -30,8 +30,8 @@ KIND_LABEL = {
     STEP: "Step",
 }
 
-# Steps that will take real time once they do real work. The workflow waits a moment before each of them
-# (``Begun.pace``), so a run can be followed on screen.
+# Steps that take real time when they do real work. The workflow waits a moment before each of them
+# (``Begun.pace``), so a run can be followed on screen even where no AI provider is set up.
 PACED = frozenset({ACTION, STEP, MESSAGE, NOTIFICATION, LOOP})
 
 SEND_AFTER_APPROVAL = "Send after approval"
@@ -51,6 +51,8 @@ class Node:
     branches: list[str] = field(default_factory=list)
     # The steps that follow, in the order they run: one list, or one per branch of a condition.
     exits: list[list[str]] = field(default_factory=list)
+    # What the builder's "Description" box says about the step. The agent reads it with the step.
+    description: str = ""
 
     @property
     def label(self) -> str:
@@ -121,7 +123,9 @@ def compile_plan(graph: Mapping[str, Any] | None) -> Plan:
         else:
             exits = [sorted({target for targets in ways.values() for target in targets}, key=place.__getitem__)]
         config = {str(key): str(value) for key, value in (node.get("config") or {}).items()}
-        nodes[node_id] = Node(node_id, kind, str(node.get("title") or ""), config, branches, exits)
+        nodes[node_id] = Node(
+            node_id, kind, str(node.get("title") or ""), config, branches, exits, str(node.get("description") or "")
+        )
 
     triggers = [node["id"] for node in raw if node.get("kind") == TRIGGER]
     loose = [node["id"] for node in raw if node["id"] not in incoming]

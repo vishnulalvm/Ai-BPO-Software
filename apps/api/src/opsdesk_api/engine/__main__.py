@@ -6,6 +6,7 @@ shares the work between them, and the dispatchers share the notes.
 
 import asyncio
 import signal
+from datetime import timedelta
 
 import structlog
 from temporalio.client import Client
@@ -14,9 +15,11 @@ from temporalio.worker import Worker
 from opsdesk_api.core.config import Settings, get_settings
 from opsdesk_api.core.db import Database
 from opsdesk_api.core.logging import configure_logging
+from opsdesk_api.runtime.agent import AgentRuntime
 
 from .activities import Activities
 from .dispatcher import Dispatcher
+from .executors import executors_with
 from .workflow import TaskRun
 
 log = structlog.get_logger("opsdesk.engine")
@@ -29,13 +32,17 @@ async def connect(settings: Settings) -> Client:
     )
 
 
-def build(settings: Settings, db: Database, client: Client) -> tuple[Worker, Dispatcher]:
-    activities = Activities(db, pace=settings.step_seconds)
+def build(settings: Settings, db: Database, client: Client, runtime: AgentRuntime) -> tuple[Worker, Dispatcher]:
+    activities = Activities(db, executors_with(runtime), pace=settings.step_seconds)
     worker = Worker(
         client,
         task_queue=settings.temporal_task_queue,
         workflows=[TaskRun],
         activities=activities.all,  # type: ignore[arg-type]
+        # A step at work reports in every two seconds; pass each report on within five, so a cancelled
+        # task's step hears of it that soon. (The default holds reports back for up to thirty.)
+        default_heartbeat_throttle_interval=timedelta(seconds=5),
+        max_heartbeat_throttle_interval=timedelta(seconds=5),
     )
     dispatcher = Dispatcher(
         db,
@@ -63,7 +70,8 @@ async def main() -> None:
         raise SystemExit(
             f"Cannot reach Temporal at {settings.temporal_address}. Start it with `just temporal`, then try again."
         ) from None
-    worker, dispatcher = build(settings, db, client)
+    runtime = AgentRuntime(db, settings)
+    worker, dispatcher = build(settings, db, client, runtime)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -80,6 +88,7 @@ async def main() -> None:
     finally:
         for number in (signal.SIGINT, signal.SIGTERM):
             loop.remove_signal_handler(number)
+        await runtime.close()
         await db.dispose()
     log.info("engine_stopped")
 

@@ -10,7 +10,7 @@ import pytest
 import sqlalchemy as sa
 
 from opsdesk_api.core.db import Database
-from opsdesk_api.engine.executors import EXECUTORS, Job, StepFailedError
+from opsdesk_api.engine.executors import Job, StepFailedError
 from opsdesk_api.engine.messages import At, Move, Outcome, Ref, workflow_id
 from opsdesk_api.engine.workflow import STEP_ERROR
 from opsdesk_api.models import Task, TaskSignal
@@ -21,7 +21,8 @@ from .test_workspace_writes import ACTION, TRIGGER, graph, new_agent_body
 
 pytestmark = pytest.mark.usefixtures("clean_database")
 
-NOT_RUN = "Not run: agents cannot use tools yet"
+# No test here gives the engine a model: the server has no account with a provider, and the steps say so.
+NOT_RUN = "Not run: Opsdesk has no Claude account on this server yet"
 
 
 @pytest.fixture
@@ -66,7 +67,7 @@ async def test_a_task_of_an_agent_that_works_alone_runs_to_the_end(demo: Member,
     ]
     assert done["progress"] == 100
     assert done["steps"][0]["detail"] == "Added by hand"
-    assert done["steps"][1]["detail"] == "Not run: agents cannot use tools yet"
+    assert done["steps"][1]["detail"] == NOT_RUN
     assert "were not run" in done["output"]
     assert [event["message"] for event in done["events"]] == [
         "Task created by Asha",
@@ -125,7 +126,7 @@ async def test_a_task_waits_for_a_person_where_its_workflow_says_so(demo: Member
         ("Save the result", "pending"),
         ("Report back", "pending"),
     ]
-    assert waiting["steps"][2]["detail"] == "Took “Yes”: checks cannot be judged yet"
+    assert waiting["steps"][2]["detail"] == ("Took “Yes”: not judged. Opsdesk has no Claude account on this server yet")
     assert waiting["steps"][3]["detail"] == "Waiting for a decision"
     assert waiting["progress"] == 50
     [request] = await approvals_of(demo, task_id)
@@ -212,7 +213,7 @@ async def test_a_message_can_wait_for_approval_before_it_is_sent(demo: Member, e
     done = await engine.until(demo, task_id, "completed")
 
     assert request["action"] == "Send “Reply to the customer”"
-    assert done["steps"][1]["detail"] == "Not run: agents cannot write messages yet"
+    assert done["steps"][1]["detail"] == NOT_RUN
 
 
 # Pause, cancel, retry
@@ -286,7 +287,7 @@ async def test_a_step_that_fails_stops_the_task_until_someone_retries(demo: Memb
             raise StepFailedError("Tally did not answer. Check that it is open, then retry.")
         return Outcome(detail="Posted")
 
-    async with running_engine(app_db, dsn, executors={**EXECUTORS, "action": flaky}) as engine:
+    async with running_engine(app_db, dsn, replace={"action": flaky}) as engine:
         task_id = await new_task(demo, await agent_named(demo, "Sales Operations Agent"))
         failed = await engine.until(demo, task_id, "failed")
 
@@ -315,7 +316,7 @@ async def test_an_unexpected_error_is_tried_again_before_the_task_fails(
         tries += 1
         raise RuntimeError("connection reset by peer")
 
-    async with running_engine(app_db, dsn, executors={**EXECUTORS, "action": broken}) as engine:
+    async with running_engine(app_db, dsn, replace={"action": broken}) as engine:
         task_id = await new_task(demo, await agent_named(demo, "Sales Operations Agent"))
         failed = await engine.until(demo, task_id, "failed", minutes=2)  # the waits between the tries
 
@@ -343,7 +344,7 @@ async def test_a_task_paused_while_a_step_is_at_work_keeps_what_the_step_did(
     demo: Member, app_db: Database, dsn: str
 ) -> None:
     step = LongStep()
-    async with running_engine(app_db, dsn, executors={**EXECUTORS, "action": step}) as engine:
+    async with running_engine(app_db, dsn, replace={"action": step}) as engine:
         task_id = await new_task(demo, await agent_named(demo, "Sales Operations Agent"))
         await engine.task(demo, task_id, at("Do the work"))
         await asyncio.wait_for(step.started.wait(), 5)
@@ -366,7 +367,7 @@ async def test_a_task_cancelled_while_a_step_is_at_work_does_not_wait_for_it(
     demo: Member, app_db: Database, dsn: str
 ) -> None:
     step = LongStep()
-    async with running_engine(app_db, dsn, executors={**EXECUTORS, "action": step}) as engine:
+    async with running_engine(app_db, dsn, replace={"action": step}) as engine:
         task_id = await new_task(demo, await agent_named(demo, "Sales Operations Agent"))
         await engine.task(demo, task_id, at("Do the work"))
         await asyncio.wait_for(step.started.wait(), 5)

@@ -11,7 +11,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from opsdesk_api.core.db import utcnow
+from opsdesk_api.core.db import Database, utcnow
 from opsdesk_api.modules.activity.enums import ActivityType
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.agents.repository import AgentRepository
@@ -24,11 +24,13 @@ from opsdesk_api.modules.tasks.models import Task, TaskStep
 from opsdesk_api.modules.tasks.service import TaskService
 from opsdesk_api.modules.tasks.state import Command, transition
 
-from .executors import NOT_RUN, Executor, Job
+from .executors import NOT_RUN, Job
 from .messages import At, Begun, Move, Outcome, Ref, View, Work, workflow_id
 from .plan import Plan, compile_plan, linear_plan, standard_graph
 
-SKIPPED_WORK = "Finished, but the steps that need a tool or an AI model were not run: agents cannot do that yet."
+SKIPPED_WORK = "Finished, but some steps were not run. Each of them says why under its name."
+# Rows a task's table of fields holds at most. A workflow with many actions must not grow it without end.
+MAX_FIELDS = 40
 
 
 class RunService:
@@ -142,18 +144,18 @@ class RunService:
         found = await self._task()
         return await self._view(*found) if found else None
 
-    async def perform(self, work: Work, executors: dict[str, Executor]) -> Outcome:
-        """Do one step. Changes nothing on the task itself: ``move`` records what it gave.
+    async def job(self, work: Work, db: Database) -> Job | None:
+        """The step to do, with the task and its agent as they are now. None: the task is not this run's.
 
-        The task is not locked meanwhile. A step may take minutes, and a person must be able to pause or
-        cancel the task while it works; ``move`` then finds the task changed and writes nothing.
+        Doing the step changes nothing on the task itself: ``move`` records what it gave. The task is not
+        locked meanwhile. A step may take minutes, and a person must be able to pause or cancel the task
+        while it works; ``move`` then finds the task changed and writes nothing.
         """
         found = await self._task(lock=False)
         if found is None:
-            return Outcome()
+            return None
         task, agent = found
-        executor = executors.get(work.node.kind) or executors["action"]
-        return await executor(Job(self.session, task, agent, work.node))
+        return Job(db, task, agent, work.node)
 
     async def move(self, move: Move) -> View | None:
         """The current step is done: write it down and start the next, finish the task, or pass it on.
@@ -178,6 +180,7 @@ class RunService:
             cursor.state, cursor.at = StepState.DONE, self.tasks.now()
             if move.outcome.detail is not None:
                 cursor.detail = move.outcome.detail
+            self._keep(task, move.outcome)
         if move.outcome.note:
             self.tasks.log(task, move.outcome.note)
 
@@ -210,6 +213,19 @@ class RunService:
             task.progress, task.eta_minutes = move.progress, move.eta_minutes
             self.tasks.journal.also("task.updated", task.id)
         return await self._view(task, agent)
+
+    @staticmethod
+    def _keep(task: Task, outcome: Outcome) -> None:
+        """What the step found goes on the task: fields, the outcome of a check, the result."""
+        if outcome.fields:
+            # JSONB values are replaced whole. A row with a label the task has takes that row's place.
+            rows = {str(row.get("label")): row for row in task.fields}
+            rows.update({row["label"]: {**rows.get(row["label"], {}), **row} for row in outcome.fields})
+            task.fields = list(rows.values())[:MAX_FIELDS]
+        if outcome.validation is not None:
+            task.validation = outcome.validation
+        if outcome.output is not None:
+            task.output = outcome.output
 
     async def _next_agent(self, task: Task, move: Move) -> Agent | None:
         """Who the task goes to now that this agent's part is over. None: nobody, the task is finished."""

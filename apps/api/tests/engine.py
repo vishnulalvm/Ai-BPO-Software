@@ -13,14 +13,18 @@ from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
+from opsdesk_api.core.config import Settings
 from opsdesk_api.core.db import Database
 from opsdesk_api.engine.activities import Activities
 from opsdesk_api.engine.dispatcher import Dispatcher
-from opsdesk_api.engine.executors import EXECUTORS, Executor
+from opsdesk_api.engine.executors import Executor, executors_with
 from opsdesk_api.engine.messages import TASK_QUEUE, workflow_id
 from opsdesk_api.engine.workflow import TaskRun
+from opsdesk_api.runtime.agent import AgentRuntime
+from opsdesk_api.runtime.chat import ChatModel
 
-from .conftest import Member
+from .ai import router_with
+from .conftest import NO_KEYS, Member, with_keys
 
 
 class Engine:
@@ -82,10 +86,33 @@ async def forget_engine(admin_db: Database) -> None:
 
 @asynccontextmanager
 async def running_engine(
-    db: Database, dsn: str, *, executors: Mapping[str, Executor] = EXECUTORS, pace: float = 0.0
+    db: Database,
+    dsn: str,
+    *,
+    model: ChatModel | None = None,
+    replace: Mapping[str, Executor] | None = None,
+    pace: float = 0.0,
 ) -> AsyncIterator[Engine]:
+    """``model``: what every provider answers with. Without one the server has no account with any provider,
+    as on a machine where nobody added a key, and the steps that need a model say that they were not run.
+
+    ``replace``: executors of the test's own, by kind of step.
+    """
+    settings = Settings(env="test", _env_file=None, **NO_KEYS)
+    if model is not None:
+        settings = with_keys(settings)
+    runtime = AgentRuntime(db, settings, router_with(db, settings, model))
     async with await WorkflowEnvironment.start_time_skipping() as env:
-        activities = Activities(db, pace=pace, executors=executors)
-        worker = Worker(env.client, task_queue=TASK_QUEUE, workflows=[TaskRun], activities=activities.all)  # type: ignore[arg-type]
+        activities = Activities(db, executors_with(runtime) | dict(replace or {}), pace=pace)
+        worker = Worker(
+            env.client,
+            task_queue=TASK_QUEUE,
+            workflows=[TaskRun],
+            activities=activities.all,  # type: ignore[arg-type]
+            # A step at work hears at once that its task was cancelled (the worker process: within 5 seconds).
+            default_heartbeat_throttle_interval=timedelta(milliseconds=50),
+            max_heartbeat_throttle_interval=timedelta(milliseconds=50),
+        )
         async with worker:
             yield Engine(env, db, dsn, activities)
+    await runtime.close()

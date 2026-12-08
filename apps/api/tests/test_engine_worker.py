@@ -12,7 +12,6 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio import activity
 from temporalio.client import Client
 from temporalio.service import RPCError, RPCStatusCode
@@ -23,7 +22,7 @@ import opsdesk_api.engine.__main__ as process
 from opsdesk_api.core.config import Settings
 from opsdesk_api.core.db import Database
 from opsdesk_api.engine.dispatcher import LISTENER_NAME, Dispatcher
-from opsdesk_api.engine.executors import Job, hand_over, judge
+from opsdesk_api.engine.executors import Job, hand_over
 from opsdesk_api.engine.messages import TASK_QUEUE, WAKE, At, Begun, Move, Outcome, Ref, View, Work, workflow_id
 from opsdesk_api.engine.plan import Node, linear_plan
 from opsdesk_api.engine.workflow import LOST, TaskRun
@@ -254,11 +253,11 @@ def test_steps_are_paced_on_a_developers_machine_only() -> None:
 # The steps' stand-ins
 
 
-async def test_a_handoff_that_cannot_be_made_is_skipped(session: AsyncSession) -> None:
+async def test_a_handoff_that_cannot_be_made_is_skipped(app_db: Database) -> None:
     task = cast(Task, SimpleNamespace(company_id=uuid4(), agent_id=uuid4(), handoffs=[]))
 
     def job(node: Node) -> Job:
-        return Job(session, task, cast(Agent, None), node)
+        return Job(app_db, task, cast(Agent, None), node)
 
     assert await hand_over(job(Node("h", "handoff"))) == Outcome(
         detail="Skipped: no agent is chosen for this handoff", branch=0
@@ -266,7 +265,6 @@ async def test_a_handoff_that_cannot_be_made_is_skipped(session: AsyncSession) -
     assert await hand_over(job(Node("h", "handoff", config={"agent": str(uuid4())}))) == Outcome(
         detail="Skipped: the agent of this handoff is not in this company", branch=0
     )
-    assert await judge(job(Node("c", "condition"))) == Outcome()  # a condition without branches: go on
 
 
 # The workflow's own decisions

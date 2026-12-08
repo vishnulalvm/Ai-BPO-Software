@@ -27,7 +27,7 @@ from opsdesk_api.modules.approvals.enums import ApprovalStatus
 from opsdesk_api.modules.identity.enums import Role
 from opsdesk_api.modules.tasks.enums import TERMINAL_STATUSES, TaskStatus
 from opsdesk_api.modules.tasks.repository import TaskRepository
-from opsdesk_api.seed import SeedError, SeedFile, SeedResult, load_seed_file, seed_demo_company
+from opsdesk_api.seed import SeedError, SeedFile, SeedResult, grant_demo_access, load_seed_file, seed_demo_company
 from opsdesk_api.seed import __main__ as cli
 
 NOW = datetime(2026, 12, 7, 9, 30, tzinfo=UTC)  # 3:00 PM in Pune
@@ -234,6 +234,29 @@ async def test_reset_replaces_the_company_and_keeps_the_user(
     assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == len(seed.tasks)
 
 
+async def test_a_developer_can_be_made_owner_of_the_demo_company(
+    session: AsyncSession, seeded: SeedResult, seed: SeedFile
+) -> None:
+    assert await grant_demo_access(session, " Dev@Example.com ", seed) is True
+    user = await session.scalar(sa.select(User).where(User.email == "dev@example.com"))
+    assert user is not None
+    assert user.external_auth_id is None  # linked when they first sign in
+    membership = await session.get_one(Membership, (user.id, seeded.company_id))
+    assert membership.role is Role.OWNER
+
+    # Again, for someone who is already a member with a lower role: promoted, not duplicated.
+    membership.role = Role.VIEWER
+    await session.flush()
+    assert await grant_demo_access(session, "dev@example.com", seed) is True
+    assert membership.role is Role.OWNER
+    assert await session.scalar(sa.select(sa.func.count()).select_from(User)) == 2
+
+
+async def test_demo_access_needs_the_demo_company(session: AsyncSession, seed: SeedFile) -> None:
+    assert await grant_demo_access(session, "dev@example.com", seed) is False
+    assert await session.scalar(sa.select(sa.func.count()).select_from(User)) == 0
+
+
 def changed(seed: SeedFile, **parts: object) -> SeedFile:
     return seed.model_copy(update=parts)
 
@@ -282,7 +305,7 @@ def test_seed_file_rejects_fields_the_loader_does_not_know(seed: SeedFile) -> No
 
 def remove_demo_data(settings: Settings) -> None:
     async def remove() -> None:
-        db = Database(settings.database_url.get_secret_value(), pooled=False)
+        db = Database(settings.admin_database_url, pooled=False)
         async with db.session() as session:
             await session.execute(sa.delete(Company))
             await session.execute(sa.delete(User))
@@ -300,10 +323,11 @@ def test_command_loads_then_reports_already_loaded_then_resets(
         assert "Loaded the demo company" in capsys.readouterr().out
         assert cli.main([]) == 0
         assert "already loaded" in capsys.readouterr().out
-        assert cli.main(["--reset"]) == 0
+        assert cli.main(["--reset", "--owner", "dev@example.com"]) == 0
         output = capsys.readouterr().out
         assert "Loaded the demo company" in output
         assert "tasks" in output
+        assert "dev@example.com is an owner of the demo company" in output
     finally:
         remove_demo_data(settings)
 
@@ -312,7 +336,12 @@ def test_command_loads_then_reports_already_loaded_then_resets(
 def test_command_refuses_to_run_when_deployed(
     env: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    deployed = Settings(env=env, database_url="postgresql+asyncpg://db.internal/opsdesk", _env_file=None)
+    deployed = Settings(
+        env=env,
+        database_url="postgresql+asyncpg://db.internal/opsdesk",
+        auth_issuer="https://clerk.example.com",
+        _env_file=None,
+    )
     monkeypatch.setattr(cli, "get_settings", lambda: deployed)
     assert cli.main(["--reset"]) == 1
     assert f"Refusing to load demo data in the {env} environment" in capsys.readouterr().err

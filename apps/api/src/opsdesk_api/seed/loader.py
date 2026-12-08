@@ -86,6 +86,30 @@ async def seed_demo_company(
     return await _Loader(session, seed, now or utcnow()).run()
 
 
+async def grant_demo_access(session: AsyncSession, email: str, seed: SeedFile | None = None) -> bool:
+    """Make the person with this email an owner of the demo company. False when the company is not loaded.
+
+    The user row is created when missing, without a sign-in identity: it is linked the first time someone
+    signs in with this address (verified by the identity provider).
+    """
+    seed = seed or load_seed_file()
+    company = await CompanyRepository(session).get_by_slug(seed.company.id)
+    if company is None:
+        return False
+    email = email.strip().lower()
+    users = UserRepository(session)
+    user = await users.get_by_email(email)
+    if user is None:
+        user = await users.add(User(email=email, name=email.partition("@")[0]))
+    membership = await users.get_membership(user.id, company.id)
+    if membership is None:
+        await users.add(Membership(user_id=user.id, company_id=company.id, role=Role.OWNER, title="Owner"))
+    else:
+        membership.role = Role.OWNER
+        await session.flush()
+    return True
+
+
 def _check(seed: SeedFile) -> None:
     """Rules the demo data must keep. Foreign keys cannot express them, so they are checked before any insert."""
     tasks = {task.id: task for task in seed.tasks}

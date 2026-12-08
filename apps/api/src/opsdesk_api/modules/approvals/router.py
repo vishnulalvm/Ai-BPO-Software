@@ -8,10 +8,13 @@ from opsdesk_api.deps import CompanyContextDep, SessionDep, require
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.permissions import Permission
 from opsdesk_api.modules.system.idempotency import IdempotencyDep, Reply
+from opsdesk_api.modules.tasks.router import task_change_out
+from opsdesk_api.modules.tasks.schemas import TaskChangeOut
 
 from .enums import ApprovalStatus
 from .repository import ApprovalRepository
 from .schemas import ApprovalOut, DecisionIn
+from .service import ApprovalService
 
 router = APIRouter(tags=["approvals"])
 
@@ -31,7 +34,7 @@ async def list_approvals(
     return Page(items=[ApprovalOut.model_validate(approval) for approval in approvals], next_cursor=next_cursor)
 
 
-@router.post("/approvals/{approval_id}/decision")
+@router.post("/approvals/{approval_id}/decision", response_model=TaskChangeOut)
 async def decide_approval(
     approval_id: UUID,
     body: DecisionIn,
@@ -43,11 +46,6 @@ async def decide_approval(
 
     409 when the request was already decided, or its task no longer waits for approval.
     """
-    # Imported here: the task schemas import this module's ``ApprovalOut``.
-    from opsdesk_api.modules.tasks.router import task_change_out
-    from opsdesk_api.modules.tasks.schemas import TaskChangeOut
-
-    from .service import ApprovalService
 
     async def work() -> TaskChangeOut:
         change = await ApprovalService(session, context).decide(

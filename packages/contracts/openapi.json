@@ -3937,7 +3937,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Decide Approval Api V1 Approvals  Approval Id  Decision Post"
+                  "$ref": "#/components/schemas/TaskChangeOut"
                 }
               }
             },

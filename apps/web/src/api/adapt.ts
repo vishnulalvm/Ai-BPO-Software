@@ -20,6 +20,7 @@ import type {
   ChatMessage,
   Company,
   Integration,
+  ProviderStatus,
   Schedule,
   Settings,
   Task,
@@ -164,6 +165,17 @@ export function toIntegration(integration: Schemas["IntegrationOut"]): Integrati
   };
 }
 
+export function toProvider(provider: Schemas["ProviderOut"]): ProviderStatus {
+  return {
+    provider: provider.provider,
+    hasKey: provider.hasKey,
+    keyHint: optional(provider.keyHint),
+    keySavedAt: optional(provider.keySavedAt),
+    ready: provider.ready,
+    problem: optional(provider.problem),
+  };
+}
+
 export function toSettings(settings: Schemas["SettingsOut"]): Settings {
   return {
     // The API sends a label for every status.
@@ -273,6 +285,7 @@ export interface WorkspaceReplies {
   approvals: Schemas["ApprovalOut"][];
   activity: Schemas["ActivityEventOut"][];
   integrations: Schemas["IntegrationOut"][];
+  providers: Schemas["ProviderOut"][];
   usage: Schemas["UsageOut"];
   chats: Schemas["ChatOut"][];
   schedules: Schemas["ScheduleOut"][];
@@ -295,6 +308,7 @@ export function toWorkspace(replies: WorkspaceReplies, user: SessionUser, member
     approvals: replies.approvals.map(toApproval),
     activity: replies.activity.map(toActivity),
     integrations: replies.integrations.map(toIntegration),
+    providers: replies.providers.map(toProvider),
     usage: toUsage(replies.usage, replies.company.timezone),
     chats: replies.chats.map(toChat),
     schedules: replies.schedules.map(toSchedule),

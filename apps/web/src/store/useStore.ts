@@ -1,11 +1,12 @@
 import { create } from "zustand";
-import { toAgent, toApproval, toChat, toChatMessages, toSchedule, toSettings, toTask, toTaskDetail } from "../api/adapt";
+import { toAgent, toApproval, toChat, toChatMessages, toProvider, toSchedule, toSettings, toTask, toTaskDetail } from "../api/adapt";
 import type { StreamStatus } from "../api/stream";
 import { fetchClosedTasks, searchTasks } from "../api/workspace";
 import * as api from "../api/writes";
 import { ApiError, errorMessage, type Schemas } from "../lib/api";
 import { uid } from "../lib/format";
 import { describeRule, describeWhenInline } from "../lib/schedule";
+import { PROVIDER_LABEL } from "../lib/selectors";
 import type {
   ActivityEvent,
   Agent,
@@ -17,7 +18,9 @@ import type {
   Department,
   EventTone,
   Integration,
+  ModelProvider,
   Priority,
+  ProviderStatus,
   RepeatRule,
   Schedule,
   Settings,
@@ -49,6 +52,8 @@ export interface Workspace {
   approvals: Approval[];
   activity: ActivityEvent[];
   integrations: Integration[];
+  /** Every AI provider, with whether agents can use it and whether the company saved a key for it. */
+  providers: ProviderStatus[];
   settings: Settings;
   usage: UsageRecord;
   chats: Chat[];
@@ -140,6 +145,9 @@ interface Actions {
   renameDepartment: (id: string, name: string) => Promise<Saved>;
   removeDepartment: (id: string) => Promise<void>;
   updateSettings: (patch: Partial<Omit<Settings, "version">>, options?: SaveOptions) => Promise<Saved>;
+  /** Saves the company's own API key for a provider, in place of the one saved before. The key is not kept here. */
+  saveProviderKey: (provider: ModelProvider, key: string) => Promise<Saved>;
+  removeProviderKey: (provider: ModelProvider) => Promise<Saved>;
 
   /*
    * What live updates bring in: fresh copies, from the server, of things that changed elsewhere (another
@@ -156,6 +164,7 @@ interface Actions {
   receiveCompany: (company: Company) => void;
   receiveSettings: (settings: Settings) => void;
   receiveIntegrations: (integrations: Integration[]) => void;
+  receiveProviders: (providers: ProviderStatus[]) => void;
   receiveActivity: (event: ActivityEvent) => void;
   /** A chat with its messages. */
   receiveChat: (chat: Chat) => void;
@@ -230,6 +239,7 @@ export const emptyWorkspace = (): Workspace => ({
   approvals: [],
   activity: [],
   integrations: [],
+  providers: [],
   settings: {
     statusLabels: DEFAULT_STATUS_LABELS,
     approvalRules: [],
@@ -756,6 +766,29 @@ export const useStore = create<State>()((set, get) => {
       }
     },
 
+    saveProviderKey: async (provider, key) => {
+      try {
+        const reply = await inOrder(`providers:${provider}`, () => api.saveProviderKey(provider, key));
+        set({ providers: reply.map(toProvider) });
+        get().toast(`${PROVIDER_LABEL[provider]} API key saved`);
+        return ok(undefined);
+      } catch (error) {
+        // The field stays open with the key in it, and shows the reason itself.
+        return failed(error, { quiet: true });
+      }
+    },
+
+    removeProviderKey: async (provider) => {
+      try {
+        const reply = await inOrder(`providers:${provider}`, () => api.removeProviderKey(provider));
+        set({ providers: reply.map(toProvider) });
+        get().toast(`${PROVIDER_LABEL[provider]} API key removed`, "info");
+        return ok(undefined);
+      } catch (error) {
+        return failed(error);
+      }
+    },
+
     updateSettings: (patch, options) =>
       edit<Settings>({
         key: "settings",
@@ -826,6 +859,7 @@ export const useStore = create<State>()((set, get) => {
     receiveCompany: (company) => set({ company }),
     receiveSettings: (settings) => set({ settings }),
     receiveIntegrations: (integrations) => set({ integrations }),
+    receiveProviders: (providers) => set({ providers }),
 
     receiveActivity: (event) => set((s) => ({ activity: [event, ...s.activity.filter((e) => e.id !== event.id)].slice(0, ACTIVITY_KEPT) })),
 

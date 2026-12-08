@@ -77,6 +77,8 @@ export const fetchEngine = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/
 export const fetchCompany = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/company", { signal }));
 export const fetchSettings = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/settings", { signal }));
 export const fetchIntegrations = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/integrations", { signal }));
+/** The AI providers, and whether this company's agents can use each one now. */
+export const fetchProviders = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/providers", { signal }));
 export const fetchSchedules = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/schedules", { signal }));
 
 /** Agents in the company's order, and the workflow of each agent that has one. */
@@ -92,21 +94,35 @@ export async function fetchWorkspace(signal?: AbortSignal): Promise<WorkspaceRep
   // First, and not alongside the rest: the stream is opened from this position, so a change made while
   // the data below loads is sent again by the stream and cannot fall between the two.
   const { position } = await unwrap(client.GET("/api/v1/stream/position", { signal }));
-  const [company, settings, { agents, workflows }, open, closed, taskCounts, approvals, activity, integrations, usage, chats, schedules] =
-    await Promise.all([
-      fetchCompany(signal),
-      fetchSettings(signal),
-      fetchAgents(signal),
-      fetchOpenTasks(signal),
-      fetchClosedTasks(undefined, signal),
-      fetchTaskCounts(signal),
-      fetchPendingApprovals(signal),
-      fetchActivity(signal),
-      fetchIntegrations(signal),
-      unwrap(client.GET("/api/v1/usage", { signal })),
-      unwrap(client.GET("/api/v1/chats", { signal })),
-      fetchSchedules(signal),
-    ]);
+  const [
+    company,
+    settings,
+    { agents, workflows },
+    open,
+    closed,
+    taskCounts,
+    approvals,
+    activity,
+    integrations,
+    providers,
+    usage,
+    chats,
+    schedules,
+  ] = await Promise.all([
+    fetchCompany(signal),
+    fetchSettings(signal),
+    fetchAgents(signal),
+    fetchOpenTasks(signal),
+    fetchClosedTasks(undefined, signal),
+    fetchTaskCounts(signal),
+    fetchPendingApprovals(signal),
+    fetchActivity(signal),
+    fetchIntegrations(signal),
+    fetchProviders(signal),
+    unwrap(client.GET("/api/v1/usage", { signal })),
+    unwrap(client.GET("/api/v1/chats", { signal })),
+    fetchSchedules(signal),
+  ]);
   return {
     position,
     company,
@@ -121,6 +137,7 @@ export async function fetchWorkspace(signal?: AbortSignal): Promise<WorkspaceRep
     approvals,
     activity,
     integrations,
+    providers,
     usage,
     chats,
     schedules,

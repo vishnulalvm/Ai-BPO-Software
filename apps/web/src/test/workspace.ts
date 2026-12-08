@@ -28,6 +28,12 @@ export const demoWorkspace = (): Workspace =>
     approvals,
     activity,
     integrations,
+    // Opsdesk pays the providers, and has an account with each: the ones that are switched on are ready.
+    providers: (["claude", "openai", "gemini"] as const).map((provider) => ({
+      provider,
+      hasKey: false,
+      ready: settings.enabledProviders[provider],
+    })),
     settings: { ...settings, version: 1 },
     usage,
     chats: [],

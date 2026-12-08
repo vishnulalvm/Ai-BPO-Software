@@ -235,6 +235,19 @@ export interface Settings {
   version: number;
 }
 
+/** How one AI provider stands for this company. A saved key never reaches the browser. */
+export interface ProviderStatus {
+  provider: ModelProvider;
+  /** Whether the company saved an API key of its own, and the key's last characters, to tell keys apart. */
+  hasKey: boolean;
+  keyHint?: string;
+  keySavedAt?: string;
+  /** Switched on, and nothing is missing: agents that use this provider can work. */
+  ready: boolean;
+  /** What is missing to use it (an account or a key), whether it is switched on or not. */
+  problem?: string;
+}
+
 /** File metadata only. The file itself is not uploaded yet: the server keeps its name with the task. */
 export interface Attachment {
   id: ID;

@@ -2,16 +2,16 @@ import { Plus, Trash2 } from "lucide-react";
 import { useId, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { AgentRoster } from "../components/AgentRoster";
 import { StatusBadge } from "../components/Badges";
-import { PageHeader } from "../components/Common";
+import { ConfirmDialog, PageHeader } from "../components/Common";
 import { TeamPanel } from "../components/TeamPanel";
 import { Button, IconButton } from "../components/ui/Button";
 import { Field, Progress, Select, Switch, TextInput, Tip } from "../components/ui/Fields";
-import { cn, count, money } from "../lib/format";
+import { cn, count, money, shortDate } from "../lib/format";
 import { navigate } from "../lib/route";
 import { PROVIDER_LABEL } from "../lib/selectors";
 import { useCan, useSession } from "../store/useSession";
 import { useStore, type Saved } from "../store/useStore";
-import type { ModelProvider, Settings as SettingsData, TaskStatus } from "../types";
+import type { ModelProvider, ProviderStatus, Settings as SettingsData, TaskStatus } from "../types";
 
 type SectionId = "company" | "team" | "departments" | "agents" | "statuses" | "rules" | "notifications" | "providers" | "billing";
 
@@ -57,7 +57,7 @@ function ToggleRow({
 }) {
   return (
     <li className="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0">
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <p className="text-label">{label}</p>
         {detail && <p className="mt-0.5 max-w-[60ch] text-caption text-ink-2">{detail}</p>}
         {children}
@@ -409,13 +409,146 @@ function NotificationsSection({ settings, update }: SectionProps) {
   );
 }
 
+/**
+ * The company's own API key for one provider. A saved key is never shown: the server keeps it encrypted and
+ * sends back only its last characters. `inUse`: the company pays its providers itself, so this key is what
+ * its agents call the provider with.
+ */
+function ProviderKey({ status, inUse }: { status: ProviderStatus; inUse: boolean }) {
+  const name = PROVIDER_LABEL[status.provider];
+  const save = useStore((s) => s.saveProviderKey);
+  const remove = useStore((s) => s.removeProviderKey);
+  const [replacing, setReplacing] = useState(false);
+  const [key, setKey] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const errorId = useId();
+  const hintId = useId();
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const typed = key.trim();
+    if (saving) return;
+    if (typed.length < 8 || /\s/.test(typed)) {
+      setError(`Paste the key as ${name} shows it: one run of characters, without spaces.`);
+      return;
+    }
+    setSaving(true);
+    const saved = await save(status.provider, typed);
+    setSaving(false);
+    if (saved.ok) {
+      setKey("");
+      setReplacing(false);
+    } else setError(saved.message);
+  };
+
+  const cancel = () => {
+    setReplacing(false);
+    setKey("");
+    setError("");
+  };
+
+  if (status.hasKey && !replacing) {
+    return (
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <p className="text-caption text-ink-2">
+          Your key ends in <span className="num text-ink">{status.keyHint}</span>
+          {status.keySavedAt && `, saved ${shortDate(status.keySavedAt)}`}.{!inUse && " It is not used while Opsdesk pays the providers."}
+        </p>
+        <div className="flex gap-2">
+          <Button size="sm" onClick={() => setReplacing(true)} aria-label={`Replace the ${name} API key`}>
+            Replace key
+          </Button>
+          <Button size="sm" variant="danger" onClick={() => setConfirming(true)} aria-label={`Remove the ${name} API key`}>
+            Remove key
+          </Button>
+        </div>
+        {confirming && (
+          <ConfirmDialog
+            danger
+            title={`Remove the ${name} API key?`}
+            body={
+              inUse
+                ? `Agents that use ${name} will leave their steps undone until you save a key again. Opsdesk cannot show a saved key, so keep a copy if you need it.`
+                : "It is not in use while Opsdesk pays the providers. Opsdesk cannot show a saved key, so keep a copy if you need it."
+            }
+            confirmLabel="Remove key"
+            onConfirm={() => void remove(status.provider)}
+            onClose={() => setConfirming(false)}
+          />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={(e) => void submit(e)} className="mt-2 max-w-md">
+      <Field label={`${name} API key`}>
+        {(id) => (
+          <div className="flex flex-wrap gap-2">
+            <TextInput
+              id={id}
+              className="min-w-40 flex-1"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={key}
+              maxLength={400}
+              aria-invalid={Boolean(error)}
+              aria-describedby={error ? errorId : hintId}
+              onChange={(e) => {
+                setKey(e.target.value);
+                setError("");
+              }}
+            />
+            <Button type="submit" variant="primary" disabled={!key.trim() || saving}>
+              {saving ? "Saving…" : "Save key"}
+            </Button>
+            {replacing && <Button onClick={cancel}>Cancel</Button>}
+          </div>
+        )}
+      </Field>
+      {error ? (
+        <p id={errorId} role="alert" className="mt-1.5 text-caption text-bad">
+          {error}
+        </p>
+      ) : (
+        <p id={hintId} className="mt-1.5 text-caption text-ink-2">
+          Kept encrypted. Opsdesk never shows a saved key again.
+        </p>
+      )}
+    </form>
+  );
+}
+
 function ProvidersSection({ settings, update }: SectionProps) {
   const providers = Object.keys(PROVIDER_LABEL) as ModelProvider[];
+  const statuses = useStore((s) => s.providers);
+  const own = settings.billingMode === "byok";
   return (
     <SectionShell
       title="AI providers"
-      summary="Which providers agents may use, and the default for new agents. Opsdesk does not ask for API keys or make AI calls yet."
+      summary="Which providers agents may use, and the default for new agents. An agent whose provider is switched off or not ready leaves its steps undone and says why."
     >
+      <p className="mb-5 max-w-[65ch] rounded-md bg-paper px-3 py-2.5 text-caption text-ink-2">
+        {own ? (
+          "You pay the providers directly. Each provider your agents use needs an API key from your account with it."
+        ) : (
+          <>
+            Opsdesk pays the providers and bills you per action, so no keys are needed. To pay the providers yourself, choose “Bring your
+            own key” under{" "}
+            <button
+              type="button"
+              className="text-accent underline underline-offset-2"
+              onClick={() => navigate("/settings?section=billing")}
+            >
+              Usage and billing
+            </button>
+            .
+          </>
+        )}
+      </p>
       <Field label="Default provider for new agents" className="max-w-72">
         {(id) => (
           <Select id={id} value={settings.defaultProvider} onChange={(e) => update({ defaultProvider: e.target.value as ModelProvider })}>
@@ -430,22 +563,36 @@ function ProvidersSection({ settings, update }: SectionProps) {
         )}
       </Field>
       <ul className="mt-5 divide-y divide-line border-t border-line pt-3">
-        {providers.map((p) => (
-          <ToggleRow
-            key={p}
-            label={PROVIDER_LABEL[p]}
-            detail={
-              p === settings.defaultProvider
-                ? "Default provider. Pick another default before switching this off."
-                : "Available when configuring an agent."
-            }
-            checked={settings.enabledProviders[p]}
-            onChange={(on) => {
-              if (!on && p === settings.defaultProvider) return;
-              void update({ enabledProviders: { ...settings.enabledProviders, [p]: on } });
-            }}
-          />
-        ))}
+        {providers.map((p) => {
+          const status = statuses.find((s) => s.provider === p);
+          const on = settings.enabledProviders[p];
+          return (
+            <ToggleRow
+              key={p}
+              label={PROVIDER_LABEL[p]}
+              detail={
+                p === settings.defaultProvider
+                  ? "Default provider. Pick another default before switching this off."
+                  : "Available when configuring an agent."
+              }
+              checked={on}
+              onChange={(next) => {
+                if (!next && p === settings.defaultProvider) return;
+                void update({ enabledProviders: { ...settings.enabledProviders, [p]: next } });
+              }}
+            >
+              {/* The words carry the state: the colour only repeats it. */}
+              {status && on && !status.problem && <p className="mt-1 text-caption text-ok">Ready for agents.</p>}
+              {status && on && status.problem && (
+                <p className="mt-1 max-w-[60ch] text-caption text-warn">
+                  Not ready. {status.problem}
+                  {!own && " To use your own account instead, choose “Bring your own key” under Usage and billing."}
+                </p>
+              )}
+              {status && (own || status.hasKey) && <ProviderKey status={status} inUse={own} />}
+            </ToggleRow>
+          );
+        })}
       </ul>
     </SectionShell>
   );
@@ -464,7 +611,7 @@ function BillingSection({ settings, update }: SectionProps) {
     {
       id: "byok" as const,
       label: "Bring your own key",
-      detail: "You connect your own provider accounts and pay them directly. Adding keys is not available yet.",
+      detail: "Your agents use your own accounts with the AI providers, and you pay them directly. Add your keys under AI providers.",
     },
   ];
   return (
@@ -536,7 +683,8 @@ export function Settings({ section }: { section?: string | null }) {
     <div className="mx-auto max-w-300 space-y-6 px-4 py-6 sm:px-6">
       <PageHeader title="Settings" summary="Shape the workspace around your business: departments, agents, wording, rules and providers." />
 
-      <div className="grid gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]">
+      {/* One column that may shrink: the row of sections scrolls inside it and does not widen the page. */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]">
         <nav aria-label="Settings sections" className="lg:sticky lg:top-6 lg:self-start">
           <ul className="quiet-scroll flex gap-0.5 overflow-x-auto max-lg:pb-1 lg:flex-col">
             {SECTIONS.map((s) => (

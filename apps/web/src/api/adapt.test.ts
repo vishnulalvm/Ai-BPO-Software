@@ -37,6 +37,29 @@ describe("toWorkspace", () => {
     expect(task?.failure).toBeUndefined();
   });
 
+  it("says how each AI provider stands, without the nulls", () => {
+    const data = replies();
+    data.providers[1] = {
+      ...data.providers[1]!,
+      hasKey: true,
+      keyHint: "7Qx4",
+      keySavedAt: "2026-12-08T06:30:00Z",
+      problem: "Add your key.",
+    };
+
+    const { providers } = toWorkspace(data, ASHA, membership("owner"));
+
+    expect(providers[0]).toEqual({ provider: "claude", hasKey: false, ready: true });
+    expect(providers[1]).toEqual({
+      provider: "openai",
+      hasKey: true,
+      keyHint: "7Qx4",
+      keySavedAt: "2026-12-08T06:30:00Z",
+      ready: false,
+      problem: "Add your key.",
+    });
+  });
+
   it("lists chats without their messages", () => {
     expect(workspace().chats[0]).toMatchObject({ title: "Chase overdue invoices", messages: [], messagesLoaded: false });
   });

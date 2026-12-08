@@ -145,6 +145,13 @@ export const CHAT_DETAIL: Schemas["ChatDetail"] = {
   ],
 };
 
+/** Opsdesk pays the providers and has an account with each. Claude is the one that is switched on. */
+export const PROVIDERS: Schemas["ProviderOut"][] = [
+  { provider: "claude", hasKey: false, keyHint: null, keySavedAt: null, ready: true, problem: null },
+  { provider: "openai", hasKey: false, keyHint: null, keySavedAt: null, ready: false, problem: null },
+  { provider: "gemini", hasKey: false, keyHint: null, keySavedAt: null, ready: false, problem: null },
+];
+
 export const USAGE: Schemas["UsageOut"] = {
   periodStart: "2026-11-30T18:30:00Z",
   periodEnd: "2026-12-31T18:30:00Z",
@@ -190,6 +197,7 @@ export const replies = (): WorkspaceReplies =>
         permissions: ["Read ledgers"],
       },
     ],
+    providers: PROVIDERS,
     usage: USAGE,
     chats: [CHAT],
     schedules: [
@@ -222,6 +230,7 @@ export const emptyReplies = (): WorkspaceReplies => ({
   approvals: [],
   activity: [],
   integrations: [],
+  providers: PROVIDERS,
   usage: { ...USAGE, actionsUsed: 0, actionsLimit: null, costMinor: 0, byAgent: [] },
   chats: [],
   schedules: [],
@@ -262,6 +271,7 @@ export function workspaceRoutes(data: WorkspaceReplies = replies()) {
     "GET /approvals": approvals,
     "GET /activity": { body: page(data.activity) },
     "GET /integrations": { body: data.integrations },
+    "GET /providers": { body: data.providers },
     "GET /usage": { body: data.usage },
     "GET /chats": { body: data.chats },
     "GET /schedules": { body: data.schedules },

@@ -7,7 +7,7 @@ import type { Role } from "../lib/permissions";
 import { useStore } from "../store/useStore";
 import { ASHA, mockApi, problem, signInAs } from "../test/api";
 import { renderWithQueries } from "../test/render";
-import { AGENT, CHAT_DETAIL, COMPANY, SETTINGS, TASK_DETAIL, WORKFLOW, replies } from "../test/replies";
+import { AGENT, CHAT_DETAIL, COMPANY, PROVIDERS, SETTINGS, TASK_DETAIL, WORKFLOW, replies } from "../test/replies";
 import { AgentBuilder } from "./AgentBuilder";
 import { ChatPage } from "./Chat";
 import { Settings } from "./Settings";
@@ -15,9 +15,11 @@ import { Settings } from "./Settings";
 const state = () => useStore.getState();
 const DOWN = problem(500, "internal-error", "Something went wrong on our side. Try again in a moment.");
 
-function load(role: Role = "owner") {
+function load(role: Role = "owner", change: (data: ReturnType<typeof replies>) => void = () => undefined) {
   const own = signInAs(role);
-  state().hydrate(own.company.id, toWorkspace(replies(), ASHA, own));
+  const data = replies();
+  change(data);
+  state().hydrate(own.company.id, toWorkspace(data, ASHA, own));
 }
 
 beforeEach(() => {
@@ -200,6 +202,148 @@ describe("settings", () => {
     await waitFor(() => expect(state().settings.version).toBe(2));
     expect(calls[0]!.body).toMatchObject({ billingMode: "byok", version: 1 });
     expect(screen.queryByText("Only an owner can change the billing mode.")).not.toBeInTheDocument();
+  });
+});
+
+describe("AI providers", () => {
+  const KEY = "sk-ant-api03-not-a-real-key-7Qx4";
+  const withKey = [{ ...PROVIDERS[0]!, hasKey: true, keyHint: "7Qx4", keySavedAt: "2026-12-08T06:30:00Z" }, PROVIDERS[1]!, PROVIDERS[2]!];
+  const NAME = { claude: "Claude", openai: "OpenAI", gemini: "Gemini" };
+  const row = (name: string) => screen.getByText(name, { selector: "p" }).closest("li")!;
+
+  /** The company pays its providers itself, and has no key for Claude yet. */
+  const payingDirectly = (role: Role = "owner", providers = PROVIDERS) =>
+    load(role, (data) => {
+      data.settings = { ...SETTINGS, billingMode: "byok" };
+      data.providers = providers.map((provider) =>
+        provider.hasKey ? provider : { ...provider, ready: false, problem: `Add your ${NAME[provider.provider]} API key.` },
+      );
+    });
+
+  it("says which providers agents can use, and what is missing for one that they cannot", () => {
+    load("owner", (data) => {
+      data.settings = { ...SETTINGS, enabledProviders: { claude: true, openai: true, gemini: false } };
+      data.providers = [
+        PROVIDERS[0]!,
+        { ...PROVIDERS[1]!, problem: "Opsdesk has no OpenAI account on this server yet." },
+        { ...PROVIDERS[2]!, problem: "Opsdesk has no Gemini account on this server yet." },
+      ];
+    });
+    renderWithQueries(<Settings section="providers" />);
+
+    expect(within(row("Claude")).getByText("Ready for agents.")).toBeInTheDocument();
+    expect(
+      within(row("OpenAI")).getByText(/^Not ready\. Opsdesk has no OpenAI account on this server yet\. To use your own account/),
+    ).toBeInTheDocument();
+    // A provider that is switched off says nothing about being ready.
+    expect(within(row("Gemini")).queryByText(/ready/i)).not.toBeInTheDocument();
+    // Opsdesk pays: no key is asked for.
+    expect(screen.queryByLabelText(/API key$/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Opsdesk pays the providers and bills you per action/)).toBeInTheDocument();
+  });
+
+  it("saves a key, shows only its last characters and keeps the key nowhere", async () => {
+    const user = userEvent.setup();
+    payingDirectly();
+    const calls = mockApi({ "PUT /providers/claude/key": { body: withKey } });
+    renderWithQueries(<Settings section="providers" />);
+    const field = within(row("Claude")).getByLabelText("Claude API key");
+
+    expect(field).toHaveAttribute("type", "password");
+    expect(within(row("Claude")).getByText("Not ready. Add your Claude API key.")).toBeInTheDocument();
+    await user.type(field, `  ${KEY} `);
+    await user.click(within(row("Claude")).getByRole("button", { name: "Save key" }));
+
+    expect(await within(row("Claude")).findByText(/^Your key ends in/)).toHaveTextContent("Your key ends in 7Qx4, saved 8 Dec.");
+    expect(calls[0]!.body).toEqual({ key: KEY });
+    expect(within(row("Claude")).queryByLabelText("Claude API key")).not.toBeInTheDocument();
+    expect(within(row("Claude")).getByText("Ready for agents.")).toBeInTheDocument();
+    expect(JSON.stringify(state())).not.toContain(KEY);
+    expect(document.body.innerHTML).not.toContain(KEY);
+    expect(state().toasts.at(-1)?.message).toBe("Claude API key saved");
+  });
+
+  it("checks a key before it is sent, and keeps it in the field when the server refuses it", async () => {
+    const user = userEvent.setup();
+    payingDirectly();
+    const calls = mockApi({ "PUT /providers/openai/key": DOWN });
+    renderWithQueries(<Settings section="providers" />);
+    const field = within(row("OpenAI")).getByLabelText("OpenAI API key");
+    const save = within(row("OpenAI")).getByRole("button", { name: "Save key" });
+
+    expect(save).toBeDisabled();
+    await user.type(field, "sk-proj with a space");
+    await user.click(save);
+    expect(within(row("OpenAI")).getByRole("alert")).toHaveTextContent(
+      "Paste the key as OpenAI shows it: one run of characters, without spaces.",
+    );
+    expect(calls).toHaveLength(0);
+
+    await user.clear(field);
+    await user.type(field, "sk-proj-not-a-real-key{Enter}");
+    expect(await within(row("OpenAI")).findByRole("alert")).toHaveTextContent("Something went wrong on our side. Try again in a moment.");
+    expect(field).toHaveValue("sk-proj-not-a-real-key");
+    expect(state().toasts).toHaveLength(0);
+  });
+
+  it("replaces a key, or leaves it when the person changes their mind", async () => {
+    const user = userEvent.setup();
+    payingDirectly("owner", withKey);
+    const calls = mockApi({ "PUT /providers/claude/key": { body: [{ ...withKey[0]!, keyHint: "Zz99" }, withKey[1]!, withKey[2]!] } });
+    renderWithQueries(<Settings section="providers" />);
+    const claude = () => within(row("Claude"));
+
+    await user.click(claude().getByRole("button", { name: "Replace the Claude API key" }));
+    await user.type(claude().getByLabelText("Claude API key"), "sk-ant-half-typed");
+    await user.click(claude().getByRole("button", { name: "Cancel" }));
+    expect(claude().getByText(/^Your key ends in/)).toHaveTextContent("7Qx4");
+    expect(calls).toHaveLength(0);
+
+    await user.click(claude().getByRole("button", { name: "Replace the Claude API key" }));
+    expect(claude().getByLabelText("Claude API key")).toHaveValue(""); // what was half typed is gone
+    await user.type(claude().getByLabelText("Claude API key"), "sk-ant-the-new-key-Zz99{Enter}");
+
+    expect(await claude().findByText(/^Your key ends in/)).toHaveTextContent("Zz99");
+  });
+
+  it("asks before it removes a key, and says what stops working", async () => {
+    const user = userEvent.setup();
+    payingDirectly("owner", withKey);
+    const calls = mockApi({ "DELETE /providers/claude/key": { body: PROVIDERS } });
+    renderWithQueries(<Settings section="providers" />);
+
+    await user.click(within(row("Claude")).getByRole("button", { name: "Remove the Claude API key" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove the Claude API key?" });
+    expect(dialog).toHaveTextContent("Agents that use Claude will leave their steps undone until you save a key again.");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(calls).toHaveLength(0);
+
+    await user.click(within(row("Claude")).getByRole("button", { name: "Remove the Claude API key" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove key" }));
+
+    expect(await within(row("Claude")).findByLabelText("Claude API key")).toBeInTheDocument();
+    expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual(["DELETE /providers/claude/key"]);
+    expect(state().toasts.at(-1)?.message).toBe("Claude API key removed");
+  });
+
+  it("shows a saved key that is not in use, and lets it be removed", () => {
+    load("owner", (data) => {
+      data.providers = withKey;
+    });
+    renderWithQueries(<Settings section="providers" />);
+
+    expect(within(row("Claude")).getByText(/^Your key ends in/)).toHaveTextContent("It is not used while Opsdesk pays the providers.");
+    expect(within(row("Claude")).getByRole("button", { name: "Remove the Claude API key" })).toBeEnabled();
+    expect(within(row("OpenAI")).queryByLabelText("OpenAI API key")).not.toBeInTheDocument();
+  });
+
+  it("lets only people who may change settings touch a key", () => {
+    payingDirectly("manager", withKey);
+    renderWithQueries(<Settings section="providers" />);
+
+    expect(within(row("Claude")).getByRole("button", { name: "Replace the Claude API key" })).toBeDisabled();
+    expect(within(row("Claude")).getByRole("button", { name: "Remove the Claude API key" })).toBeDisabled();
+    expect(within(row("OpenAI")).getByLabelText("OpenAI API key")).toBeDisabled();
   });
 });
 

@@ -16,6 +16,7 @@ import {
   toChatMessages,
   toCompany,
   toIntegration,
+  toProvider,
   toSchedule,
   toSettings,
   toTaskDetail,
@@ -27,6 +28,7 @@ import {
   fetchChat,
   fetchCompany,
   fetchIntegrations,
+  fetchProviders,
   fetchSchedules,
   fetchSettings,
   fetchTask,
@@ -97,6 +99,9 @@ const refreshAgents = () =>
 const refreshSchedules = () => fresh(["schedule:"], fetchSchedules, (schedules) => store().receiveSchedules(schedules.map(toSchedule)));
 
 const refreshSettings = () => fresh(["settings"], fetchSettings, (settings) => store().receiveSettings(toSettings(settings)));
+
+/** Whether a provider can be used follows from the settings and from the saved keys: both tell with a settings event. */
+const refreshProviders = () => fresh(["providers"], fetchProviders, (providers) => store().receiveProviders(providers.map(toProvider)));
 
 const refreshIntegrations = () =>
   fresh([], fetchIntegrations, (integrations) => store().receiveIntegrations(integrations.map(toIntegration)));
@@ -169,8 +174,10 @@ export function followCompany(position: number): () => void {
     else if (family === "agent" || family === "agents") refresh("agents", refreshAgents);
     else if (family === "schedule") refresh("schedules", refreshSchedules);
     else if (family === "company" || family === "department") refresh("company", refreshCompany);
-    else if (family === "settings") refresh("settings", refreshSettings);
-    else if (family === "integration") refresh("integrations", refreshIntegrations);
+    else if (family === "settings") {
+      refresh("settings", refreshSettings);
+      refresh("providers", refreshProviders);
+    } else if (family === "integration") refresh("integrations", refreshIntegrations);
     else if (family === "member" || family === "invitation") refresh(`team:${id ?? ""}`, refreshTeam(id ?? undefined));
     else if (type === "chat.deleted" && id) store().forgetChat(id);
     else if (family === "chat" && id) refresh(`chat:${id}`, refreshChat(id));

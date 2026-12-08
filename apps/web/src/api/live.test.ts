@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useSession } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import { ASHA, eventStream, membership, mockApi, problem, signInAs } from "../test/api";
-import { AGENT, APPROVAL, CHAT_DETAIL, COMPANY, SETTINGS, TASK_DETAIL, WORKFLOW, replies } from "../test/replies";
+import { AGENT, APPROVAL, CHAT_DETAIL, COMPANY, PROVIDERS, SETTINGS, TASK_DETAIL, WORKFLOW, replies } from "../test/replies";
 import { toWorkspace } from "./adapt";
 import { followCompany } from "./live";
 
@@ -191,6 +191,8 @@ describe("live updates", () => {
       "GET /workflows": { body: [WORKFLOW] },
       "GET /schedules": { body: [{ ...schedule, paused: true }] },
       "GET /settings": { body: { ...SETTINGS, version: SETTINGS.version + 1, defaultProvider: "openai" } },
+      // Someone saved a key: that is a change to the settings too.
+      "GET /providers": { body: [{ ...PROVIDERS[0]!, hasKey: true, keyHint: "7Qx4", keySavedAt: "2026-12-08T06:30:00Z" }] },
       "GET /company": { body: { ...COMPANY, name: "Northstar Wholesale" } },
       "GET /integrations": { body: [] },
     });
@@ -205,6 +207,9 @@ describe("live updates", () => {
     await waitFor(() => expect(state().agents[0]!.name).toBe("Books"));
     await waitFor(() => expect(state().schedules[0]!.paused).toBe(true));
     await waitFor(() => expect(state().settings.defaultProvider).toBe("openai"));
+    await waitFor(() =>
+      expect(state().providers).toEqual([expect.objectContaining({ provider: "claude", hasKey: true, keyHint: "7Qx4" })]),
+    );
     await waitFor(() => expect(state().company.name).toBe("Northstar Wholesale"));
     await waitFor(() => expect(state().integrations).toEqual([]));
     // The person's own name and role, which the company's reply does not carry, stay.

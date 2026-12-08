@@ -86,3 +86,11 @@ export const removeDepartment = (departmentId: string) =>
   unwrap(client.DELETE("/api/v1/departments/{department_id}", { params: { path: { department_id: departmentId } } }));
 
 export const updateSettings = (body: Schemas["SettingsUpdate"]) => unwrap(client.PATCH("/api/v1/settings", { body }));
+
+// AI providers. The server keeps a key encrypted and never sends it back: both answer with every provider's state.
+
+export const saveProviderKey = (provider: Schemas["ModelProvider"], key: string) =>
+  unwrap(client.PUT("/api/v1/providers/{provider}/key", { params: { path: { provider } }, body: { key } }));
+
+export const removeProviderKey = (provider: Schemas["ModelProvider"]) =>
+  unwrap(client.DELETE("/api/v1/providers/{provider}/key", { params: { path: { provider } } }));

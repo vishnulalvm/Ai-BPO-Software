@@ -601,6 +601,7 @@ export interface paths {
          *     - `ready` follows the events that were missed: the stream is up to date from here on.
          *     - `reset` means the events after `Last-Event-ID` are no longer kept (they are kept for a day): load the
          *       company's data again.
+         *     - A comment line (`: ping`) is sent every 15 seconds while nothing happens.
          *     - The stream ends after a few minutes, when the server restarts and when the person leaves the company.
          *       Open it again with the `id` of the last event received and a fresh token.
          */
@@ -3342,13 +3343,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description Server-sent events. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/event-stream": unknown;
+                    "text/event-stream": string;
                 };
             };
             /** @description Validation Error */

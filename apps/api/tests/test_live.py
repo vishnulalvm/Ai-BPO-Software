@@ -24,6 +24,7 @@ from opsdesk_api.modules.system.live import (
     Hub,
     Relay,
     closing_on_exit_signals,
+    follow,
 )
 from opsdesk_api.modules.system.models import OutboxEvent, OutboxPosition
 from opsdesk_api.modules.system.outbox import emit
@@ -446,6 +447,72 @@ def parse(body: str) -> list[tuple[str, str | None, Any]]:
     return events
 
 
+@pytest.mark.usefixtures("short_streams")
+async def test_a_quiet_stream_sends_pings(demo: Member, app: FastAPI) -> None:
+    app.state.settings = app.state.settings.model_copy(update={"stream_ping_seconds": 0.1})
+
+    response = await demo.client.get("/api/v1/stream", headers=demo.headers)
+
+    assert response.headers["x-accel-buffering"] == "no"
+    assert response.text.count(": ping\n\n") >= 3
+    # A ping is a comment, not an event.
+    assert kinds(parse(response.text)) == ["ready"]
+
+
+async def test_a_stream_whose_browser_left_is_taken_off_the_hub(reader: EventReader, app: FastAPI) -> None:
+    hub: Hub = app.state.hub
+    received: list[bytes] = []
+
+    async def browser() -> None:
+        async for chunk in follow(hub, reader, None, max_seconds=30, ping_seconds=30):
+            received.append(chunk)
+
+    open_stream = asyncio.create_task(browser())
+    await until(lambda: len(received) == 1)
+    assert hub.open_streams == 1
+
+    open_stream.cancel()  # what the server does to a response when its client disconnects
+    with pytest.raises(asyncio.CancelledError):
+        await open_stream
+
+    assert hub.open_streams == 0
+    assert kinds(parse(received[0].decode())) == ["ready"]
+
+
+async def test_a_read_is_finished_when_the_browser_leaves_in_the_middle_of_it(
+    reader: EventReader, app: FastAPI
+) -> None:
+    started, finish = asyncio.Event(), asyncio.Event()
+    finished = False
+
+    class SlowReader(EventReader):
+        async def read(self, after: int | None) -> Batch | None:
+            nonlocal finished
+            started.set()
+            await finish.wait()
+            batch = await super().read(after)
+            finished = True
+            return batch
+
+    slow = SlowReader(reader.db, reader.company_id, reader.user_id)
+
+    async def browser() -> None:
+        async for _ in follow(app.state.hub, slow, None, max_seconds=30, ping_seconds=30):
+            pass
+
+    open_stream = asyncio.create_task(browser())
+    await started.wait()
+    open_stream.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await open_stream
+    assert app.state.hub.open_streams == 0
+
+    finish.set()
+    await until(lambda: finished)
+    # Its connection went back to the pool.
+    await until(lambda: app.state.db.engine.pool.checkedout() == 0)
+
+
 @pytest.fixture
 def short_streams(app: FastAPI, settings: Settings) -> None:
     """The test client hands a response over when it is complete, so streams here end after a moment."""
@@ -511,8 +578,8 @@ async def test_a_change_reaches_an_open_stream_and_only_its_own_company(
 
     async def act() -> None:
         await until(lambda: hub.open_streams == 2)
-        # The stream gave its database connection back: only this request holds one.
-        assert app.state.db.engine.pool.checkedout() == 0
+        # Once they have read where they start, open streams hold no database connection.
+        await until(lambda: app.state.db.engine.pool.checkedout() == 0)
         await demo.post(f"/approvals/{approval['id']}/decision", {"decision": "rejected"})
 
     mine, theirs, _ = await asyncio.gather(listen(demo), listen(acme), act())

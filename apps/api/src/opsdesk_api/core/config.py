@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     stream_max_seconds: float = Field(
         default=600, gt=0, description="A stream ends after this long. The client opens it again with a fresh token."
     )
+    stream_ping_seconds: float = Field(
+        default=15, gt=0, description="A quiet stream sends a comment line this often, so proxies keep it open."
+    )
     live_sweep_seconds: float = Field(
         default=5, gt=0, description="How often the relay looks for events whose notification did not arrive."
     )

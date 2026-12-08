@@ -5931,7 +5931,7 @@
     },
     "/api/v1/stream": {
       "get": {
-        "description": "What changes in the company, as it happens (server-sent events).\n\nAn event names what changed: `{\"type\": \"task.updated\", \"at\": \"\u2026\", \"data\": {\"id\": \"\u2026\"}}`. Fetch the thing\nitself through its read endpoint. Events about a chat go to the chat's owner only.\n\n- `ready` follows the events that were missed: the stream is up to date from here on.\n- `reset` means the events after `Last-Event-ID` are no longer kept (they are kept for a day): load the\n  company's data again.\n- The stream ends after a few minutes, when the server restarts and when the person leaves the company.\n  Open it again with the `id` of the last event received and a fresh token.",
+        "description": "What changes in the company, as it happens (server-sent events).\n\nAn event names what changed: `{\"type\": \"task.updated\", \"at\": \"\u2026\", \"data\": {\"id\": \"\u2026\"}}`. Fetch the thing\nitself through its read endpoint. Events about a chat go to the chat's owner only.\n\n- `ready` follows the events that were missed: the stream is up to date from here on.\n- `reset` means the events after `Last-Event-ID` are no longer kept (they are kept for a day): load the\n  company's data again.\n- A comment line (`: ping`) is sent every 15 seconds while nothing happens.\n- The stream ends after a few minutes, when the server restarts and when the person leaves the company.\n  Open it again with the `id` of the last event received and a fresh token.",
         "operationId": "stream_api_v1_stream_get",
         "parameters": [
           {
@@ -5977,27 +5977,12 @@
           "200": {
             "content": {
               "text/event-stream": {
-                "itemSchema": {
-                  "properties": {
-                    "data": {
-                      "type": "string"
-                    },
-                    "event": {
-                      "type": "string"
-                    },
-                    "id": {
-                      "type": "string"
-                    },
-                    "retry": {
-                      "minimum": 0,
-                      "type": "integer"
-                    }
-                  },
-                  "type": "object"
+                "schema": {
+                  "type": "string"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Server-sent events."
           },
           "422": {
             "content": {

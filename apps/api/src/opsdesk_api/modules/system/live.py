@@ -14,10 +14,11 @@ wakes every stream when it has had to reconnect.
 
 import asyncio
 import contextlib
+import json
 import signal
 import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from types import FrameType
@@ -242,3 +243,56 @@ class EventReader:
                 events = events[:BATCH]
                 return Batch(events, events[-1].seq or last, more=True)
             return Batch(events, last)
+
+
+PING = b": ping\n\n"
+
+
+def frame(event: str, number: int, data: dict[str, Any] | None = None) -> bytes:
+    """One server-sent event. JSON has no line breaks, so the data is always a single line."""
+    return f"event: {event}\nid: {number}\ndata: {json.dumps(data or {}, separators=(',', ':'))}\n\n".encode()
+
+
+def event_frame(event: OutboxEvent) -> bytes:
+    at = event.created_at.isoformat().replace("+00:00", "Z")  # as every other timestamp of the API
+    return frame(event.topic, event.seq or 0, {"type": event.topic, "at": at, "data": event.payload})
+
+
+async def follow(
+    hub: Hub, reader: EventReader, after: int | None, *, max_seconds: float, ping_seconds: float
+) -> AsyncIterator[bytes]:
+    """The body of one stream: what was missed, ``ready``, then every event as it is numbered.
+
+    Ends after ``max_seconds``, when the process stops and when the reader is no longer a member. When the
+    browser goes away the server stops iterating, and the ``with`` below takes the stream off the hub.
+    """
+    ends_at = time.monotonic() + max_seconds
+    ready = False
+    with hub.listen(reader.company_id) as wake:
+        while not hub.closing:
+            wake.clear()  # before reading: an event numbered during the read wakes the stream again
+            # Shielded: a browser that leaves during the read must not interrupt it halfway. The read is
+            # short, and this way its connection goes back to the pool in order.
+            batch = await asyncio.shield(reader.read(after))
+            if batch is None:
+                return
+            if batch.reset:
+                yield frame("reset", batch.position)
+            for event in batch.events:
+                yield event_frame(event)
+            after = batch.position
+            if batch.more:
+                continue
+            if not ready:
+                # Also moves the client's Last-Event-ID forward when nothing was missed.
+                yield frame("ready", after)
+                ready = True
+            while not wake.is_set():
+                left = ends_at - time.monotonic()
+                if left <= 0:
+                    return
+                try:
+                    await asyncio.wait_for(wake.wait(), min(left, ping_seconds))
+                except TimeoutError:
+                    if time.monotonic() < ends_at:
+                        yield PING

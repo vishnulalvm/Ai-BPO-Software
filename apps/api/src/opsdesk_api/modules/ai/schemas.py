@@ -15,9 +15,11 @@ class ProviderOut(ApiModel):
     has_key: bool
     key_hint: str | None
     key_saved_at: datetime | None
-    # Whether agents that use this provider can work now. False: their steps say why they were not run.
+    # Whether agents that use this provider can work now: it is switched on (the company's settings say
+    # which are) and nothing is missing. False: their steps say why they were not run.
     ready: bool
-    # Why not, as a sentence for people. Null when ready.
+    # What is missing to use it, an account or a key, as a sentence for people. It does not depend on the
+    # switch, so a screen can show the switch as the person set it and this next to it. Null: nothing.
     problem: str | None
 
 

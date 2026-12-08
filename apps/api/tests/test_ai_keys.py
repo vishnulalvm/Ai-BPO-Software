@@ -94,13 +94,12 @@ async def test_the_providers_say_whether_agents_can_use_them(demo: Member) -> No
         "ready": False,
         "problem": "Opsdesk has no Claude account on this server yet.",
     }
-    assert providers["gemini"]["problem"] == "Gemini is switched off."
-
     await pay_providers_directly(demo)
     own = by_provider(await demo.get("/providers"))
 
-    assert own["claude"]["problem"] == "Add your Claude API key."
-    assert own["gemini"]["problem"] == "Gemini is switched off."
+    assert (own["claude"]["ready"], own["claude"]["problem"]) == (False, "Add your Claude API key.")
+    # What is missing does not depend on the switch: Gemini is off, and would need a key too.
+    assert (own["gemini"]["ready"], own["gemini"]["problem"]) == (False, "Add your Gemini API key.")
 
 
 @pytest.mark.usefixtures("clean_database")
@@ -110,10 +109,10 @@ async def test_a_server_with_accounts_makes_the_switched_on_providers_ready(
     async with admin_db.session() as session:
         providers = await providers_out(session, demo.company_id, with_keys(settings))
 
-    assert [(provider.provider.value, provider.ready) for provider in providers] == [
-        ("claude", True),
-        ("openai", True),
-        ("gemini", False),
+    assert [(provider.provider.value, provider.ready, provider.problem) for provider in providers] == [
+        ("claude", True, None),
+        ("openai", True, None),
+        ("gemini", False, None),  # nothing is missing: it is switched off
     ]
 
 

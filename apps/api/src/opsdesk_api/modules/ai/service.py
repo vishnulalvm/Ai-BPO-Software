@@ -30,9 +30,8 @@ async def providers_out(session: AsyncSession, company_id: UUID, settings: Setti
     out = []
     for provider in ModelProvider:
         key, name = saved.get(provider), PROVIDER_NAME[provider]
-        if not switched_on(company, provider):
-            problem = f"{name} is switched off."
-        elif company.billing_mode is BillingMode.MANAGED and platform_key(settings, provider) is None:
+        problem: str | None
+        if company.billing_mode is BillingMode.MANAGED and platform_key(settings, provider) is None:
             problem = f"Opsdesk has no {name} account on this server yet."
         elif company.billing_mode is BillingMode.BYOK and key is None:
             problem = f"Add your {name} API key."
@@ -44,7 +43,7 @@ async def providers_out(session: AsyncSession, company_id: UUID, settings: Setti
                 has_key=key is not None,
                 key_hint=key.hint if key else None,
                 key_saved_at=key.updated_at if key else None,
-                ready=problem is None,
+                ready=problem is None and switched_on(company, provider),
                 problem=problem,
             )
         )

@@ -22,6 +22,7 @@ api:
 db-create:
     createdb opsdesk 2>/dev/null || true
     createdb opsdesk_test 2>/dev/null || true
+    createdb opsdesk_e2e 2>/dev/null || true
     psql -d postgres -qc "CREATE ROLE opsdesk_app LOGIN" 2>/dev/null || psql -d postgres -qc "ALTER ROLE opsdesk_app LOGIN"
 
 # Apply database migrations to the local database
@@ -39,6 +40,15 @@ seed *args:
 # Rewrite the backend seed file from the web app's demo data
 seed-export:
     pnpm --filter @opsdesk/web exec vitest run src/data/seed-export.test.ts --update
+
+# Regenerate the web app's API types from the API's OpenAPI document. Run after changing an endpoint or a schema
+contracts:
+    cd apps/api && uv run python -m opsdesk_api.openapi > ../../packages/contracts/openapi.json
+    pnpm --filter @opsdesk/contracts generate
+
+# Fail when the generated API types are out of date
+contracts-check: contracts
+    git diff --exit-code -- packages/contracts || (echo "The API changed. Run 'just contracts' and commit packages/contracts." && exit 1)
 
 # Lint and check formatting
 lint:
@@ -63,7 +73,7 @@ test:
     pnpm test
     cd apps/api && uv run pytest --cov --cov-fail-under=90
 
-# Run end-to-end tests (builds the web app first)
+# Run end-to-end tests: the built web app against the API and the opsdesk_e2e database (see `just db-create`)
 e2e:
     pnpm --filter @opsdesk/web e2e
 
@@ -72,4 +82,4 @@ build:
     pnpm build
 
 # Everything CI runs, in the same order
-ci: lint typecheck test build e2e
+ci: contracts-check lint typecheck test build e2e

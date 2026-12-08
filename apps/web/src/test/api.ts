@@ -5,27 +5,32 @@ import type { Permission, Role } from "../lib/permissions";
 
 export interface Call {
   method: string;
+  /** The path after `/api/v1`, without the query string. */
   path: string;
-  headers: Record<string, string>;
+  query: URLSearchParams;
+  headers: Headers;
   body: unknown;
 }
 
 type Reply = { status?: number; body?: unknown } | ((call: Call) => { status?: number; body?: unknown });
 
 /**
- * Replaces `fetch` with a table of replies keyed by "METHOD /path" (the path after `/api/v1`).
+ * Replaces `fetch` with a table of replies keyed by "METHOD /path" (the path after `/api/v1`, no query string).
  * Returns the calls made, in order. A request with no reply fails the test with a clear message.
  */
 export function mockApi(routes: Record<string, Reply>): Call[] {
   const calls: Call[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string, init: RequestInit = {}) => {
+    vi.fn(async (request: Request) => {
+      const url = new URL(request.url);
+      const text = await request.text();
       const call: Call = {
-        method: init.method ?? "GET",
-        path: url.replace("/api/v1", ""),
-        headers: (init.headers ?? {}) as Record<string, string>,
-        body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+        method: request.method,
+        path: url.pathname.replace("/api/v1", ""),
+        query: url.searchParams,
+        headers: request.headers,
+        body: text ? JSON.parse(text) : undefined,
       };
       calls.push(call);
       const route = routes[`${call.method} ${call.path}`];

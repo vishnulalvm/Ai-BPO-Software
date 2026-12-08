@@ -1,6 +1,6 @@
 import { LogOut, Send, Trash2, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { api, errorMessage } from "../lib/api";
+import { client, errorMessage, unwrap, type Schemas } from "../lib/api";
 import { shortDate } from "../lib/format";
 import { ROLE_LABEL, ROLE_SUMMARY, grantableRoles, outranks, type Role } from "../lib/permissions";
 import { useCan, useMembership, useSession } from "../store/useSession";
@@ -9,23 +9,8 @@ import { ConfirmDialog } from "./Common";
 import { Button, IconButton } from "./ui/Button";
 import { Field, Select, TextInput } from "./ui/Fields";
 
-interface Member {
-  userId: string;
-  name: string;
-  email: string;
-  role: Role;
-  title: string;
-  joinedAt: string;
-}
-
-interface Invitation {
-  id: string;
-  email: string;
-  role: Role;
-  createdAt: string;
-  expiresAt: string;
-  expired: boolean;
-}
+type Member = Schemas["MemberOut"];
+type Invitation = Schemas["InvitationOut"];
 
 type Loaded =
   { state: "loading" } | { state: "failed"; message: string } | { state: "ready"; members: Member[]; invitations: Invitation[] };
@@ -36,8 +21,8 @@ const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 async function fetchTeam(withInvitations: boolean): Promise<Loaded> {
   try {
     const [members, invitations] = await Promise.all([
-      api<Member[]>("/members"),
-      withInvitations ? api<Invitation[]>("/invitations") : Promise.resolve([]),
+      unwrap(client.GET("/api/v1/members")),
+      withInvitations ? unwrap(client.GET("/api/v1/invitations")) : Promise.resolve([]),
     ]);
     return { state: "ready", members, invitations };
   } catch (failure) {
@@ -70,7 +55,7 @@ function InviteForm({ myRole, onInvited }: { myRole: Role; onInvited: () => void
     setSending(true);
     setError(null);
     try {
-      const created = await api<Invitation & { emailSent: boolean }>("/invitations", { method: "POST", body: { email: address, role } });
+      const created = await unwrap(client.POST("/api/v1/invitations", { body: { email: address, role } }));
       toast(
         created.emailSent
           ? `Invite sent to ${address}`
@@ -158,7 +143,7 @@ export function TeamPanel() {
 
   const changeRole = async (member: Member, role: Role) => {
     try {
-      await api(`/members/${member.userId}`, { method: "PATCH", body: { role } });
+      await unwrap(client.PATCH("/api/v1/members/{user_id}", { params: { path: { user_id: member.userId } }, body: { role } }));
       toast(`${member.name}'s role is now ${ROLE_LABEL[role]}`);
     } catch (failure) {
       toast(errorMessage(failure), "failure");
@@ -169,7 +154,7 @@ export function TeamPanel() {
   const remove = async (member: Member) => {
     const self = member.userId === me.id;
     try {
-      await api(`/members/${member.userId}`, { method: "DELETE" });
+      await unwrap(client.DELETE("/api/v1/members/{user_id}", { params: { path: { user_id: member.userId } } }));
       toast(self ? `You left ${company}` : `${member.name} removed from ${company}`, "info");
       if (self) await reloadSession();
       else reload();
@@ -180,7 +165,7 @@ export function TeamPanel() {
 
   const cancelInvite = async (invitation: Invitation) => {
     try {
-      await api(`/invitations/${invitation.id}`, { method: "DELETE" });
+      await unwrap(client.DELETE("/api/v1/invitations/{invitation_id}", { params: { path: { invitation_id: invitation.id } } }));
       toast(`Invite to ${invitation.email} cancelled`, "info");
     } catch (failure) {
       toast(errorMessage(failure), "failure");

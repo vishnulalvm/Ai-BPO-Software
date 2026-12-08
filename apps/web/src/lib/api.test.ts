@@ -1,51 +1,63 @@
 import { describe, expect, it, vi } from "vitest";
 import { mockApi, problem } from "../test/api";
-import { ApiError, api, errorMessage, setApiCompany, setTokenSource } from "./api";
+import { ApiError, client, errorMessage, setApiCompany, setTokenSource, unwrap } from "./api";
 
-describe("api", () => {
+describe("api client", () => {
   it("sends the session token and the active company", async () => {
     const calls = mockApi({ "GET /members": { body: [] } });
     setTokenSource(async () => "token-123");
     setApiCompany("company-1");
 
-    await api("/members");
+    await unwrap(client.GET("/api/v1/members"));
 
-    expect(calls[0]?.headers).toMatchObject({ Authorization: "Bearer token-123", "X-Company-ID": "company-1" });
+    expect(calls[0]?.headers.get("Authorization")).toBe("Bearer token-123");
+    expect(calls[0]?.headers.get("X-Company-ID")).toBe("company-1");
     setTokenSource(async () => null);
   });
 
   it("leaves both headers out when there is no session and no company", async () => {
     const calls = mockApi({ "GET /me": { body: {} } });
 
-    await api("/me");
+    await unwrap(client.GET("/api/v1/me"));
 
-    expect(calls[0]?.headers).not.toHaveProperty("Authorization");
-    expect(calls[0]?.headers).not.toHaveProperty("X-Company-ID");
+    expect(calls[0]?.headers.has("Authorization")).toBe(false);
+    expect(calls[0]?.headers.has("X-Company-ID")).toBe(false);
   });
 
   it("sends a JSON body and returns the parsed reply", async () => {
     const calls = mockApi({ "POST /companies": { status: 201, body: { role: "owner" } } });
 
-    const created = await api<{ role: string }>("/companies", { method: "POST", body: { name: "Acme" } });
+    const created = await unwrap(client.POST("/api/v1/companies", { body: { name: "Acme" } }));
 
     expect(created).toEqual({ role: "owner" });
     expect(calls[0]?.body).toEqual({ name: "Acme" });
-    expect(calls[0]?.headers["Content-Type"]).toBe("application/json");
+    expect(calls[0]?.headers.get("Content-Type")).toBe("application/json");
+  });
+
+  it("puts path and query parameters in the address", async () => {
+    const calls = mockApi({ "GET /tasks": { body: { items: [], nextCursor: null } }, "GET /tasks/t-1": { body: {} } });
+
+    await unwrap(client.GET("/api/v1/tasks", { params: { query: { status: ["failed", "paused"], limit: 20 } } }));
+    await unwrap(client.GET("/api/v1/tasks/{task_id}", { params: { path: { task_id: "t-1" } } }));
+
+    expect(calls[0]?.query.getAll("status")).toEqual(["failed", "paused"]);
+    expect(calls[0]?.query.get("limit")).toBe("20");
+    expect(calls[1]?.path).toBe("/tasks/t-1");
   });
 
   it("returns nothing for 204", async () => {
     mockApi({ "DELETE /members/u1": { status: 204 } });
 
-    await expect(api("/members/u1", { method: "DELETE" })).resolves.toBeUndefined();
+    await expect(unwrap(client.DELETE("/api/v1/members/{user_id}", { params: { path: { user_id: "u1" } } }))).resolves.toBeUndefined();
   });
 
   it("turns a problem reply into an error with the server's wording and code", async () => {
-    mockApi({ "POST /invitations": problem(409, "conflict", "This person is already a member of the company.") });
+    mockApi({ "POST /companies": problem(409, "conflict", "A company with this name already exists.") });
 
-    const error = await api("/invitations", { method: "POST", body: {} }).catch((e: unknown) => e);
+    const error = await unwrap(client.POST("/api/v1/companies", { body: { name: "Acme" } })).catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(ApiError);
-    expect(error).toMatchObject({ status: 409, code: "conflict", message: "This person is already a member of the company." });
+    expect(error).toMatchObject({ status: 409, code: "conflict", message: "A company with this name already exists." });
   });
 
   it("falls back to plain wording when the reply is not a problem document", async () => {
@@ -54,7 +66,7 @@ describe("api", () => {
       vi.fn(async () => new Response("<html>Bad gateway</html>", { status: 502 })),
     );
 
-    const error = await api("/me").catch((e: unknown) => e);
+    const error = await unwrap(client.GET("/api/v1/me")).catch((e: unknown) => e);
 
     expect(error).toMatchObject({ status: 502, code: "http-502", message: "The server had a problem. Try again in a moment." });
   });
@@ -67,7 +79,7 @@ describe("api", () => {
       }),
     );
 
-    const error = await api("/me").catch((e: unknown) => e);
+    const error = await unwrap(client.GET("/api/v1/me")).catch((e: unknown) => e);
 
     expect(error).toMatchObject({ status: 0, code: "network" });
     expect(errorMessage(error)).toBe("We couldn't reach the server. Check your connection and try again.");

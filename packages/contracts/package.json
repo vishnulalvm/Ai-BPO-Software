@@ -1,0 +1,19 @@
+{
+  "name": "@opsdesk/contracts",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "TypeScript types for the Opsdesk API, generated from its OpenAPI document. Do not edit by hand: run `just contracts`.",
+  "types": "./schema.d.ts",
+  "exports": {
+    ".": {
+      "types": "./schema.d.ts"
+    }
+  },
+  "scripts": {
+    "generate": "openapi-typescript openapi.json --output schema.d.ts --alphabetize"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.13.0"
+  }
+}

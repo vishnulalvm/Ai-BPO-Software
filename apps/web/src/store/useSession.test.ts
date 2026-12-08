@@ -1,6 +1,6 @@
 import { renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
-import { api } from "../lib/api";
+import { describe, expect, it } from "vitest";
+import { client, unwrap } from "../lib/api";
 import { ASHA, membership, mockApi, problem, signInAs } from "../test/api";
 import { useCan, useMembership, useSession } from "./useSession";
 
@@ -8,17 +8,15 @@ const state = () => useSession.getState();
 const northstar = membership("manager");
 const acme = membership("owner", "Acme Traders", "company-acme");
 
-describe("demo mode", () => {
-  it("allows everything and has no user", () => {
-    expect(state().status).toBe("demo");
-    expect(renderHook(() => useCan("company.delete")).result.current).toBe(true);
+describe("before the account loads", () => {
+  it("has no user and allows nothing", () => {
+    expect(state().status).toBe("idle");
+    expect(renderHook(() => useCan("tasks.create")).result.current).toBe(false);
     expect(renderHook(() => useMembership()).result.current).toBeNull();
   });
 });
 
 describe("load", () => {
-  beforeEach(() => useSession.setState({ status: "idle" }));
-
   it("loads the user and opens their first company", async () => {
     const calls = mockApi({ "GET /me": { body: { user: ASHA, memberships: [northstar, acme] } }, "GET /members": { body: [] } });
 
@@ -28,9 +26,9 @@ describe("load", () => {
     expect(localStorage.getItem("opsdesk-company")).toBe("company-northstar");
 
     // The first request is about no company; later ones are about the one that opened.
-    await api("/members");
-    expect(calls[0]?.headers).not.toHaveProperty("X-Company-ID");
-    expect(calls[1]?.headers["X-Company-ID"]).toBe("company-northstar");
+    await unwrap(client.GET("/api/v1/members"));
+    expect(calls[0]?.headers.has("X-Company-ID")).toBe(false);
+    expect(calls[1]?.headers.get("X-Company-ID")).toBe("company-northstar");
   });
 
   it("reopens the company used last time", async () => {
@@ -64,7 +62,12 @@ describe("load", () => {
 
     await state().load();
 
-    expect(state()).toMatchObject({ status: "failed", error: "Verify your email address, then sign in again.", user: null });
+    expect(state()).toMatchObject({
+      status: "failed",
+      error: "Verify your email address, then sign in again.",
+      errorCode: "email-not-verified",
+      user: null,
+    });
   });
 });
 
@@ -74,10 +77,10 @@ describe("companies", () => {
 
     state().switchCompany("company-acme");
     const calls = mockApi({ "GET /members": { body: [] } });
-    await api("/members");
+    await unwrap(client.GET("/api/v1/members"));
 
     expect(state().companyId).toBe("company-acme");
-    expect(calls[0]?.headers["X-Company-ID"]).toBe("company-acme");
+    expect(calls[0]?.headers.get("X-Company-ID")).toBe("company-acme");
     expect(localStorage.getItem("opsdesk-company")).toBe("company-acme");
   });
 

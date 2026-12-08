@@ -1,42 +1,13 @@
 import { create } from "zustand";
-import { api, errorMessage, setApiCompany } from "../lib/api";
-import { AUTH_ENABLED } from "../lib/auth";
-import type { Permission, Role } from "../lib/permissions";
+import { ApiError, client, errorMessage, setApiCompany, unwrap, type Schemas } from "../lib/api";
+import type { Permission } from "../lib/permissions";
 
-export interface SessionUser {
-  id: string;
-  email: string;
-  name: string;
-}
+export type SessionUser = Schemas["UserOut"];
+export type SessionCompany = Schemas["CompanyOut"];
+export type Membership = Schemas["MembershipOut"];
 
-export interface SessionCompany {
-  id: string;
-  slug: string;
-  name: string;
-  industry: string;
-  location: string;
-  timezone: string;
-  currency: string;
-  locale: string;
-}
-
-export interface Membership {
-  company: SessionCompany;
-  role: Role;
-  title: string;
-  permissions: Permission[];
-}
-
-interface Me {
-  user: SessionUser;
-  memberships: Membership[];
-}
-
-/**
- * `demo`: sign-in is off, every control is available.
- * `idle`: signed in, nothing loaded yet. `loading`, `ready` and `failed` follow the first request.
- */
-export type SessionStatus = "demo" | "idle" | "loading" | "ready" | "failed";
+/** `idle`: nothing loaded yet. `loading`, `ready` and `failed` follow the request for the account. */
+export type SessionStatus = "idle" | "loading" | "ready" | "failed";
 
 /** What the sign-in provider offers the rest of the app. Set by the sign-in layer. */
 export interface AccountActions {
@@ -47,6 +18,8 @@ export interface AccountActions {
 interface SessionState {
   status: SessionStatus;
   error: string | null;
+  /** The API's code for the failure, e.g. "unauthorized". */
+  errorCode: string | null;
   user: SessionUser | null;
   memberships: Membership[];
   companyId: string | null;
@@ -86,23 +59,24 @@ function pick(memberships: Membership[], preferred: string | null): string | nul
 }
 
 export const useSession = create<SessionState>()((set, get) => ({
-  status: AUTH_ENABLED ? "idle" : "demo",
+  status: "idle",
   error: null,
+  errorCode: null,
   user: null,
   memberships: [],
   companyId: null,
   account: null,
 
   load: async () => {
-    set({ status: "loading", error: null });
+    set({ status: "loading", error: null, errorCode: null });
     try {
-      const me = await api<Me>("/me");
+      const me = await unwrap(client.GET("/api/v1/me"));
       const companyId = pick(me.memberships, get().companyId ?? remembered());
       setApiCompany(companyId);
       remember(companyId);
       set({ status: "ready", user: me.user, memberships: me.memberships, companyId });
     } catch (error) {
-      set({ status: "failed", error: errorMessage(error) });
+      set({ status: "failed", error: errorMessage(error), errorCode: error instanceof ApiError ? error.code : null });
     }
   },
 
@@ -114,7 +88,7 @@ export const useSession = create<SessionState>()((set, get) => ({
   },
 
   createCompany: async (name) => {
-    const membership = await api<Membership>("/companies", { method: "POST", body: { name } });
+    const membership = await unwrap(client.POST("/api/v1/companies", { body: { name } }));
     set((s) => ({ memberships: [...s.memberships, membership] }));
     get().switchCompany(membership.company.id);
     return membership;
@@ -124,22 +98,21 @@ export const useSession = create<SessionState>()((set, get) => ({
 
   clear: () => {
     setApiCompany(null);
-    set({ status: AUTH_ENABLED ? "idle" : "demo", error: null, user: null, memberships: [], companyId: null });
+    set({ status: "idle", error: null, errorCode: null, user: null, memberships: [], companyId: null });
   },
 }));
 
-/** The membership for the company the user is working in. Null in demo mode. */
+/** The membership for the company the user is working in. Null until the account has loaded. */
 export function useMembership(): Membership | null {
   return useSession((s) => s.memberships.find((m) => m.company.id === s.companyId) ?? null);
 }
 
 /**
  * Whether the signed-in user may do something in the active company. Use it to hide controls;
- * the API checks every request again. Always true in demo mode.
+ * the API checks every request again.
  */
 export function useCan(permission: Permission): boolean {
   return useSession((s) => {
-    if (s.status === "demo") return true;
     const membership = s.memberships.find((m) => m.company.id === s.companyId);
     return membership?.permissions.includes(permission) ?? false;
   });

@@ -1,19 +1,8 @@
-/** Roles and permissions, mirroring `opsdesk_api.modules.identity.permissions`. The API is the authority. */
+/** Roles and permissions. The API is the authority: the lists of both come from its contract. */
+import type { Schemas } from "./api";
 
-export type Role = "owner" | "admin" | "manager" | "operator" | "viewer";
-
-export type Permission =
-  | "tasks.create"
-  | "tasks.manage"
-  | "chat.use"
-  | "schedules.manage"
-  | "approvals.decide"
-  | "agents.edit"
-  | "integrations.manage"
-  | "settings.edit"
-  | "members.manage"
-  | "billing.manage"
-  | "company.delete";
+export type Role = Schemas["Role"];
+export type Permission = Schemas["Permission"];
 
 /** Highest first. */
 export const ROLES: Role[] = ["owner", "admin", "manager", "operator", "viewer"];

@@ -248,13 +248,19 @@ export interface ProviderStatus {
   problem?: string;
 }
 
-/** File metadata only. The file itself is not uploaded yet: the server keeps its name with the task. */
+/**
+ * File metadata only. The file itself is not uploaded yet: the server keeps its name. `size` is 0 when it is
+ * not known (a file of a message that was loaded from the server).
+ */
 export interface Attachment {
   id: ID;
   name: string;
   size: number;
   type: string;
 }
+
+/** Where an agent's answer is. `stopped`: by the person, part way. `failed`: its text says why. */
+export type ChatState = "done" | "writing" | "stopped" | "failed";
 
 export interface ChatMessage {
   id: ID;
@@ -265,9 +271,11 @@ export interface ChatMessage {
   agentIds?: ID[];
   /** Agent replies: who replied. */
   agentId?: ID;
-  /** Agent replies: the task created from the request. */
+  /** Agent replies: the task the agent created for the request. */
   taskId?: ID;
-  /** Files sent with the message. Shown until the page reloads: the server keeps their names with the task. */
+  /** Agent replies: where the answer is. While it is `writing`, `text` is what has arrived so far. */
+  state: ChatState;
+  /** Files sent with the message. */
   attachments?: Attachment[];
   /** Sent from this browser and not yet confirmed by the server. */
   pending?: boolean;

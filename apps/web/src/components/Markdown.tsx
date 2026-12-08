@@ -1,0 +1,47 @@
+import ReactMarkdown, { type Components } from "react-markdown";
+
+/**
+ * Text an agent wrote, shown with its formatting.
+ *
+ * Only what an answer in a chat needs gets through: paragraphs, emphasis, lists, code, quotes and links.
+ * HTML in the text is never rendered. An image is left out (showing it would fetch an address the text
+ * chose), and a heading is shown as a line in bold.
+ */
+const ALLOWED = ["p", "br", "strong", "em", "ul", "ol", "li", "code", "pre", "blockquote", "a", "hr", "h1", "h2", "h3", "h4", "h5", "h6"];
+
+const Heading: Components["h1"] = ({ children }) => <p className="font-semibold">{children}</p>;
+
+const COMPONENTS: Components = {
+  // Links leave the app, and the page they open learns nothing about this one.
+  a: ({ href, children }) => (
+    <a href={href} target="_blank" rel="noreferrer noopener">
+      {children}
+    </a>
+  ),
+  h1: Heading,
+  h2: Heading,
+  h3: Heading,
+  h4: Heading,
+  h5: Heading,
+  h6: Heading,
+};
+
+const STYLE = [
+  "space-y-2 text-[0.9375rem] break-words text-ink",
+  "[&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:ps-5 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:ps-5",
+  "[&_a]:text-accent [&_a]:underline [&_a]:underline-offset-2",
+  "[&_code]:rounded [&_code]:bg-paper-2 [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.875em]",
+  "[&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-paper-2 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0",
+  "[&_blockquote]:border-s-2 [&_blockquote]:border-line-2 [&_blockquote]:ps-3 [&_blockquote]:text-ink-2",
+  "[&_hr]:border-line",
+].join(" ");
+
+export function Markdown({ text }: { text: string }) {
+  return (
+    <div className={STYLE}>
+      <ReactMarkdown allowedElements={ALLOWED} unwrapDisallowed skipHtml components={COMPONENTS}>
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
+}

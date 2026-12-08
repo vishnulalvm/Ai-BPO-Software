@@ -7,15 +7,20 @@ import {
   FileText,
   PanelLeft,
   Paperclip,
+  Pencil,
   Plus,
+  RotateCcw,
+  Square,
   SquareCheck,
   SquarePen,
   Trash2,
+  TriangleAlert,
   Upload,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
 import { AGENT_ICONS, AgentMark, StatusBadge } from "../components/Badges";
+import { Markdown } from "../components/Markdown";
 import { HUES, taskRef } from "../lib/selectors";
 import { Button, IconButton } from "../components/ui/Button";
 import { useDismiss } from "../components/ui/Menu";
@@ -26,7 +31,7 @@ import { useStore } from "../store/useStore";
 import type { Agent, Attachment, Chat, ChatMessage } from "../types";
 
 const MAX_FILES = 10;
-const NONE: string[] = [];
+const TITLE_MAX = 80;
 
 function fileSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -36,9 +41,44 @@ function fileSize(bytes: number) {
 
 /* ---------- Sidebar ---------- */
 
+/** A chat's title while it is being changed. Enter or leaving the field saves, Escape leaves it as it was. */
+function RenameChat({ chat, onDone }: { chat: Chat; onDone: () => void }) {
+  const renameChat = useStore((s) => s.renameChat);
+  const [title, setTitle] = useState(chat.title);
+  const left = useRef(false);
+
+  const save = () => {
+    if (left.current) return;
+    left.current = true;
+    void renameChat(chat.id, title);
+    onDone();
+  };
+
+  return (
+    <input
+      autoFocus
+      aria-label={`New title for ${chat.title}`}
+      value={title}
+      maxLength={TITLE_MAX}
+      onChange={(e) => setTitle(e.target.value)}
+      onFocus={(e) => e.target.select()}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") save();
+        if (e.key === "Escape") {
+          left.current = true;
+          onDone();
+        }
+      }}
+      className="h-9 w-full rounded-lg border border-accent/40 bg-surface px-2.5 text-label font-normal text-ink focus:outline-none"
+    />
+  );
+}
+
 function ChatSidebar({ activeId, onNavigate, onClose }: { activeId?: string; onNavigate: () => void; onClose: () => void }) {
   const chats = useStore((s) => s.chats);
   const deleteChat = useStore((s) => s.deleteChat);
+  const [renaming, setRenaming] = useState<string | null>(null);
 
   return (
     <div className="flex h-full flex-col">
@@ -65,33 +105,43 @@ function ChatSidebar({ activeId, onNavigate, onClose }: { activeId?: string; onN
       <p className="mt-5 px-4 pb-1.5 text-caption text-ink-2">Recents</p>
       <ul className="quiet-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {chats.length === 0 && <li className="px-2.5 py-2 text-caption text-ink-3">Your chats with agents show up here.</li>}
-        {chats.map((chat) => (
-          <li key={chat.id} className="group relative">
-            <a
-              href={href(`/chat/${chat.id}`)}
-              onClick={onNavigate}
-              aria-current={chat.id === activeId ? "page" : undefined}
-              className={cn(
-                "flex h-9 items-center rounded-lg ps-2.5 pe-9 text-label font-normal transition-colors",
-                chat.id === activeId ? "bg-surface text-ink shadow-card" : "text-ink-2 hover:bg-surface/70 hover:text-ink",
-              )}
-              title={chat.title}
-            >
-              <span className="truncate">{chat.title}</span>
-            </a>
-            <IconButton
-              label={`Delete chat ${chat.title}`}
-              size="sm"
-              className="absolute end-1 top-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 max-lg:opacity-100"
-              onClick={() => {
-                void deleteChat(chat.id);
-                if (chat.id === activeId) navigate("/chat");
-              }}
-            >
-              <Trash2 className="size-3.5" />
-            </IconButton>
-          </li>
-        ))}
+        {chats.map((chat) =>
+          chat.id === renaming ? (
+            <li key={chat.id}>
+              <RenameChat chat={chat} onDone={() => setRenaming(null)} />
+            </li>
+          ) : (
+            <li key={chat.id} className="group relative">
+              <a
+                href={href(`/chat/${chat.id}`)}
+                onClick={onNavigate}
+                aria-current={chat.id === activeId ? "page" : undefined}
+                className={cn(
+                  "flex h-9 items-center rounded-lg ps-2.5 pe-16 text-label font-normal transition-colors",
+                  chat.id === activeId ? "bg-surface text-ink shadow-card" : "text-ink-2 hover:bg-surface/70 hover:text-ink",
+                )}
+                title={chat.title}
+              >
+                <span className="truncate">{chat.title}</span>
+              </a>
+              <span className="absolute end-1 top-1 flex opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 max-lg:opacity-100">
+                <IconButton label={`Rename chat ${chat.title}`} size="sm" onClick={() => setRenaming(chat.id)}>
+                  <Pencil className="size-3.5" />
+                </IconButton>
+                <IconButton
+                  label={`Delete chat ${chat.title}`}
+                  size="sm"
+                  onClick={() => {
+                    void deleteChat(chat.id);
+                    if (chat.id === activeId) navigate("/chat");
+                  }}
+                >
+                  <Trash2 className="size-3.5" />
+                </IconButton>
+              </span>
+            </li>
+          ),
+        )}
       </ul>
     </div>
   );
@@ -180,8 +230,8 @@ function AgentPicker({
 }
 
 const PROMPTS = [
+  "What is waiting for my approval?",
   "Process this week's supplier invoices and flag duplicates",
-  "Prepare the weekly sales summary from the order book",
   "Check stock against reorder levels and draft purchase orders",
 ];
 
@@ -344,7 +394,7 @@ function Composer({
           }}
           onKeyDown={onKeyDown}
           aria-label="Message to your agents"
-          placeholder={selected.length ? "Describe the task…" : "Ask your agents to do something…"}
+          placeholder={selected.length ? "Ask a question or describe the work…" : "Ask your agents something…"}
           className="block max-h-50 min-h-11 w-full resize-none bg-transparent px-3 py-2.5 text-[0.9375rem] text-ink placeholder:text-ink-3 focus:outline-none"
         />
 
@@ -382,11 +432,11 @@ function Composer({
             >
               {(
                 [
-                  { value: "each", label: "Each does it", title: "Every agent gets its own copy of the task" },
+                  { value: "each", label: "Each answers", title: "Every agent answers for itself, and takes on its own task" },
                   {
                     value: "relay",
                     label: "One after another",
-                    title: "One task passed from agent to agent, in the order you picked them",
+                    title: "The first agent answers. A task it creates is passed on in the order you picked the agents",
                   },
                 ] as const
               ).map((opt) => (
@@ -479,7 +529,7 @@ function Composer({
         className={cn("mt-2 min-h-4 text-center text-caption", quickPick && !hint && "sr-only", hint ? "text-bad" : "text-ink-3")}
         aria-live="polite"
       >
-        {hint || "Each agent you choose gets its own task on the board."}
+        {hint || "Agents answer here. Work you ask for becomes a task on the board."}
       </p>
     </div>
   );
@@ -497,7 +547,7 @@ function AttachmentList({ files, align }: { files: Attachment[]; align: "start" 
           </span>
           <span className="min-w-0">
             <span className="block truncate text-label font-normal">{file.name}</span>
-            <span className="block text-caption text-ink-3">{fileSize(file.size)}</span>
+            {file.size > 0 && <span className="block text-caption text-ink-3">{fileSize(file.size)}</span>}
           </span>
         </span>
       ))}
@@ -533,7 +583,11 @@ function TaskLink({ taskId }: { taskId: string }) {
   );
 }
 
-function Message({ message, agents }: { message: ChatMessage; agents: Agent[] }) {
+function Message({ chatId, message, agents }: { chatId: string; message: ChatMessage; agents: Agent[] }) {
+  const stopAnswer = useStore((s) => s.stopAnswer);
+  const retryAnswer = useStore((s) => s.retryAnswer);
+  const [asking, setAsking] = useState(false);
+
   if (message.role === "user") {
     const to = (message.agentIds ?? []).map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => Boolean(a));
     return (
@@ -560,45 +614,102 @@ function Message({ message, agents }: { message: ChatMessage; agents: Agent[] })
   }
 
   const agent = agents.find((a) => a.id === message.agentId);
+  const name = agent?.name ?? "Removed agent";
+  const { state } = message;
+  // Written again, an answer could create its task a second time: the server refuses, so it is not offered.
+  const canRetry = (state === "failed" || state === "stopped") && !message.taskId;
+
+  const retry = async () => {
+    setAsking(true);
+    await retryAnswer(chatId, message.id);
+    setAsking(false);
+  };
+
   return (
     <div className="flex gap-3">
       {agent ? <AgentMark agent={agent} /> : <span className="size-8" />}
       <div className="min-w-0 flex-1">
         <p className="flex items-baseline gap-2">
-          <span className="text-label">{agent?.name ?? "Removed agent"}</span>
+          <span className="text-label">{name}</span>
           <time dateTime={message.at} className="text-caption text-ink-3">
             {clock(message.at)}
           </time>
         </p>
-        <p className="mt-0.5 text-[0.9375rem] text-ink">{message.text}</p>
+        <div className="mt-0.5">
+          {state === "failed" ? (
+            <p className="flex items-start gap-2 text-[0.9375rem] text-bad">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <span>
+                <span className="sr-only">No answer: </span>
+                {message.text}
+              </span>
+            </p>
+          ) : message.text ? (
+            <Markdown text={message.text} />
+          ) : (
+            state === "writing" && <Typing name={name} />
+          )}
+        </div>
+        {state === "stopped" && <p className="mt-1 text-caption text-ink-3">You stopped this answer.</p>}
         {message.taskId && <TaskLink taskId={message.taskId} />}
+        {state === "writing" && (
+          <Button
+            size="sm"
+            className="mt-2.5"
+            icon={<Square className="size-3 fill-current" />}
+            aria-label={`Stop ${name}'s answer`}
+            onClick={() => void stopAnswer(chatId, message.id)}
+          >
+            Stop
+          </Button>
+        )}
+        {canRetry && (
+          <Button
+            size="sm"
+            className="mt-2.5"
+            icon={<RotateCcw className="size-3.5" />}
+            aria-label={`Ask ${name} again`}
+            disabled={asking}
+            onClick={() => void retry()}
+          >
+            Try again
+          </Button>
+        )}
       </div>
     </div>
   );
 }
 
-function Typing({ agent }: { agent: Agent }) {
+/** An answer that has not begun: the agent's model is thinking, or looking something up. */
+function Typing({ name }: { name: string }) {
   return (
-    <div className="flex items-center gap-3" aria-live="polite">
-      <AgentMark agent={agent} />
-      <span className="flex items-center gap-1 rounded-lg bg-paper-2 px-3 py-2.5" aria-label={`${agent.name} is replying`}>
-        {[0, 1, 2].map((i) => (
-          <span key={i} className="size-1.5 animate-bounce rounded-full bg-ink-3" style={{ animationDelay: `${i * 120}ms` }} />
-        ))}
-      </span>
-    </div>
+    <span role="status" aria-label={`${name} is replying`} className="inline-flex items-center gap-1 rounded-lg bg-paper-2 px-3 py-2.5">
+      {[0, 1, 2].map((i) => (
+        <span key={i} className="size-1.5 animate-bounce rounded-full bg-ink-3" style={{ animationDelay: `${i * 120}ms` }} />
+      ))}
+    </span>
   );
 }
 
+/** How close to the end of the thread still counts as "reading the newest". */
+const NEAR_END_PX = 160;
+
 function Thread({ chat }: { chat: Chat }) {
   const agents = useStore((s) => s.agents);
-  const typing = useStore((s) => s.typing[chat.id] ?? NONE);
   const earlier = useChatMessages(chat);
   const end = useRef<HTMLDivElement>(null);
+  /** How much of the answers that are being written has arrived. */
+  const arriving = chat.messages.reduce((sum, m) => sum + (m.state === "writing" ? m.text.length : 0), 0);
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
-  }, [chat.messages.length, typing.length]);
+  }, [chat.messages.length]);
+
+  useEffect(() => {
+    // While an answer grows the thread follows it, unless the person has scrolled up to read.
+    const box = end.current?.closest("[data-thread]");
+    if (box && box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END_PX) end.current?.scrollIntoView({ block: "end" });
+  }, [arriving]);
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-8">
@@ -617,13 +728,9 @@ function Thread({ chat }: { chat: Chat }) {
       )}
       {chat.messages.map((m) => (
         <div key={m.id} className="animate-rise-in">
-          <Message message={m} agents={agents} />
+          <Message chatId={chat.id} message={m} agents={agents} />
         </div>
       ))}
-      {typing.map((id) => {
-        const agent = agents.find((a) => a.id === id);
-        return agent ? <Typing key={id} agent={agent} /> : null;
-      })}
       <div ref={end} />
     </div>
   );
@@ -672,7 +779,7 @@ export function ChatPage({ chatId }: { chatId?: string }) {
 
         {chat ? (
           <>
-            <div className="quiet-scroll min-h-0 flex-1 overflow-y-auto">
+            <div data-thread className="quiet-scroll min-h-0 flex-1 overflow-y-auto">
               <Thread chat={chat} />
             </div>
             <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-3">
@@ -693,7 +800,7 @@ export function ChatPage({ chatId }: { chatId?: string }) {
               What should your agents work on?
             </h1>
             <p className="relative mb-8 animate-rise-in text-center text-body text-ink-2 [animation-delay:60ms]">
-              Pick one or more agents, describe the task and attach any files. {enabledCount === 0 && "You need an agent first."}
+              Pick one or more agents, then ask a question or describe the work. {enabledCount === 0 && "You need an agent first."}
             </p>
             <div className="relative w-full max-w-3xl animate-rise-in [animation-delay:100ms]">
               {enabledCount === 0 ? (

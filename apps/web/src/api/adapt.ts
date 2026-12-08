@@ -244,9 +244,14 @@ export const toChatMessages = (messages: Schemas["ChatMessageOut"][]): ChatMessa
     at: message.at,
     role: message.role,
     text: message.text,
+    state: message.state,
     agentIds: message.agentIds.length ? message.agentIds : undefined,
     agentId: optional(message.agentId),
     taskId: optional(message.taskId),
+    // The server keeps the names. A message sent from this browser also knows the sizes (see the store).
+    attachments: message.attachments.length
+      ? message.attachments.map((name, index) => ({ id: `${message.id}:${index}`, name, size: 0, type: "" }))
+      : undefined,
   }));
 
 export function toSchedule(schedule: Schemas["ScheduleOut"]): Schedule {

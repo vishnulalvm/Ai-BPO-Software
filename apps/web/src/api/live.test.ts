@@ -3,7 +3,20 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useSession } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import { ASHA, eventStream, membership, mockApi, problem, signInAs } from "../test/api";
-import { AGENT, APPROVAL, CHAT_DETAIL, COMPANY, PROVIDERS, SETTINGS, TASK_DETAIL, WORKFLOW, replies } from "../test/replies";
+import {
+  AGENT,
+  APPROVAL,
+  CHAT,
+  CHAT_DETAIL,
+  COMPANY,
+  PROVIDERS,
+  SETTINGS,
+  TASK_DETAIL,
+  WORKFLOW,
+  answered,
+  replies,
+  said,
+} from "../test/replies";
 import { toWorkspace } from "./adapt";
 import { followCompany } from "./live";
 
@@ -247,6 +260,44 @@ describe("live updates", () => {
     stream.send("chat.deleted", { id: "chat-1" });
 
     await waitFor(() => expect(state().chats).toEqual([]));
+  });
+
+  it("writes an answer as its pieces arrive, without reading the chat", async () => {
+    const writing = { ...CHAT, messages: [said("m1", "Is the rent paid?"), answered("m2", "", { state: "writing", replyTo: "m1" })] };
+    const { stream, reads } = follow({ "GET /chats/chat-1": { body: writing } });
+    stream.send("chat.message", { id: "chat-1" });
+    await waitFor(() => expect(state().chats[0]!.messages).toHaveLength(2));
+
+    stream.send("chat.delta", { id: "chat-1", message: "m2", at: 0, text: "The rent" });
+    stream.send("chat.delta", { id: "chat-1", message: "m2", at: 8, text: " is paid." });
+
+    await waitFor(() => expect(state().chats[0]!.messages[1]).toMatchObject({ text: "The rent is paid.", state: "writing" }));
+    await pause();
+    expect(reads("/chats/chat-1")).toBe(1);
+  });
+
+  it("reads the chat again when pieces of an answer were missed", async () => {
+    let saved = "";
+    const { stream, reads } = follow({
+      "GET /chats/chat-1": () => ({
+        body: { ...CHAT, messages: [said("m1", "Is the rent paid?"), answered("m2", saved, { state: "writing", replyTo: "m1" })] },
+      }),
+    });
+    stream.send("chat.message", { id: "chat-1" });
+    await waitFor(() => expect(state().chats[0]!.messages).toHaveLength(2));
+
+    // The connection was away for the first pieces. The server has saved the text so far.
+    saved = "The rent is";
+    stream.send("chat.delta", { id: "chat-1", message: "m2", at: 11, text: " paid." });
+
+    await waitFor(() => expect(state().chats[0]!.messages[1]!.text).toBe("The rent is"));
+    expect(reads("/chats/chat-1")).toBe(2);
+
+    // A piece that says nothing this page understands changes nothing.
+    stream.send("chat.delta", { id: "chat-1", message: "m2" });
+    stream.send("chat.delta", { id: "chat-1", message: "m2", at: 11, text: " paid." });
+    await waitFor(() => expect(state().chats[0]!.messages[1]!.text).toBe("The rent is paid."));
+    expect(reads("/chats/chat-1")).toBe(2);
   });
 
   it("removes a chat that is gone by the time it is read", async () => {

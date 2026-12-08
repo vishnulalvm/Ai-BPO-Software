@@ -137,12 +137,35 @@ export const APPROVAL: Schemas["ApprovalOut"] = {
 
 export const CHAT: Schemas["ChatOut"] = { id: "chat-1", title: "Chase overdue invoices", createdAt: AT, updatedAt: AT };
 
+type ChatMessageOut = Schemas["ChatMessageOut"];
+
+/** A person's message to the accounts agent, as the API sends it. */
+export const said = (id: string, text: string, more: Partial<ChatMessageOut> = {}): ChatMessageOut => ({
+  id,
+  at: AT,
+  role: "user",
+  text,
+  state: "done",
+  agentIds: [AGENT.id],
+  attachments: [],
+  agentId: null,
+  replyTo: null,
+  taskId: null,
+  ...more,
+});
+
+/** The accounts agent's answer, as the API sends it. Finished unless `more` says where it is. */
+export const answered = (id: string, text: string, more: Partial<ChatMessageOut> = {}): ChatMessageOut => ({
+  ...said(id, text),
+  role: "agent",
+  agentIds: [],
+  agentId: AGENT.id,
+  ...more,
+});
+
 export const CHAT_DETAIL: Schemas["ChatDetail"] = {
   ...CHAT,
-  messages: [
-    { id: "m1", at: AT, role: "user", text: "Chase the overdue invoices", agentIds: [AGENT.id], agentId: null, taskId: null },
-    { id: "m2", at: AT, role: "agent", text: "I made a task for it.", agentIds: [], agentId: AGENT.id, taskId: TASK.id },
-  ],
+  messages: [said("m1", "Chase the overdue invoices"), answered("m2", "I made a task for it.", { replyTo: "m1", taskId: TASK.id })],
 };
 
 /** Opsdesk pays the providers and has an account with each. Claude is the one that is switched on. */

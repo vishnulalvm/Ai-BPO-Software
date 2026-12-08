@@ -119,6 +119,11 @@ interface Actions {
     input: { text: string; agentIds: string[]; attachments: Attachment[]; mode?: "each" | "relay" },
   ) => Promise<Saved<string>>;
   deleteChat: (chatId: string) => Promise<void>;
+  renameChat: (chatId: string, title: string) => Promise<void>;
+  /** Stops an answer that is being written. What was written stays. */
+  stopAnswer: (chatId: string, messageId: string) => Promise<void>;
+  /** Asks again for an answer that failed or was stopped. It is written anew in the same place. */
+  retryAnswer: (chatId: string, messageId: string) => Promise<void>;
 
   addSchedule: (input: {
     title: string;
@@ -168,6 +173,11 @@ interface Actions {
   receiveActivity: (event: ActivityEvent) => void;
   /** A chat with its messages. */
   receiveChat: (chat: Chat) => void;
+  /**
+   * A piece of an answer that is being written: `text` goes at character `at` of the answer. False when the
+   * piece does not fit what is shown (some were missed), so the chat has to be read again.
+   */
+  receiveChatDelta: (chatId: string, messageId: string, at: number, text: string) => boolean;
   forgetChat: (chatId: string) => void;
   /** Members, roles or invitations changed. */
   teamChanged: () => void;
@@ -204,8 +214,6 @@ type State = Workspace & {
   drawerTaskId: string | null;
   handoffTaskId: string | null;
   toasts: Toast[];
-  /** Agents whose reply is on its way, per chat. */
-  typing: Record<string, string[]>;
 } & Actions;
 
 const DEFAULT_STATUS_LABELS: Settings["statusLabels"] = {
@@ -358,6 +366,14 @@ export const useStore = create<State>()((set, get) => {
     return { ok: false, message, error };
   };
 
+  /** Changes one message of a chat that is shown. */
+  const patchMessage = (chatId: string, messageId: string, change: Partial<ChatMessage>) =>
+    set((s) => ({
+      chats: s.chats.map((c) =>
+        c.id === chatId ? { ...c, messages: c.messages.map((m) => (m.id === messageId ? { ...m, ...change } : m)) } : c,
+      ),
+    }));
+
   /**
    * Changes one thing: shows the change at once, saves it, then shows what the server stored. If the save
    * fails, the thing goes back to what the server last confirmed and the person is told why.
@@ -431,7 +447,6 @@ export const useStore = create<State>()((set, get) => {
     drawerTaskId: null,
     handoffTaskId: null,
     toasts: [],
-    typing: {},
 
     openTask: (taskId) => set({ drawerTaskId: taskId }),
 
@@ -511,20 +526,26 @@ export const useStore = create<State>()((set, get) => {
       const body: Schemas["ChatSend"] = { text: text.trim(), agentIds, attachments: attachments.map((file) => file.name), mode };
       const pendingId = uid("pending");
       if (chatId) {
-        // In a chat that is open, the message shows at once and the agents it went to appear to be typing.
-        const mine: ChatMessage = { id: pendingId, at: nowIso(), role: "user", text: body.text, agentIds, attachments, pending: true };
-        set((s) => ({
-          chats: s.chats.map((c) => (c.id === chatId ? { ...c, messages: [...c.messages, mine] } : c)),
-          typing: { ...s.typing, [chatId]: mode === "relay" ? agentIds.slice(0, 1) : agentIds },
-        }));
+        // In a chat that is open, the message shows at once.
+        const mine: ChatMessage = {
+          id: pendingId,
+          at: nowIso(),
+          role: "user",
+          text: body.text,
+          state: "done",
+          agentIds,
+          attachments,
+          pending: true,
+        };
+        set((s) => ({ chats: s.chats.map((c) => (c.id === chatId ? { ...c, messages: [...c.messages, mine] } : c)) }));
       }
       try {
         // Messages to one chat go out in order. Live updates of the chat wait until they are through.
         const sent = await (chatId ? inOrder(`chat:${chatId}`, () => api.sendChatMessage(chatId, body)) : api.sendChatMessage(null, body));
-        // The server keeps the files' names with the task. The message shows them until the page reloads.
+        // The reply holds the message and an empty answer for each agent that will write one. The answers
+        // arrive piece by piece (receiveChatDelta). The server keeps the files' names; here their sizes are known too.
         const messages = toChatMessages(sent.messages).map((m) => (m.role === "user" && attachments.length ? { ...m, attachments } : m));
         const added = new Set(messages.map((m) => m.id));
-        putTasks(sent.tasks.map(toTaskDetail));
         set((s) => {
           const open = s.chats.find((c) => c.id === sent.chat.id);
           const earlier = (open?.messages ?? []).filter((m) => m.id !== pendingId && !added.has(m.id));
@@ -533,14 +554,13 @@ export const useStore = create<State>()((set, get) => {
             messages: [...earlier, ...messages],
             messagesLoaded: open ? open.messagesLoaded : true,
           };
-          return { chats: [chat, ...s.chats.filter((c) => c.id !== chat.id)], typing: { ...s.typing, [chat.id]: [] } };
+          return { chats: [chat, ...s.chats.filter((c) => c.id !== chat.id)] };
         });
         return ok(sent.chat.id);
       } catch (error) {
         if (chatId) {
           set((s) => ({
             chats: s.chats.map((c) => (c.id === chatId ? { ...c, messages: c.messages.filter((m) => m.id !== pendingId) } : c)),
-            typing: { ...s.typing, [chatId]: [] },
           }));
         }
         // The composer puts the words back and shows why, so nothing typed is lost.
@@ -557,6 +577,47 @@ export const useStore = create<State>()((set, get) => {
         await api.deleteChat(chatId);
       } catch (error) {
         set((s) => ({ chats: [...s.chats.slice(0, index), chat, ...s.chats.slice(index)] }));
+        failed(error);
+      }
+    },
+
+    renameChat: async (chatId, title) => {
+      const before = get().chats.find((c) => c.id === chatId)?.title;
+      const next = title.trim();
+      if (before === undefined || !next || next === before) return;
+      const show = (shown: string) => set((s) => ({ chats: s.chats.map((c) => (c.id === chatId ? { ...c, title: shown } : c)) }));
+      show(next);
+      try {
+        show((await inOrder(`chat:${chatId}`, () => api.renameChat(chatId, next))).title);
+      } catch (error) {
+        show(before);
+        failed(error);
+      }
+    },
+
+    stopAnswer: async (chatId, messageId) => {
+      const shown = get()
+        .chats.find((c) => c.id === chatId)
+        ?.messages.find((m) => m.id === messageId);
+      if (shown?.state !== "writing") return;
+      // Shown at once: the pieces that are still on their way are left out from here on.
+      patchMessage(chatId, messageId, { state: "stopped" });
+      try {
+        const [stored] = toChatMessages([await inOrder(`chat:${chatId}`, () => api.stopChatAnswer(chatId, messageId))]);
+        // Stopped: the text that was written is read once the server has saved the last of it (chat.message).
+        // Anything else: the answer had ended before the stop arrived.
+        if (stored && stored.state !== "stopped") patchMessage(chatId, messageId, stored);
+      } catch (error) {
+        patchMessage(chatId, messageId, { state: "writing" });
+        failed(error);
+      }
+    },
+
+    retryAnswer: async (chatId, messageId) => {
+      try {
+        const [stored] = toChatMessages([await inOrder(`chat:${chatId}`, () => api.retryChatAnswer(chatId, messageId))]);
+        if (stored) patchMessage(chatId, messageId, stored);
+      } catch (error) {
         failed(error);
       }
     },
@@ -869,10 +930,13 @@ export const useStore = create<State>()((set, get) => {
         const local = new Map(shown.map((m) => [m.id, m]));
         const fetched = new Set(chat.messages.map((m) => m.id));
         const messages = [
-          // The server keeps a message's file names with the task, not with the message. Keep the ones shown here.
           ...chat.messages.map((m) => {
-            const attachments = local.get(m.id)?.attachments;
-            return attachments ? { ...m, attachments } : m;
+            const here = local.get(m.id);
+            if (!here) return m;
+            // An answer that is being written: the pieces that arrived here can be ahead of what was read.
+            const text = m.state === "writing" && here.state === "writing" && here.text.length > m.text.length ? here.text : m.text;
+            // A message sent from this browser knows its files' sizes. The server keeps their names.
+            return { ...m, text, attachments: here.attachments ?? m.attachments };
           }),
           // A message that is being sent right now.
           ...shown.filter((m) => m.pending && !fetched.has(m.id)),
@@ -880,6 +944,21 @@ export const useStore = create<State>()((set, get) => {
         // First in the list: the chat with the newest message.
         return { chats: [{ ...chat, messages, messagesLoaded: true }, ...s.chats.filter((c) => c.id !== chat.id)] };
       }),
+
+    receiveChatDelta: (chatId, messageId, at, text) => {
+      const chat = get().chats.find((c) => c.id === chatId);
+      // A chat that is not open here reads its messages, as they are then, when it is opened.
+      if (!chat || chat.messagesLoaded === false) return true;
+      const message = chat.messages.find((m) => m.id === messageId);
+      if (!message) return false;
+      // Not being written here: stopped a moment ago, or a piece that comes late.
+      if (message.state !== "writing") return true;
+      // The server counts in characters and a string here in UTF-16 units: an emoji is one there, two here.
+      const shown = Array.from(message.text);
+      if (at > shown.length) return false;
+      patchMessage(chatId, messageId, { text: shown.slice(0, at).join("") + text });
+      return true;
+    },
 
     forgetChat: (chatId) => set((s) => ({ chats: s.chats.filter((c) => c.id !== chatId) })),
 
@@ -892,7 +971,7 @@ export const useStore = create<State>()((set, get) => {
         ...workspace,
         workspaceId,
         // Loading the same company again keeps the person where they were: the open task stays open.
-        ...(s.workspaceId === workspaceId ? {} : { drawerTaskId: null, handoffTaskId: null, typing: {} }),
+        ...(s.workspaceId === workspaceId ? {} : { drawerTaskId: null, handoffTaskId: null }),
       })),
 
     reload: () => set((s) => ({ reloads: s.reloads + 1 })),

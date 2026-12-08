@@ -64,6 +64,19 @@ export const sendChatMessage = (chatId: string | null, body: Schemas["ChatSend"]
 
 export const deleteChat = (chatId: string) => unwrap(client.DELETE("/api/v1/chats/{chat_id}", { params: { path: { chat_id: chatId } } }));
 
+export const renameChat = (chatId: string, title: string) =>
+  unwrap(client.PATCH("/api/v1/chats/{chat_id}", { params: { path: { chat_id: chatId } }, body: { title } }));
+
+const answer = (chatId: string, messageId: string) => ({ params: { path: { chat_id: chatId, message_id: messageId } } });
+
+/** Stops an answer that is being written. What was written stays. */
+export const stopChatAnswer = (chatId: string, messageId: string) =>
+  unwrap(client.POST("/api/v1/chats/{chat_id}/messages/{message_id}/stop", answer(chatId, messageId)));
+
+/** Asks again for an answer that failed or was stopped. */
+export const retryChatAnswer = (chatId: string, messageId: string) =>
+  unwrap(client.POST("/api/v1/chats/{chat_id}/messages/{message_id}/retry", answer(chatId, messageId)));
+
 // Agents
 
 export const createAgent = (body: Schemas["AgentCreate"]) => once((params) => unwrap(client.POST("/api/v1/agents", { params, body })));

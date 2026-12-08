@@ -35,10 +35,17 @@ import {
   fetchTaskCounts,
 } from "./workspace";
 
-/** What an event carries: the id of what changed, or for the activity feed the new line itself. */
+/**
+ * What an event carries: the id of what changed. Two kinds carry the change itself, because reading it again
+ * would be too slow or too much: the activity feed's new line, and a piece of an answer that is being written
+ * in a chat (`message`, `at`, `text`).
+ */
 interface EventData {
   id?: string | null;
   activity?: Schemas["ActivityEventOut"];
+  message?: string;
+  at?: number;
+  text?: string;
 }
 
 /** Several events about one thing within this time lead to one read. */
@@ -165,7 +172,7 @@ export function followCompany(position: number): () => void {
   };
 
   const onEvent = (type: string, data: unknown) => {
-    const { id, activity } = (data ?? {}) as EventData;
+    const { id, activity, message, at, text } = (data ?? {}) as EventData;
     const [family] = type.split(".");
     if (family === "task" && id) {
       refresh(`task:${id}`, refreshTask(id));
@@ -180,7 +187,11 @@ export function followCompany(position: number): () => void {
     } else if (family === "integration") refresh("integrations", refreshIntegrations);
     else if (family === "member" || family === "invitation") refresh(`team:${id ?? ""}`, refreshTeam(id ?? undefined));
     else if (type === "chat.deleted" && id) store().forgetChat(id);
-    else if (family === "chat" && id) refresh(`chat:${id}`, refreshChat(id));
+    else if (type === "chat.delta") {
+      // The next piece of an answer. When pieces were missed, the chat is read again: it holds the text so far.
+      const fits = id && message && typeof at === "number" && typeof text === "string";
+      if (fits && !store().receiveChatDelta(id, message, at, text)) refresh(`chat:${id}`, refreshChat(id));
+    } else if (family === "chat" && id) refresh(`chat:${id}`, refreshChat(id));
     else if (type === "activity.created" && activity) store().receiveActivity(toActivity(activity));
     // Anything else is from a newer server than this page. A reload of the page will know it.
   };

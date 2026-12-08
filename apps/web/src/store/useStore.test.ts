@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { toWorkspace } from "../api/adapt";
+import { toChatMessages, toWorkspace } from "../api/adapt";
 import type { Schemas } from "../lib/api";
 import { ASHA, mockApi, problem, signInAs } from "../test/api";
-import { AGENT, APPROVAL, CHAT, COMPANY, SETTINGS, TASK_DETAIL, WORKFLOW, replies } from "../test/replies";
+import { AGENT, APPROVAL, CHAT, COMPANY, SETTINGS, TASK_DETAIL, WORKFLOW, answered, replies, said } from "../test/replies";
 import { useSession } from "./useSession";
 import { saving, savesSettled, useStore } from "./useStore";
 
@@ -281,15 +281,12 @@ describe("addTask", () => {
 describe("sendChat", () => {
   const reply = (chat: Schemas["ChatOut"]): Schemas["ChatSentOut"] => ({
     chat: { ...chat, updatedAt: AT },
-    messages: [
-      { id: "m10", at: AT, role: "user", text: "Pay rent", agentIds: [AGENT.id], agentId: null, taskId: null },
-      { id: "m11", at: AT, role: "agent", text: "Got it. I've added this to my queue.", agentIds: [], agentId: AGENT.id, taskId: "task-2" },
-    ],
-    tasks: [stored({ id: "task-2", ref: "ACC-7843", title: "Pay rent", status: "queued" })],
+    // The answer is still to be written.
+    messages: [said("m10", "Pay rent", { attachments: ["rent.pdf"] }), answered("m11", "", { state: "writing", replyTo: "m10" })],
   });
   const message = { text: " Pay rent ", agentIds: [AGENT.id], attachments: [] };
 
-  it("starts a chat with the message, the reply and the task", async () => {
+  it("starts a chat with the message and an answer that is still to be written", async () => {
     const calls = mockApi({
       "POST /chats": { status: 201, body: reply({ id: "chat-2", title: "Pay rent", createdAt: AT, updatedAt: AT }) },
     });
@@ -300,8 +297,12 @@ describe("sendChat", () => {
     expect(calls[0]!.body).toEqual({ text: "Pay rent", agentIds: [AGENT.id], attachments: [], mode: "each" });
     expect(state().chats.map((c) => c.id)).toEqual(["chat-2", "chat-1"]);
     expect(state().chats[0]).toMatchObject({ messagesLoaded: true });
-    expect(state().chats[0]!.messages.map((m) => m.id)).toEqual(["m10", "m11"]);
-    expect(state().tasks[0]!.id).toBe("task-2");
+    expect(state().chats[0]!.messages.map((m) => [m.id, m.state, m.text])).toEqual([
+      ["m10", "done", "Pay rent"],
+      ["m11", "writing", ""],
+    ]);
+    // A message is not a task: the agent creates one when it is asked to do something.
+    expect(state().tasks.map((t) => t.id)).toEqual(["task-1"]);
   });
 
   it("shows a message in an open chat at once, then replaces it with the stored one", async () => {
@@ -311,15 +312,14 @@ describe("sendChat", () => {
 
     const saving = state().sendChat("chat-1", { ...message, attachments: [file] });
 
-    expect(state().chats[0]!.messages).toMatchObject([{ text: "Pay rent", pending: true }]);
-    expect(state().typing["chat-1"]).toEqual([AGENT.id]);
+    expect(state().chats[0]!.messages).toMatchObject([{ text: "Pay rent", pending: true, state: "done" }]);
     await saving;
 
     expect(calls[0]!.body).toMatchObject({ attachments: ["rent.pdf"] });
     expect(state().chats[0]!.messages.map((m) => m.id)).toEqual(["m10", "m11"]);
+    // The file as it was picked here, with its size. The server keeps its name.
     expect(state().chats[0]!.messages[0]).toMatchObject({ attachments: [file] });
     expect(state().chats[0]!.messages[0]!.pending).toBeUndefined();
-    expect(state().typing["chat-1"]).toEqual([]);
   });
 
   it("takes the message out again and hands back the reason when it was not sent", async () => {
@@ -330,7 +330,6 @@ describe("sendChat", () => {
 
     expect(saved).toMatchObject({ ok: false, message: "Something went wrong on our side. Try again in a moment." });
     expect(state().chats[0]!.messages).toEqual([]);
-    expect(state().typing["chat-1"]).toEqual([]);
     expect(state().toasts).toHaveLength(0); // the composer shows it
   });
 
@@ -338,13 +337,30 @@ describe("sendChat", () => {
     mockApi({ "POST /chats/chat-1/messages": { status: 201, body: reply(CHAT) } });
     await state().sendChat("chat-1", message);
 
-    state().setChatMessages("chat-1", [
-      { id: "m1", at: AT, role: "user", text: "Earlier" },
-      { id: "m10", at: AT, role: "user", text: "Pay rent" },
-      { id: "m11", at: AT, role: "agent", text: "Got it. I've added this to my queue." },
-    ]);
+    state().setChatMessages("chat-1", toChatMessages([said("m1", "Earlier"), said("m10", "Pay rent"), answered("m11", "On it.")]));
 
     expect(state().chats[0]!.messages.map((m) => m.id)).toEqual(["m1", "m10", "m11"]);
+  });
+
+  it("renames a chat at once, and puts the old title back when the server refuses", async () => {
+    const calls = mockApi({ "PATCH /chats/chat-1": { body: { ...CHAT, title: "Rent, December" } } });
+
+    const saving = state().renameChat("chat-1", "  Rent, December  ");
+    expect(state().chats[0]!.title).toBe("Rent, December");
+    await saving;
+
+    expect(calls[0]!.body).toEqual({ title: "Rent, December" });
+    expect(state().chats[0]!.title).toBe("Rent, December");
+
+    // The same title, or none, asks the server nothing.
+    await state().renameChat("chat-1", "Rent, December");
+    await state().renameChat("chat-1", "   ");
+    expect(calls).toHaveLength(1);
+
+    mockApi({ "PATCH /chats/chat-1": DOWN });
+    await state().renameChat("chat-1", "Deposit");
+    expect(state().chats[0]!.title).toBe("Rent, December");
+    expect(lastToast()?.tone).toBe("failure");
   });
 
   it("deletes a chat, and brings it back when the server refuses", async () => {
@@ -358,6 +374,146 @@ describe("sendChat", () => {
     await state().deleteChat("chat-1");
     expect(state().chats.map((c) => c.id)).toEqual(["chat-1"]);
     expect(lastToast()?.tone).toBe("failure");
+  });
+});
+
+describe("an answer that is being written", () => {
+  const answer = () => state().chats[0]!.messages.find((m) => m.id === "m2")!;
+  /** The chat is open, and the agent has begun to answer. */
+  const open = (more: Partial<Schemas["ChatMessageOut"]> = {}) =>
+    useStore.setState({
+      chats: [
+        {
+          ...state().chats[0]!,
+          messagesLoaded: true,
+          messages: toChatMessages([
+            said("m1", "Is the rent paid?"),
+            answered("m2", "The rent", { state: "writing", replyTo: "m1", ...more }),
+          ]),
+        },
+      ],
+    });
+
+  it("grows by the pieces that arrive", () => {
+    open({ text: "" });
+
+    expect(state().receiveChatDelta("chat-1", "m2", 0, "The rent")).toBe(true);
+    expect(state().receiveChatDelta("chat-1", "m2", 8, " is paid.")).toBe(true);
+
+    expect(answer()).toMatchObject({ text: "The rent is paid.", state: "writing" });
+  });
+
+  it("takes back what a failed try had written", () => {
+    open({ text: "The rent was paid on the" });
+
+    // The model was asked again: the answer starts over from where the two tries agree.
+    state().receiveChatDelta("chat-1", "m2", 9, "is not paid yet.");
+
+    expect(answer().text).toBe("The rent is not paid yet.");
+  });
+
+  it("counts characters the way the server does", () => {
+    open({ text: "Paid 🧾" });
+
+    // An emoji is one character on the server and two units of a string here.
+    state().receiveChatDelta("chat-1", "m2", 6, " on 2 December");
+
+    expect(answer().text).toBe("Paid 🧾 on 2 December");
+  });
+
+  it("says so when pieces were missed, and leaves the text alone", () => {
+    open();
+
+    expect(state().receiveChatDelta("chat-1", "m2", 20, " paid.")).toBe(false);
+    expect(state().receiveChatDelta("chat-1", "m9", 0, "Hello")).toBe(false); // an answer this window has not seen
+
+    expect(answer().text).toBe("The rent");
+  });
+
+  it("leaves out pieces for an answer that is not being written here, or for a chat that is not open", () => {
+    open({ state: "stopped" });
+    expect(state().receiveChatDelta("chat-1", "m2", 8, " is paid.")).toBe(true);
+    expect(answer().text).toBe("The rent");
+
+    useStore.setState({ chats: [{ ...state().chats[0]!, messages: [], messagesLoaded: false }] });
+    expect(state().receiveChatDelta("chat-1", "m2", 0, "The")).toBe(true);
+    expect(state().receiveChatDelta("chat-9", "m2", 0, "The")).toBe(true);
+    expect(state().chats[0]!.messages).toEqual([]);
+  });
+
+  it("keeps the pieces that are ahead of a chat read a moment ago, until the answer is finished", () => {
+    open({ text: "The rent is paid" });
+    const read = (text: string, state_: Schemas["ChatState"]) =>
+      state().receiveChat({
+        ...state().chats[0]!,
+        messages: toChatMessages([said("m1", "Is the rent paid?"), answered("m2", text, { state: state_, replyTo: "m1" })]),
+      });
+
+    read("The rent", "writing");
+    expect(answer().text).toBe("The rent is paid");
+
+    read("The rent is paid in full.", "writing");
+    expect(answer().text).toBe("The rent is paid in full.");
+
+    // What is finished is as the server has it, also when it is shorter.
+    read("The rent is paid.", "done");
+    expect(answer()).toMatchObject({ text: "The rent is paid.", state: "done" });
+  });
+
+  it("stops at once, and takes the text from the server when it has saved the last of it", async () => {
+    open();
+    const calls = mockApi({
+      "POST /chats/chat-1/messages/m2/stop": { body: answered("m2", "The", { state: "stopped", replyTo: "m1" }) },
+    });
+
+    const stopping = state().stopAnswer("chat-1", "m2");
+    expect(answer().state).toBe("stopped");
+    await stopping;
+
+    expect(calls).toHaveLength(1);
+    // The reply can be behind what this window has shown. The whole text follows with the chat (chat.message).
+    expect(answer()).toMatchObject({ state: "stopped", text: "The rent" });
+
+    // Nothing to stop: the server is not asked.
+    await state().stopAnswer("chat-1", "m2");
+    await state().stopAnswer("chat-1", "m1");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("shows the answer as it ended when it was finished before the stop arrived", async () => {
+    open();
+    mockApi({ "POST /chats/chat-1/messages/m2/stop": { body: answered("m2", "The rent is paid.", { replyTo: "m1" }) } });
+
+    await state().stopAnswer("chat-1", "m2");
+
+    expect(answer()).toMatchObject({ state: "done", text: "The rent is paid." });
+  });
+
+  it("goes on writing when the stop did not reach the server", async () => {
+    open();
+    mockApi({ "POST /chats/chat-1/messages/m2/stop": DOWN });
+
+    await state().stopAnswer("chat-1", "m2");
+
+    expect(answer().state).toBe("writing");
+    expect(lastToast()).toMatchObject({ tone: "failure" });
+  });
+
+  it("asks again for an answer that failed, and says why when that is refused", async () => {
+    open({ state: "failed", text: "Claude is busy or cannot be reached right now. Try again in a few minutes." });
+    mockApi({ "POST /chats/chat-1/messages/m2/retry": { body: answered("m2", "", { state: "writing", replyTo: "m1" }) } });
+
+    await state().retryAnswer("chat-1", "m2");
+
+    expect(answer()).toMatchObject({ state: "writing", text: "" });
+
+    open({ state: "failed", text: "Claude is busy." });
+    mockApi({
+      "POST /chats/chat-1/messages/m2/retry": problem(422, "invalid", "This agent no longer exists or is switched off."),
+    });
+    await state().retryAnswer("chat-1", "m2");
+    expect(answer().state).toBe("failed");
+    expect(lastToast()).toMatchObject({ tone: "failure", message: "This agent no longer exists or is switched off." });
   });
 });
 
@@ -740,8 +896,8 @@ describe("what live updates bring in", () => {
           ...state().chats[0]!,
           messagesLoaded: true,
           messages: [
-            { id: "m1", at: AT, role: "user", text: "Pay rent", attachments: [file] },
-            { id: "local-1", at: AT, role: "user", text: "And the deposit", pending: true },
+            { id: "m1", at: AT, role: "user", text: "Pay rent", state: "done", attachments: [file] },
+            { id: "local-1", at: AT, role: "user", text: "And the deposit", state: "done", pending: true },
           ],
         },
       ],
@@ -749,10 +905,7 @@ describe("what live updates bring in", () => {
 
     state().receiveChat({
       ...state().chats[1]!,
-      messages: [
-        { id: "m1", at: AT, role: "user", text: "Pay rent" },
-        { id: "m2", at: AT, role: "agent", text: "Done." },
-      ],
+      messages: toChatMessages([said("m1", "Pay rent", { attachments: ["rent.pdf"] }), answered("m2", "Done.")]),
     });
 
     // The chat with the newest message is listed first.
@@ -798,8 +951,7 @@ describe("what live updates bring in", () => {
     useStore.setState({ chats: [{ ...state().chats[0]!, messages: [], messagesLoaded: true }] });
     const sent = (id: string, text: string): Schemas["ChatSentOut"] => ({
       chat: { ...CHAT, updatedAt: AT },
-      messages: [{ id, at: AT, role: "user", text, agentIds: [AGENT.id], agentId: null, taskId: null }],
-      tasks: [],
+      messages: [said(id, text)],
     });
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));

@@ -156,15 +156,22 @@ class RunService:
         return await executor(Job(self.session, task, agent, work.node))
 
     async def move(self, move: Move) -> View | None:
-        """The current step is done: write it down and start the next, finish the task, or pass it on."""
+        """The current step is done: write it down and start the next, finish the task, or pass it on.
+
+        A task that was paused while the step worked keeps what the step did, and stops there: the next step
+        is listed and not started. Its last step done, it is finished (or passed on) when it is resumed.
+        """
         found = await self._task()
         if found is None:
             return None
         task, agent = found
         cursor = self._cursor(task)
         at_step = cursor.key if cursor and cursor.state is StepState.CURRENT else None
-        if task.status is not TaskStatus.RUNNING or at_step != move.done:
-            # Paused, cancelled or handed off meanwhile, or this move was made already: nothing to write.
+        paused = task.status is TaskStatus.PAUSED
+        # A paused task goes nowhere: the step that hands it to another agent is done again after the resume.
+        kept = paused and move.done is not None and not move.outcome.hand_to
+        if not (task.status is TaskStatus.RUNNING or kept) or at_step != move.done:
+            # Cancelled or handed off meanwhile, or this move was made already: nothing to write.
             return await self._view(task, agent)
 
         if cursor is not None and move.done is not None:
@@ -174,6 +181,10 @@ class RunService:
         if move.outcome.note:
             self.tasks.log(task, move.outcome.note)
 
+        if paused and move.current is None:
+            task.progress, task.eta_minutes = 100, None
+            self.tasks.journal.also("task.updated", task.id)
+            return await self._view(task, agent)
         to = await self._next_agent(task, move) if move.current is None else None
         if to is not None:
             await self.tasks.pass_on(task, to, by=HandoffBy.AGENT, note=move.outcome.hand_note)

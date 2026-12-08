@@ -223,15 +223,31 @@ async def test_a_paused_task_stops_and_goes_on_after_resume(demo: Member, slow: 
     await slow.task(demo, task_id, at("Do the work"))
 
     await act(demo, task_id, "pause")
-    await slow.until(demo, task_id, "paused")
+    # The step that was at work is finished, and what it did is kept.
+    stopped = await slow.task(demo, task_id, at("Save the result"), minutes=61)
     await slow.skip(hours=5)
-    paused = await slow.until(demo, task_id, "paused")
+    later = await demo.get(f"/tasks/{task_id}")
     await act(demo, task_id, "resume")
-    moved = await slow.task(demo, task_id, at("Save the result"), minutes=61)
+    done = await slow.until(demo, task_id, "completed", hours=1)
 
-    assert current(paused) == "Do the work"  # five hours passed and nothing moved
-    assert moved["progress"] == 50
-    assert (await slow.until(demo, task_id, "completed", hours=1))["progress"] == 100
+    assert (stopped["status"], stopped["progress"], stopped["steps"][1]["detail"]) == ("paused", 50, NOT_RUN)
+    assert later == stopped  # five hours on, the next step has not started
+    assert (done["progress"], log(done).count("Task completed")) == (100, 1)
+
+
+async def test_a_task_paused_at_its_last_step_is_finished_when_it_is_resumed(demo: Member, slow: Engine) -> None:
+    agent = await new_agent(demo, "Filing Agent", graph(TRIGGER, ACTION | {"title": "File it"}))
+    task_id = await new_task(demo, agent)
+    await slow.task(demo, task_id, at("File it"))
+
+    await act(demo, task_id, "pause")
+    stopped = await slow.task(demo, task_id, lambda task: current(task) is None, minutes=61)
+    await act(demo, task_id, "resume")
+    done = await slow.until(demo, task_id, "completed")
+
+    assert (stopped["status"], stopped["progress"]) == ("paused", 100)
+    assert steps(stopped) == [("Task received", "done"), ("File it", "done")]
+    assert log(done)[-2:] == ["Resumed by Asha", "Task completed"]
 
 
 async def test_a_cancelled_task_stops_at_once(demo: Member, slow: Engine) -> None:
@@ -307,40 +323,66 @@ async def test_an_unexpected_error_is_tried_again_before_the_task_fails(
     assert failed["failure"] == STEP_ERROR  # what went wrong inside is for the log, not for the screen
 
 
-async def test_a_task_paused_while_a_step_is_at_work_does_not_take_what_the_step_gave(
-    demo: Member, app_db: Database, dsn: str
-) -> None:
-    started, release = asyncio.Event(), asyncio.Event()
-    calls = 0
+class LongStep:
+    """The work of "Do the work" in a test's own task: it starts, and ends when the test lets it."""
 
-    async def long(job: Job) -> Outcome:
-        nonlocal calls
+    def __init__(self) -> None:
+        self.started, self.release = asyncio.Event(), asyncio.Event()
+        self.calls = 0
+
+    async def __call__(self, job: Job) -> Outcome:
         if job.task.title != "Post the invoice" or job.node.id != "work":
             return Outcome()
-        calls += 1
-        if calls > 1:
-            return Outcome(detail="The second try")
-        started.set()
-        await release.wait()
-        return Outcome(detail="The first try")
+        self.calls += 1
+        self.started.set()
+        await self.release.wait()
+        return Outcome(detail=f"Try {self.calls}")
 
-    async with running_engine(app_db, dsn, executors={**EXECUTORS, "action": long}) as engine:
+
+async def test_a_task_paused_while_a_step_is_at_work_keeps_what_the_step_did(
+    demo: Member, app_db: Database, dsn: str
+) -> None:
+    step = LongStep()
+    async with running_engine(app_db, dsn, executors={**EXECUTORS, "action": step}) as engine:
         task_id = await new_task(demo, await agent_named(demo, "Sales Operations Agent"))
         await engine.task(demo, task_id, at("Do the work"))
-        await asyncio.wait_for(started.wait(), 5)
+        await asyncio.wait_for(step.started.wait(), 5)
 
         paused = await act(demo, task_id, "pause")  # answered at once: a step at work does not hold the task
         await engine.dispatcher.deliver()
-        await until(lambda: engine.state(task_id), "paused")  # the run has stopped waiting for the step
-        release.set()
-        await asyncio.sleep(0.2)
-        still = await demo.get(f"/tasks/{task_id}")
+        await until(lambda: engine.state(task_id), "paused")  # the run knows, and lets the step finish
+        step.release.set()
+        stopped = await engine.task(demo, task_id, at("Save the result"))
         await act(demo, task_id, "resume")
         done = await engine.until(demo, task_id, "completed")
 
-    assert paused["status"] == "paused"
-    assert (still["status"], current(still), still["steps"][1]["detail"]) == ("paused", "Do the work", None)
-    assert (done["steps"][1]["detail"], calls) == ("The second try", 2)
+    assert (paused["status"], current(paused)) == ("paused", "Do the work")
+    assert (stopped["status"], stopped["steps"][1]["detail"]) == ("paused", "Try 1")
+    # Not done a second time: its work may have changed something outside.
+    assert (done["steps"][1]["detail"], step.calls) == ("Try 1", 1)
+
+
+async def test_a_task_cancelled_while_a_step_is_at_work_does_not_wait_for_it(
+    demo: Member, app_db: Database, dsn: str
+) -> None:
+    step = LongStep()
+    async with running_engine(app_db, dsn, executors={**EXECUTORS, "action": step}) as engine:
+        task_id = await new_task(demo, await agent_named(demo, "Sales Operations Agent"))
+        await engine.task(demo, task_id, at("Do the work"))
+        await asyncio.wait_for(step.started.wait(), 5)
+
+        await act(demo, task_id, "cancel")
+        await engine.until(demo, task_id, "cancelled")
+        await until(lambda: engine.running(task_id), False)  # the run is over while the step still works
+        step.release.set()
+        await asyncio.sleep(0.2)
+        cancelled = await demo.get(f"/tasks/{task_id}")
+
+    assert (cancelled["status"], current(cancelled), cancelled["steps"][1]["detail"]) == (
+        "cancelled",
+        "Do the work",
+        None,
+    )
 
 
 # Waiting
@@ -561,14 +603,22 @@ async def test_a_write_that_comes_too_late_is_not_made(demo: Member, slow: Engin
     await act(demo, task_id, "pause")
     before = await demo.get(f"/tasks/{task_id}")
 
-    # The step's work came back after a person paused the task: it is not written down, and is done again later.
-    late = await activities.move(mine, Move("work", Outcome(detail="Done"), "save", ["report"], 50))
-    # Nor is anything else the run thought it had to do.
+    # A paused task asks nobody, fails at nothing and goes to no other agent: all of that waits for the resume.
     for write in (activities.ask, activities.fail, activities.expire, activities.remind):
         assert (await write(At(mine, "work", "No"))).status == "paused"  # type: ignore[union-attr]
+    handed = await activities.move(mine, Move("work", Outcome(hand_to=str(demo.company_id)), None, [], 100))
+    assert handed is not None
+    assert (handed.status, handed.cursor) == ("paused", "work")
+    assert await demo.get(f"/tasks/{task_id}") == before
+
+    # The step's work came back after a person cancelled the task: it is not written down.
+    await act(demo, task_id, "resume")
+    await act(demo, task_id, "cancel")
+    before = await demo.get(f"/tasks/{task_id}")
+    late = await activities.move(mine, Move("work", Outcome(detail="Done"), "save", ["report"], 50))
 
     assert late is not None
-    assert (late.status, late.cursor) == ("paused", "work")
+    assert (late.status, late.cursor) == ("cancelled", "work")
     assert await demo.get(f"/tasks/{task_id}") == before
 
 

@@ -13,6 +13,7 @@ task's row; the wake only says "look again".
 import asyncio
 import contextlib
 import math
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any, Optional
 
@@ -167,18 +168,22 @@ class TaskRun:
         return await self._do("expire", At(me, node.id, "Nobody answered in 1 day."))
 
     async def _step(self, me: Ref, walk: Walk, node: Node, pace: float) -> View | None:
-        """Do the current step and move on. Gives up half-way when the task stops being ours to run."""
+        """Do the current step and move on. Gives up half-way when the task stops being ours to run.
+
+        A pause stops the task after the step that is at work, not in the middle of it: the step's work may
+        have changed something outside, and doing it again after the resume would change it twice.
+        """
         outcome = Outcome()
         if node.kind == DELAY:
             now = workflow.time()
             over = self._due.setdefault(node.id, now + wait_of(node))  # a pause does not stop the clock
-            stopped = await self._rest(me, over - now)
+            stopped = await self._rest(me, over - now, self._ours)
             if stopped is not None:
                 return stopped
             self._due.pop(node.id, None)
         elif node.kind not in (TRIGGER, APPROVAL):
             if pace > 0 and node.kind in PACED:
-                stopped = await self._rest(me, pace)
+                stopped = await self._rest(me, pace, self._at_work)  # stands in for the time the work will take
                 if stopped is not None:
                     return stopped
             try:
@@ -204,19 +209,24 @@ class TaskRun:
     def _ours(view: View | None) -> bool:
         return view is not None and view.status == "running"
 
-    async def _rest(self, me: Ref, seconds: float) -> View | None:
-        """Wait. None: the time is up. A view: the task was paused, cancelled or taken away meanwhile."""
+    @staticmethod
+    def _at_work(view: View | None) -> bool:
+        """Whether a step that is under way goes on to its end: it does when the task was only paused."""
+        return view is not None and view.status in ("running", "paused")
+
+    async def _rest(self, me: Ref, seconds: float, goes_on: Callable[[View | None], bool]) -> View | None:
+        """Wait. None: the time is up. A view: the task was stopped or taken away meanwhile."""
         over = workflow.time() + seconds
         while True:
             left = over - workflow.time()
             if left <= 0 or not await self._woken(left):
                 return None
             view = await self._do("look", me)
-            if not self._ours(view):
+            if not goes_on(view):
                 return view if view is not None else View(GONE)
 
     async def _perform(self, me: Ref, node: Node) -> Outcome | View | None:
-        """Run the step's activity. Stops waiting for it when the task is paused, cancelled or taken away."""
+        """Run the step's activity. Stops waiting for it when the task is cancelled or taken away."""
         work = workflow.start_activity(
             "perform",
             Work(me, node),
@@ -232,7 +242,7 @@ class TaskRun:
                 outcome: Outcome = work.result()
                 return outcome
             view = await self._do("look", me)
-            if not self._ours(view):
+            if not self._at_work(view):
                 work.cancel()
                 with contextlib.suppress(ActivityError):
                     await work

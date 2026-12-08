@@ -37,6 +37,9 @@ export function NewTaskModal({
   const [agent, setAgent] = useState(agentId ?? agents[0]?.id ?? "");
   const [priority, setPriority] = useState<Priority>("medium");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  /** Why the server refused, in its words. The form stays as typed. */
+  const [refusal, setRefusal] = useState("");
   const [route, setRoute] = useState<string[]>([]);
   const allAgents = useStore((s) => s.agents);
   const chain = route.filter((id) => id !== agent);
@@ -55,15 +58,23 @@ export function NewTaskModal({
   const rule: RepeatRule | null = repeat === "none" ? null : { every: repeat, time, weekday, monthDay };
   const next = useMemo(() => (rule ? nextRun(rule).toISOString() : null), [rule?.every, time, weekday, monthDay]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!title.trim()) {
       setError("Say what the agent should do, for example “Reconcile petty cash for November”.");
       return;
     }
-    if (rule) addSchedule({ title: title.trim(), description: description.trim(), agentId: agent, priority, repeat: rule, runNow });
-    else addTask({ title: title.trim(), description: description.trim(), agentId: agent, priority, route: chain });
-    onClose();
+    setSaving(true);
+    setRefusal("");
+    const input = { title: title.trim(), description: description.trim(), agentId: agent, priority };
+    const saved = rule ? await addSchedule({ ...input, repeat: rule, runNow }) : await addTask({ ...input, route: chain });
+    if (saved.ok) {
+      onClose();
+      return;
+    }
+    setSaving(false);
+    setRefusal(saved.message);
   };
 
   return (
@@ -78,13 +89,18 @@ export function NewTaskModal({
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" type="submit" form="new-task-form">
-            {rule ? "Schedule task" : "Add task"}
+          <Button variant="primary" type="submit" form="new-task-form" disabled={saving}>
+            {saving ? "Saving…" : rule ? "Schedule task" : "Add task"}
           </Button>
         </>
       }
     >
-      <form id="new-task-form" onSubmit={submit} className="grid gap-5 sm:grid-cols-2">
+      <form id="new-task-form" onSubmit={(e) => void submit(e)} className="grid gap-5 sm:grid-cols-2">
+        {refusal && (
+          <p role="alert" className="rounded-md bg-bad-soft px-3 py-2 text-caption text-bad sm:col-span-2">
+            {refusal}
+          </p>
+        )}
         <Field label="What should the agent do?" className="sm:col-span-2">
           {(id) => (
             <>

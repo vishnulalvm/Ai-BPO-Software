@@ -34,40 +34,45 @@ describe("task log", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("keeps what happened in this browser after the lines from the server", async () => {
-    mockApi({ "GET /tasks/task-1": { body: TASK_DETAIL } });
-    state().decideApproval("approval-1", "approved");
+  it("is not fetched for a task that an action just brought back whole", async () => {
+    const line = { id: "e3", at: "2026-12-08T06:00:00Z", message: "Approved by Asha Menon", tone: "success" as const };
+    const calls = mockApi({
+      "POST /approvals/approval-1/decision": {
+        body: {
+          task: { ...TASK_DETAIL, status: "running", events: [...TASK_DETAIL.events, line] },
+          approvals: [{ ...replies().approvals[0]!, status: "approved" }],
+        },
+      },
+    });
+    await state().decideApproval("approval-1", "approved");
     state().openTask("task-1");
 
     renderWithQueries(<TaskDetailDrawer />);
-    await screen.findByText("Task created from an email");
 
-    const log = state().tasks[0]?.log.map((event) => event.message) ?? [];
-    expect(log.slice(0, 2)).toEqual(["Task created from an email", "Approval requested"]);
-    expect(log.length).toBeGreaterThan(2);
-    expect(log[2]).toMatch(/^Approved by Asha Menon/);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByText("Approved by Asha Menon")).toBeInTheDocument();
+    expect(screen.getByText(/^3\s+events$/)).toBeInTheDocument();
+    expect(calls.map((call) => call.method)).toEqual(["POST"]);
   });
 
-  it("is not fetched again for a task that has it, or for one made in this browser", () => {
-    const calls = mockApi({});
-    state().setTaskLog("task-1", []);
-    const localId = state().addTask({
+  it("is not fetched for a task that was just created", async () => {
+    const made = {
+      ...TASK_DETAIL,
+      id: "task-2",
+      ref: "ACC-7843",
       title: "Call the bank",
-      description: "",
-      agentId: "agent-accounts",
-      priority: "low",
-      attachments: [],
-    });
+      status: "queued" as const,
+      events: [{ id: "e9", at: "2026-12-08T06:00:00Z", message: "Task created by Asha Menon", tone: "info" as const }],
+    };
+    const calls = mockApi({ "POST /tasks": { status: 201, body: made } });
+    const saved = await state().addTask({ title: "Call the bank", description: "", agentId: "agent-accounts", priority: "low" });
 
-    state().openTask("task-1");
-    const { unmount } = renderWithQueries(<TaskDetailDrawer />);
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    unmount();
-
-    state().openTask(localId);
+    state().openTask(saved.ok ? saved.value : "");
     renderWithQueries(<TaskDetailDrawer />);
+
+    expect(screen.getByRole("dialog", { name: "Task ACC-7843: Call the bank" })).toBeInTheDocument();
     expect(screen.getByText("Task created by Asha Menon")).toBeInTheDocument();
-    expect(calls).toHaveLength(0);
+    expect(calls.map((call) => call.method)).toEqual(["POST"]);
   });
 
   it("says when the log could not be loaded and loads it on the next try", async () => {

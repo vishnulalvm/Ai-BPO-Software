@@ -13,12 +13,20 @@ export type Schemas = components["schemas"];
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
+  /** The rest of the API's answer: `field` names the input a 422 is about, `errors` lists a workflow's mistakes. */
+  readonly problem: Record<string, unknown>;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, problem: Record<string, unknown> = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.problem = problem;
+  }
+
+  /** The row is not what this browser thinks it is: changed or removed by someone else. Reload it. */
+  get outOfDate() {
+    return this.status === 409 || this.status === 404;
   }
 }
 
@@ -61,11 +69,12 @@ const FALLBACK: Record<number, string> = {
 
 /** The API answers every error with RFC 9457 Problem Details. A proxy in front of it may not. */
 function toError(status: number, body: unknown): ApiError {
-  const problem = typeof body === "object" && body !== null ? (body as { type?: unknown; detail?: unknown }) : {};
+  const problem = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
   const type = typeof problem.type === "string" ? problem.type : "";
   const detail = typeof problem.detail === "string" ? problem.detail : "";
   const code = type.split("/").pop() || `http-${status}`;
-  return new ApiError(status, code, detail || FALLBACK[status] || "The server had a problem. Try again in a moment.");
+  const message = detail || FALLBACK[status] || "The server had a problem. Try again in a moment.";
+  return new ApiError(status, code, message, problem);
 }
 
 interface Result<T> {

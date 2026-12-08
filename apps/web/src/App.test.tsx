@@ -1,9 +1,10 @@
-import { act, screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import App from "./App";
 import { mockApi, problem, signInAs } from "./test/api";
 import { renderWithQueries } from "./test/render";
-import { emptyReplies, workspaceRoutes } from "./test/replies";
+import { useStore } from "./store/useStore";
+import { emptyReplies, replies, workspaceRoutes } from "./test/replies";
 
 const go = (path: string) =>
   act(() => {
@@ -53,13 +54,36 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 
-  it("tells people that changes are not saved yet", async () => {
+  it("loads the company again, without hiding the screen, when an action finds the data out of date", async () => {
     signInAs("owner");
-    mockApi(workspaceRoutes());
+    let decided = false;
+    const data = replies();
+    const calls = mockApi({
+      ...workspaceRoutes(data),
+      // Someone else approved the request after this browser loaded it.
+      "GET /approvals": () => ({
+        body: { items: decided ? [{ ...data.approvals[0]!, status: "approved" }] : data.approvals, nextCursor: null },
+      }),
+      "GET /tasks": () => ({
+        body: { items: decided ? [{ ...data.tasks[0]!, status: "running" }] : data.tasks, nextCursor: null },
+      }),
+      "POST /approvals/approval-1/decision": () => {
+        decided = true;
+        return problem(409, "already-decided", "This request was already approved. Nothing was changed.");
+      },
+    });
 
     renderWithQueries(<App />);
-
-    expect(screen.getByText("Changes are not saved yet, except to your team. Reloading brings back the saved data.")).toBeInTheDocument();
     await screen.findByRole("heading", { name: "What should your agents work on?" });
+    const loads = () => calls.filter((call) => call.method === "GET" && call.path === "/approvals").length;
+    expect(loads()).toBe(1);
+
+    await act(() => useStore.getState().decideApproval("approval-1", "rejected"));
+
+    expect(screen.getByText("This request was already approved. Nothing was changed.")).toBeInTheDocument();
+    await waitFor(() => expect(useStore.getState().approvals[0]?.status).toBe("approved"));
+    expect(useStore.getState().tasks[0]?.status).toBe("running");
+    expect(loads()).toBe(2);
+    expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument();
   });
 });

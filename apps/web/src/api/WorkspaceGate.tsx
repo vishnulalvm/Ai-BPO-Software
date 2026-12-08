@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CloudOff } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { EmptyState } from "../components/Common";
 import { Button } from "../components/ui/Button";
 import { errorMessage } from "../lib/api";
@@ -27,6 +27,17 @@ export function WorkspaceGate({ children }: { children: ReactNode }) {
     // The role may change while the data stays the same; the company's data does not depend on it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, hydrate]);
+
+  // An action found the server holding something else than the screen shows (someone else changed it):
+  // fetch the company's data again, with the task logs and chats that were opened. The screens stay up.
+  const queryClient = useQueryClient();
+  const reloads = useStore((s) => s.reloads);
+  const seen = useRef(reloads);
+  useEffect(() => {
+    if (reloads === seen.current) return;
+    seen.current = reloads;
+    if (companyId) void queryClient.invalidateQueries({ queryKey: ["company", companyId] });
+  }, [reloads, companyId, queryClient]);
 
   if (loadedId === companyId && companyId) return children;
 

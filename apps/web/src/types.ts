@@ -14,6 +14,8 @@ export interface Company {
   currency: "INR";
   departments: Department[];
   user: { name: string; role: string; email: string };
+  /** Goes up with every saved edit of the profile. Sent back when saving, so nobody's edit is overwritten unseen. */
+  version: number;
 }
 
 export type AgentIconKey = "calculator" | "trending" | "cart" | "package" | "users" | "headset" | "truck" | "file" | "megaphone" | "wrench";
@@ -45,8 +47,10 @@ export interface Agent {
   tools: ID[];
   lastActivityAt: string;
   stats: { completedToday: number; succeeded7d: number; failed7d: number };
-  /** The agent's steps, drawn on the builder canvas. Missing on older saved data; a default is generated. */
+  /** The agent's steps, drawn on the builder canvas. Missing until one is saved; a default is generated. */
   workflow?: Workflow;
+  /** Goes up with every saved edit. Sent back when saving, so nobody's edit is overwritten unseen. */
+  version: number;
 }
 
 export type NodeKind = "trigger" | "action" | "condition" | "approval" | "message" | "notification" | "delay" | "loop" | "handoff";
@@ -112,9 +116,9 @@ export interface TaskField {
 
 export interface Task {
   id: ID;
-  /** The reference people read and quote, e.g. "ACC-7842". Show it with `taskRef`: older data has only the id. */
+  /** The reference people read and quote, e.g. "ACC-7842". Show it with `taskRef`. */
   ref?: string;
-  /** False until the task's log has been fetched. Missing on tasks made in this browser, which have it all. */
+  /** False until the task's log has been fetched. A task that was just changed arrives with its log. */
   logLoaded?: boolean;
   title: string;
   description: string;
@@ -220,9 +224,11 @@ export interface Settings {
   defaultProvider: ModelProvider;
   enabledProviders: Record<ModelProvider, boolean>;
   billingMode: "byok" | "managed";
+  /** Goes up with every saved edit. Sent back when saving, so nobody's edit is overwritten unseen. */
+  version: number;
 }
 
-/** File metadata only. The prototype never stores or uploads the file itself. */
+/** File metadata only. The file itself is not uploaded yet: the server keeps its name with the task. */
 export interface Attachment {
   id: ID;
   name: string;
@@ -241,12 +247,15 @@ export interface ChatMessage {
   agentId?: ID;
   /** Agent replies: the task created from the request. */
   taskId?: ID;
+  /** Files sent with the message. Shown until the page reloads: the server keeps their names with the task. */
   attachments?: Attachment[];
+  /** Sent from this browser and not yet confirmed by the server. */
+  pending?: boolean;
 }
 
 export interface Chat {
   id: ID;
-  /** False until the chat's messages have been fetched. Missing on chats started in this browser. */
+  /** False until the chat's messages have been fetched. A chat started in this browser has them all. */
   messagesLoaded?: boolean;
   title: string;
   createdAt: string;

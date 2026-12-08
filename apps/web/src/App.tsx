@@ -22,20 +22,14 @@ const TITLES: Record<PageId, string> = {
 
 /** The screens, shown once the company's data has loaded. */
 function Workspace({ route }: { route: Route }) {
-  // Stand-in for the scheduler until the server runs it: hand out any repeating task whose time has come.
+  // Until the server keeps time itself (Phase 08), an open browser asks it to hand out repeating tasks that
+  // are due. The server makes sure each run happens once, however many browsers ask.
   const runDueSchedules = useStore((s) => s.runDueSchedules);
   useEffect(() => {
-    runDueSchedules();
-    const timer = window.setInterval(runDueSchedules, 30_000);
+    void runDueSchedules();
+    const timer = window.setInterval(() => void runDueSchedules(), 30_000);
     return () => window.clearInterval(timer);
   }, [runDueSchedules]);
-
-  // Stand-in for agents working on handed-off tasks, one step every few seconds.
-  const advanceRelays = useStore((s) => s.advanceRelays);
-  useEffect(() => {
-    const timer = window.setInterval(advanceRelays, 1500);
-    return () => window.clearInterval(timer);
-  }, [advanceRelays]);
 
   return (
     <>
@@ -70,11 +64,6 @@ export default function App() {
       </a>
 
       <Header page={route.page} />
-      {/* Until the server saves actions (Phase 06), say so: a reload brings the saved data back. Team changes are saved. */}
-      <p className="shrink-0 border-b border-line bg-paper px-4 py-1.5 text-center text-caption text-ink-2">
-        Changes are not saved yet, except to your team. Reloading brings back the saved data.
-      </p>
-
       <main
         id="main"
         tabIndex={-1}

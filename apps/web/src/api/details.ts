@@ -15,16 +15,17 @@ export interface DetailState {
   retry: () => void;
 }
 
-/** Fetches a task's log the first time the task is shown. Tasks made in this browser already have theirs. */
+/** Fetches a task's log the first time the task is shown. A task that was just changed arrived with its log. */
 export function useTaskLog(task: Task): DetailState {
   const companyId = useSession((s) => s.companyId) ?? "";
   const setTaskLog = useStore((s) => s.setTaskLog);
   const needed = task.logLoaded === false;
   const { data, error, isFetching, refetch } = useQuery({ ...taskLogQuery(companyId, task.id), enabled: needed && Boolean(companyId) });
 
+  // Not while a fetch is running: after the company's data loads again, the copy held here is the old log.
   useEffect(() => {
-    if (data) setTaskLog(task.id, toTaskLog(data.events));
-  }, [data, setTaskLog, task.id]);
+    if (data && needed && !isFetching) setTaskLog(task.id, toTaskLog(data.events));
+  }, [data, needed, isFetching, setTaskLog, task.id]);
 
   const failed = needed && Boolean(error) && !isFetching;
   return { loading: needed && !failed, error: failed ? errorMessage(error) : null, retry: () => void refetch() };
@@ -41,8 +42,8 @@ export function useChatMessages(chat: Chat): DetailState {
   });
 
   useEffect(() => {
-    if (data) setChatMessages(chat.id, toChatMessages(data.messages));
-  }, [data, setChatMessages, chat.id]);
+    if (data && needed && !isFetching) setChatMessages(chat.id, toChatMessages(data.messages));
+  }, [data, needed, isFetching, setChatMessages, chat.id]);
 
   const failed = needed && Boolean(error) && !isFetching;
   return { loading: needed && !failed, error: failed ? errorMessage(error) : null, retry: () => void refetch() };

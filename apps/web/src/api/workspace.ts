@@ -4,7 +4,7 @@ import { client, unwrap } from "../lib/api";
 import type { WorkspaceReplies } from "./adapt";
 
 const PAGE_SIZE = 100;
-/** A ceiling on what one browser loads up front: 2,000 rows per list. Phase 06 moves the board to paged reads. */
+/** A ceiling on what one browser loads up front: 2,000 rows per list. Live updates (Phase 07) bring paged reads. */
 const MAX_PAGES = 20;
 
 interface Page<T> {
@@ -61,8 +61,9 @@ export async function fetchWorkspace(signal?: AbortSignal): Promise<WorkspaceRep
 /**
  * Query keys start with the company, so one company's data is never shown for another.
  *
- * Until actions are saved on the server (Phase 06), what is loaded becomes a working copy that this browser
- * changes. So nothing refetches behind the user's back, and leaving a company drops its copy: coming back
+ * What is loaded becomes the store's copy, and every action keeps that copy in step with the server's reply.
+ * So nothing refetches behind the user's back: the data loads again only when the store asks (`reload`,
+ * after the server says a row is not what the screen shows). Leaving a company drops its copy: coming back
  * loads it fresh.
  */
 const WORKING_COPY = { staleTime: Infinity, gcTime: 0 } as const;

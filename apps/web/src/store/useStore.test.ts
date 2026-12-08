@@ -1,119 +1,762 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { loadDemo } from "../test/workspace";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toWorkspace } from "../api/adapt";
+import type { Schemas } from "../lib/api";
+import { ASHA, mockApi, problem, signInAs } from "../test/api";
+import { AGENT, APPROVAL, CHAT, COMPANY, SETTINGS, TASK_DETAIL, WORKFLOW, replies } from "../test/replies";
+import { useSession } from "./useSession";
 import { useStore } from "./useStore";
 
+const AT = "2026-12-08T06:00:00Z";
 const state = () => useStore.getState();
+const task = (id = "task-1") => state().tasks.find((t) => t.id === id)!;
+const approval = () => state().approvals.find((a) => a.id === "approval-1")!;
+const agent = () => state().agents.find((a) => a.id === AGENT.id)!;
+const lastToast = () => state().toasts.at(-1);
 
-const pendingApproval = () => {
-  const approval = state().approvals.find((a) => a.status === "pending");
-  if (!approval) throw new Error("Seed data needs at least one pending approval");
-  return approval;
-};
+/** The task as the server would send it back after a change, with new lines at the end of its log. */
+const stored = (changes: Partial<Schemas["TaskDetail"]>, ...lines: string[]): Schemas["TaskDetail"] => ({
+  ...TASK_DETAIL,
+  updatedAt: AT,
+  ...changes,
+  events: [...TASK_DETAIL.events, ...lines.map((message, i) => ({ id: `new-${i}`, at: AT, message, tone: "info" as const }))],
+});
 
-const taskById = (id: string) => {
-  const task = state().tasks.find((t) => t.id === id);
-  if (!task) throw new Error(`No task ${id}`);
-  return task;
-};
+const decided = (status: "approved" | "rejected", comment: string | null = null): Schemas["ApprovalOut"] => ({
+  ...APPROVAL,
+  status,
+  decidedAt: AT,
+  decidedBy: "user-asha",
+  comment,
+});
 
-beforeEach(loadDemo);
+const DOWN = problem(500, "internal-error", "Something went wrong on our side. Try again in a moment.");
 
-describe("seed data", () => {
-  it("points every pending approval at a task waiting for approval", () => {
-    for (const approval of state().approvals.filter((a) => a.status === "pending")) {
-      expect(taskById(approval.taskId).status).toBe("waiting_approval");
-    }
-  });
+beforeEach(() => {
+  const own = signInAs("owner");
+  state().hydrate(own.company.id, toWorkspace(replies(), ASHA, own));
 });
 
 describe("decideApproval", () => {
-  it("approving marks the approval and moves the task on", () => {
-    const approval = pendingApproval();
-    state().decideApproval(approval.id, "approved", "  looks right  ");
+  it("shows the decision at once, then what the server stored", async () => {
+    const calls = mockApi({
+      "POST /approvals/approval-1/decision": {
+        body: {
+          task: stored({ status: "running", progress: 100 }, "Approved by Asha Menon: “looks right”"),
+          approvals: [decided("approved", "looks right")],
+        },
+      },
+    });
 
-    const decided = state().approvals.find((a) => a.id === approval.id)!;
-    expect(decided.status).toBe("approved");
-    expect(decided.comment).toBe("looks right");
-    expect(decided.decidedAt).toBeDefined();
+    const saving = state().decideApproval("approval-1", "approved", "  looks right  ");
 
-    const task = taskById(approval.taskId);
-    expect(["running", "completed"]).toContain(task.status);
-    expect(task.log.at(-1)?.message ?? "").toMatch(/Approved by|Task completed/);
-    expect(state().activity[0]?.type).toBe("approval");
+    // Before the server answers.
+    expect(approval()).toMatchObject({ status: "approved", comment: "looks right" });
+    expect(task().status).toBe("running");
+
+    await saving;
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.body).toEqual({ decision: "approved", comment: "looks right" });
+    expect(calls[0]!.headers.get("Idempotency-Key")).toMatch(/^[0-9a-f-]{36}$/);
+    expect(task()).toMatchObject({ status: "running", progress: 100, logLoaded: true });
+    expect(task().log.at(-1)?.message).toBe("Approved by Asha Menon: “looks right”");
+    expect(approval().decidedAt).toBe(AT);
+    expect(lastToast()).toMatchObject({ tone: "success", message: "Approved: Pay Sharma Traders" });
   });
 
-  it("rejecting fails the current step and the task", () => {
-    const approval = pendingApproval();
-    state().decideApproval(approval.id, "rejected");
+  it("counts a task that the approval completed", async () => {
+    mockApi({
+      "POST /approvals/approval-1/decision": { body: { task: stored({ status: "completed" }), approvals: [decided("approved")] } },
+    });
+    const before = agent().stats.completedToday;
 
-    const task = taskById(approval.taskId);
-    expect(task.status).toBe("rejected");
-    expect(task.steps.some((s) => s.state === "current")).toBe(false);
-    expect(task.steps.some((s) => s.state === "failed")).toBe(true);
+    await state().decideApproval("approval-1", "approved");
+
+    expect(agent().stats.completedToday).toBe(before + 1);
   });
 
-  it("ignores a second decision", () => {
-    const approval = pendingApproval();
-    state().decideApproval(approval.id, "approved");
-    const after = taskById(approval.taskId);
-    state().decideApproval(approval.id, "rejected");
-    expect(taskById(approval.taskId)).toEqual(after);
+  it("puts everything back and says why when the server fails", async () => {
+    mockApi({ "POST /approvals/approval-1/decision": DOWN });
+    const before = { approval: approval(), task: task() };
+
+    const saving = state().decideApproval("approval-1", "rejected");
+    expect(approval().status).toBe("rejected");
+    expect(task().status).toBe("rejected");
+    await saving;
+
+    expect(approval()).toEqual(before.approval);
+    expect(task()).toEqual(before.task);
+    expect(lastToast()).toMatchObject({ tone: "failure", message: "Something went wrong on our side. Try again in a moment." });
+    expect(state().reloads).toBe(0);
+  });
+
+  it("loads the company again when someone else decided first", async () => {
+    mockApi({
+      "POST /approvals/approval-1/decision": problem(409, "already-decided", "This request was already approved. Nothing was changed."),
+    });
+
+    await state().decideApproval("approval-1", "rejected");
+
+    expect(approval().status).toBe("pending");
+    expect(lastToast()?.message).toBe("This request was already approved. Nothing was changed.");
+    expect(state().reloads).toBe(1);
+  });
+
+  it("ignores a request that is already decided", async () => {
+    const calls = mockApi({});
+    useStore.setState({ approvals: [{ ...approval(), status: "approved" }] });
+
+    await state().decideApproval("approval-1", "rejected");
+
+    expect(calls).toHaveLength(0);
+  });
+
+  it("sends a decision again with the same key when the connection dropped", async () => {
+    let attempts = 0;
+    const calls = mockApi({
+      "POST /approvals/approval-1/decision": () => {
+        attempts += 1;
+        if (attempts === 1) throw new TypeError("Failed to fetch");
+        return { body: { task: stored({ status: "running" }), approvals: [decided("approved")] } };
+      },
+    });
+
+    await state().decideApproval("approval-1", "approved");
+
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.headers.get("Idempotency-Key")).toBe(calls[0]!.headers.get("Idempotency-Key"));
+    expect(approval().status).toBe("approved");
   });
 });
 
 describe("runTaskAction", () => {
-  it("pauses and resumes a task", () => {
-    const task = state().tasks.find((t) => t.status === "running")!;
-    state().runTaskAction(task.id, "pause");
-    expect(taskById(task.id).status).toBe("paused");
-    state().runTaskAction(task.id, "resume");
-    expect(taskById(task.id).status).toBe("running");
+  beforeEach(() => useStore.setState({ tasks: [{ ...task(), status: "running" }], approvals: [] }));
+
+  it("pauses a task", async () => {
+    const calls = mockApi({
+      "POST /tasks/task-1/actions": { body: { task: stored({ status: "paused" }, "Paused by Asha Menon"), approvals: [] } },
+    });
+
+    const saving = state().runTaskAction("task-1", "pause");
+    expect(task().status).toBe("paused");
+    await saving;
+
+    expect(calls[0]!.body).toEqual({ action: "pause" });
+    expect(task().log.at(-1)?.message).toBe("Paused by Asha Menon");
+    expect(lastToast()?.message).toBe("Task paused");
   });
 
-  it("retrying a failed task clears the failure and restarts the failed step", () => {
-    const task = state().tasks.find((t) => t.status === "failed")!;
-    state().runTaskAction(task.id, "retry");
-    const retried = taskById(task.id);
-    expect(retried.status).toBe("running");
-    expect(retried.failure).toBeUndefined();
-    expect(retried.steps.some((s) => s.state === "failed")).toBe(false);
+  it("goes back to the status the task had when the server refuses", async () => {
+    mockApi({ "POST /tasks/task-1/actions": problem(409, "illegal-transition", "This task is completed, so it cannot be paused.") });
+
+    await state().runTaskAction("task-1", "pause");
+
+    expect(task().status).toBe("running");
+    expect(lastToast()).toMatchObject({ tone: "failure", message: "This task is completed, so it cannot be paused." });
+    expect(state().reloads).toBe(1);
   });
 
-  it("cancels a task", () => {
-    const task = state().tasks.find((t) => t.status === "queued" || t.status === "running")!;
-    state().runTaskAction(task.id, "cancel");
-    expect(taskById(task.id).status).toBe("cancelled");
+  it("sends quick changes one at a time, in order, and ends on the last reply", async () => {
+    const order: string[] = [];
+    mockApi({
+      "POST /tasks/task-1/actions": (call) => {
+        const { action } = call.body as { action: string };
+        order.push(action);
+        return { body: { task: stored({ status: action === "pause" ? "paused" : "running" }, action), approvals: [] } };
+      },
+    });
+
+    const first = state().runTaskAction("task-1", "pause");
+    const second = state().runTaskAction("task-1", "resume");
+    expect(task().status).toBe("running"); // both shown already
+    await Promise.all([first, second]);
+
+    expect(order).toEqual(["pause", "resume"]);
+    expect(task().status).toBe("running");
+    expect(task().log.at(-1)?.message).toBe("resume");
+  });
+
+  it("goes back to what the server last confirmed when the second of two changes fails", async () => {
+    mockApi({
+      "POST /tasks/task-1/actions": (call) =>
+        (call.body as { action: string }).action === "pause" ? { body: { task: stored({ status: "paused" }), approvals: [] } } : DOWN,
+    });
+
+    await Promise.all([state().runTaskAction("task-1", "pause"), state().runTaskAction("task-1", "resume")]);
+
+    expect(task().status).toBe("paused");
+  });
+
+  it("closes the approval request of a task that is cancelled while it waits", async () => {
+    useStore.setState({
+      tasks: [{ ...task(), status: "waiting_approval" }],
+      approvals: [toWorkspace(replies(), ASHA, signInAs("owner")).approvals[0]!],
+    });
+    mockApi({
+      "POST /tasks/task-1/actions": {
+        body: { task: stored({ status: "cancelled" }), approvals: [decided("rejected", "The task was cancelled by Asha Menon.")] },
+      },
+    });
+
+    const saving = state().runTaskAction("task-1", "cancel");
+    expect(approval().status).toBe("rejected");
+    await saving;
+
+    expect(task().status).toBe("cancelled");
+    expect(approval().comment).toBe("The task was cancelled by Asha Menon.");
+  });
+
+  it("reopens the request when the cancel did not go through", async () => {
+    useStore.setState({
+      tasks: [{ ...task(), status: "waiting_approval" }],
+      approvals: [toWorkspace(replies(), ASHA, signInAs("owner")).approvals[0]!],
+    });
+    mockApi({ "POST /tasks/task-1/actions": DOWN });
+
+    await state().runTaskAction("task-1", "cancel");
+
+    expect(approval().status).toBe("pending");
+    expect(task().status).toBe("waiting_approval");
+  });
+});
+
+describe("setTaskPriority and handoffTask", () => {
+  it("saves a new priority and skips one that is not new", async () => {
+    const calls = mockApi({ "PATCH /tasks/task-1": { body: stored({ priority: "urgent" }, "Priority set to Urgent by Asha Menon") } });
+
+    await state().setTaskPriority("task-1", "high"); // already high
+    await state().setTaskPriority("task-1", "urgent");
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.body).toEqual({ priority: "urgent" });
+    expect(task().priority).toBe("urgent");
+    expect(lastToast()?.message).toBe("Priority set to Urgent");
+  });
+
+  it("hands a task to another agent", async () => {
+    const other = { ...agent(), id: "agent-purchase", name: "Purchase agent" };
+    useStore.setState({ agents: [agent(), other], tasks: [{ ...task(), status: "running" }] });
+    const calls = mockApi({ "POST /tasks/task-1/handoff": { body: stored({ agentId: other.id, status: "queued", progress: 0 }) } });
+
+    const saving = state().handoffTask("task-1", other.id, { note: "  Vendor must reship.  " });
+    expect(task()).toMatchObject({ agentId: other.id, status: "queued", progress: 0 });
+    await saving;
+
+    expect(calls[0]!.body).toEqual({ toAgentId: other.id, note: "Vendor must reship." });
+    expect(lastToast()?.message).toBe("Handed to Purchase agent");
+  });
+
+  it("does not hand off a task that waits for approval", async () => {
+    const other = { ...agent(), id: "agent-purchase", name: "Purchase agent" };
+    useStore.setState({ agents: [agent(), other] });
+    const calls = mockApi({});
+
+    await state().handoffTask("task-1", other.id);
+
+    expect(calls).toHaveLength(0);
+    expect(lastToast()?.message).toBe("Approve or reject the pending request before handing this task off");
   });
 });
 
 describe("addTask", () => {
-  it("queues a new task at the top for the chosen agent", () => {
-    const agentId = state().agents[0]!.id;
-    const id = state().addTask({ title: "Reconcile November", description: "", agentId, priority: "high", quiet: true });
+  const input = { title: "Reconcile November", description: "", agentId: AGENT.id, priority: "high" as const };
 
-    const task = state().tasks[0]!;
-    expect(task.id).toBe(id);
-    expect(task).toMatchObject({ title: "Reconcile November", agentId, priority: "high", status: "queued", progress: 0 });
-    expect(task.steps.length).toBeGreaterThan(0);
-    expect(state().activity[0]?.taskId).toBe(id);
+  it("adds the task the server made, at the top, with its log", async () => {
+    const made = stored({ id: "task-2", ref: "ACC-7843", title: "Reconcile November", status: "queued" }, "Task created by Asha Menon");
+    const calls = mockApi({ "POST /tasks": { status: 201, body: made } });
+
+    const saved = await state().addTask({
+      ...input,
+      route: ["agent-purchase"],
+      attachments: [{ id: "f1", name: "nov.xlsx", size: 1, type: "" }],
+    });
+
+    expect(saved).toEqual({ ok: true, value: "task-2" });
+    expect(calls[0]!.body).toEqual({ ...input, route: ["agent-purchase"], documents: ["nov.xlsx"] });
+    expect(state().tasks.map((t) => t.id)).toEqual(["task-2", "task-1"]);
+    expect(state().tasks[0]).toMatchObject({ ref: "ACC-7843", logLoaded: true });
+    expect(lastToast()?.message).toBe("Task added to the queue: Reconcile November");
+  });
+
+  it("adds nothing and hands back the reason when the server refuses", async () => {
+    mockApi({ "POST /tasks": problem(422, "invalid", "Accounts agent is switched off. Switch it on, or pick another agent.") });
+
+    const saved = await state().addTask(input);
+
+    expect(saved).toMatchObject({ ok: false, message: "Accounts agent is switched off. Switch it on, or pick another agent." });
+    expect(state().tasks).toHaveLength(1);
+    expect(state().toasts).toHaveLength(0); // the form shows it
   });
 });
 
-describe("reorderAgent", () => {
-  it("moves an agent to the target's position", () => {
-    const ids = state().agents.map((a) => a.id);
-    const [first, second, third] = ids;
-    state().reorderAgent(first!, third!);
-    expect(
-      state()
-        .agents.map((a) => a.id)
-        .slice(0, 3),
-    ).toEqual([second, third, first]);
+describe("sendChat", () => {
+  const reply = (chat: Schemas["ChatOut"]): Schemas["ChatSentOut"] => ({
+    chat: { ...chat, updatedAt: AT },
+    messages: [
+      { id: "m10", at: AT, role: "user", text: "Pay rent", agentIds: [AGENT.id], agentId: null, taskId: null },
+      { id: "m11", at: AT, role: "agent", text: "Got it. I've added this to my queue.", agentIds: [], agentId: AGENT.id, taskId: "task-2" },
+    ],
+    tasks: [stored({ id: "task-2", ref: "ACC-7843", title: "Pay rent", status: "queued" })],
+  });
+  const message = { text: " Pay rent ", agentIds: [AGENT.id], attachments: [] };
+
+  it("starts a chat with the message, the reply and the task", async () => {
+    const calls = mockApi({
+      "POST /chats": { status: 201, body: reply({ id: "chat-2", title: "Pay rent", createdAt: AT, updatedAt: AT }) },
+    });
+
+    const saved = await state().sendChat(null, message);
+
+    expect(saved).toEqual({ ok: true, value: "chat-2" });
+    expect(calls[0]!.body).toEqual({ text: "Pay rent", agentIds: [AGENT.id], attachments: [], mode: "each" });
+    expect(state().chats.map((c) => c.id)).toEqual(["chat-2", "chat-1"]);
+    expect(state().chats[0]).toMatchObject({ messagesLoaded: true });
+    expect(state().chats[0]!.messages.map((m) => m.id)).toEqual(["m10", "m11"]);
+    expect(state().tasks[0]!.id).toBe("task-2");
   });
 
-  it("does nothing for an unknown agent", () => {
-    const before = state().agents;
-    state().reorderAgent("nope", before[0]!.id);
-    expect(state().agents).toBe(before);
+  it("shows a message in an open chat at once, then replaces it with the stored one", async () => {
+    useStore.setState({ chats: [{ ...state().chats[0]!, messages: [], messagesLoaded: true }] });
+    const calls = mockApi({ "POST /chats/chat-1/messages": { status: 201, body: reply(CHAT) } });
+    const file = { id: "f1", name: "rent.pdf", size: 1, type: "application/pdf" };
+
+    const saving = state().sendChat("chat-1", { ...message, attachments: [file] });
+
+    expect(state().chats[0]!.messages).toMatchObject([{ text: "Pay rent", pending: true }]);
+    expect(state().typing["chat-1"]).toEqual([AGENT.id]);
+    await saving;
+
+    expect(calls[0]!.body).toMatchObject({ attachments: ["rent.pdf"] });
+    expect(state().chats[0]!.messages.map((m) => m.id)).toEqual(["m10", "m11"]);
+    expect(state().chats[0]!.messages[0]).toMatchObject({ attachments: [file] });
+    expect(state().chats[0]!.messages[0]!.pending).toBeUndefined();
+    expect(state().typing["chat-1"]).toEqual([]);
+  });
+
+  it("takes the message out again and hands back the reason when it was not sent", async () => {
+    useStore.setState({ chats: [{ ...state().chats[0]!, messages: [], messagesLoaded: true }] });
+    mockApi({ "POST /chats/chat-1/messages": DOWN });
+
+    const saved = await state().sendChat("chat-1", message);
+
+    expect(saved).toMatchObject({ ok: false, message: "Something went wrong on our side. Try again in a moment." });
+    expect(state().chats[0]!.messages).toEqual([]);
+    expect(state().typing["chat-1"]).toEqual([]);
+    expect(state().toasts).toHaveLength(0); // the composer shows it
+  });
+
+  it("does not list a message twice when the chat's earlier messages arrive after it was sent", async () => {
+    mockApi({ "POST /chats/chat-1/messages": { status: 201, body: reply(CHAT) } });
+    await state().sendChat("chat-1", message);
+
+    state().setChatMessages("chat-1", [
+      { id: "m1", at: AT, role: "user", text: "Earlier" },
+      { id: "m10", at: AT, role: "user", text: "Pay rent" },
+      { id: "m11", at: AT, role: "agent", text: "Got it. I've added this to my queue." },
+    ]);
+
+    expect(state().chats[0]!.messages.map((m) => m.id)).toEqual(["m1", "m10", "m11"]);
+  });
+
+  it("deletes a chat, and brings it back when the server refuses", async () => {
+    mockApi({ "DELETE /chats/chat-1": { status: 204 } });
+    await state().deleteChat("chat-1");
+    expect(state().chats).toEqual([]);
+
+    const own = signInAs("owner");
+    state().hydrate(own.company.id, toWorkspace(replies(), ASHA, own));
+    mockApi({ "DELETE /chats/chat-1": DOWN });
+    await state().deleteChat("chat-1");
+    expect(state().chats.map((c) => c.id)).toEqual(["chat-1"]);
+    expect(lastToast()?.tone).toBe("failure");
+  });
+});
+
+describe("schedules", () => {
+  const schedule = (changes: Partial<Schemas["ScheduleOut"]> = {}): Schemas["ScheduleOut"] => ({ ...replies().schedules[0]!, ...changes });
+
+  it("adds a repeating task, with the task of its first run", async () => {
+    const made = schedule({
+      id: "sch-2",
+      title: "Daily cash report",
+      repeat: { every: "day", time: "09:00", weekday: null, monthDay: null },
+    });
+    const calls = mockApi({
+      "POST /schedules": { status: 201, body: { schedules: [made], tasks: [stored({ id: "task-2", scheduleId: "sch-2" })] } },
+    });
+
+    const saved = await state().addSchedule({
+      title: "Daily cash report",
+      description: "",
+      agentId: AGENT.id,
+      priority: "medium",
+      // The form always holds a weekday and a day of the month. Only what the rule uses is sent.
+      repeat: { every: "day", time: "09:00", weekday: 2, monthDay: 8 },
+      runNow: true,
+    });
+
+    expect(saved).toEqual({ ok: true, value: "sch-2" });
+    expect(calls[0]!.body).toMatchObject({ repeat: { every: "day", time: "09:00", weekday: null, monthDay: null }, runNow: true });
+    expect(
+      state()
+        .schedules.map((s) => s.id)
+        .sort(),
+    ).toEqual(["sch-1", "sch-2"]);
+    expect(state().tasks[0]).toMatchObject({ id: "task-2", scheduleId: "sch-2" });
+  });
+
+  it("pauses a schedule and undoes it when the server refuses", async () => {
+    const calls = mockApi({ "PATCH /schedules/sch-1": { body: schedule({ paused: true }) } });
+    await state().updateSchedule("sch-1", { paused: true });
+    expect(calls[0]!.body).toEqual({ paused: true, priority: null, repeat: null });
+    expect(state().schedules[0]!.paused).toBe(true);
+
+    mockApi({ "PATCH /schedules/sch-1": DOWN });
+    const saving = state().updateSchedule("sch-1", { paused: false });
+    expect(state().schedules[0]!.paused).toBe(false);
+    await saving;
+    expect(state().schedules[0]!.paused).toBe(true);
+  });
+
+  it("deletes a schedule, and brings it back when the server refuses", async () => {
+    mockApi({ "DELETE /schedules/sch-1": DOWN });
+    await state().deleteSchedule("sch-1");
+    expect(state().schedules).toHaveLength(1);
+
+    mockApi({ "DELETE /schedules/sch-1": { status: 204 } });
+    await state().deleteSchedule("sch-1");
+    expect(state().schedules).toEqual([]);
+  });
+
+  it("runs a schedule now", async () => {
+    mockApi({
+      "POST /schedules/sch-1/run": {
+        body: {
+          schedules: [schedule({ runCount: 1, lastRunAt: AT })],
+          tasks: [stored({ id: "task-2", title: "Send the weekly cash report" })],
+        },
+      },
+    });
+
+    await state().runScheduleNow("sch-1");
+
+    expect(state().schedules[0]).toMatchObject({ runCount: 1, lastRunAt: AT });
+    expect(state().tasks[0]!.id).toBe("task-2");
+    expect(lastToast()?.message).toBe("Added “Send the weekly cash report” to Accounts agent's queue");
+  });
+
+  it("asks the server for due tasks only when a schedule is due", async () => {
+    const calls = mockApi({
+      "POST /schedules/run-due": {
+        body: {
+          schedules: [schedule({ nextRunAt: "2999-01-01T03:30:00Z", runCount: 1 })],
+          tasks: [stored({ id: "task-2", title: "Send the weekly cash report" })],
+        },
+      },
+    });
+
+    useStore.setState({ schedules: [{ ...state().schedules[0]!, nextRunAt: "2999-01-01T03:30:00Z" }] });
+    await state().runDueSchedules();
+    expect(calls).toHaveLength(0);
+
+    useStore.setState({ schedules: [{ ...state().schedules[0]!, nextRunAt: "2020-01-01T03:30:00Z", paused: true }] });
+    await state().runDueSchedules();
+    expect(calls).toHaveLength(0);
+
+    useStore.setState({ schedules: [{ ...state().schedules[0]!, paused: false }] });
+    await state().runDueSchedules();
+    expect(calls).toHaveLength(1);
+    expect(state().schedules[0]!.nextRunAt).toBe("2999-01-01T03:30:00Z");
+    expect(lastToast()?.message).toBe("Accounts agent picked up “Send the weekly cash report”");
+  });
+
+  it("stays quiet when the check for due tasks fails", async () => {
+    mockApi({ "POST /schedules/run-due": DOWN });
+    useStore.setState({ schedules: [{ ...state().schedules[0]!, nextRunAt: "2020-01-01T03:30:00Z" }] });
+
+    await state().runDueSchedules();
+
+    expect(state().toasts).toHaveLength(0);
+  });
+});
+
+describe("agents", () => {
+  const changed = (changes: Partial<Schemas["AgentOut"]>): Schemas["AgentChangeOut"] => ({
+    agent: { ...AGENT, ...changes },
+    workflow: WORKFLOW,
+  });
+
+  it("flips a switch with the version it read, and keeps the next version", async () => {
+    const calls = mockApi({
+      "PATCH /agents/agent-accounts": (call) => {
+        const body = call.body as Schemas["AgentUpdate"];
+        return { body: changed({ paused: Boolean(body.paused), enabled: body.enabled ?? true, version: body.version + 1 }) };
+      },
+    });
+
+    await state().updateAgent(AGENT.id, { paused: true });
+    await state().updateAgent(AGENT.id, { enabled: false });
+
+    expect(calls.map((call) => call.body)).toEqual([
+      { paused: true, version: 1 },
+      { enabled: false, version: 2 },
+    ]);
+    expect(agent()).toMatchObject({ enabled: false, version: 3 });
+    expect(agent().workflow?.nodes).toHaveLength(2); // the workflow comes back with every reply
+  });
+
+  it("sends the right versions for two switches flipped before the first answer", async () => {
+    const calls = mockApi({
+      "PATCH /agents/agent-accounts": (call) => {
+        const body = call.body as Schemas["AgentUpdate"];
+        return { body: changed({ paused: body.paused ?? true, enabled: body.enabled ?? true, version: body.version + 1 }) };
+      },
+    });
+
+    const first = state().updateAgent(AGENT.id, { paused: true });
+    const second = state().updateAgent(AGENT.id, { enabled: false });
+    expect(agent()).toMatchObject({ paused: true, enabled: false });
+    await Promise.all([first, second]);
+
+    expect(calls.map((call) => (call.body as Schemas["AgentUpdate"]).version)).toEqual([1, 2]);
+    expect(agent()).toMatchObject({ paused: true, enabled: false, version: 3 });
+  });
+
+  it("keeps a switch that is flipped while the save of another is on its way", async () => {
+    const calls = mockApi({
+      "PATCH /agents/agent-accounts": (call) => {
+        const body = call.body as Schemas["AgentUpdate"];
+        // Each reply holds only what its own request changed on top of the version it named.
+        return {
+          body: changed({ paused: body.version > 1 || Boolean(body.paused), enabled: body.enabled ?? true, version: body.version + 1 }),
+        };
+      },
+    });
+
+    const first = state().updateAgent(AGENT.id, { paused: true });
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const second = state().updateAgent(AGENT.id, { enabled: false });
+    await first;
+    // The first reply does not know about the second switch. It must not flip it back on screen.
+    expect(agent()).toMatchObject({ paused: true, enabled: false });
+    await second;
+
+    expect(calls.map((call) => (call.body as Schemas["AgentUpdate"]).version)).toEqual([1, 2]);
+    expect(agent()).toMatchObject({ paused: true, enabled: false, version: 3 });
+  });
+
+  it("undoes the switch and loads again when someone else edited the agent", async () => {
+    mockApi({
+      "PATCH /agents/agent-accounts": problem(
+        409,
+        "stale-version",
+        "This agent changed after you opened it. Reload to see the changes, then make yours again.",
+      ),
+    });
+
+    await state().updateAgent(AGENT.id, { paused: true });
+
+    expect(agent().paused).toBe(false);
+    expect(lastToast()?.message).toMatch(/^This agent changed after you opened it/);
+    expect(state().reloads).toBe(1);
+  });
+
+  const draft = {
+    name: "Returns agent",
+    description: "Handles returns.",
+    departmentId: "dep-accounts",
+    enabled: true,
+    provider: "claude" as const,
+    approvalPolicy: "selected" as const,
+    tools: ["int-tally"],
+    icon: "package" as const,
+    hue: "green" as const,
+    workflow: { nodes: [{ id: "n1", kind: "trigger" as const, x: 0, y: 0, title: "Start", description: "", config: {} }], edges: [] },
+  };
+
+  it("creates an agent from the builder's draft", async () => {
+    const calls = mockApi({
+      "POST /agents": { status: 201, body: { agent: { ...AGENT, id: "agent-returns", name: "Returns agent" }, workflow: null } },
+    });
+
+    const saved = await state().saveAgent(null, draft);
+
+    expect(saved).toEqual({ ok: true, value: "agent-returns" });
+    expect(calls[0]!.body).toMatchObject({
+      name: "Returns agent",
+      tools: ["int-tally"],
+      workflow: { nodes: [{ id: "n1", kind: "trigger", branches: null, showOnNode: null }], edges: [] },
+    });
+    expect(state().agents.map((a) => a.id)).toEqual([AGENT.id, "agent-returns"]);
+    expect(lastToast()?.message).toBe("Returns agent added");
+  });
+
+  it("saves an edit with the workflow, and keeps the agent as it was when the workflow has mistakes", async () => {
+    const calls = mockApi({ "PATCH /agents/agent-accounts": { body: changed({ name: "Returns agent", version: 2 }) } });
+    expect(await state().saveAgent(AGENT.id, draft)).toEqual({ ok: true, value: AGENT.id });
+    expect(calls[0]!.body).toMatchObject({ version: 1, name: "Returns agent", purpose: "Handles returns." });
+    expect(agent()).toMatchObject({ name: "Returns agent", version: 2 });
+
+    const refusal = {
+      status: 422,
+      body: {
+        type: "/problems/invalid-workflow",
+        title: "Workflow is not valid",
+        status: 422,
+        detail: "This workflow cannot be saved yet: 1 thing needs fixing.",
+        errors: [{ nodeId: "n2", message: "Connect this step to the one before it, or remove it." }],
+      },
+    };
+    mockApi({ "PATCH /agents/agent-accounts": refusal });
+
+    const saved = await state().saveAgent(AGENT.id, { ...draft, name: "Other name" });
+
+    expect(saved).toMatchObject({ ok: false, message: "This workflow cannot be saved yet: 1 thing needs fixing." });
+    expect(saved.ok === false && (saved.error as { problem: { errors: unknown } }).problem.errors).toEqual(refusal.body.errors);
+    expect(agent().name).toBe("Returns agent");
+    expect(lastToast()?.message).toBe("Returns agent saved"); // no toast for the refusal: the builder shows it
+  });
+
+  describe("order", () => {
+    const three = () => ["a", "b", "c"].map((id) => ({ ...agent(), id, name: id }));
+    const ids = () => state().agents.map((a) => a.id);
+
+    it("moves an agent to the target's position and saves the whole order", async () => {
+      useStore.setState({ agents: three() });
+      const calls = mockApi({ "PUT /agents/order": { status: 204 } });
+
+      const saving = state().reorderAgent("a", "c");
+      expect(ids()).toEqual(["b", "c", "a"]);
+      await saving;
+      await state().moveAgent("a", -1);
+
+      expect(calls.map((call) => call.body)).toEqual([{ agentIds: ["b", "c", "a"] }, { agentIds: ["b", "a", "c"] }]);
+    });
+
+    it("does nothing for an unknown agent or a move off the end", async () => {
+      useStore.setState({ agents: three() });
+      const calls = mockApi({});
+      const before = state().agents;
+
+      await state().reorderAgent("nope", "a");
+      await state().moveAgent("a", -1);
+      await state().moveAgent("c", 1);
+
+      expect(state().agents).toBe(before);
+      expect(calls).toHaveLength(0);
+    });
+
+    it("loads the saved order again when the save fails", async () => {
+      useStore.setState({ agents: three() });
+      mockApi({ "PUT /agents/order": DOWN });
+
+      await state().reorderAgent("a", "c");
+
+      expect(lastToast()?.tone).toBe("failure");
+      expect(state().reloads).toBe(1);
+    });
+  });
+});
+
+describe("company and settings", () => {
+  it("saves the profile and renames the company in the header's switcher", async () => {
+    const calls = mockApi({ "PATCH /company": { body: { ...COMPANY, name: "Northstar Traders", version: 2 } } });
+
+    const saving = state().updateCompany({ name: "Northstar Traders" });
+    expect(state().company.name).toBe("Northstar Traders");
+    expect(await saving).toEqual({ ok: true, value: undefined });
+
+    expect(calls[0]!.body).toEqual({ name: "Northstar Traders", version: 1 });
+    expect(state().company).toMatchObject({ name: "Northstar Traders", version: 2, user: { name: "Asha Menon" } });
+    expect(useSession.getState().memberships[0]!.company.name).toBe("Northstar Traders");
+  });
+
+  it("puts the old value back and stays quiet when asked to", async () => {
+    mockApi({ "PATCH /company": problem(422, "invalid", 'Choose a time zone from the list, such as "Asia/Kolkata".') });
+
+    const saved = await state().updateCompany({ timezone: "India" }, { quiet: true });
+
+    expect(saved).toMatchObject({ ok: false, message: 'Choose a time zone from the list, such as "Asia/Kolkata".' });
+    expect(state().company.timezone).toBe("Asia/Kolkata");
+    expect(state().toasts).toHaveLength(0);
+  });
+
+  it("adds, renames and removes departments", async () => {
+    mockApi({
+      "POST /departments": { status: 201, body: { id: "dep-quality", name: "Quality" } },
+      "PATCH /departments/dep-quality": { body: { id: "dep-quality", name: "Quality control" } },
+      "DELETE /departments/dep-quality": { status: 204 },
+      "DELETE /departments/dep-accounts": problem(
+        409,
+        "department-in-use",
+        "1 agent is in Accounts. Move them to another department first.",
+      ),
+    });
+    const names = () => state().company.departments.map((d) => d.name);
+
+    expect(await state().addDepartment("Quality")).toEqual({ ok: true, value: "dep-quality" });
+    expect(names()).toEqual(["Accounts", "Quality"]);
+
+    expect((await state().renameDepartment("dep-quality", "Quality control")).ok).toBe(true);
+    expect(names()).toEqual(["Accounts", "Quality control"]);
+
+    await state().removeDepartment("dep-quality");
+    expect(names()).toEqual(["Accounts"]);
+
+    await state().removeDepartment("dep-accounts");
+    expect(names()).toEqual(["Accounts"]);
+    expect(lastToast()?.message).toBe("1 agent is in Accounts. Move them to another department first.");
+  });
+
+  it("sends only the settings that changed, with amounts in paise", async () => {
+    const calls = mockApi({
+      "PATCH /settings": (call) => ({ body: { ...SETTINGS, version: (call.body as Schemas["SettingsUpdate"]).version + 1 } }),
+    });
+    const settings = state().settings;
+
+    await state().updateSettings({ statusLabels: { ...settings.statusLabels, queued: "Waiting" } });
+    await state().updateSettings({
+      approvalRules: settings.approvalRules.map((rule) => (rule.id === "rule-1" ? { ...rule, threshold: 75_000.5 } : rule)),
+    });
+    await state().updateSettings({ notifications: { ...settings.notifications, dailyDigest: true } });
+
+    const empty = {
+      statusLabels: null,
+      notifications: null,
+      defaultProvider: null,
+      enabledProviders: null,
+      billingMode: null,
+      approvalRules: null,
+    };
+    expect(calls.map((call) => call.body)).toEqual([
+      { ...empty, version: 1, statusLabels: { queued: "Waiting" } },
+      { ...empty, version: 2, approvalRules: [{ id: "rule-1", enabled: true, thresholdMinor: 7_500_050 }] },
+      { ...empty, version: 3, notifications: { ...settings.notifications, dailyDigest: true } },
+    ]);
+    expect(state().settings.version).toBe(4);
+  });
+
+  it("puts a setting back when the server refuses it", async () => {
+    mockApi({ "PATCH /settings": problem(403, "forbidden", "Only an owner can change how AI usage is billed.") });
+
+    const saving = state().updateSettings({ billingMode: "byok" });
+    expect(state().settings.billingMode).toBe("byok");
+    await saving;
+
+    expect(state().settings.billingMode).toBe("managed");
+    expect(lastToast()?.message).toBe("Only an owner can change how AI usage is billed.");
+  });
+});
+
+describe("hydrate", () => {
+  it("keeps the open task when the same company loads again, and closes it for another company", () => {
+    const own = signInAs("owner");
+    state().openTask("task-1");
+
+    state().hydrate(own.company.id, toWorkspace(replies(), ASHA, own));
+    expect(state().drawerTaskId).toBe("task-1");
+
+    state().hydrate("another-company", toWorkspace(replies(), ASHA, own));
+    expect(state().drawerTaskId).toBeNull();
   });
 });

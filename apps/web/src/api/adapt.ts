@@ -76,6 +76,7 @@ export function toAgent(agent: Schemas["AgentOut"], workflow?: Schemas["Workflow
     lastActivityAt: agent.lastActivityAt ?? "",
     stats: { completedToday: agent.stats.completedToday, succeeded7d: agent.stats.succeeded7d, failed7d: agent.stats.failed7d },
     workflow: workflow ? toWorkflow(workflow) : undefined,
+    version: agent.version,
   };
 }
 
@@ -118,6 +119,9 @@ export function toTask(task: Schemas["TaskOut"]): Task {
     route: task.route.length ? task.route : undefined,
   };
 }
+
+/** A task that arrives with its log: the reply to opening it, or to changing it. */
+export const toTaskDetail = (task: Schemas["TaskDetail"]): Task => ({ ...toTask(task), log: toTaskLog(task.events), logLoaded: true });
 
 export function toApproval(approval: Schemas["ApprovalOut"]): Approval {
   return {
@@ -175,6 +179,7 @@ export function toSettings(settings: Schemas["SettingsOut"]): Settings {
     defaultProvider: settings.defaultProvider,
     enabledProviders: settings.enabledProviders as Settings["enabledProviders"],
     billingMode: settings.billingMode,
+    version: settings.version,
   };
 }
 
@@ -207,6 +212,7 @@ export function toCompany(company: Schemas["CompanyDetail"], user: SessionUser, 
     currency: "INR",
     departments: company.departments,
     user: { name: user.name, email: user.email, role: membership.title || ROLE_LABEL[membership.role] },
+    version: company.version,
   };
 }
 

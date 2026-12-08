@@ -314,7 +314,7 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
               if (active.data.current?.type === "task") {
                 // A card dropped on another agent's column is a handoff.
                 const to = over.data.current?.agentId as string | undefined;
-                if (to && to !== active.data.current.agentId) handoffTask(String(active.data.current.taskId), to, { by: "person" });
+                if (to && to !== active.data.current.agentId) void handoffTask(String(active.data.current.taskId), to);
                 return;
               }
               if (active.id !== over.id) reorderAgent(String(active.id), String(over.id));

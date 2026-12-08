@@ -84,7 +84,7 @@ function ChatSidebar({ activeId, onNavigate, onClose }: { activeId?: string; onN
               size="sm"
               className="absolute end-1 top-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 max-lg:opacity-100"
               onClick={() => {
-                deleteChat(chat.id);
+                void deleteChat(chat.id);
                 if (chat.id === activeId) navigate("/chat");
               }}
             >
@@ -199,12 +199,22 @@ function Composer({
   const agents = useStore((s) => s.agents).filter((a) => a.enabled);
   const sendChat = useStore((s) => s.sendChat);
   const [text, setText] = useState("");
-  const [selected, setSelected] = useState<string[]>(() => initialAgents.filter((id) => agents.some((a) => a.id === id)));
+  const usable = (ids: string[]) => ids.filter((id) => agents.some((a) => a.id === id));
+  const [selected, setSelected] = useState<string[]>(() => usable(initialAgents));
+  // A chat's earlier messages load after it opens. Once they are here, a follow-up goes to the agents
+  // of the last message, unless the person has already picked some.
+  const lastUsed = initialAgents.join(",");
+  const [seenLastUsed, setSeenLastUsed] = useState(lastUsed);
+  if (lastUsed !== seenLastUsed) {
+    setSeenLastUsed(lastUsed);
+    if (selected.length === 0) setSelected(usable(initialAgents));
+  }
   const [files, setFiles] = useState<Attachment[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [hint, setHint] = useState("");
   const [dragging, setDragging] = useState(false);
   const [mode, setMode] = useState<"each" | "relay">("each");
+  const [sending, setSending] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
 
@@ -223,26 +233,36 @@ function Composer({
     if (files.length + incoming.length > MAX_FILES) setHint(`You can attach up to ${MAX_FILES} files to one message.`);
   };
 
-  const canSend = (text.trim().length > 0 || files.length > 0) && selected.length > 0;
+  const canSend = (text.trim().length > 0 || files.length > 0) && selected.length > 0 && !sending;
 
-  const submit = () => {
-    if (!text.trim() && files.length === 0) return;
+  const submit = async () => {
+    if (sending || (!text.trim() && files.length === 0)) return;
     if (selected.length === 0) {
       setHint("Choose at least one agent to send this to.");
       setPickerOpen(true);
       return;
     }
-    const id = sendChat(chatId, { text, agentIds: selected, attachments: files, mode });
+    const draft = { text, files };
     setText("");
     setFiles([]);
     setHint("");
-    onSent(id);
+    setSending(true);
+    const sent = await sendChat(chatId, { text: draft.text, agentIds: selected, attachments: draft.files, mode });
+    setSending(false);
+    if (sent.ok) {
+      onSent(sent.value);
+      return;
+    }
+    // Put the message back, unless the person has started another one in the meantime.
+    setText((now) => now || draft.text);
+    setFiles((now) => (now.length ? now : draft.files));
+    setHint(`Your message was not sent. ${sent.message}`);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      submit();
+      void submit();
     }
   };
 
@@ -389,7 +409,7 @@ function Composer({
           )}
           <button
             type="button"
-            onClick={submit}
+            onClick={() => void submit()}
             aria-label="Send"
             title={canSend ? "Send" : "Write a message and choose at least one agent"}
             className={cn(

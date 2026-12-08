@@ -1,5 +1,5 @@
 import { Plus, Trash2 } from "lucide-react";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { AgentRoster } from "../components/AgentRoster";
 import { StatusBadge } from "../components/Badges";
 import { PageHeader } from "../components/Common";
@@ -10,7 +10,7 @@ import { cn, count, money } from "../lib/format";
 import { navigate } from "../lib/route";
 import { PROVIDER_LABEL } from "../lib/selectors";
 import { useCan, useSession } from "../store/useSession";
-import { useStore } from "../store/useStore";
+import { useStore, type Saved } from "../store/useStore";
 import type { ModelProvider, Settings as SettingsData, TaskStatus } from "../types";
 
 type SectionId = "company" | "team" | "departments" | "agents" | "statuses" | "rules" | "notifications" | "providers" | "billing";
@@ -67,23 +67,128 @@ function ToggleRow({
   );
 }
 
+interface CommitInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "className"> {
+  /** The saved value. */
+  value: string;
+  /** Saves the new value. A refusal comes back with the reason, which is shown under the field. */
+  onCommit: (value: string) => Promise<Saved>;
+  /** What is wrong with a value, in words, or nothing. Checked before saving. */
+  check?: (value: string) => string | undefined;
+  /** For the box around the field and its message. */
+  className?: string;
+  inputClassName?: string;
+}
+
+/**
+ * A text field that saves when the person leaves it or presses Enter, not on every key: half-typed text is never
+ * sent. Escape puts the saved value back. When a save is refused, the text stays and the reason shows under it.
+ */
+function CommitInput({ value, onCommit, check, className, inputClassName, ...rest }: CommitInputProps) {
+  const [draft, setDraft] = useState(value);
+  const [shown, setShown] = useState(value);
+  const [error, setError] = useState("");
+  const errorId = useId();
+
+  // The saved value changed under the field: this save went through, or the company's data loaded again.
+  if (value !== shown) {
+    setShown(value);
+    setDraft(value);
+    setError("");
+  }
+
+  const commit = async () => {
+    const next = draft.trim();
+    if (next === value) {
+      setDraft(value);
+      setError("");
+      return;
+    }
+    const wrong = check?.(next);
+    if (wrong) {
+      setError(wrong);
+      return;
+    }
+    const saved = await onCommit(next);
+    if (!saved.ok) {
+      setDraft(next);
+      setError(saved.message);
+    }
+  };
+
+  return (
+    <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
+      <TextInput
+        {...rest}
+        className={inputClassName}
+        value={draft}
+        aria-invalid={Boolean(error)}
+        aria-describedby={error ? errorId : undefined}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          setError("");
+        }}
+        onBlur={() => void commit()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Escape") {
+            setDraft(value);
+            setError("");
+          }
+        }}
+      />
+      {error && (
+        <p id={errorId} role="alert" className="text-caption text-bad">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const QUIET = { quiet: true };
+
+function knownTimeZone(name: string) {
+  try {
+    new Intl.DateTimeFormat("en-IN", { timeZone: name });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function CompanySection() {
   const company = useStore((s) => s.company);
   const update = useStore((s) => s.updateCompany);
   return (
-    <SectionShell title="Company profile" summary="Shown in the company switcher and on reports. Changes save as you type.">
+    <SectionShell title="Company profile" summary="Shown in the company switcher and on reports. A change saves when you leave the field.">
       <div className="grid gap-5 sm:grid-cols-2">
         <Field label="Company name">
-          {(id) => <TextInput id={id} value={company.name} onChange={(e) => update({ name: e.target.value })} />}
+          {(id) => (
+            <CommitInput
+              id={id}
+              value={company.name}
+              maxLength={120}
+              check={(name) => (name.length < 2 ? "Enter a name with at least 2 characters." : undefined)}
+              onCommit={(name) => update({ name }, QUIET)}
+            />
+          )}
         </Field>
         <Field label="Location">
-          {(id) => <TextInput id={id} value={company.location} onChange={(e) => update({ location: e.target.value })} />}
+          {(id) => <CommitInput id={id} value={company.location} maxLength={120} onCommit={(location) => update({ location }, QUIET)} />}
         </Field>
         <Field label="Industry" className="sm:col-span-2">
-          {(id) => <TextInput id={id} value={company.industry} onChange={(e) => update({ industry: e.target.value })} />}
+          {(id) => <CommitInput id={id} value={company.industry} maxLength={120} onCommit={(industry) => update({ industry }, QUIET)} />}
         </Field>
-        <Field label="Time zone">
-          {(id) => <TextInput id={id} value={company.timezone} onChange={(e) => update({ timezone: e.target.value })} />}
+        <Field label="Time zone" hint="Repeating tasks run at their clock time in this zone.">
+          {(id) => (
+            <CommitInput
+              id={id}
+              value={company.timezone}
+              maxLength={64}
+              check={(zone) => (knownTimeZone(zone) ? undefined : "Enter a time zone such as Asia/Kolkata.")}
+              onCommit={(timezone) => update({ timezone }, QUIET)}
+            />
+          )}
         </Field>
         <Field label="Currency" hint="Fixed to Indian rupees for now.">
           {(id) => <TextInput id={id} value="INR, Indian rupee" disabled readOnly />}
@@ -99,15 +204,29 @@ function DepartmentsSection() {
   const add = useStore((s) => s.addDepartment);
   const rename = useStore((s) => s.renameDepartment);
   const remove = useStore((s) => s.removeDepartment);
-  const toast = useStore((s) => s.toast);
   const [name, setName] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [refusal, setRefusal] = useState("");
 
-  const submit = (e: FormEvent) => {
+  const taken = (wanted: string, exceptId?: string) =>
+    departments.some((d) => d.id !== exceptId && d.name.toLowerCase() === wanted.toLowerCase())
+      ? `There is already a department called ${wanted}.`
+      : undefined;
+
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
-    add(name.trim());
-    toast(`${name.trim()} department added`);
-    setName("");
+    const wanted = name.trim();
+    if (!wanted || adding) return;
+    const clash = taken(wanted);
+    if (clash) {
+      setRefusal(clash);
+      return;
+    }
+    setAdding(true);
+    const saved = await add(wanted);
+    setAdding(false);
+    if (saved.ok) setName("");
+    else setRefusal(saved.message);
   };
 
   return (
@@ -117,21 +236,20 @@ function DepartmentsSection() {
           const used = agents.filter((a) => a.departmentId === dept.id).length;
           return (
             <li key={dept.id} className="flex items-center gap-3 py-2 first:pt-0">
-              <TextInput
+              <CommitInput
                 aria-label={`Name of the ${dept.name} department`}
                 value={dept.name}
-                onChange={(e) => rename(dept.id, e.target.value)}
-                className="max-w-72"
+                maxLength={60}
+                check={(wanted) => (wanted ? taken(wanted, dept.id) : "Enter a name for the department.")}
+                onCommit={(wanted) => rename(dept.id, wanted)}
+                className="w-full max-w-72"
               />
               <span className="flex-1 text-caption text-ink-2">{used ? `${used} ${used === 1 ? "agent" : "agents"}` : "No agents"}</span>
               <IconButton
                 label={used ? `${dept.name} has agents and can't be removed` : `Remove ${dept.name}`}
                 size="sm"
                 disabled={used > 0}
-                onClick={() => {
-                  remove(dept.id);
-                  toast(`${dept.name} department removed`, "info");
-                }}
+                onClick={() => void remove(dept.id)}
               >
                 <Trash2 className="size-4" />
               </IconButton>
@@ -139,13 +257,32 @@ function DepartmentsSection() {
           );
         })}
       </ul>
-      <form onSubmit={submit} className="mt-4 flex items-end gap-2 border-t border-line pt-4">
-        <Field label="New department" className="w-full max-w-72">
-          {(id) => <TextInput id={id} value={name} onChange={(e) => setName(e.target.value)} placeholder="Quality control" />}
-        </Field>
-        <Button type="submit" icon={<Plus className="size-4" />} disabled={!name.trim()}>
-          Add department
-        </Button>
+      <form onSubmit={(e) => void submit(e)} className="mt-4 border-t border-line pt-4">
+        <div className="flex items-end gap-2">
+          <Field label="New department" className="w-full max-w-72">
+            {(id) => (
+              <TextInput
+                id={id}
+                value={name}
+                maxLength={60}
+                aria-invalid={Boolean(refusal)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setRefusal("");
+                }}
+                placeholder="Quality control"
+              />
+            )}
+          </Field>
+          <Button type="submit" icon={<Plus className="size-4" />} disabled={!name.trim() || adding}>
+            {adding ? "Adding…" : "Add department"}
+          </Button>
+        </div>
+        {refusal && (
+          <p role="alert" className="mt-1.5 text-caption text-bad">
+            {refusal}
+          </p>
+        )}
       </form>
     </SectionShell>
   );
@@ -173,11 +310,13 @@ function StatusesSection({ settings, update }: SectionProps) {
       <ul className="grid gap-x-8 gap-y-3 sm:grid-cols-2">
         {(Object.keys(settings.statusLabels) as TaskStatus[]).map((status) => (
           <li key={status} className="flex items-center gap-3">
-            <TextInput
+            <CommitInput
               aria-label={`Label for the ${status.replace("_", " ")} status`}
               value={settings.statusLabels[status]}
               maxLength={28}
-              onChange={(e) => update({ statusLabels: { ...settings.statusLabels, [status]: e.target.value } })}
+              check={(label) => (label ? undefined : "Enter a label, for example “Queued”.")}
+              onCommit={(label) => update({ statusLabels: { ...settings.statusLabels, [status]: label } }, QUIET)}
+              className="flex-1"
             />
             <span className="w-44 shrink-0 max-sm:hidden">
               <StatusBadge status={status} />
@@ -191,12 +330,13 @@ function StatusesSection({ settings, update }: SectionProps) {
 
 interface SectionProps {
   settings: SettingsData;
-  update: (patch: Partial<SettingsData>) => void;
+  /** Saves the change. A switch lets the store report a failure; a text field passes `quiet` and shows it itself. */
+  update: (patch: Partial<Omit<SettingsData, "version">>, options?: { quiet?: boolean }) => Promise<Saved>;
 }
 
 function RulesSection({ settings, update }: SectionProps) {
-  const setRule = (id: string, patch: Partial<SettingsData["approvalRules"][number]>) =>
-    update({ approvalRules: settings.approvalRules.map((r) => (r.id === id ? { ...r, ...patch } : r)) });
+  const setRule = (id: string, patch: Partial<SettingsData["approvalRules"][number]>, options?: { quiet?: boolean }) =>
+    update({ approvalRules: settings.approvalRules.map((r) => (r.id === id ? { ...r, ...patch } : r)) }, options);
 
   return (
     <SectionShell title="Approval rules" summary="When a rule matches, the agent stops and sends the task to the Approvals inbox.">
@@ -210,18 +350,21 @@ function RulesSection({ settings, update }: SectionProps) {
             onChange={(enabled) => setRule(rule.id, { enabled })}
           >
             {rule.threshold !== undefined && (
-              <label className="mt-2 flex items-center gap-2 text-caption text-ink-2">
-                Amount in rupees
-                <TextInput
+              <label className="mt-2 flex items-start gap-2 text-caption text-ink-2">
+                <span className="flex h-8 items-center">Amount in rupees</span>
+                <CommitInput
                   type="number"
                   min={0}
                   step={5000}
                   disabled={!rule.enabled}
-                  value={rule.threshold}
-                  onChange={(e) => setRule(rule.id, { threshold: Math.max(0, Number(e.target.value) || 0) })}
-                  className="num h-8 w-32"
+                  value={String(rule.threshold)}
+                  check={(amount) =>
+                    amount !== "" && Number.isFinite(Number(amount)) && Number(amount) >= 0 ? undefined : "Enter an amount of 0 or more."
+                  }
+                  onCommit={(amount) => setRule(rule.id, { threshold: Number(amount) }, QUIET)}
+                  inputClassName="num h-8 w-32"
                 />
-                <span className="num text-ink">{money(rule.threshold)}</span>
+                <span className="num flex h-8 items-center text-ink">{money(rule.threshold)}</span>
               </label>
             )}
           </ToggleRow>
@@ -299,7 +442,7 @@ function ProvidersSection({ settings, update }: SectionProps) {
             checked={settings.enabledProviders[p]}
             onChange={(on) => {
               if (!on && p === settings.defaultProvider) return;
-              update({ enabledProviders: { ...settings.enabledProviders, [p]: on } });
+              void update({ enabledProviders: { ...settings.enabledProviders, [p]: on } });
             }}
           />
         ))}
@@ -310,6 +453,7 @@ function ProvidersSection({ settings, update }: SectionProps) {
 
 function BillingSection({ settings, update }: SectionProps) {
   const usage = useStore((s) => s.usage);
+  const canBill = useCan("billing.manage");
   const pct = usage.actionsLimit ? Math.min(100, Math.round((usage.actionsUsed / usage.actionsLimit) * 100)) : 0;
   const modes = [
     {
@@ -352,8 +496,10 @@ function BillingSection({ settings, update }: SectionProps) {
               <label
                 key={mode.id}
                 className={cn(
-                  "flex cursor-pointer items-start gap-3 rounded-md border px-3 py-2.5 transition-colors",
-                  checked ? "border-accent bg-accent-soft/50" : "border-line-2 hover:bg-paper",
+                  "flex items-start gap-3 rounded-md border px-3 py-2.5 transition-colors",
+                  checked ? "border-accent bg-accent-soft/50" : "border-line-2",
+                  canBill ? "cursor-pointer" : "opacity-70",
+                  canBill && !checked && "hover:bg-paper",
                 )}
               >
                 <input
@@ -361,7 +507,8 @@ function BillingSection({ settings, update }: SectionProps) {
                   name="billing-mode"
                   className="mt-0.5 size-4 accent-(--color-accent)"
                   checked={checked}
-                  onChange={() => update({ billingMode: mode.id })}
+                  disabled={!canBill}
+                  onChange={() => void update({ billingMode: mode.id })}
                 />
                 <span>
                   <span className="block text-label">{mode.label}</span>
@@ -371,6 +518,7 @@ function BillingSection({ settings, update }: SectionProps) {
             );
           })}
         </div>
+        {!canBill && <p className="mt-2 text-caption text-ink-2">Only an owner can change the billing mode.</p>}
       </fieldset>
     </SectionShell>
   );

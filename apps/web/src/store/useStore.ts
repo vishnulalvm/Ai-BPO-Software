@@ -1,6 +1,9 @@
 import { create } from "zustand";
+import { toAgent, toApproval, toChat, toChatMessages, toSchedule, toSettings, toTaskDetail } from "../api/adapt";
+import * as api from "../api/writes";
+import { ApiError, errorMessage, type Schemas } from "../lib/api";
 import { uid } from "../lib/format";
-import { describeRule, describeWhenInline, nextRun } from "../lib/schedule";
+import { describeRule, describeWhenInline } from "../lib/schedule";
 import type {
   ActivityEvent,
   Agent,
@@ -9,7 +12,7 @@ import type {
   Chat,
   ChatMessage,
   Company,
-  Handoff,
+  Department,
   EventTone,
   Integration,
   Priority,
@@ -18,9 +21,10 @@ import type {
   Settings,
   Task,
   TaskEvent,
-  TaskStep,
   UsageRecord,
+  Workflow,
 } from "../types";
+import { useSession } from "./useSession";
 
 export interface Toast {
   id: string;
@@ -28,7 +32,7 @@ export interface Toast {
   message: string;
 }
 
-/** Everything a company's screens show. Loaded from the API, then changed in this browser by the actions below. */
+/** Everything a company's screens show: a copy of what the server holds, kept in step by the actions below. */
 export interface Workspace {
   company: Company;
   agents: Agent[];
@@ -49,41 +53,53 @@ export type AgentDraft = Pick<
   "name" | "description" | "departmentId" | "enabled" | "provider" | "approvalPolicy" | "tools" | "icon" | "hue" | "workflow"
 >;
 
+/**
+ * How a save ended. A form that stays open shows `message` next to the field; `error` carries the API's
+ * details (which field, which workflow steps).
+ */
+export type Saved<T = undefined> = { ok: true; value: T } | { ok: false; message: string; error: unknown };
+
+/** For saves whose caller shows the failure itself, next to the input: no toast. */
+interface SaveOptions {
+  quiet?: boolean;
+}
+
+type CompanyProfile = Pick<Company, "name" | "industry" | "location" | "timezone">;
+
+/**
+ * Every action that changes data saves it on the server. Changes to things that exist show at once and are
+ * undone if the server refuses; new things (a task, a message, an agent) appear when the server has made them,
+ * so a failure never loses what the person typed.
+ */
 interface Actions {
   openTask: (taskId: string | null) => void;
   toast: (message: string, tone?: EventTone) => void;
   dismissToast: (id: string) => void;
 
-  decideApproval: (approvalId: string, decision: "approved" | "rejected", comment?: string) => void;
-  runTaskAction: (taskId: string, action: TaskAction) => void;
-  setTaskPriority: (taskId: string, priority: Priority) => void;
+  decideApproval: (approvalId: string, decision: "approved" | "rejected", comment?: string) => Promise<void>;
+  runTaskAction: (taskId: string, action: TaskAction) => Promise<void>;
+  setTaskPriority: (taskId: string, priority: Priority) => Promise<void>;
   addTask: (input: {
     title: string;
     description: string;
     agentId: string;
     priority: Priority;
     attachments?: Attachment[];
-    channel?: string;
-    quiet?: boolean;
-    scheduleId?: string;
-    category?: string;
     /** Agents to hand off to after the first one, in order. */
     route?: string[];
-  }) => string;
+  }) => Promise<Saved<string>>;
 
   /** Opens the "Hand off" dialog for a task, or closes it with null. */
   startHandoff: (taskId: string | null) => void;
-  /** Moves a task to another agent. A person can do it by hand; agents do it when their part is done. */
-  handoffTask: (taskId: string, toAgentId: string, options?: { by?: Handoff["by"]; note?: string }) => void;
-  /** The prototype's stand-in for agents working: moves handed-off tasks one step at a time. Called every few seconds. */
-  advanceRelays: () => void;
+  /** Moves a task to another agent, who starts it from the top. */
+  handoffTask: (taskId: string, toAgentId: string, options?: { note?: string }) => Promise<void>;
 
-  /** Sends a message to one or more agents. Creates a chat when chatId is null. Returns the chat id. */
+  /** Sends a message to one or more agents. Starts a chat when chatId is null. Gives back the chat's id. */
   sendChat: (
     chatId: string | null,
     input: { text: string; agentIds: string[]; attachments: Attachment[]; mode?: "each" | "relay" },
-  ) => string;
-  deleteChat: (chatId: string) => void;
+  ) => Promise<Saved<string>>;
+  deleteChat: (chatId: string) => Promise<void>;
 
   addSchedule: (input: {
     title: string;
@@ -92,42 +108,47 @@ interface Actions {
     priority: Priority;
     repeat: RepeatRule;
     runNow: boolean;
-  }) => void;
-  updateSchedule: (scheduleId: string, patch: Partial<Pick<Schedule, "paused" | "priority" | "repeat">>) => void;
-  deleteSchedule: (scheduleId: string) => void;
-  runScheduleNow: (scheduleId: string) => void;
-  /** Creates one task for every schedule whose time has come. Called on load and every 30 seconds. */
-  runDueSchedules: () => void;
+  }) => Promise<Saved<string>>;
+  updateSchedule: (scheduleId: string, patch: Partial<Pick<Schedule, "paused" | "priority" | "repeat">>) => Promise<void>;
+  deleteSchedule: (scheduleId: string) => Promise<void>;
+  runScheduleNow: (scheduleId: string) => Promise<void>;
+  /**
+   * Asks the server to hand out every repeating task whose time has come. Called on load and every 30 seconds,
+   * and does nothing unless a loaded schedule is due. A stand-in until the server keeps time itself (Phase 08).
+   */
+  runDueSchedules: () => Promise<void>;
 
-  addAgent: (draft: AgentDraft) => string;
-  updateAgent: (agentId: string, patch: Partial<Agent>) => void;
-  moveAgent: (agentId: string, direction: -1 | 1) => void;
+  /** Saves the builder's draft: a new agent when agentId is null. Gives back the agent's id. */
+  saveAgent: (agentId: string | null, draft: AgentDraft) => Promise<Saved<string>>;
+  /** Flips one of an agent's switches. */
+  updateAgent: (agentId: string, patch: Partial<Pick<Agent, "enabled" | "paused">>) => Promise<void>;
+  moveAgent: (agentId: string, direction: -1 | 1) => Promise<void>;
   /** Moves an agent to where another agent sits, shifting the rest. Board columns follow this order. */
-  reorderAgent: (agentId: string, targetId: string) => void;
+  reorderAgent: (agentId: string, targetId: string) => Promise<void>;
 
-  setIntegration: (integrationId: string, patch: Partial<Integration>, message: string, tone?: EventTone) => void;
-
-  updateCompany: (patch: Partial<Company>) => void;
-  addDepartment: (name: string) => void;
-  renameDepartment: (id: string, name: string) => void;
-  removeDepartment: (id: string) => void;
-  updateSettings: (patch: Partial<Settings>) => void;
+  updateCompany: (patch: Partial<CompanyProfile>, options?: SaveOptions) => Promise<Saved>;
+  addDepartment: (name: string) => Promise<Saved<string>>;
+  renameDepartment: (id: string, name: string) => Promise<Saved>;
+  removeDepartment: (id: string) => Promise<void>;
+  updateSettings: (patch: Partial<Omit<Settings, "version">>, options?: SaveOptions) => Promise<Saved>;
 
   /** Replaces everything with a company's data, fresh from the API. */
   hydrate: (workspaceId: string, workspace: Workspace) => void;
-  /** Adds the fetched log in front of any lines written in this browser since the task was listed. */
+  /** Asks for the company's data again: the server said a row is not what this browser shows. */
+  reload: () => void;
   setTaskLog: (taskId: string, log: TaskEvent[]) => void;
-  /** Adds the fetched messages in front of any sent in this browser since the chat was listed. */
   setChatMessages: (chatId: string, messages: ChatMessage[]) => void;
 }
 
 type State = Workspace & {
   /** The company whose data is loaded. Null until the first load finishes. */
   workspaceId: string | null;
+  /** Goes up each time the data should be fetched again. `WorkspaceGate` watches it. */
+  reloads: number;
   drawerTaskId: string | null;
   handoffTaskId: string | null;
   toasts: Toast[];
-  /** Agents still "typing" a reply, per chat. Not persisted. */
+  /** Agents whose reply is on its way, per chat. */
   typing: Record<string, string[]>;
 } & Actions;
 
@@ -153,6 +174,7 @@ export const emptyWorkspace = (): Workspace => ({
     currency: "INR",
     departments: [],
     user: { name: "", role: "", email: "" },
+    version: 0,
   },
   agents: [],
   tasks: [],
@@ -166,6 +188,7 @@ export const emptyWorkspace = (): Workspace => ({
     defaultProvider: "claude",
     enabledProviders: { claude: true, openai: false, gemini: false },
     billingMode: "managed",
+    version: 0,
   },
   usage: { periodLabel: "", actionsUsed: 0, actionsLimit: 0, cost: 0, byAgent: [] },
   chats: [],
@@ -174,75 +197,168 @@ export const emptyWorkspace = (): Workspace => ({
 
 const nowIso = () => new Date().toISOString();
 
-const taskEvent = (message: string, tone: EventTone): TaskEvent => ({ id: uid("e"), at: nowIso(), message, tone });
+const PRIORITY_LABEL: Record<Priority, string> = { low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
 
-function progressOf(steps: TaskStep[]) {
-  if (steps.length === 0) return 0;
-  return Math.round((steps.filter((s) => s.state === "done").length / steps.length) * 100);
+const AFTER_ACTION: Record<TaskAction, { status: Task["status"]; toast: string }> = {
+  pause: { status: "paused", toast: "Task paused" },
+  resume: { status: "running", toast: "Task resumed" },
+  retry: { status: "running", toast: "Retry started" },
+  cancel: { status: "cancelled", toast: "Task cancelled" },
+};
+
+const toGraph = (workflow: Workflow): Schemas["WorkflowGraph"] => ({
+  nodes: workflow.nodes.map((node) => ({
+    id: node.id,
+    kind: node.kind,
+    x: node.x,
+    y: node.y,
+    title: node.title,
+    description: node.description,
+    config: node.config,
+    branches: node.branches ?? null,
+    showOnNode: node.showOnNode ?? null,
+  })),
+  edges: workflow.edges.map((edge) => ({ id: edge.id, source: edge.source, target: edge.target, sourceHandle: edge.sourceHandle ?? null })),
+});
+
+const toRepeat = (rule: RepeatRule): Schemas["RepeatRuleIn"] => ({
+  every: rule.every,
+  time: rule.time,
+  // Only the day the rule uses: a weekly rule has no day of the month.
+  weekday: rule.every === "week" ? (rule.weekday ?? null) : null,
+  monthDay: rule.every === "month" ? (rule.monthDay ?? null) : null,
+});
+
+/** Replaces the rows that are already listed and puts new ones first. */
+function upsert<T extends { id: string }>(list: T[], rows: T[]): T[] {
+  const incoming = new Map(rows.map((row) => [row.id, row]));
+  const known = new Set(list.map((row) => row.id));
+  return [...rows.filter((row) => !known.has(row.id)), ...list.map((row) => incoming.get(row.id) ?? row)];
 }
 
-/** Marks the current step done and starts the next one. Returns the new steps and whether the task is finished. */
-function advance(steps: TaskStep[]) {
-  const at = nowIso();
-  const index = steps.findIndex((s) => s.state === "current");
-  const next = steps.map((s, i) => {
-    if (i === index) return { ...s, state: "done" as const, at };
-    if (i === index + 1) return { ...s, state: "current" as const };
-    return s;
-  });
-  return { steps: next, finished: index === -1 || index === steps.length - 1 };
-}
+const byNextRun = (a: Schedule, b: Schedule) => a.nextRunAt.localeCompare(b.nextRunAt);
 
-/** How long an agent spends on each step of a handed-off task in the demo. */
-const RELAY_STEP_MS = 5000;
+/*
+ * Saves to one thing go out one at a time, in the order they were made. Each needs what the one before it
+ * returned (the new version number), and replies that arrive out of order would leave an older state on screen.
+ */
+const queues = new Map<string, Promise<unknown>>();
+/** What the server last confirmed for a thing that has saves on their way. A failed save goes back to this. */
+const confirmed = new Map<string, unknown>();
+const waiting = new Map<string, number>();
 
-/** The agents an agent's workflow hands off to, left to right on the canvas. */
-function workflowRoute(agents: Agent[], agentId: string, skip: string[]) {
-  const agent = agents.find((a) => a.id === agentId);
-  return (agent?.workflow?.nodes ?? [])
-    .filter((n) => n.kind === "handoff")
-    .sort((a, b) => a.x - b.x)
-    .map((n) => n.config.agent ?? "")
-    .filter((id) => Boolean(id) && id !== agentId && !skip.includes(id) && agents.some((a) => a.id === id && a.enabled));
-}
-
-function workflowNote(agents: Agent[], from: string, to: string) {
-  const node = agents.find((a) => a.id === from)?.workflow?.nodes.find((n) => n.kind === "handoff" && n.config.agent === to);
-  return node?.config.note?.trim() || undefined;
-}
-
-function freshSteps(taskId: string, fromName?: string): TaskStep[] {
-  const n = Math.floor(Math.random() * 1e4);
-  return [
-    { id: `${taskId}-h${n}-1`, label: fromName ? `Read the handover from ${fromName}` : "Read the request", state: "pending" },
-    { id: `${taskId}-h${n}-2`, label: "Do the work", state: "pending" },
-    { id: `${taskId}-h${n}-3`, label: "Report the result", state: "pending" },
-  ];
+function inOrder<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const turn = (queues.get(key) ?? Promise.resolve()).then(work, work);
+  queues.set(
+    key,
+    turn.catch(() => undefined),
+  );
+  return turn;
 }
 
 export const useStore = create<State>()((set, get) => {
-  /** Appends to the global activity feed and stamps the agent's last activity. */
-  const record = (event: Omit<ActivityEvent, "id" | "at">) =>
-    set((s) => ({
-      activity: [{ ...event, id: uid("EVT"), at: nowIso() }, ...s.activity],
-      agents: event.agentId ? s.agents.map((a) => (a.id === event.agentId ? { ...a, lastActivityAt: nowIso() } : a)) : s.agents,
-    }));
+  const ok = <T>(value: T): Saved<T> => ({ ok: true, value });
 
-  const patchTask = (taskId: string, fn: (task: Task) => Task) =>
-    set((s) => ({ tasks: s.tasks.map((t) => (t.id === taskId ? { ...fn(t), updatedAt: nowIso() } : t)) }));
+  /** Says what went wrong. When the server no longer has the row as shown, also loads the company's data again. */
+  const failed = (error: unknown, { quiet }: SaveOptions = {}): Saved<never> => {
+    const message = errorMessage(error);
+    if (!quiet) get().toast(message, "failure");
+    if (error instanceof ApiError && error.outOfDate) get().reload();
+    return { ok: false, message, error };
+  };
 
-  const bumpCompleted = (agentId: string) =>
+  /**
+   * Changes one thing: shows the change at once, saves it, then shows what the server stored. If the save
+   * fails, the thing goes back to what the server last confirmed and the person is told why.
+   *
+   * `send` gets the last confirmed copy, for the version number it has to send back.
+   */
+  async function edit<E>(spec: {
+    key: string;
+    read: () => E | undefined;
+    write: (value: E) => void;
+    change: (value: E) => E;
+    send: (current: E) => Promise<E>;
+    quiet?: boolean;
+  }): Promise<Saved> {
+    const { key, read, write, change, send } = spec;
+    const shown = read();
+    if (shown === undefined) return failed(new ApiError(404, "not-found", "We couldn't find that. It may have been removed."), spec);
+    const ahead = waiting.get(key) ?? 0;
+    if (ahead === 0) confirmed.set(key, shown);
+    waiting.set(key, ahead + 1);
+    write(change(shown));
+
+    return inOrder(key, async () => {
+      try {
+        const stored = await send(confirmed.get(key) as E);
+        confirmed.set(key, stored);
+        // While later changes wait their turn (also ones made while this one was on its way), the screen
+        // keeps showing them. The last reply settles it.
+        if (waiting.get(key) === 1) write(stored);
+        return ok(undefined);
+      } catch (error) {
+        write(confirmed.get(key) as E);
+        return failed(error, spec);
+      } finally {
+        const left = (waiting.get(key) ?? 1) - 1;
+        if (left > 0) {
+          waiting.set(key, left);
+        } else {
+          waiting.delete(key);
+          confirmed.delete(key);
+        }
+      }
+    });
+  }
+
+  const putTasks = (tasks: Task[]) => set((s) => ({ tasks: upsert(s.tasks, tasks) }));
+  const putApprovals = (approvals: Approval[]) => set((s) => ({ approvals: upsert(s.approvals, approvals) }));
+  const putSchedules = (schedules: Schedule[]) => set((s) => ({ schedules: upsert(s.schedules, schedules).sort(byNextRun) }));
+  const putAgent = (agent: Agent) => set((s) => ({ agents: [...s.agents.filter((a) => a.id !== agent.id), agent] }));
+
+  const taskSpec = (taskId: string) => ({
+    key: `task:${taskId}`,
+    read: () => get().tasks.find((t) => t.id === taskId),
+    write: (task: Task) => set((s) => ({ tasks: s.tasks.map((t) => (t.id === taskId ? task : t)) })),
+  });
+
+  const agentSpec = (agentId: string) => ({
+    key: `agent:${agentId}`,
+    read: () => get().agents.find((a) => a.id === agentId),
+    write: (agent: Agent) => set((s) => ({ agents: s.agents.map((a) => (a.id === agentId ? agent : a)) })),
+  });
+
+  /** The agent finished a task: its counters go up without waiting for the next load. */
+  const countCompleted = (before: Task | undefined, after: Task | undefined) => {
+    if (!after || after.status !== "completed" || before?.status === "completed") return;
     set((s) => ({
       agents: s.agents.map((a) =>
-        a.id === agentId
+        a.id === after.agentId
           ? { ...a, stats: { ...a.stats, completedToday: a.stats.completedToday + 1, succeeded7d: a.stats.succeeded7d + 1 } }
           : a,
       ),
     }));
+  };
+
+  const saveOrder = () =>
+    inOrder("agents:order", async () => {
+      try {
+        // The order on screen when this save's turn comes: several quick moves end in one final order.
+        await api.orderAgents(get().agents.map((a) => a.id));
+      } catch (error) {
+        failed(error);
+        // The screen no longer matches the server, and only the server knows the saved order.
+        if (!(error instanceof ApiError && error.outOfDate)) get().reload();
+      }
+    });
+
+  let checkingSchedules = false;
 
   return {
     ...emptyWorkspace(),
     workspaceId: null,
+    reloads: 0,
     drawerTaskId: null,
     handoffTaskId: null,
     toasts: [],
@@ -254,471 +370,413 @@ export const useStore = create<State>()((set, get) => {
 
     dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
-    decideApproval: (approvalId, decision, comment) => {
+    decideApproval: async (approvalId, decision, comment) => {
       const approval = get().approvals.find((a) => a.id === approvalId);
       if (!approval || approval.status !== "pending") return;
-      const who = get().company.user.name;
-      const note = comment?.trim() ? `: “${comment.trim()}”` : "";
+      const note = comment?.trim() || undefined;
+      const before = get().tasks.find((t) => t.id === approval.taskId);
+      const title = before?.title ?? approval.action;
 
-      set((s) => ({
-        approvals: s.approvals.map((a) =>
-          a.id === approvalId ? { ...a, status: decision, decidedAt: nowIso(), comment: comment?.trim() || undefined } : a,
-        ),
-      }));
-
-      let finished = false;
-      patchTask(approval.taskId, (task) => {
-        if (decision === "rejected") {
-          return {
-            ...task,
-            status: "rejected",
-            etaMinutes: undefined,
-            steps: task.steps.map((s) => (s.state === "current" ? { ...s, state: "failed", detail: `Rejected by ${who}` } : s)),
-            log: [...task.log, taskEvent(`Rejected by ${who}${note}`, "failure")],
-          };
-        }
-        const next = advance(task.steps);
-        finished = next.finished;
-        return {
-          ...task,
-          status: finished ? "completed" : "running",
-          steps: next.steps,
-          progress: finished ? 100 : progressOf(next.steps),
-          etaMinutes: finished ? undefined : 3,
-          output: finished ? (task.output ?? "Completed after approval.") : task.output,
-          log: [
-            ...task.log,
-            taskEvent(`Approved by ${who}${note}`, "success"),
-            ...(finished ? [taskEvent("Task completed", "success")] : []),
-          ],
-        };
+      putApprovals([{ ...approval, status: decision, decidedAt: nowIso(), comment: note }]);
+      const result = await edit<Task>({
+        ...taskSpec(approval.taskId),
+        change: (task) => ({ ...task, status: decision === "approved" ? "running" : "rejected", etaMinutes: undefined }),
+        send: async () => {
+          const reply = await api.decideApproval(approvalId, { decision, comment: note ?? null });
+          putApprovals(reply.approvals.map(toApproval));
+          return toTaskDetail(reply.task);
+        },
       });
-      if (finished) bumpCompleted(approval.agentId);
-
-      const task = get().tasks.find((t) => t.id === approval.taskId);
-      record({
-        type: "approval",
-        agentId: approval.agentId,
-        taskId: approval.taskId,
-        outcome: decision === "approved" ? "success" : "failure",
-        message: `${who} ${decision} “${task?.title ?? approval.action}”`,
-      });
-      get().toast(
-        decision === "approved" ? `Approved: ${task?.title ?? approval.action}` : `Rejected: ${task?.title ?? approval.action}`,
-        decision === "approved" ? "success" : "info",
+      if (!result.ok) {
+        putApprovals([approval]);
+        return;
+      }
+      countCompleted(
+        before,
+        get().tasks.find((t) => t.id === approval.taskId),
       );
+      get().toast(decision === "approved" ? `Approved: ${title}` : `Rejected: ${title}`, decision === "approved" ? "success" : "info");
     },
 
-    setTaskPriority: (taskId, priority) => {
+    setTaskPriority: async (taskId, priority) => {
       const task = get().tasks.find((t) => t.id === taskId);
       if (!task || task.priority === priority) return;
-      const label = { low: "Low", medium: "Medium", high: "High", urgent: "Urgent" }[priority];
-      patchTask(taskId, (t) => ({
-        ...t,
-        priority,
-        log: [...t.log, taskEvent(`Priority set to ${label} by ${get().company.user.name}`, "info")],
-      }));
-      get().toast(`Priority set to ${label}`, "info");
+      const result = await edit<Task>({
+        ...taskSpec(taskId),
+        change: (t) => ({ ...t, priority }),
+        send: async () => toTaskDetail(await api.updateTask(taskId, { priority })),
+      });
+      if (result.ok) get().toast(`Priority set to ${PRIORITY_LABEL[priority]}`, "info");
     },
 
-    runTaskAction: (taskId, action) => {
+    runTaskAction: async (taskId, action) => {
       const task = get().tasks.find((t) => t.id === taskId);
       if (!task) return;
-      const who = get().company.user.name;
+      const after = AFTER_ACTION[action];
+      // Cancelling a task that waits for approval closes its request too.
+      const closing = action === "cancel" ? get().approvals.filter((a) => a.taskId === taskId && a.status === "pending") : [];
+      putApprovals(closing.map((a) => ({ ...a, status: "rejected", decidedAt: nowIso() })));
 
-      const outcomes: Record<TaskAction, { status: Task["status"]; message: string; tone: EventTone; toast: string }> = {
-        pause: { status: "paused", message: `Paused by ${who}`, tone: "warning", toast: "Task paused" },
-        resume: { status: "running", message: `Resumed by ${who}`, tone: "info", toast: "Task resumed" },
-        retry: { status: "running", message: `Retry started by ${who}`, tone: "info", toast: "Retry started" },
-        cancel: { status: "cancelled", message: `Cancelled by ${who}`, tone: "failure", toast: "Task cancelled" },
-      };
-      const outcome = outcomes[action];
-
-      patchTask(taskId, (t) => ({
-        ...t,
-        status: outcome.status,
-        failure: action === "retry" ? undefined : t.failure,
-        etaMinutes: action === "retry" || action === "resume" ? 8 : undefined,
-        steps:
-          action === "retry" ? t.steps.map((s) => (s.state === "failed" ? { ...s, state: "current", detail: "Retrying" } : s)) : t.steps,
-        log: [...t.log, taskEvent(outcome.message, outcome.tone)],
-      }));
-      record({ type: "task", agentId: task.agentId, taskId, outcome: outcome.tone, message: `${outcome.message}: “${task.title}”` });
-      get().toast(outcome.toast, "info");
-    },
-
-    addTask: ({
-      title,
-      description,
-      agentId,
-      priority,
-      attachments,
-      channel = "Workspace",
-      quiet,
-      scheduleId,
-      category = "Manual task",
-      route: chosen,
-    }) => {
-      const agent = get().agents.find((a) => a.id === agentId);
-      const prefix =
-        agent?.taskPrefix ??
-        (agent?.name ?? "TSK")
-          .replace(/[^a-z]/gi, "")
-          .slice(0, 3)
-          .toUpperCase();
-      // Until tasks are created on the server (Phase 06), the reference doubles as the id.
-      const id = `${prefix}-${Math.floor(1000 + Math.random() * 9000)}`;
-      const at = nowIso();
-      // A chosen chain wins; otherwise the agent's own workflow says who comes next.
-      const picked = (chosen ?? []).filter((a, i, all) => a !== agentId && all.indexOf(a) === i);
-      const route = picked.length ? picked : workflowRoute(get().agents, agentId, []);
-      const task: Task = {
-        id,
-        ref: id,
-        title,
-        route: route.length ? route : undefined,
-        description: description || "Added from the workspace.",
-        category,
-        scheduleId,
-        agentId,
-        status: "queued",
-        priority,
-        createdAt: at,
-        updatedAt: at,
-        progress: 0,
-        steps: freshSteps(id),
-        log: [taskEvent(`Task created by ${get().company.user.name}`, "info")],
-        source: { document: attachments?.length ? attachments.map((a) => a.name).join(", ") : "Typed request", channel },
-        attachments: attachments?.length ? attachments : undefined,
-      };
-      set((s) => ({ tasks: [task, ...s.tasks] }));
-      record({ type: "task", agentId, taskId: id, outcome: "info", message: `Task added: “${title}”` });
-      if (!quiet) get().toast(`Task added to the queue: ${title}`);
-      return id;
-    },
-
-    sendChat: (chatId, { text, agentIds, attachments, mode = "each" }) => {
-      const at = nowIso();
-      const id = chatId ?? uid("chat");
-      const firstLine = text.trim().split("\n")[0] ?? "";
-      const title = firstLine.length > 80 ? `${firstLine.slice(0, 77)}…` : firstLine || attachments[0]?.name || "New task";
-      const userMessage: ChatMessage = { id: uid("msg"), at, role: "user", text: text.trim(), agentIds, attachments };
-
-      set((s) => {
-        const existing = s.chats.find((c) => c.id === id);
-        const chat: Chat = existing
-          ? { ...existing, updatedAt: at, messages: [...existing.messages, userMessage] }
-          : { id, title: title.length > 48 ? `${title.slice(0, 45)}…` : title, createdAt: at, updatedAt: at, messages: [userMessage] };
-        return { chats: [chat, ...s.chats.filter((c) => c.id !== id)], typing: { ...s.typing, [id]: agentIds } };
+      const result = await edit<Task>({
+        ...taskSpec(taskId),
+        change: (t) => ({ ...t, status: after.status, etaMinutes: undefined }),
+        send: async () => {
+          const reply = await api.actOnTask(taskId, action);
+          putApprovals(reply.approvals.map(toApproval));
+          return toTaskDetail(reply.task);
+        },
       });
+      if (result.ok) get().toast(after.toast, "info");
+      else putApprovals(closing);
+    },
 
-      if (mode === "relay" && agentIds.length > 1) {
-        // One task that travels: the first agent starts, the rest pick it up in turn.
-        const first = agentIds[0] as string;
-        const rest = agentIds.slice(1);
-        set((s) => ({ typing: { ...s.typing, [id]: [first] } }));
-        window.setTimeout(() => {
-          const agents = get().agents;
-          const taskId = get().addTask({
-            title,
-            description: text.trim(),
-            agentId: first,
-            priority: "medium",
-            attachments,
-            channel: "Chat",
-            quiet: true,
-            route: rest,
-          });
-          const names = rest.map((a) => agents.find((x) => x.id === a)?.name ?? "the next agent");
-          const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and then ${names[names.length - 1]}` : names[0];
-          const reply: ChatMessage = {
-            id: uid("msg"),
-            at: nowIso(),
-            role: "agent",
-            agentId: first,
-            taskId,
-            text: `Got it. I'll do my part first, then hand it to ${list}.`,
-          };
-          set((s) => ({
-            chats: s.chats.map((c) => (c.id === id ? { ...c, updatedAt: reply.at, messages: [...c.messages, reply] } : c)),
-            typing: { ...s.typing, [id]: [] },
-          }));
-        }, 700);
-        return id;
+    addTask: async ({ title, description, agentId, priority, attachments = [], route = [] }) => {
+      try {
+        const documents = attachments.map((file) => file.name);
+        const task = toTaskDetail(await api.createTask({ title, description, agentId, priority, route, documents }));
+        putTasks([task]);
+        get().toast(`Task added to the queue: ${task.title}`);
+        return ok(task.id);
+      } catch (error) {
+        return failed(error, { quiet: true });
       }
+    },
 
-      // Each agent queues a task and answers after a short, staggered pause, so the thread feels alive.
-      agentIds.forEach((agentId, i) => {
-        window.setTimeout(
-          () => {
-            const agent = get().agents.find((a) => a.id === agentId);
-            if (!agent) return;
-            const taskId = get().addTask({
-              title,
-              description: text.trim(),
-              agentId,
-              priority: "medium",
-              attachments,
-              channel: "Chat",
-              quiet: true,
-            });
-            const files = attachments.length
-              ? ` I'll work from ${attachments.length === 1 ? "the attached file" : `the ${attachments.length} attached files`}.`
-              : "";
-            const reply: ChatMessage = {
-              id: uid("msg"),
-              at: nowIso(),
-              role: "agent",
-              agentId,
-              taskId,
-              text: agent.paused
-                ? `I'm paused right now, so I've queued this and will start when I'm resumed.${files}`
-                : `Got it. I've added this to my queue.${files}`,
-            };
-            set((s) => ({
-              chats: s.chats.map((c) => (c.id === id ? { ...c, updatedAt: reply.at, messages: [...c.messages, reply] } : c)),
-              typing: { ...s.typing, [id]: (s.typing[id] ?? []).filter((a) => a !== agentId) },
-            }));
-          },
-          700 + i * 450,
-        );
-      });
-      return id;
+    sendChat: async (chatId, { text, agentIds, attachments, mode = "each" }) => {
+      const body: Schemas["ChatSend"] = { text: text.trim(), agentIds, attachments: attachments.map((file) => file.name), mode };
+      const pendingId = uid("pending");
+      if (chatId) {
+        // In a chat that is open, the message shows at once and the agents it went to appear to be typing.
+        const mine: ChatMessage = { id: pendingId, at: nowIso(), role: "user", text: body.text, agentIds, attachments, pending: true };
+        set((s) => ({
+          chats: s.chats.map((c) => (c.id === chatId ? { ...c, messages: [...c.messages, mine] } : c)),
+          typing: { ...s.typing, [chatId]: mode === "relay" ? agentIds.slice(0, 1) : agentIds },
+        }));
+      }
+      try {
+        const sent = await api.sendChatMessage(chatId, body);
+        // The server keeps the files' names with the task. The message shows them until the page reloads.
+        const messages = toChatMessages(sent.messages).map((m) => (m.role === "user" && attachments.length ? { ...m, attachments } : m));
+        const added = new Set(messages.map((m) => m.id));
+        putTasks(sent.tasks.map(toTaskDetail));
+        set((s) => {
+          const open = s.chats.find((c) => c.id === sent.chat.id);
+          const earlier = (open?.messages ?? []).filter((m) => m.id !== pendingId && !added.has(m.id));
+          const chat: Chat = {
+            ...toChat(sent.chat),
+            messages: [...earlier, ...messages],
+            messagesLoaded: open ? open.messagesLoaded : true,
+          };
+          return { chats: [chat, ...s.chats.filter((c) => c.id !== chat.id)], typing: { ...s.typing, [chat.id]: [] } };
+        });
+        return ok(sent.chat.id);
+      } catch (error) {
+        if (chatId) {
+          set((s) => ({
+            chats: s.chats.map((c) => (c.id === chatId ? { ...c, messages: c.messages.filter((m) => m.id !== pendingId) } : c)),
+            typing: { ...s.typing, [chatId]: [] },
+          }));
+        }
+        // The composer puts the words back and shows why, so nothing typed is lost.
+        return failed(error, { quiet: true });
+      }
+    },
+
+    deleteChat: async (chatId) => {
+      const index = get().chats.findIndex((c) => c.id === chatId);
+      const chat = get().chats[index];
+      if (!chat) return;
+      set((s) => ({ chats: s.chats.filter((c) => c.id !== chatId) }));
+      try {
+        await api.deleteChat(chatId);
+      } catch (error) {
+        set((s) => ({ chats: [...s.chats.slice(0, index), chat, ...s.chats.slice(index)] }));
+        failed(error);
+      }
     },
 
     startHandoff: (taskId) => set({ handoffTaskId: taskId }),
 
-    handoffTask: (taskId, toAgentId, { by = "person", note } = {}) => {
-      const state = get();
-      const task = state.tasks.find((t) => t.id === taskId);
-      const from = state.agents.find((a) => a.id === task?.agentId);
-      const to = state.agents.find((a) => a.id === toAgentId);
+    handoffTask: async (taskId, toAgentId, { note } = {}) => {
+      const task = get().tasks.find((t) => t.id === taskId);
+      const to = get().agents.find((a) => a.id === toAgentId);
       if (!task || !to || task.agentId === toAgentId) return;
       if (task.status === "cancelled") return;
       if (task.status === "waiting_approval") {
         get().toast("Approve or reject the pending request before handing this task off", "info");
         return;
       }
-      const fromName = from?.name ?? "the last agent";
-      const handoff: Handoff = { id: uid("ho"), from: task.agentId, to: toAgentId, at: nowIso(), by, note: note?.trim() || undefined };
-      const visited = [...(task.handoffs ?? []).map((h) => h.from), task.agentId, toAgentId];
-      let route = (task.route ?? []).filter((a) => a !== toAgentId);
-      // The new agent's workflow may pass it on again once the planned chain runs out.
-      if (route.length === 0) route = workflowRoute(state.agents, toAgentId, visited);
-      const message =
-        by === "agent"
-          ? `${fromName} finished its part and handed off to ${to.name}`
-          : `Handed off from ${fromName} to ${to.name} by ${state.company.user.name}`;
-
-      patchTask(taskId, (t) => ({
-        ...t,
-        agentId: toAgentId,
-        // Handed-off tasks keep moving: the new agent picks it up on its own.
-        status: "queued",
-        failure: undefined,
-        etaMinutes: undefined,
-        progress: 0,
-        steps: freshSteps(t.id, fromName),
-        handoffs: [...(t.handoffs ?? []), handoff],
-        route,
-        log: [...t.log, taskEvent(handoff.note ? `${message}: “${handoff.note}”` : message, "info")],
-      }));
-      record({ type: "task", agentId: toAgentId, taskId, outcome: "info", message: `${message}: “${task.title}”` });
-      get().toast(by === "agent" ? `${fromName} handed “${task.title}” to ${to.name}` : `Handed to ${to.name}`, "info");
+      const result = await edit<Task>({
+        ...taskSpec(taskId),
+        change: (t) => ({ ...t, agentId: toAgentId, status: "queued", progress: 0, failure: undefined, etaMinutes: undefined }),
+        send: async () => toTaskDetail(await api.handOffTask(taskId, { toAgentId, note: note?.trim() || null })),
+      });
+      if (result.ok) get().toast(`Handed to ${to.name}`, "info");
     },
 
-    advanceRelays: () => {
-      const now = Date.now();
-      const { tasks, agents } = get();
-      for (const task of tasks) {
-        if (task.route === undefined) continue;
-        if (task.status !== "queued" && task.status !== "running") continue;
-        if (now - new Date(task.updatedAt).getTime() < RELAY_STEP_MS) continue;
-        const agent = agents.find((a) => a.id === task.agentId);
-        if (!agent || agent.paused || !agent.enabled) continue;
-
-        if (task.status === "queued") {
-          patchTask(task.id, (t) => ({
-            ...t,
-            status: "running",
-            etaMinutes: 1,
-            steps: t.steps.map((s, i) => (i === 0 ? { ...s, state: "current" } : s)),
-            log: [...t.log, taskEvent(`${agent.name} started`, "info")],
-          }));
-          continue;
-        }
-
-        const next = advance(task.steps);
-        if (!next.finished) {
-          patchTask(task.id, (t) => ({ ...t, steps: next.steps, progress: progressOf(next.steps) }));
-          continue;
-        }
-        const [nextAgent] = task.route;
-        if (nextAgent) {
-          get().handoffTask(task.id, nextAgent, { by: "agent", note: workflowNote(agents, task.agentId, nextAgent) });
-          continue;
-        }
-        const chain = [...(task.handoffs ?? []).map((h) => h.from), task.agentId].map(
-          (id) => agents.find((a) => a.id === id)?.name ?? "an agent",
-        );
-        patchTask(task.id, (t) => ({
-          ...t,
-          status: "completed",
-          steps: next.steps,
-          progress: 100,
-          etaMinutes: undefined,
-          output: t.output ?? (chain.length > 1 ? `Done. Worked on by ${chain.join(", then ")}.` : "Done."),
-          log: [...t.log, taskEvent(`${agent.name} finished the task`, "success")],
-        }));
-        bumpCompleted(agent.id);
-        record({ type: "task", agentId: agent.id, taskId: task.id, outcome: "success", message: `Completed “${task.title}”` });
-        get().toast(`${agent.name} finished “${task.title}”`);
+    addSchedule: async ({ title, description, agentId, priority, repeat, runNow }) => {
+      try {
+        const run = await api.createSchedule({ title, description, agentId, priority, repeat: toRepeat(repeat), runNow });
+        const [schedule] = run.schedules.map(toSchedule);
+        putSchedules(run.schedules.map(toSchedule));
+        putTasks(run.tasks.map(toTaskDetail));
+        if (schedule) get().toast(`${describeRule(schedule.repeat)}. Next: ${describeWhenInline(schedule.nextRunAt)}`);
+        return ok(schedule?.id ?? "");
+      } catch (error) {
+        return failed(error, { quiet: true });
       }
     },
 
-    deleteChat: (chatId) => set((s) => ({ chats: s.chats.filter((c) => c.id !== chatId) })),
-
-    addSchedule: ({ title, description, agentId, priority, repeat, runNow }) => {
-      const at = nowIso();
-      const schedule: Schedule = {
-        id: uid("sch"),
-        title,
-        description,
-        agentId,
-        priority,
-        repeat,
-        paused: false,
-        createdAt: at,
-        nextRunAt: nextRun(repeat).toISOString(),
-        runCount: 0,
-      };
-      set((s) => ({ schedules: [...s.schedules, schedule] }));
-      if (runNow) get().runScheduleNow(schedule.id);
-      get().toast(`${describeRule(repeat)}. Next: ${describeWhenInline(schedule.nextRunAt)}`);
+    updateSchedule: async (scheduleId, patch) => {
+      await edit<Schedule>({
+        key: `schedule:${scheduleId}`,
+        read: () => get().schedules.find((sc) => sc.id === scheduleId),
+        write: (schedule) => set((s) => ({ schedules: s.schedules.map((sc) => (sc.id === scheduleId ? schedule : sc)) })),
+        change: (schedule) => ({ ...schedule, ...patch }),
+        send: async () =>
+          toSchedule(
+            await api.updateSchedule(scheduleId, {
+              paused: patch.paused ?? null,
+              priority: patch.priority ?? null,
+              repeat: patch.repeat ? toRepeat(patch.repeat) : null,
+            }),
+          ),
+      });
     },
 
-    updateSchedule: (scheduleId, patch) =>
-      set((s) => ({
-        schedules: s.schedules.map((sc) => {
-          if (sc.id !== scheduleId) return sc;
-          const next = { ...sc, ...patch };
-          // A new rule, or waking up from a pause, starts counting from now.
-          if (patch.repeat || patch.paused === false) next.nextRunAt = nextRun(next.repeat).toISOString();
-          return next;
-        }),
-      })),
-
-    deleteSchedule: (scheduleId) => set((s) => ({ schedules: s.schedules.filter((sc) => sc.id !== scheduleId) })),
-
-    runScheduleNow: (scheduleId) => {
+    deleteSchedule: async (scheduleId) => {
       const schedule = get().schedules.find((sc) => sc.id === scheduleId);
       if (!schedule) return;
-      get().addTask({
-        title: schedule.title,
-        description: schedule.description,
-        agentId: schedule.agentId,
-        priority: schedule.priority,
-        channel: "Schedule",
-        category: "Repeating task",
-        scheduleId,
-        quiet: true,
-      });
-      set((s) => ({
-        schedules: s.schedules.map((sc) => (sc.id === scheduleId ? { ...sc, lastRunAt: nowIso(), runCount: sc.runCount + 1 } : sc)),
-      }));
-    },
-
-    runDueSchedules: () => {
-      const now = new Date();
-      for (const schedule of get().schedules) {
-        if (schedule.paused || new Date(schedule.nextRunAt) > now) continue;
-        // One task per check, even if the app was closed through several due times: no flood of catch-up tasks.
-        get().runScheduleNow(schedule.id);
-        set((s) => ({
-          schedules: s.schedules.map((sc) => (sc.id === schedule.id ? { ...sc, nextRunAt: nextRun(sc.repeat, now).toISOString() } : sc)),
-        }));
-        const agent = get().agents.find((a) => a.id === schedule.agentId);
-        get().toast(`${agent?.name ?? "An agent"} picked up “${schedule.title}”`, "info");
+      set((s) => ({ schedules: s.schedules.filter((sc) => sc.id !== scheduleId) }));
+      try {
+        await api.deleteSchedule(scheduleId);
+      } catch (error) {
+        putSchedules([schedule]);
+        failed(error);
       }
     },
 
-    addAgent: (draft) => {
-      const id = uid("agent");
-      const agent: Agent = {
-        ...draft,
-        id,
-        purpose: draft.description,
-        paused: false,
-        lastActivityAt: nowIso(),
-        stats: { completedToday: 0, succeeded7d: 0, failed7d: 0 },
+    runScheduleNow: async (scheduleId) => {
+      try {
+        const run = await api.runSchedule(scheduleId);
+        putSchedules(run.schedules.map(toSchedule));
+        putTasks(run.tasks.map(toTaskDetail));
+        for (const task of run.tasks) {
+          const agent = get().agents.find((a) => a.id === task.agentId);
+          get().toast(`Added “${task.title}” to ${agent ? `${agent.name}'s queue` : "the queue"}`);
+        }
+      } catch (error) {
+        failed(error);
+      }
+    },
+
+    runDueSchedules: async () => {
+      const now = Date.now();
+      if (checkingSchedules || !get().schedules.some((sc) => !sc.paused && Date.parse(sc.nextRunAt) <= now)) return;
+      checkingSchedules = true;
+      try {
+        const run = await api.runDueSchedules();
+        putSchedules(run.schedules.map(toSchedule));
+        putTasks(run.tasks.map(toTaskDetail));
+        for (const task of run.tasks) {
+          const agent = get().agents.find((a) => a.id === task.agentId);
+          get().toast(`${agent?.name ?? "An agent"} picked up “${task.title}”`, "info");
+        }
+      } catch {
+        // Nobody asked for this, so nobody is told. The next check, half a minute on, tries again.
+      } finally {
+        checkingSchedules = false;
+      }
+    },
+
+    saveAgent: async (agentId, draft) => {
+      const fields = {
+        name: draft.name,
+        description: draft.description,
+        departmentId: draft.departmentId,
+        enabled: draft.enabled,
+        provider: draft.provider,
+        approvalPolicy: draft.approvalPolicy,
+        tools: draft.tools,
+        icon: draft.icon,
+        hue: draft.hue,
+        workflow: draft.workflow ? toGraph(draft.workflow) : null,
       };
-      set((s) => ({ agents: [...s.agents, agent] }));
-      record({ type: "agent", agentId: id, outcome: "info", message: `${draft.name} added to the workspace` });
-      get().toast(`${draft.name} added`);
-      return id;
+      if (agentId === null) {
+        try {
+          const reply = await api.createAgent(fields);
+          putAgent(toAgent(reply.agent, reply.workflow ?? undefined));
+          get().toast(`${reply.agent.name} added`);
+          return ok(reply.agent.id);
+        } catch (error) {
+          return failed(error, { quiet: true });
+        }
+      }
+      // No change on screen until the server has it: the builder keeps the draft, and shows what to fix.
+      const result = await edit<Agent>({
+        ...agentSpec(agentId),
+        change: (agent) => agent,
+        send: async (agent) => {
+          const purpose = draft.description || agent.purpose;
+          const reply = await api.updateAgent(agentId, { ...fields, purpose, version: agent.version });
+          return toAgent(reply.agent, reply.workflow ?? undefined);
+        },
+        quiet: true,
+      });
+      if (!result.ok) return result;
+      get().toast(`${draft.name} saved`);
+      return ok(agentId);
     },
 
-    updateAgent: (agentId, patch) => set((s) => ({ agents: s.agents.map((a) => (a.id === agentId ? { ...a, ...patch } : a)) })),
-
-    moveAgent: (agentId, direction) =>
-      set((s) => {
-        const from = s.agents.findIndex((a) => a.id === agentId);
-        const to = from + direction;
-        const moving = s.agents[from];
-        if (!moving || to < 0 || to >= s.agents.length) return s;
-        const next = s.agents.filter((a) => a.id !== agentId);
-        next.splice(to, 0, moving);
-        return { agents: next };
-      }),
-
-    reorderAgent: (agentId, targetId) =>
-      set((s) => {
-        const from = s.agents.findIndex((a) => a.id === agentId);
-        const to = s.agents.findIndex((a) => a.id === targetId);
-        const moving = s.agents[from];
-        if (!moving || to < 0 || from === to) return s;
-        const next = s.agents.filter((a) => a.id !== agentId);
-        next.splice(to, 0, moving);
-        return { agents: next };
-      }),
-
-    setIntegration: (integrationId, patch, message, tone = "success") => {
-      set((s) => ({ integrations: s.integrations.map((i) => (i.id === integrationId ? { ...i, ...patch } : i)) }));
-      record({ type: "integration", outcome: tone, message });
-      get().toast(message, tone);
+    updateAgent: async (agentId, patch) => {
+      await edit<Agent>({
+        ...agentSpec(agentId),
+        change: (agent) => ({ ...agent, ...patch }),
+        send: async (agent) => {
+          const reply = await api.updateAgent(agentId, { ...patch, version: agent.version });
+          return toAgent(reply.agent, reply.workflow ?? undefined);
+        },
+      });
     },
 
-    updateCompany: (patch) => set((s) => ({ company: { ...s.company, ...patch } })),
+    moveAgent: async (agentId, direction) => {
+      const agents = get().agents;
+      const from = agents.findIndex((a) => a.id === agentId);
+      const to = from + direction;
+      const moving = agents[from];
+      if (!moving || to < 0 || to >= agents.length) return;
+      const next = agents.filter((a) => a.id !== agentId);
+      next.splice(to, 0, moving);
+      set({ agents: next });
+      await saveOrder();
+    },
 
-    addDepartment: (name) =>
+    reorderAgent: async (agentId, targetId) => {
+      const agents = get().agents;
+      const from = agents.findIndex((a) => a.id === agentId);
+      const to = agents.findIndex((a) => a.id === targetId);
+      const moving = agents[from];
+      if (!moving || to < 0 || from === to) return;
+      const next = agents.filter((a) => a.id !== agentId);
+      next.splice(to, 0, moving);
+      set({ agents: next });
+      await saveOrder();
+    },
+
+    updateCompany: (patch, options) =>
+      edit<Company>({
+        key: "company",
+        read: () => get().company,
+        write: (company) => set({ company }),
+        change: (company) => ({ ...company, ...patch }),
+        send: async (company) => {
+          const reply = await api.updateCompany({ ...patch, version: company.version });
+          const profile = { name: reply.name, industry: reply.industry, location: reply.location, timezone: reply.timezone };
+          // The company switcher in the header reads the name from the session.
+          useSession.setState((s) => ({
+            memberships: s.memberships.map((m) => (m.company.id === reply.id ? { ...m, company: { ...m.company, ...profile } } : m)),
+          }));
+          return { ...get().company, ...profile, version: reply.version };
+        },
+        quiet: options?.quiet,
+      }),
+
+    addDepartment: async (name) => {
+      try {
+        const department = await api.addDepartment(name);
+        set((s) => ({ company: { ...s.company, departments: [...s.company.departments, department] } }));
+        get().toast(`${department.name} department added`);
+        return ok(department.id);
+      } catch (error) {
+        return failed(error, { quiet: true });
+      }
+    },
+
+    renameDepartment: (id, name) => {
+      const write = (department: Department) =>
+        set((s) => ({ company: { ...s.company, departments: s.company.departments.map((d) => (d.id === id ? department : d)) } }));
+      return edit<Department>({
+        key: `department:${id}`,
+        read: () => get().company.departments.find((d) => d.id === id),
+        write,
+        change: (department) => ({ ...department, name }),
+        send: () => api.renameDepartment(id, name),
+        quiet: true,
+      });
+    },
+
+    removeDepartment: async (id) => {
+      const departments = get().company.departments;
+      const department = departments.find((d) => d.id === id);
+      if (!department) return;
+      set((s) => ({ company: { ...s.company, departments: s.company.departments.filter((d) => d.id !== id) } }));
+      try {
+        await api.removeDepartment(id);
+        get().toast(`${department.name} department removed`, "info");
+      } catch (error) {
+        set((s) => ({ company: { ...s.company, departments } }));
+        failed(error);
+      }
+    },
+
+    updateSettings: (patch, options) =>
+      edit<Settings>({
+        key: "settings",
+        read: () => get().settings,
+        write: (settings) => set({ settings }),
+        change: (settings) => ({ ...settings, ...patch }),
+        send: async (settings) => {
+          const labels = Object.entries(patch.statusLabels ?? {}).filter(
+            ([status, label]) => settings.statusLabels[status as Task["status"]] !== label,
+          );
+          const rules = (patch.approvalRules ?? []).filter((rule) => {
+            const stored = settings.approvalRules.find((r) => r.id === rule.id);
+            return !stored || stored.enabled !== rule.enabled || stored.threshold !== rule.threshold;
+          });
+          const reply = await api.updateSettings({
+            version: settings.version,
+            statusLabels: labels.length ? Object.fromEntries(labels) : null,
+            notifications: patch.notifications ?? null,
+            defaultProvider: patch.defaultProvider ?? null,
+            enabledProviders: patch.enabledProviders ?? null,
+            billingMode: patch.billingMode ?? null,
+            approvalRules: rules.length
+              ? rules.map((rule) => ({
+                  id: rule.id,
+                  enabled: rule.enabled,
+                  // Rupees on screen, paise on the wire.
+                  thresholdMinor: rule.threshold === undefined ? null : Math.round(rule.threshold * 100),
+                }))
+              : null,
+          });
+          return toSettings(reply);
+        },
+        quiet: options?.quiet,
+      }),
+
+    hydrate: (workspaceId, workspace) =>
       set((s) => ({
-        company: { ...s.company, departments: [...s.company.departments, { id: uid("dept"), name }] },
+        ...workspace,
+        workspaceId,
+        // Loading the same company again keeps the person where they were: the open task stays open.
+        ...(s.workspaceId === workspaceId ? {} : { drawerTaskId: null, handoffTaskId: null, typing: {} }),
       })),
 
-    renameDepartment: (id, name) =>
-      set((s) => ({
-        company: { ...s.company, departments: s.company.departments.map((d) => (d.id === id ? { ...d, name } : d)) },
-      })),
-
-    removeDepartment: (id) =>
-      set((s) => ({
-        company: { ...s.company, departments: s.company.departments.filter((d) => d.id !== id) },
-      })),
-
-    updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
-
-    hydrate: (workspaceId, workspace) => set({ ...workspace, workspaceId, drawerTaskId: null, handoffTaskId: null, typing: {} }),
+    reload: () => set((s) => ({ reloads: s.reloads + 1 })),
 
     setTaskLog: (taskId, log) =>
       set((s) => ({
-        tasks: s.tasks.map((t) => (t.id === taskId && t.logLoaded === false ? { ...t, log: [...log, ...t.log], logLoaded: true } : t)),
+        tasks: s.tasks.map((t) => (t.id === taskId && t.logLoaded === false ? { ...t, log, logLoaded: true } : t)),
       })),
 
     setChatMessages: (chatId, messages) =>
       set((s) => ({
-        chats: s.chats.map((c) =>
-          c.id === chatId && c.messagesLoaded === false ? { ...c, messages: [...messages, ...c.messages], messagesLoaded: true } : c,
-        ),
+        chats: s.chats.map((c) => {
+          if (c.id !== chatId || c.messagesLoaded !== false) return c;
+          // Messages sent from here since the chat was listed may be in the fetched list too.
+          const fetched = new Set(messages.map((m) => m.id));
+          return { ...c, messages: [...messages, ...c.messages.filter((m) => !fetched.has(m.id))], messagesLoaded: true };
+        }),
       })),
   };
 });

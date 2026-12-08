@@ -1,0 +1,90 @@
+/**
+ * Writes to the API: one function per action. Each returns the server's reply as it came; the store turns it
+ * into the screens' shapes and decides what the person sees.
+ */
+import { ApiError, client, unwrap, type Schemas } from "../lib/api";
+
+/**
+ * Runs a create with an `Idempotency-Key`, and once more with the same key when the connection dropped before
+ * the answer came. The server does the work once and gives the second request the first one's reply, so a retry
+ * can never add a second task or send a second message.
+ */
+async function once<T>(send: (params: { header: { "Idempotency-Key": string } }) => Promise<T>): Promise<T> {
+  const params = { header: { "Idempotency-Key": crypto.randomUUID() } };
+  try {
+    return await send(params);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 0) return send(params);
+    throw error;
+  }
+}
+
+// Tasks
+
+export const createTask = (body: Schemas["TaskCreate"]) => once((params) => unwrap(client.POST("/api/v1/tasks", { params, body })));
+
+export const actOnTask = (taskId: string, action: Schemas["TaskActionIn"]["action"]) =>
+  unwrap(client.POST("/api/v1/tasks/{task_id}/actions", { params: { path: { task_id: taskId } }, body: { action } }));
+
+export const updateTask = (taskId: string, body: Schemas["TaskUpdate"]) =>
+  unwrap(client.PATCH("/api/v1/tasks/{task_id}", { params: { path: { task_id: taskId } }, body }));
+
+export const handOffTask = (taskId: string, body: Schemas["TaskHandoffIn"]) =>
+  unwrap(client.POST("/api/v1/tasks/{task_id}/handoff", { params: { path: { task_id: taskId } }, body }));
+
+export const decideApproval = (approvalId: string, body: Schemas["DecisionIn"]) =>
+  once((params) =>
+    unwrap(client.POST("/api/v1/approvals/{approval_id}/decision", { params: { ...params, path: { approval_id: approvalId } }, body })),
+  );
+
+// Repeating tasks
+
+export const createSchedule = (body: Schemas["ScheduleCreate"]) =>
+  once((params) => unwrap(client.POST("/api/v1/schedules", { params, body })));
+
+export const updateSchedule = (scheduleId: string, body: Schemas["ScheduleUpdate"]) =>
+  unwrap(client.PATCH("/api/v1/schedules/{schedule_id}", { params: { path: { schedule_id: scheduleId } }, body }));
+
+export const deleteSchedule = (scheduleId: string) =>
+  unwrap(client.DELETE("/api/v1/schedules/{schedule_id}", { params: { path: { schedule_id: scheduleId } } }));
+
+export const runSchedule = (scheduleId: string) =>
+  once((params) =>
+    unwrap(client.POST("/api/v1/schedules/{schedule_id}/run", { params: { ...params, path: { schedule_id: scheduleId } } })),
+  );
+
+export const runDueSchedules = () => unwrap(client.POST("/api/v1/schedules/run-due"));
+
+// Chats
+
+export const sendChatMessage = (chatId: string | null, body: Schemas["ChatSend"]) =>
+  once((params) =>
+    chatId === null
+      ? unwrap(client.POST("/api/v1/chats", { params, body }))
+      : unwrap(client.POST("/api/v1/chats/{chat_id}/messages", { params: { ...params, path: { chat_id: chatId } }, body })),
+  );
+
+export const deleteChat = (chatId: string) => unwrap(client.DELETE("/api/v1/chats/{chat_id}", { params: { path: { chat_id: chatId } } }));
+
+// Agents
+
+export const createAgent = (body: Schemas["AgentCreate"]) => once((params) => unwrap(client.POST("/api/v1/agents", { params, body })));
+
+export const updateAgent = (agentId: string, body: Schemas["AgentUpdate"]) =>
+  unwrap(client.PATCH("/api/v1/agents/{agent_id}", { params: { path: { agent_id: agentId } }, body }));
+
+export const orderAgents = (agentIds: string[]) => unwrap(client.PUT("/api/v1/agents/order", { body: { agentIds } }));
+
+// Company
+
+export const updateCompany = (body: Schemas["CompanyUpdate"]) => unwrap(client.PATCH("/api/v1/company", { body }));
+
+export const addDepartment = (name: string) => unwrap(client.POST("/api/v1/departments", { body: { name } }));
+
+export const renameDepartment = (departmentId: string, name: string) =>
+  unwrap(client.PATCH("/api/v1/departments/{department_id}", { params: { path: { department_id: departmentId } }, body: { name } }));
+
+export const removeDepartment = (departmentId: string) =>
+  unwrap(client.DELETE("/api/v1/departments/{department_id}", { params: { path: { department_id: departmentId } } }));
+
+export const updateSettings = (body: Schemas["SettingsUpdate"]) => unwrap(client.PATCH("/api/v1/settings", { body }));

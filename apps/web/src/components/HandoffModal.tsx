@@ -30,7 +30,7 @@ function HandoffForm({ taskId }: { taskId: string }) {
 
   const submit = () => {
     if (!to) return;
-    handoffTask(task.id, to, { by: "person", note });
+    void handoffTask(task.id, to, { note });
     close(null);
   };
 

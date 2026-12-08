@@ -17,6 +17,7 @@ export const COMPANY: Schemas["CompanyDetail"] = {
   currency: "INR",
   locale: "en-IN",
   departments: [{ id: "dep-accounts", name: "Accounts" }],
+  version: 1,
 };
 
 export const SETTINGS: Schemas["SettingsOut"] = {
@@ -45,6 +46,7 @@ export const SETTINGS: Schemas["SettingsOut"] = {
   enabledProviders: { claude: true, openai: false, gemini: false },
   billingMode: "managed",
   monthlyActionLimit: 5000,
+  version: 1,
 };
 
 export const AGENT: Schemas["AgentOut"] = {
@@ -64,6 +66,7 @@ export const AGENT: Schemas["AgentOut"] = {
   lastActivityAt: AT,
   status: "attention",
   stats: { completedToday: 3, succeeded7d: 12, failed7d: 1, openTasks: 2 },
+  version: 1,
 };
 
 export const WORKFLOW: Schemas["WorkflowOut"] = {

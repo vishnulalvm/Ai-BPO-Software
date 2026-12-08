@@ -16,18 +16,19 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import { ArrowLeft, ChevronUp, Copy, Ellipsis, PanelLeft, Plus, Settings2, Trash2, X } from "lucide-react";
-import { useCallback, useMemo, useState, type DragEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useState, type DragEvent, type ReactNode } from "react";
 import { AGENT_ICONS, AGENT_ICON_LABEL, AgentMark } from "../components/Badges";
 import { ConfirmDialog, EmptyState } from "../components/Common";
 import { Button, IconButton } from "../components/ui/Button";
 import { Field, Select, Switch, Textarea, TextInput } from "../components/ui/Fields";
 import { Menu } from "../components/ui/Menu";
+import { ApiError } from "../lib/api";
 import { cn, uid } from "../lib/format";
 import { href, navigate } from "../lib/route";
 import { HUES, POLICY_HELP, POLICY_LABEL, PROVIDER_LABEL } from "../lib/selectors";
 import { defaultWorkflow, makeNode, NODE_KINDS, NODE_SPECS, starterWorkflow, type NodeField } from "../lib/workflow";
 import { useCan } from "../store/useSession";
-import { useStore, type AgentDraft } from "../store/useStore";
+import { useStore, type AgentDraft, type Saved } from "../store/useStore";
 import type { AgentHue, AgentIconKey, ApprovalPolicy, ModelProvider, Workflow, WorkflowNode } from "../types";
 
 type StepData = Omit<WorkflowNode, "id" | "x" | "y">;
@@ -53,16 +54,43 @@ function fromFlow(nodes: StepNode[], edges: Edge[]): Workflow {
   };
 }
 
+/* ---------- What the server found wrong with a save ---------- */
+
+interface SaveProblems {
+  /** About the agent or the workflow as a whole. Shown under the toolbar. */
+  general: string[];
+  /** About one step, by node id. Shown on the step's card. */
+  byNode: Map<string, string[]>;
+}
+
+const NO_PROBLEMS: SaveProblems = { general: [], byNode: new Map() };
+
+/** The server is the judge of a workflow. It answers with one message per step that needs fixing. */
+function problemsOf(saved: Extract<Saved<string>, { ok: false }>): SaveProblems {
+  const byNode = new Map<string, string[]>();
+  const general = [saved.message];
+  const listed = saved.error instanceof ApiError && saved.error.code === "invalid-workflow" ? saved.error.problem.errors : [];
+  for (const item of Array.isArray(listed) ? (listed as { nodeId?: string | null; message?: string }[]) : []) {
+    if (!item.message) continue;
+    if (item.nodeId) byNode.set(item.nodeId, [...(byNode.get(item.nodeId) ?? []), item.message]);
+    else general.push(item.message);
+  }
+  return { general, byNode };
+}
+
+const NodeProblems = createContext<SaveProblems["byNode"]>(NO_PROBLEMS.byNode);
+
 /* ---------- Canvas node ---------- */
 
-function StepCard({ data, selected }: NodeProps<StepNode>) {
+function StepCard({ id, data, selected }: NodeProps<StepNode>) {
   const spec = NODE_SPECS[data.kind];
   const Icon = spec.icon;
+  const problems = useContext(NodeProblems).get(id);
   return (
     <div
       className={cn(
         "rounded-xl border bg-surface shadow-card transition-[border-color,box-shadow]",
-        selected ? "border-accent/70 shadow-[0_0_0_4px_rgb(47_107_237/0.15)]" : "border-line hover:border-line-2",
+        selected ? "border-accent/70 shadow-[0_0_0_4px_rgb(47_107_237/0.15)]" : problems ? "border-bad" : "border-line hover:border-line-2",
       )}
       style={{ width: NODE_WIDTH }}
     >
@@ -95,6 +123,14 @@ function StepCard({ data, selected }: NodeProps<StepNode>) {
 
       {data.showOnNode && data.description && (
         <p className="mx-2.5 mb-2.5 line-clamp-4 rounded-lg border border-line px-3 py-2 text-caption text-ink-2">{data.description}</p>
+      )}
+
+      {problems && (
+        <ul role="alert" className="mx-2.5 mb-2.5 space-y-1 rounded-lg bg-bad-soft px-3 py-2 text-caption text-bad">
+          {problems.map((message) => (
+            <li key={message}>{message}</li>
+          ))}
+        </ul>
       )}
     </div>
   );
@@ -532,12 +568,14 @@ function Builder({ agentId }: { agentId?: string }) {
   const existing = useStore((s) => s.agents.find((a) => a.id === agentId));
   const firstDepartment = useStore((s) => s.company.departments[0]?.id ?? "");
   const defaultProvider = useStore((s) => s.settings.defaultProvider);
-  const addAgent = useStore((s) => s.addAgent);
-  const updateAgent = useStore((s) => s.updateAgent);
-  const toast = useStore((s) => s.toast);
+  const saveAgent = useStore((s) => s.saveAgent);
+  const integrations = useStore((s) => s.integrations);
   const { screenToFlowPosition, setCenter, getZoom } = useReactFlow();
 
-  const [initial] = useState(() => toFlow(existing ? (existing.workflow ?? defaultWorkflow(existing)) : starterWorkflow()));
+  const [initial] = useState(() => {
+    const kindOf = (toolId: string) => integrations.find((i) => i.id === toolId)?.kind;
+    return toFlow(existing ? (existing.workflow ?? defaultWorkflow(existing, kindOf)) : starterWorkflow());
+  });
   const [nodes, setNodes, onNodesChangeBase] = useNodesState<StepNode>(initial.nodes);
   const [edges, setEdges, onEdgesChangeBase] = useEdgesState<Edge>(initial.edges);
   const [meta, setMeta] = useState<Meta>(() => ({
@@ -553,6 +591,8 @@ function Builder({ agentId }: { agentId?: string }) {
   }));
   const [dirty, setDirty] = useState(!existing);
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [problems, setProblems] = useState(NO_PROBLEMS);
   const [libraryOpen, setLibraryOpen] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
   const [panelOpen, setPanelOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -666,7 +706,8 @@ function Builder({ agentId }: { agentId?: string }) {
   const deselectAll = () => setNodes((nds) => nds.map((n) => (n.selected ? { ...n, selected: false } : n)));
 
   const canEdit = useCan("agents.edit");
-  const save = () => {
+  const save = async () => {
+    if (saving) return;
     if (!meta.name.trim()) {
       setError("Give the agent a name, for example “Returns Agent”.");
       deselectAll();
@@ -674,14 +715,23 @@ function Builder({ agentId }: { agentId?: string }) {
       return;
     }
     const draft: AgentDraft = { ...meta, name: meta.name.trim(), description: meta.description.trim(), workflow: fromFlow(nodes, edges) };
-    if (existing) {
-      updateAgent(existing.id, { ...draft, purpose: draft.description || existing.purpose });
-      toast(`${draft.name} saved`);
+    setSaving(true);
+    setProblems(NO_PROBLEMS);
+    const saved = await saveAgent(existing?.id ?? null, draft);
+    setSaving(false);
+    if (saved.ok) {
       setDirty(false);
-    } else {
-      const id = addAgent(draft);
-      navigate(`/agents/${id}`);
+      if (!existing) navigate(`/agents/${saved.value}`);
+      return;
     }
+    // The draft stays as it is. What the server said goes next to what it is about.
+    if (saved.error instanceof ApiError && saved.error.problem.field === "name") {
+      setError(saved.message);
+      deselectAll();
+      setPanelOpen(true);
+      return;
+    }
+    setProblems(problemsOf(saved));
   };
 
   const showPanel = panelOpen || Boolean(selected);
@@ -722,41 +772,51 @@ function Builder({ agentId }: { agentId?: string }) {
           <Button
             size="sm"
             variant="primary"
-            onClick={save}
-            disabled={!dirty || !canEdit}
+            onClick={() => void save()}
+            disabled={!dirty || !canEdit || saving}
             title={canEdit ? undefined : "Only admins and owners can change agents"}
           >
-            {existing ? "Save" : "Create agent"}
+            {saving ? "Saving…" : existing ? "Save" : "Create agent"}
           </Button>
         </div>
       </div>
 
+      {problems.general.length > 0 && (
+        <ul role="alert" className="shrink-0 space-y-0.5 border-b border-line bg-bad-soft px-4 py-2 text-caption text-bad">
+          {problems.general.map((message) => (
+            <li key={message}>{message}</li>
+          ))}
+        </ul>
+      )}
+
       <div className="relative min-h-0 flex-1">
-        <ReactFlow<StepNode, Edge>
-          nodes={nodes}
-          edges={shownEdges}
-          nodeTypes={NODE_TYPES}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onConnect={onConnect}
-          onDrop={onDrop}
-          onDragOver={(e) => {
-            e.preventDefault();
-            e.dataTransfer.dropEffect = "move";
-          }}
-          onPaneClick={() => setPanelOpen(false)}
-          defaultEdgeOptions={{ type: "smoothstep" }}
-          edgesReconnectable
-          fitView
-          fitViewOptions={{ padding: 0.3, maxZoom: 1 }}
-          minZoom={0.3}
-          maxZoom={1.75}
-          proOptions={{ hideAttribution: true }}
-          deleteKeyCode={["Backspace", "Delete"]}
-        >
-          <Background variant={BackgroundVariant.Dots} gap={20} size={1.25} color="#cdd2da" />
-          <Controls position="bottom-center" orientation="horizontal" showInteractive={false} />
-        </ReactFlow>
+        <NodeProblems value={problems.byNode}>
+          <ReactFlow<StepNode, Edge>
+            nodes={nodes}
+            edges={shownEdges}
+            nodeTypes={NODE_TYPES}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            onDrop={onDrop}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+            }}
+            onPaneClick={() => setPanelOpen(false)}
+            defaultEdgeOptions={{ type: "smoothstep" }}
+            edgesReconnectable
+            fitView
+            fitViewOptions={{ padding: 0.3, maxZoom: 1 }}
+            minZoom={0.3}
+            maxZoom={1.75}
+            proOptions={{ hideAttribution: true }}
+            deleteKeyCode={["Backspace", "Delete"]}
+          >
+            <Background variant={BackgroundVariant.Dots} gap={20} size={1.25} color="#cdd2da" />
+            <Controls position="bottom-center" orientation="horizontal" showInteractive={false} />
+          </ReactFlow>
+        </NodeProblems>
 
         {libraryOpen ? (
           <div className="absolute inset-y-3 start-3 z-(--z-sticky) w-64 max-sm:inset-x-3 max-sm:w-auto">

@@ -1,7 +1,7 @@
 import type { Company, Settings, UsageRecord } from "../types";
 import { SEED_NOW } from "./clock";
 
-export const company: Company = {
+export const company: Omit<Company, "version"> = {
   id: "northstar",
   name: "Northstar Distribution",
   industry: "Wholesale distribution, packaging and industrial supplies",
@@ -38,7 +38,7 @@ export const usage: UsageRecord = {
   ],
 };
 
-export const settings: Settings = {
+export const settings: Omit<Settings, "version"> = {
   statusLabels: {
     queued: "Queued",
     running: "Running",

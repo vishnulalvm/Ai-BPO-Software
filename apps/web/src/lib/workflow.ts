@@ -152,14 +152,19 @@ const TRIGGER_BY_TOOL: Record<string, string> = {
   tally: "On a schedule",
 };
 
-/** A sensible starting flow for an agent that was created before the builder existed. */
-export function defaultWorkflow(agent: Pick<Agent, "description" | "tools" | "approvalPolicy">): Workflow {
+/**
+ * A sensible starting flow for an agent that has no saved workflow yet.
+ *
+ * `kindOf` says what kind of system a tool is ("gmail", "tally"): an agent's tools are integration ids.
+ */
+export function defaultWorkflow(
+  agent: Pick<Agent, "description" | "tools" | "approvalPolicy">,
+  kindOf: (toolId: string) => string | undefined = (toolId) => toolId,
+): Workflow {
   const firstTool = agent.tools[0] ?? "";
-  const lastTool = agent.tools.find((t) => t === "tally" || t === "sheets" || t === "crm") ?? firstTool;
-  const trigger = makeNode("trigger", 0, 120, {
-    title: TRIGGER_BY_TOOL[firstTool] ?? "Started by hand",
-    config: { source: TRIGGER_BY_TOOL[firstTool] ?? "Started by hand", detail: "" },
-  });
+  const lastTool = agent.tools.find((t) => ["tally", "sheets", "crm"].includes(kindOf(t) ?? "")) ?? firstTool;
+  const starts = TRIGGER_BY_TOOL[kindOf(firstTool) ?? ""] ?? "Started by hand";
+  const trigger = makeNode("trigger", 0, 120, { title: starts, config: { source: starts, detail: "" } });
   const work = makeNode("action", 320, 120, {
     title: "Do the work",
     description: agent.description,

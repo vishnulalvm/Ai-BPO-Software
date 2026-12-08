@@ -17,6 +17,7 @@ from .core.errors import register_exception_handlers
 from .core.logging import configure_logging
 from .core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
 from .core.secrets import Vault
+from .modules.chats.replies import Replies
 from .modules.identity.invitation_email import invitation_mailer
 from .modules.system.live import Hub, Relay, closing_on_exit_signals
 
@@ -29,6 +30,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     relay.start()
     with closing_on_exit_signals(app.state.hub):
         yield
+    # Before the database goes: answers that are being written end as failed and say so.
+    await app.state.replies.close()
     await relay.stop()
     await app.state.db.dispose()
 
@@ -64,8 +67,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.token_verifier = TokenVerifier.from_settings(settings)
     app.state.invitation_mailer = invitation_mailer(settings)
-    # Encrypts the API keys companies save for AI providers. The API stores them; only the worker uses them.
+    # Encrypts the API keys companies save for AI providers.
     app.state.vault = Vault.from_settings(settings)
+    # Writes the agents' answers in chats. The API calls the model itself here: an answer must begin within
+    # a second or two, and what takes long becomes a task for the worker.
+    app.state.replies = Replies(app.state.db, settings)
 
     # Starlette runs the last-added middleware first: request context wraps CORS and everything else.
     app.add_middleware(

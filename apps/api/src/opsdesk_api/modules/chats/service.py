@@ -1,20 +1,26 @@
-"""Sending a message to agents. Until agents converse (Phase 10), a message becomes a task for each agent it
-names, and each agent answers with one line that says so. All of it is one transaction."""
+"""A person's side of a chat: sending a message, stopping an answer, asking for it again, renaming, deleting.
+
+Sending saves the message and, for each agent that will answer, an answer that is still empty and
+"writing". All of it is one transaction. The answers themselves are written after the request has ended
+(``replies.Replies``), because a model takes seconds and a request must not.
+"""
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import timedelta
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from opsdesk_api.core.errors import InvalidError, NotFoundError
+from opsdesk_api.core.db import utcnow
+from opsdesk_api.core.errors import ConflictError, InvalidError, NotFoundError
 from opsdesk_api.modules.agents.models import Agent
+from opsdesk_api.modules.agents.repository import AgentRepository
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.system.outbox import emit
-from opsdesk_api.modules.tasks.models import Task
-from opsdesk_api.modules.tasks.service import NewTask, TaskService
 
-from .enums import ChatRole
+from .enums import ChatRole, ChatState
 from .models import Chat, ChatMessage
 from .repository import ChatRepository
 
@@ -29,19 +35,18 @@ def shorten(text: str, limit: int) -> str:
 def title_of(text: str, attachments: Sequence[str]) -> str:
     """The first line of the message, or the first file's name when there are no words."""
     lines = text.strip().splitlines()
-    return shorten(lines[0].strip() if lines else "", TASK_TITLE_MAX) or (attachments[0] if attachments else "New task")
-
-
-def listed(names: Sequence[str]) -> str:
-    return f"{', '.join(names[:-1])} and then {names[-1]}" if len(names) > 1 else names[0]
+    return shorten(lines[0].strip() if lines else "", TASK_TITLE_MAX) or (attachments[0] if attachments else "New chat")
 
 
 @dataclass
 class ChatSent:
     chat: Chat
-    # The person's message and the agents' replies, oldest first.
+    # The person's message and the agents' answers (still empty), oldest first.
     messages: list[ChatMessage] = field(default_factory=list)
-    tasks: list[Task] = field(default_factory=list)
+
+    @property
+    def answers(self) -> list[ChatMessage]:
+        return [message for message in self.messages if message.role is ChatRole.AGENT]
 
 
 class ChatService:
@@ -49,7 +54,16 @@ class ChatService:
         self.session = session
         self.context = context
         self.chats = ChatRepository(session)
-        self.tasks = TaskService(session, context)
+
+    def _tell(self, chat: Chat) -> None:
+        """For the person's other windows. Nobody else can read the chat, so nobody else is told."""
+        emit(self.session, chat.company_id, "chat.message", only_user=self.context.user.id, id=str(chat.id))
+
+    async def _locked(self, chat_id: UUID) -> Chat:
+        chat = await self.chats.lock(self.context.company_id, self.context.user.id, chat_id)
+        if chat is None:
+            raise NotFoundError("This chat does not exist.")
+        return chat
 
     async def send(
         self,
@@ -60,83 +74,120 @@ class ChatService:
         attachments: Sequence[str] = (),
         relay: bool = False,
     ) -> ChatSent:
-        """Add the message to the chat (a new one when ``chat_id`` is None) and queue the work it asks for.
+        """Add the message to the chat (a new one when ``chat_id`` is None), with an empty answer for every
+        agent that will write one.
 
-        ``relay``: one task that the agents work on in turn. Otherwise each agent gets its own task.
+        ``relay``: the agents work one after another. Only the first answers; a task it creates goes on to
+        the others. Otherwise each agent answers for itself.
         """
         company_id, user_id = self.context.company_id, self.context.user.id
-        enabled = await self.tasks.enabled_agents()
+        enabled = {agent.id: agent for agent in await AgentRepository(self.session).list(company_id) if agent.enabled}
         agents: list[Agent] = []
         for agent_id in dict.fromkeys(agent_ids):
             if agent_id not in enabled:
                 raise InvalidError("Every agent you message must exist and be switched on.", field="agentIds")
             agents.append(enabled[agent_id])
-        title = title_of(text, attachments)
+        relay = relay and len(agents) > 1
 
         if chat_id is None:
-            chat = await self.chats.add(
-                Chat(company_id=company_id, user_id=user_id, title=shorten(title, CHAT_TITLE_MAX))
-            )
+            title = shorten(title_of(text, attachments), CHAT_TITLE_MAX)
+            chat = await self.chats.add(Chat(company_id=company_id, user_id=user_id, title=title))
         else:
-            found = await self.chats.lock(company_id, user_id, chat_id)
-            if found is None:
-                raise NotFoundError("This chat does not exist.")
-            chat = found
+            chat = await self._locked(chat_id)
 
-        sent = ChatSent(chat)
-
-        def say(role: ChatRole, text: str, **values: object) -> None:
-            message = ChatMessage(
-                company_id=company_id, chat_id=chat.id, at=self.tasks.now(), role=role, text=text, **values
+        now = utcnow()
+        asked = ChatMessage(
+            company_id=company_id,
+            chat_id=chat.id,
+            at=now,
+            role=ChatRole.USER,
+            text=text.strip(),
+            agent_ids=[agent.id for agent in agents],
+            documents=list(attachments),
+            relay=relay,
+        )
+        self.session.add(asked)
+        await self.session.flush()
+        sent = ChatSent(chat, [asked])
+        for place, agent in enumerate(agents[:1] if relay else agents, start=1):
+            answer = ChatMessage(
+                company_id=company_id,
+                chat_id=chat.id,
+                # In the order the agents were named, after the message they answer.
+                at=now + timedelta(microseconds=place),
+                role=ChatRole.AGENT,
+                text="",
+                agent_id=agent.id,
+                reply_to=asked.id,
+                state=ChatState.WRITING,
+                writing_since=now,
             )
-            self.session.add(message)
-            sent.messages.append(message)
+            self.session.add(answer)
+            sent.messages.append(answer)
 
-        async def queue(agent: Agent, route: Sequence[UUID] = ()) -> Task:
-            task = await self.tasks.create(
-                NewTask(
-                    title=title,
-                    description=text.strip(),
-                    agent_id=agent.id,
-                    route=route,
-                    documents=attachments,
-                    channel="Chat",
-                )
-            )
-            sent.tasks.append(task)
-            return task
-
-        say(ChatRole.USER, text.strip(), agent_ids=[agent.id for agent in agents])
-        if relay and len(agents) > 1:
-            first, rest = agents[0], agents[1:]
-            task = await queue(first, [agent.id for agent in rest])
-            reply = f"Got it. I'll do my part first, then hand it to {listed([agent.name for agent in rest])}."
-            say(ChatRole.AGENT, reply, agent_id=first.id, task_id=task.id)
-        else:
-            files = ""
-            if attachments:
-                which = "the attached file" if len(attachments) == 1 else f"the {len(attachments)} attached files"
-                files = f" I'll work from {which}."
-            for agent in agents:
-                task = await queue(agent)
-                reply = (
-                    f"I'm paused right now, so I've queued this and will start when I'm resumed.{files}"
-                    if agent.paused
-                    else f"Got it. I've added this to my queue.{files}"
-                )
-                say(ChatRole.AGENT, reply, agent_id=agent.id, task_id=task.id)
-
-        chat.updated_at = sent.messages[-1].at
-        # For the person's other windows. Nobody else can read the chat, so nobody else is told.
-        self.tasks.journal.also("chat.message", chat.id, only_user=user_id)
+        chat.updated_at = now
+        self._tell(chat)
         await self.session.flush()
         return sent
 
+    async def _answer(self, chat: Chat, message_id: UUID) -> ChatMessage:
+        message = await self.session.scalar(
+            sa.select(ChatMessage).where(
+                ChatMessage.company_id == chat.company_id,
+                ChatMessage.chat_id == chat.id,
+                ChatMessage.id == message_id,
+                ChatMessage.role == ChatRole.AGENT,
+            )
+        )
+        if message is None:
+            raise NotFoundError("This answer does not exist.")
+        return message
+
+    async def stop(self, chat_id: UUID, message_id: UUID) -> ChatMessage:
+        """Stop an answer that is being written. What was written so far stays; a task the agent has
+        already created stays too. The process that writes it notices within a second."""
+        chat = await self._locked(chat_id)
+        message = await self._answer(chat, message_id)
+        if message.state is ChatState.WRITING and not message.lost:
+            message.state = ChatState.STOPPED
+            self._tell(chat)
+            await self.session.flush()
+        return message
+
+    async def retry(self, chat_id: UUID, message_id: UUID) -> ChatMessage:
+        """Ask again for an answer that failed or was stopped. It is written anew, in the same place."""
+        chat = await self._locked(chat_id)
+        message = await self._answer(chat, message_id)
+        if message.state is ChatState.DONE:
+            raise ConflictError("This answer is finished. Send a new message to ask again.")
+        if message.state is ChatState.WRITING and not message.lost:
+            raise ConflictError("This answer is being written right now.")
+        if message.task_id is not None:
+            # Written again, the answer could create the same task a second time.
+            raise ConflictError("This answer already created a task. Send a new message to ask for more.")
+        agent = await AgentRepository(self.session).get(chat.company_id, message.agent_id) if message.agent_id else None
+        if agent is None or not agent.enabled:
+            raise InvalidError("This agent no longer exists or is switched off. Send your message to another agent.")
+        now = utcnow()
+        message.state, message.text = ChatState.WRITING, ""
+        message.writing_since, message.claimed = now, False
+        chat.updated_at = now
+        self._tell(chat)
+        await self.session.flush()
+        return message
+
+    async def rename(self, chat_id: UUID, title: str) -> Chat:
+        chat = await self._locked(chat_id)
+        if chat.title != title:
+            chat.title = title
+            self._tell(chat)
+            await self.session.flush()
+        return chat
+
     async def delete(self, chat_id: UUID) -> None:
-        """Delete the chat and its messages. The tasks it created stay."""
-        chat = await self.chats.lock(self.context.company_id, self.context.user.id, chat_id)
-        if chat is None:
-            raise NotFoundError("This chat does not exist.")
+        """Delete the chat and its messages. The tasks it created stay. An answer that is being written
+        stops: its message is gone."""
+        chat = await self._locked(chat_id)
         # No line in the company's activity feed: a chat is private to its owner.
         user_id = self.context.user.id
         emit(self.session, chat.company_id, "chat.deleted", only_user=user_id, id=str(chat.id), actor=str(user_id))

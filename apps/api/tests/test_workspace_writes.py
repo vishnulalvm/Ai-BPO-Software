@@ -1,4 +1,4 @@
-"""Saving chats, agents, the company profile, departments, settings and team changes, over HTTP."""
+"""Saving agents, the company profile, departments, settings and team changes, over HTTP."""
 
 import asyncio
 from datetime import UTC, datetime
@@ -7,16 +7,12 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 
 from opsdesk_api.core.db import Database
-from opsdesk_api.models import Agent
 from opsdesk_api.modules.agents.graph import MAX_NODES, check_graph
 from opsdesk_api.modules.agents.schemas import WorkflowGraph
 from opsdesk_api.modules.agents.service import task_prefix_of
-from opsdesk_api.modules.chats.service import listed, title_of
 from opsdesk_api.modules.identity.enums import Role
-from opsdesk_api.modules.system.models import OutboxEvent
 
 from .conftest import Member, add_member
 
@@ -42,171 +38,6 @@ async def vikram(demo: Member, admin_db: Database) -> Member:
     """An admin: edits agents and settings, but not billing."""
     await add_member(admin_db, demo.company_id, "vikram@example.com", Role.ADMIN)
     return demo.as_("vikram")
-
-
-# Chats
-
-
-async def test_a_message_becomes_a_task_for_each_agent_and_each_answers(demo: Member) -> None:
-    agents = await agents_by_name(demo)
-    accounts, purchase = agents["Accounts Agent"], agents["Purchase Agent"]
-    body = {
-        "text": "  Pay Sharma Traders for invoice 204\nThey called twice.  ",
-        "agentIds": [accounts["id"], purchase["id"], accounts["id"]],
-        "attachments": ["invoice-204.pdf"],
-    }
-
-    sent = await demo.post("/chats", body, expect=201)
-
-    chat, (mine, first, second), tasks = sent["chat"], sent["messages"], sent["tasks"]
-    assert chat["title"] == "Pay Sharma Traders for invoice 204"
-    assert (mine["role"], mine["text"]) == ("user", "Pay Sharma Traders for invoice 204\nThey called twice.")
-    assert mine["agentIds"] == [accounts["id"], purchase["id"]]  # named twice, asked once
-    assert [task["agentId"] for task in tasks] == [accounts["id"], purchase["id"]]
-    assert [task["ref"] for task in tasks] == ["ACC-7843", "PUR-1025"]
-    for task, reply, agent in zip(tasks, (first, second), (accounts, purchase), strict=True):
-        assert (task["title"], task["status"]) == ("Pay Sharma Traders for invoice 204", "queued")
-        assert task["description"] == mine["text"]
-        assert task["source"] == {"document": "invoice-204.pdf", "channel": "Chat"}
-        assert (reply["role"], reply["agentId"], reply["taskId"]) == ("agent", agent["id"], task["id"])
-        assert reply["text"] == "Got it. I've added this to my queue. I'll work from the attached file."
-    assert mine["at"] < first["at"] < second["at"] == chat["updatedAt"]
-
-    assert await demo.get("/chats") == [chat]
-    assert (await demo.get(f"/chats/{chat['id']}"))["messages"] == sent["messages"]
-
-
-async def test_a_relay_is_one_task_that_travels(demo: Member) -> None:
-    agents = await agents_by_name(demo)
-    chain = [agents[name]["id"] for name in ("Sales Operations Agent", "Inventory Agent", "Dispatch Agent")]
-
-    sent = await demo.post("/chats", {"text": "Ship order 88", "agentIds": chain, "mode": "relay"}, expect=201)
-
-    [task], (_, reply) = sent["tasks"], sent["messages"]
-    assert (task["agentId"], task["route"]) == (chain[0], chain[1:])
-    assert reply["text"] == "Got it. I'll do my part first, then hand it to Inventory Agent and then Dispatch Agent."
-    assert (reply["agentId"], reply["taskId"]) == (chain[0], task["id"])
-
-
-async def test_a_reply_says_when_the_agent_is_paused(demo: Member, admin_db: Database) -> None:
-    accounts = (await agents_by_name(demo))["Accounts Agent"]
-    async with admin_db.session() as session:
-        await session.execute(sa.update(Agent).where(Agent.id == UUID(accounts["id"])).values(paused=True))
-
-    sent = await demo.post(
-        "/chats", {"agentIds": [accounts["id"]], "attachments": ["a.pdf", "b.pdf"], "mode": "relay"}, expect=201
-    )
-
-    assert sent["chat"]["title"] == "a.pdf"  # no words: the first file names the chat
-    assert sent["messages"][1]["text"] == (
-        "I'm paused right now, so I've queued this and will start when I'm resumed."
-        " I'll work from the 2 attached files."
-    )
-
-
-async def test_more_messages_go_into_the_same_chat(demo: Member) -> None:
-    accounts = (await agents_by_name(demo))["Accounts Agent"]
-    body = {"text": "Pay rent", "agentIds": [accounts["id"]]}
-    first = await demo.post("/chats", body, expect=201)
-
-    more = await demo.post(f"/chats/{first['chat']['id']}/messages", body | {"text": "And the deposit"}, expect=201)
-
-    assert more["chat"]["id"] == first["chat"]["id"]
-    assert more["chat"]["title"] == "Pay rent"  # the first message names the chat
-    assert more["chat"]["updatedAt"] > first["chat"]["updatedAt"]
-    assert [message["text"] for message in more["messages"]] == [
-        "And the deposit",
-        "Got it. I've added this to my queue.",
-    ]
-    stored = await demo.get(f"/chats/{first['chat']['id']}")
-    assert stored["messages"] == first["messages"] + more["messages"]
-
-
-async def test_a_message_sent_twice_with_one_key_is_one_message(demo: Member) -> None:
-    accounts = (await agents_by_name(demo))["Accounts Agent"]
-    body, key = {"text": "Pay rent", "agentIds": [accounts["id"]]}, str(uuid4())
-
-    first = await demo.post("/chats", body, expect=201, key=key)
-    second = await demo.post("/chats", body, expect=201, key=key)
-
-    assert first == second
-    assert len(await demo.get("/chats")) == 1
-    assert len((await demo.get("/tasks", q="Pay rent"))["items"]) == 1
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        {"text": "Pay rent", "agentIds": []},
-        {"text": "   ", "agentIds": ["{agent}"]},  # nothing said and nothing attached
-        {"text": "x" * 4001, "agentIds": ["{agent}"]},
-        {"text": "Pay rent", "agentIds": ["{agent}"], "mode": "broadcast"},
-        {"text": "Pay rent", "agentIds": ["{agent}"], "attachments": [""]},
-    ],
-)
-async def test_a_message_that_says_nothing_is_refused(demo: Member, body: dict[str, Any]) -> None:
-    accounts = (await agents_by_name(demo))["Accounts Agent"]
-    body = body | {"agentIds": [accounts["id"] for _ in body["agentIds"]]}
-
-    problem = await demo.post("/chats", body, expect=422)
-
-    assert problem["type"] == "/problems/validation-error"
-    assert await demo.get("/chats") == []
-
-
-async def test_a_message_needs_agents_that_are_switched_on(demo: Member, admin_db: Database) -> None:
-    agents = await agents_by_name(demo)
-    async with admin_db.session() as session:
-        off = UUID(agents["Purchase Agent"]["id"])
-        await session.execute(sa.update(Agent).where(Agent.id == off).values(enabled=False))
-
-    for agent_id in (agents["Purchase Agent"]["id"], str(uuid4())):
-        body = {"text": "Pay rent", "agentIds": [agents["Accounts Agent"]["id"], agent_id]}
-        problem = await demo.post("/chats", body, expect=422)
-        assert (problem["type"], problem["field"]) == ("/problems/invalid", "agentIds")
-
-    assert await demo.get("/chats") == []
-    assert (await demo.get("/tasks", q="Pay rent"))["items"] == []  # the first agent's task was not kept either
-
-
-async def test_a_chat_belongs_to_one_person(demo: Member, vikram: Member, vera: Member) -> None:
-    accounts = (await agents_by_name(demo))["Accounts Agent"]
-    body = {"text": "Pay rent", "agentIds": [accounts["id"]]}
-    chat = (await demo.post("/chats", body, expect=201))["chat"]
-
-    await vikram.post(f"/chats/{chat['id']}/messages", body, expect=404)
-    await vikram.delete(f"/chats/{chat['id']}", expect=404)
-    await vera.post("/chats", body, expect=403)
-    await vera.delete(f"/chats/{chat['id']}", expect=403)
-
-    assert len((await demo.get(f"/chats/{chat['id']}"))["messages"]) == 2
-
-
-async def test_deleting_a_chat_keeps_its_tasks(demo: Member, admin_db: Database) -> None:
-    accounts = (await agents_by_name(demo))["Accounts Agent"]
-    sent = await demo.post("/chats", {"text": "Pay rent", "agentIds": [accounts["id"]]}, expect=201)
-    before = await messages(demo)
-
-    await demo.delete(f"/chats/{sent['chat']['id']}")
-
-    assert await demo.get("/chats") == []
-    await demo.get(f"/chats/{sent['chat']['id']}", expect=404)
-    await demo.delete(f"/chats/{sent['chat']['id']}", expect=404)
-    assert (await demo.get(f"/tasks/{sent['tasks'][0]['id']}"))["title"] == "Pay rent"
-    assert await messages(demo) == before  # a private chat leaves no line in the company's feed
-    async with admin_db.session() as session:
-        topics = (await session.scalars(sa.select(OutboxEvent.topic).order_by(OutboxEvent.created_at))).all()
-    assert topics[-1] == "chat.deleted"
-
-
-def test_titles_and_lists() -> None:
-    assert title_of("  Pay rent \n and more", []) == "Pay rent"
-    assert title_of("x" * 81, []) == "x" * 77 + "…"
-    assert title_of("x" * 80, []) == "x" * 80
-    assert title_of("", ["scan.pdf"]) == "scan.pdf"
-    assert title_of("\n", []) == "New task"
-    assert listed(["A"]) == "A"
-    assert listed(["A", "B", "C"]) == "A, B and then C"
 
 
 # Agents

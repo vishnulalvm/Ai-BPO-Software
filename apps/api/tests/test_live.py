@@ -604,10 +604,12 @@ async def test_a_chat_reaches_only_the_person_it_belongs_to(demo: Member, admin_
 
     mine, his, sent = await asyncio.gather(listen(demo), listen(omar), act())
 
-    # The task is the company's. The chat is Asha's.
-    assert kinds(his) == ["ready", "task.created", "activity.created"]
-    assert kinds(mine) == ["ready", "task.created", "activity.created", "chat.message"]
+    # The chat is Asha's: her message, and the agent's answer when it ends (here it fails: no provider is set up).
+    assert kinds(his) == ["ready"]
+    assert kinds(mine)[:2] == ["ready", "chat.message"]
+    assert set(kinds(mine)[2:]) <= {"chat.message"}
     assert mine[-1][2]["data"]["id"] == sent["chat"]["id"]
+    await app.state.replies.settled()
 
     async def delete() -> None:
         await until(lambda: app.state.hub.open_streams == 2)

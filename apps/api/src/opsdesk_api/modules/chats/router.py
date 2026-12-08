@@ -1,35 +1,42 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 
 from opsdesk_api.core.errors import NotFoundError
 from opsdesk_api.deps import CompanyContextDep, SessionDep, require
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.permissions import Permission
 from opsdesk_api.modules.system.idempotency import IdempotencyDep, Reply
-from opsdesk_api.modules.tasks.schemas import TaskDetail
 
+from .replies import Replies
 from .repository import ChatRepository
-from .schemas import ChatDetail, ChatMessageOut, ChatOut, ChatSend, ChatSentOut
-from .service import ChatSent, ChatService
+from .schemas import ChatDetail, ChatMessageOut, ChatOut, ChatRename, ChatSend, ChatSentOut
+from .service import ChatService
 
 router = APIRouter(tags=["chats"])
 
 UsesChat = Annotated[CompanyContext, Depends(require(Permission.CHAT_USE))]
 
 
-def chat_sent_out(sent: ChatSent) -> ChatSentOut:
-    return ChatSentOut(
-        chat=ChatOut.model_validate(sent.chat),
-        messages=[ChatMessageOut.model_validate(message) for message in sent.messages],
-        tasks=[TaskDetail.model_validate(task) for task in sent.tasks],
-    )
+def write(request: Request, context: CompanyContext, *answers: UUID) -> None:
+    """Have this process write the answers once the request is over. An answer that is already being
+    written (the same request sent twice) is left alone."""
+    replies: Replies = request.app.state.replies
+    for answer in answers:
+        replies.start(context.company_id, context.user.id, answer)
 
 
 async def _send(
-    chat_id: UUID | None, body: ChatSend, context: CompanyContext, session: SessionDep, idempotency: IdempotencyDep
+    request: Request,
+    chat_id: UUID | None,
+    body: ChatSend,
+    context: CompanyContext,
+    session: SessionDep,
+    idempotency: IdempotencyDep,
 ) -> Reply:
+    answers: list[UUID] = []
+
     async def work() -> ChatSentOut:
         sent = await ChatService(session, context).send(
             chat_id,
@@ -38,9 +45,15 @@ async def _send(
             attachments=body.attachments,
             relay=body.mode == "relay",
         )
-        return chat_sent_out(sent)
+        answers.extend(answer.id for answer in sent.answers)
+        return ChatSentOut(
+            chat=ChatOut.model_validate(sent.chat),
+            messages=[ChatMessageOut.model_validate(message) for message in sent.messages],
+        )
 
-    return await idempotency.run(work, status_code=status.HTTP_201_CREATED)
+    reply = await idempotency.run(work, status_code=status.HTTP_201_CREATED)
+    write(request, context, *answers)
+    return reply
 
 
 @router.get("/chats")
@@ -59,17 +72,51 @@ async def get_chat(chat_id: UUID, context: CompanyContextDep, session: SessionDe
 
 
 @router.post("/chats", status_code=status.HTTP_201_CREATED, response_model=ChatSentOut)
-async def start_chat(body: ChatSend, context: UsesChat, session: SessionDep, idempotency: IdempotencyDep) -> Reply:
-    """Start a chat with a first message. Each agent named gets a task and answers that it has it."""
-    return await _send(None, body, context, session, idempotency)
+async def start_chat(
+    request: Request, body: ChatSend, context: UsesChat, session: SessionDep, idempotency: IdempotencyDep
+) -> Reply:
+    """Start a chat with a first message. The reply holds the message and an empty answer for each agent
+    that will write one; the answers follow over the event stream."""
+    return await _send(request, None, body, context, session, idempotency)
 
 
 @router.post("/chats/{chat_id}/messages", status_code=status.HTTP_201_CREATED, response_model=ChatSentOut)
 async def send_message(
-    chat_id: UUID, body: ChatSend, context: UsesChat, session: SessionDep, idempotency: IdempotencyDep
+    request: Request,
+    chat_id: UUID,
+    body: ChatSend,
+    context: UsesChat,
+    session: SessionDep,
+    idempotency: IdempotencyDep,
 ) -> Reply:
     """Add a message to one of your chats. The reply holds only what this request added."""
-    return await _send(chat_id, body, context, session, idempotency)
+    return await _send(request, chat_id, body, context, session, idempotency)
+
+
+@router.post("/chats/{chat_id}/messages/{message_id}/stop")
+async def stop_answer(chat_id: UUID, message_id: UUID, context: UsesChat, session: SessionDep) -> ChatMessageOut:
+    """Stop an answer that is being written. What was written stays, and so does a task the agent has
+    already created. Stopping an answer that is not being written changes nothing."""
+    message = await ChatService(session, context).stop(chat_id, message_id)
+    return ChatMessageOut.model_validate(message)
+
+
+@router.post("/chats/{chat_id}/messages/{message_id}/retry")
+async def retry_answer(
+    request: Request, chat_id: UUID, message_id: UUID, context: UsesChat, session: SessionDep
+) -> ChatMessageOut:
+    """Ask again for an answer that failed or was stopped. 409 when it is finished, is being written, or
+    has already created a task."""
+    message = await ChatService(session, context).retry(chat_id, message_id)
+    out = ChatMessageOut.model_validate(message)
+    write(request, context, message.id)
+    return out
+
+
+@router.patch("/chats/{chat_id}")
+async def rename_chat(chat_id: UUID, body: ChatRename, context: UsesChat, session: SessionDep) -> ChatOut:
+    """Give one of your chats another title."""
+    return ChatOut.model_validate(await ChatService(session, context).rename(chat_id, body.title))
 
 
 @router.delete("/chats/{chat_id}", status_code=status.HTTP_204_NO_CONTENT)

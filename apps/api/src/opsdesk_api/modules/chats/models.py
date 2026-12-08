@@ -1,13 +1,18 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column
+from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column, utcnow
 
-from .enums import ChatRole
+from .enums import ChatRole, ChatState
+
+# An answer takes a few minutes at most. One that is still being written after this long was lost with the
+# process that wrote it (a deploy, a crash): nobody will finish it.
+LOST_AFTER = timedelta(minutes=5)
+LOST = "The answer was interrupted before it was finished. Try again."
 
 
 class Chat(IdMixin, TenantMixin, TimestampMixin, Base):
@@ -19,7 +24,7 @@ class Chat(IdMixin, TenantMixin, TimestampMixin, Base):
     user_id: Mapped[UUID] = mapped_column(sa.ForeignKey("users.id", ondelete="CASCADE"))
     title: Mapped[str]
 
-    messages: Mapped[list["ChatMessage"]] = relationship(lazy="raise", order_by="ChatMessage.at")
+    messages: Mapped[list["ChatMessage"]] = relationship(lazy="raise", order_by="ChatMessage.at, ChatMessage.id")
 
 
 class ChatMessage(IdMixin, TenantMixin, Base):
@@ -35,3 +40,29 @@ class ChatMessage(IdMixin, TenantMixin, Base):
     task_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("tasks.id", ondelete="SET NULL"))
     # User messages: the agents it was sent to.
     agent_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), default=list)
+    # User messages: the names of the files it came with (the files themselves arrive with Phase 11), and
+    # whether the agents were asked to work one after another on one task.
+    documents: Mapped[list[str]] = mapped_column(ARRAY(sa.Text), default=list, server_default="{}")
+    relay: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
+    # Agent replies: the message it answers, where the answer is, since when it has been asked for, and
+    # whether a process has taken it on (only one writes it). An answer that is still "writing" long after
+    # it was asked for was lost with its process (see ``lost``).
+    reply_to: Mapped[UUID | None] = mapped_column(sa.ForeignKey("chat_messages.id", ondelete="CASCADE"))
+    state: Mapped[ChatState] = mapped_column(
+        enum_column(ChatState, "state"), default=ChatState.DONE, server_default=ChatState.DONE.value
+    )
+    writing_since: Mapped[datetime | None]
+    claimed: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
+
+    @property
+    def lost(self) -> bool:
+        """Whether this is an answer nobody is writing any more."""
+        return self.state is ChatState.WRITING and (self.writing_since or self.at) < utcnow() - LOST_AFTER
+
+    @property
+    def shown_state(self) -> ChatState:
+        return ChatState.FAILED if self.lost else self.state
+
+    @property
+    def shown_text(self) -> str:
+        return LOST if self.lost else self.text

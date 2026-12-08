@@ -161,6 +161,7 @@ async def app(settings: Settings, signer: TokenSigner) -> AsyncIterator[FastAPI]
     app = create_app(settings)
     app.state.token_verifier = TokenVerifier.from_settings(settings, fetch=signer.fetch)
     yield app
+    await app.state.replies.close()
     await app.state.db.dispose()
 
 

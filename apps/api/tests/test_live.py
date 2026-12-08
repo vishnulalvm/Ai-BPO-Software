@@ -3,7 +3,7 @@
 import asyncio
 import json
 import signal
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -656,7 +656,9 @@ async def topics_of(db: Database, after: int) -> list[str]:
     return [topic for _, topic in await numbered(db, after)]
 
 
-async def test_actions_name_every_thing_they_change(demo: Member, admin_db: Database) -> None:
+async def test_actions_name_every_thing_they_change(
+    demo: Member, admin_db: Database, run_due: Callable[[], Awaitable[int]]
+) -> None:
     async def start() -> int:
         return (await position(admin_db)).last_seq
 
@@ -677,7 +679,7 @@ async def test_actions_name_every_thing_they_change(demo: Member, admin_db: Data
     async with admin_db.session() as session:
         await session.execute(sa.text("UPDATE schedules SET next_run_at = now() - interval '1 minute'"))
     at = await start()
-    await demo.post("/schedules/run-due")
+    await run_due()
     assert await topics_of(admin_db, at) == ["schedule.updated", "task.created", "activity.created"]
 
 

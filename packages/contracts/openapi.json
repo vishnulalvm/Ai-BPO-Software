@@ -1207,6 +1207,19 @@
         "title": "DepartmentOut",
         "type": "object"
       },
+      "EngineOut": {
+        "properties": {
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "running"
+        ],
+        "title": "EngineOut",
+        "type": "object"
+      },
       "EventTone": {
         "enum": [
           "info",
@@ -4850,6 +4863,65 @@
         ]
       }
     },
+    "/api/v1/engine": {
+      "get": {
+        "description": "Whether the workflow engine is running tasks right now. A worker reports in every few seconds.",
+        "operationId": "engine_status_api_v1_engine_get",
+        "parameters": [
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Engine Status",
+        "tags": [
+          "live",
+          "tasks"
+        ]
+      }
+    },
     "/api/v1/health/live": {
       "get": {
         "operationId": "live_api_v1_health_live_get",
@@ -5522,64 +5594,6 @@
         ]
       }
     },
-    "/api/v1/schedules/run-due": {
-      "post": {
-        "description": "Create one task for every schedule whose time has come. Safe to call at any time, by any member.\n\nA stopgap: the web app calls this when it sees a due schedule, until the workflow engine keeps time itself.",
-        "operationId": "run_due_schedules_api_v1_schedules_run_due_post",
-        "parameters": [
-          {
-            "description": "The company to act in. From GET /api/v1/me.",
-            "in": "header",
-            "name": "X-Company-ID",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The company to act in. From GET /api/v1/me.",
-              "title": "X-Company-Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ScheduleRunOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Run Due Schedules",
-        "tags": [
-          "tasks"
-        ]
-      }
-    },
     "/api/v1/schedules/{schedule_id}": {
       "delete": {
         "description": "Stop repeating. Tasks the schedule already created stay.",
@@ -6244,7 +6258,7 @@
         ]
       },
       "post": {
-        "description": "Add a task to an agent's queue. The reference (\"ACC-7843\") is the next one for the agent's prefix.",
+        "description": "Add a task to an agent's queue. The reference (\"ACC-7843\") is the next one for the agent's prefix.\n\nThe task is `queued` in the answer. The workflow engine starts it, and the event stream says when.",
         "operationId": "create_task_api_v1_tasks_post",
         "parameters": [
           {
@@ -6532,7 +6546,7 @@
     },
     "/api/v1/tasks/{task_id}/actions": {
       "post": {
-        "description": "Pause, resume, retry or cancel. 409 when the task's status does not allow it.\n\nCancelling a task that waits for approval also closes its approval request.",
+        "description": "Pause, resume, retry or cancel. 409 when the task's status does not allow it.\n\nPause takes hold at once: the step that is running is given up and done again after resume. Retry starts\nthe failed step again. Cancelling a task that waits for approval also closes its approval request.",
         "operationId": "act_on_task_api_v1_tasks__task_id__actions_post",
         "parameters": [
           {

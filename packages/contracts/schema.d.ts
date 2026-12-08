@@ -317,6 +317,26 @@ export interface paths {
         patch: operations["rename_department_api_v1_departments__department_id__patch"];
         trace?: never;
     };
+    "/api/v1/engine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Engine Status
+         * @description Whether the workflow engine is running tasks right now. A worker reports in every few seconds.
+         */
+        get: operations["engine_status_api_v1_engine_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health/live": {
         parameters: {
             query?: never;
@@ -535,28 +555,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/schedules/run-due": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Run Due Schedules
-         * @description Create one task for every schedule whose time has come. Safe to call at any time, by any member.
-         *
-         *     A stopgap: the web app calls this when it sees a due schedule, until the workflow engine keeps time itself.
-         */
-        post: operations["run_due_schedules_api_v1_schedules_run_due_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -653,6 +651,8 @@ export interface paths {
         /**
          * Create Task
          * @description Add a task to an agent's queue. The reference ("ACC-7843") is the next one for the agent's prefix.
+         *
+         *     The task is `queued` in the answer. The workflow engine starts it, and the event stream says when.
          */
         post: operations["create_task_api_v1_tasks_post"];
         delete?: never;
@@ -692,7 +692,8 @@ export interface paths {
          * Act On Task
          * @description Pause, resume, retry or cancel. 409 when the task's status does not allow it.
          *
-         *     Cancelling a task that waits for approval also closes its approval request.
+         *     Pause takes hold at once: the step that is running is given up and done again after resume. Retry starts
+         *     the failed step again. Cancelling a task that waits for approval also closes its approval request.
          */
         post: operations["act_on_task_api_v1_tasks__task_id__actions_post"];
         delete?: never;
@@ -1215,6 +1216,11 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+        };
+        /** EngineOut */
+        EngineOut: {
+            /** Running */
+            running: boolean;
         };
         /**
          * EventTone
@@ -2750,6 +2756,38 @@ export interface operations {
             };
         };
     };
+    engine_status_api_v1_engine_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     live_api_v1_health_live_get: {
         parameters: {
             query?: never;
@@ -3205,38 +3243,6 @@ export interface operations {
             path: {
                 schedule_id: string;
             };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScheduleRunOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    run_due_schedules_api_v1_schedules_run_due_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description The company to act in. From GET /api/v1/me. */
-                "X-Company-ID"?: string | null;
-            };
-            path?: never;
             cookie?: never;
         };
         requestBody?: never;

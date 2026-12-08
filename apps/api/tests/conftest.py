@@ -1,9 +1,9 @@
 import asyncio
 import os
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import jwt
@@ -17,10 +17,13 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
+from temporalio.client import Client
 
 from opsdesk_api.core.auth import TokenVerifier
 from opsdesk_api.core.config import Settings
 from opsdesk_api.core.db import Database
+from opsdesk_api.engine.dispatcher import Dispatcher
+from opsdesk_api.engine.messages import TASK_QUEUE
 from opsdesk_api.main import create_app
 from opsdesk_api.models import Membership, User
 from opsdesk_api.modules.identity.enums import Role
@@ -180,6 +183,26 @@ async def admin_db(migrated: None, database_url: str) -> AsyncIterator[Database]
     db = Database(database_url, pooled=False)
     yield db
     await db.dispose()
+
+
+@pytest.fixture
+async def app_db(migrated: None, app_database_url: str) -> AsyncIterator[Database]:
+    """The connection the API and the workflow engine use: the restricted role, under row-level security."""
+    db = Database(app_database_url)
+    yield db
+    await db.dispose()
+
+
+@pytest.fixture
+def dsn(app_database_url: str) -> str:
+    """The same connection as asyncpg itself takes it, for ``LISTEN``."""
+    return make_url(app_database_url).set(drivername="postgresql").render_as_string(hide_password=False)
+
+
+@pytest.fixture
+def run_due(app_db: Database, dsn: str) -> Callable[[], Awaitable[int]]:
+    """The engine's clock, moved by hand: hands out the repeating tasks that are due and says how many."""
+    return Dispatcher(app_db, dsn, cast(Client, None), task_queue=TASK_QUEUE).run_due
 
 
 @pytest.fixture

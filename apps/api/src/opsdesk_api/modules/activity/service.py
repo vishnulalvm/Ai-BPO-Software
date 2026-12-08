@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from opsdesk_api.core.db import utcnow
 from opsdesk_api.core.ids import uuid7
 from opsdesk_api.modules.agents.models import Agent
-from opsdesk_api.modules.identity.context import CompanyContext
+from opsdesk_api.modules.identity.context import Acting, CompanyContext
 from opsdesk_api.modules.system.outbox import emit
 from opsdesk_api.modules.tasks.enums import EventTone
 
@@ -24,14 +24,22 @@ class Journal:
     changes a second thing (a decision also moves the task on) names it with ``also``.
     """
 
-    def __init__(self, session: AsyncSession, context: CompanyContext) -> None:
+    def __init__(self, session: AsyncSession, context: Acting) -> None:
         self.session = session
         self.context = context
+        # None: the workflow engine did it, not a person.
+        self.actor_id: UUID | None = context.user.id if isinstance(context, CompanyContext) else None
 
     @property
     def who(self) -> str:
-        """The acting person's name, as it appears in logs: "Paused by Meera Kulkarni"."""
-        return self.context.user.name or self.context.user.email
+        """Who did it, as it appears in logs: "Paused by Meera Kulkarni". For the engine: the agent."""
+        if isinstance(self.context, CompanyContext):
+            return self.context.user.name or self.context.user.email
+        return self.context.name
+
+    @property
+    def _actor(self) -> str | None:
+        return str(self.actor_id) if self.actor_id else None
 
     def also(self, topic: str, entity_id: UUID, *, only_user: UUID | None = None) -> None:
         """Name one more thing the action changed, so that open screens fetch it too. No activity line."""
@@ -41,7 +49,7 @@ class Journal:
             topic,
             only_user=only_user,
             id=str(entity_id),
-            actor=str(self.context.user.id),
+            actor=self._actor,
         )
 
     async def record(
@@ -79,7 +87,7 @@ class Journal:
             company_id,
             topic,
             id=str(entity_id) if entity_id else None,
-            actor=str(self.context.user.id),
+            actor=self._actor,
             agentId=str(agent_id) if agent_id else None,
             taskId=str(task_id) if task_id else None,
         )

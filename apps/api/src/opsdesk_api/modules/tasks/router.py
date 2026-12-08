@@ -137,7 +137,9 @@ async def list_schedules(context: CompanyContextDep, session: SessionDep) -> lis
 async def create_task(
     body: TaskCreate, context: CreatesTasks, session: SessionDep, idempotency: IdempotencyDep
 ) -> Reply:
-    """Add a task to an agent's queue. The reference ("ACC-7843") is the next one for the agent's prefix."""
+    """Add a task to an agent's queue. The reference ("ACC-7843") is the next one for the agent's prefix.
+
+    The task is `queued` in the answer. The workflow engine starts it, and the event stream says when."""
 
     async def work() -> TaskDetail:
         task = await TaskService(session, context).create(
@@ -159,7 +161,8 @@ async def create_task(
 async def act_on_task(task_id: UUID, body: TaskActionIn, context: ManagesTasks, session: SessionDep) -> TaskChangeOut:
     """Pause, resume, retry or cancel. 409 when the task's status does not allow it.
 
-    Cancelling a task that waits for approval also closes its approval request.
+    Pause takes hold at once: the step that is running is given up and done again after resume. Retry starts
+    the failed step again. Cancelling a task that waits for approval also closes its approval request.
     """
     return task_change_out(await TaskService(session, context).act(task_id, Command(body.action)))
 
@@ -195,16 +198,6 @@ async def create_schedule(
         return schedule_run_out(run)
 
     return await idempotency.run(work, status_code=status.HTTP_201_CREATED)
-
-
-# Before "/schedules/{schedule_id}", so "run-due" is not read as an id.
-@router.post("/schedules/run-due")
-async def run_due_schedules(context: CompanyContextDep, session: SessionDep) -> ScheduleRunOut:
-    """Create one task for every schedule whose time has come. Safe to call at any time, by any member.
-
-    A stopgap: the web app calls this when it sees a due schedule, until the workflow engine keeps time itself.
-    """
-    return schedule_run_out(await ScheduleService(session, context).run_due())
 
 
 @router.patch("/schedules/{schedule_id}")

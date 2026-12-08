@@ -1,0 +1,339 @@
+"""What the engine writes to a task while it runs it. Each method is one activity of the workflow and one
+transaction: it locks the task, checks that the run still owns it and that the task is where the run thinks
+it is, changes it, and answers with the task as it now is (``View``).
+
+People change tasks too, at any moment (``TaskService``, ``ApprovalService``). The task's row lock and the
+state machine decide between the two: a write that comes too late is not made, and the workflow goes on
+from the view it gets back. That is also what makes every method safe to run twice.
+"""
+
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from opsdesk_api.core.db import utcnow
+from opsdesk_api.modules.activity.enums import ActivityType
+from opsdesk_api.modules.agents.models import Agent
+from opsdesk_api.modules.agents.repository import AgentRepository
+from opsdesk_api.modules.approvals.enums import ApprovalStatus
+from opsdesk_api.modules.approvals.models import Approval
+from opsdesk_api.modules.approvals.repository import ApprovalRepository
+from opsdesk_api.modules.identity.context import EngineContext
+from opsdesk_api.modules.tasks.enums import TERMINAL_STATUSES, EventTone, HandoffBy, StepState, TaskStatus
+from opsdesk_api.modules.tasks.models import Task, TaskStep
+from opsdesk_api.modules.tasks.service import TaskService
+from opsdesk_api.modules.tasks.state import Command, transition
+
+from .executors import NOT_RUN, Executor, Job
+from .messages import At, Begun, Move, Outcome, Ref, View, Work, workflow_id
+from .plan import Plan, compile_plan, linear_plan, standard_graph
+
+SKIPPED_WORK = "Finished, but the steps that need a tool or an AI model were not run: agents cannot do that yet."
+
+
+class RunService:
+    def __init__(self, session: AsyncSession, ref: Ref) -> None:
+        self.session = session
+        self.ref = ref
+        self.company_id = UUID(ref.company_id)
+        self.task_id = UUID(ref.task_id)
+        self.agents = AgentRepository(session)
+        self.approvals = ApprovalRepository(session)
+        self._tasks: TaskService | None = None
+
+    # Reading
+
+    async def _task(self, *, claim: bool = False, lock: bool = True) -> tuple[Task, Agent] | None:
+        """The task, locked, with its agent. None when it is gone or another execution owns it."""
+        tasks = TaskService(self.session, EngineContext(self.company_id, "The agent"))
+        read = tasks.tasks.lock if lock else tasks.tasks.get
+        task = await read(self.company_id, self.task_id)
+        if task is None:
+            return None
+        if claim:
+            task.temporal_workflow_id, task.temporal_run_id = workflow_id(self.ref.task_id), self.ref.run_id
+        elif task.temporal_run_id != self.ref.run_id:
+            return None
+        agent = await self.agents.get(self.company_id, task.agent_id)
+        assert agent is not None  # an agent with tasks cannot be deleted
+        # From here on the logs name the agent.
+        self._tasks = TaskService(self.session, EngineContext(self.company_id, agent.name))
+        return task, agent
+
+    @property
+    def tasks(self) -> TaskService:
+        assert self._tasks is not None
+        return self._tasks
+
+    @staticmethod
+    def _cursor(task: Task) -> TaskStep | None:
+        """The step that runs now, or the one that failed."""
+        for state in (StepState.CURRENT, StepState.FAILED):
+            for step in task.steps:
+                if step.state is state:
+                    return step
+        return None
+
+    async def _view(self, task: Task, agent: Agent) -> View:
+        task = await self.tasks.tasks.reload(task)
+        cursor = self._cursor(task)
+        request = await self.approvals.latest_for_step(self.company_id, task.id, cursor.key) if cursor else None
+        return View(
+            status=task.status.value,
+            cursor=cursor.key if cursor else None,
+            done=[step.key for step in task.steps if step.state is StepState.DONE],
+            approval=request.status.value if request else None,
+            waited=max((utcnow() - request.requested_at).total_seconds(), 0.0) if request else 0.0,
+            held=task.status is TaskStatus.QUEUED and (not agent.enabled or agent.paused),
+        )
+
+    async def _plan(self, task: Task, agent: Agent) -> Plan:
+        """The plan of a task that is under way: what its list of steps was made from."""
+        if task.workflow_id is not None:
+            workflow = await self.agents.get_workflow(self.company_id, task.workflow_id)
+            graph = workflow.graph if workflow else None
+        else:
+            graph = standard_graph(agent.description, agent.approval_policy.value)
+        plan = compile_plan(graph)
+        if task.steps and all(step.node_id in plan.nodes for step in task.steps):
+            return plan
+        # Listed before the engine existed (or its plan is gone): go down the list as it stands. A step is
+        # an approval when a request was made at it.
+        asked = await self.approvals.asked_steps(self.company_id, task.id)
+        return linear_plan([(step.key, step.label, step.key in asked) for step in task.steps])
+
+    # Activities
+
+    async def begin(self, pace: float) -> Begun | None:
+        """Take the task for this execution, and start it if it waits in the queue.
+
+        None: there is nothing to run (the task is finished or gone). A view with ``held``: the agent is
+        paused or switched off, call again after the next wake.
+        """
+        found = await self._task(claim=True)
+        if found is None or found[0].status in TERMINAL_STATUSES:
+            return None
+        task, agent = found
+        if task.status is not TaskStatus.QUEUED:
+            return Begun(await self._view(task, agent), await self._adopt(task, agent), pace)
+        if not agent.enabled or agent.paused:
+            return Begun(await self._view(task, agent), Plan(None), pace)
+
+        self.tasks.set_status(task, transition(task.status, Command.START))
+        came_from = task.steps[0].detail if task.steps and task.steps[0].node_id else None
+        plan = await self.tasks.list_steps(task, agent, origin=came_from, started=True)
+        task.progress, task.eta_minutes, task.failure = 0, None, None
+        self.tasks.log(task, f"Started by {agent.name}")
+        self.tasks.journal.also("task.updated", task.id)
+        return Begun(await self._view(task, agent), plan, pace)
+
+    async def _adopt(self, task: Task, agent: Agent) -> Plan:
+        """A task that is under way and has no execution: one from before the engine, or one whose
+        execution was lost. Go on from its list of steps."""
+        cursor = self._cursor(task)
+        if cursor is not None and task.status is TaskStatus.WAITING_APPROVAL:
+            # Requests from before the engine name no step: they are about the step that waits.
+            for approval in await self.approvals.lock_pending_for_task(self.company_id, task.id):
+                approval.node_id = approval.node_id or cursor.key
+            await self.session.flush()
+        return await self._plan(task, agent)
+
+    async def look(self) -> View | None:
+        found = await self._task()
+        return await self._view(*found) if found else None
+
+    async def perform(self, work: Work, executors: dict[str, Executor]) -> Outcome:
+        """Do one step. Changes nothing on the task itself: ``move`` records what it gave.
+
+        The task is not locked meanwhile. A step may take minutes, and a person must be able to pause or
+        cancel the task while it works; ``move`` then finds the task changed and writes nothing.
+        """
+        found = await self._task(lock=False)
+        if found is None:
+            return Outcome()
+        task, agent = found
+        executor = executors.get(work.node.kind) or executors["action"]
+        return await executor(Job(self.session, task, agent, work.node))
+
+    async def move(self, move: Move) -> View | None:
+        """The current step is done: write it down and start the next, finish the task, or pass it on."""
+        found = await self._task()
+        if found is None:
+            return None
+        task, agent = found
+        cursor = self._cursor(task)
+        at_step = cursor.key if cursor and cursor.state is StepState.CURRENT else None
+        if task.status is not TaskStatus.RUNNING or at_step != move.done:
+            # Paused, cancelled or handed off meanwhile, or this move was made already: nothing to write.
+            return await self._view(task, agent)
+
+        if cursor is not None and move.done is not None:
+            cursor.state, cursor.at = StepState.DONE, self.tasks.now()
+            if move.outcome.detail is not None:
+                cursor.detail = move.outcome.detail
+        if move.outcome.note:
+            self.tasks.log(task, move.outcome.note)
+
+        to = await self._next_agent(task, move) if move.current is None else None
+        if to is not None:
+            await self.tasks.pass_on(task, to, by=HandoffBy.AGENT, note=move.outcome.hand_note)
+        elif move.current is None:
+            await self._complete(task, agent)
+        else:
+            plan = await self._plan(task, agent)
+            rows = {step.key: step for step in task.steps}
+            position = max((step.position for step in task.steps), default=-1)
+            for node_id in (move.current, *move.ahead):
+                if node_id not in rows and node_id in plan.nodes:
+                    position += 1
+                    rows[node_id] = TaskStep(
+                        company_id=task.company_id,
+                        task_id=task.id,
+                        position=position,
+                        node_id=node_id,
+                        label=plan.nodes[node_id].label,
+                    )
+                    self.session.add(rows[node_id])
+            if move.current in rows:
+                rows[move.current].state = StepState.CURRENT
+            task.progress, task.eta_minutes = move.progress, move.eta_minutes
+            self.tasks.journal.also("task.updated", task.id)
+        return await self._view(task, agent)
+
+    async def _next_agent(self, task: Task, move: Move) -> Agent | None:
+        """Who the task goes to now that this agent's part is over. None: nobody, the task is finished."""
+        if move.outcome.hand_to:
+            to = await self.agents.get(self.company_id, UUID(move.outcome.hand_to))
+            if to is not None and to.enabled and to.id != task.agent_id:
+                return to
+        # The chain that was planned for the task. An agent that was switched off since is passed over.
+        for agent_id in task.route:
+            to = await self.agents.get(self.company_id, agent_id)
+            if to is not None and to.enabled and to.id != task.agent_id:
+                return to
+        return None
+
+    async def _complete(self, task: Task, agent: Agent) -> None:
+        self.tasks.set_status(task, transition(task.status, Command.COMPLETE))
+        task.progress, task.eta_minutes, task.route = 100, None, []
+        if task.output is None and any((step.detail or "").startswith(NOT_RUN) for step in task.steps):
+            task.output = SKIPPED_WORK
+        self.tasks.log(task, "Task completed", EventTone.SUCCESS)
+        await self.tasks.journal.record(
+            ActivityType.TASK,
+            f"{agent.name} completed “{task.title}”",
+            topic="task.updated",
+            entity_id=task.id,
+            outcome=EventTone.SUCCESS,
+            agent_id=agent.id,
+            task_id=task.id,
+        )
+
+    async def ask(self, at: At) -> View | None:
+        """The current step needs a person's yes: make the request and wait. ``at.text``: what is asked."""
+        found = await self._task()
+        if found is None:
+            return None
+        task, agent = found
+        cursor = self._cursor(task)
+        if task.status is TaskStatus.RUNNING and cursor is not None and cursor.key == at.node:
+            request = await self.approvals.latest_for_step(self.company_id, task.id, at.node)
+            if request is None:
+                action = at.text or cursor.label
+                self.tasks.set_status(task, transition(task.status, Command.REQUEST_APPROVAL))
+                task.eta_minutes = None
+                approval = Approval(
+                    company_id=self.company_id,
+                    ref=await self.approvals.next_ref(self.company_id),
+                    task_id=task.id,
+                    agent_id=agent.id,
+                    node_id=at.node,
+                    action=action,
+                    reason=f"{agent.name}'s workflow asks for a person here.",
+                    requested_at=self.tasks.now(),
+                )
+                await self.approvals.add(approval)
+                cursor.detail = "Waiting for a decision"
+                self.tasks.log(task, f"Waiting for approval: {action}", EventTone.WARNING)
+                await self.tasks.journal.record(
+                    ActivityType.APPROVAL,
+                    f"{agent.name} asks for approval: “{task.title}”",
+                    topic="approval.requested",
+                    entity_id=approval.id,
+                    outcome=EventTone.WARNING,
+                    agent_id=agent.id,
+                    task_id=task.id,
+                )
+                self.tasks.journal.also("task.updated", task.id)
+        return await self._view(task, agent)
+
+    async def remind(self, at: At) -> View | None:
+        """Nobody has answered the request at this step for a while: say so where people look."""
+        found = await self._task()
+        if found is None:
+            return None
+        task, agent = found
+        request = await self.approvals.latest_for_step(self.company_id, task.id, at.node)
+        if task.status is TaskStatus.WAITING_APPROVAL and request and request.status is ApprovalStatus.PENDING:
+            self.tasks.log(task, f"Still waiting for approval: {request.action}", EventTone.WARNING)
+            await self.tasks.journal.record(
+                ActivityType.APPROVAL,
+                f"“{task.title}” still waits for approval",
+                topic="task.updated",
+                entity_id=task.id,
+                outcome=EventTone.WARNING,
+                agent_id=agent.id,
+                task_id=task.id,
+            )
+        return await self._view(task, agent)
+
+    async def expire(self, at: At) -> View | None:
+        """Nobody answered in the time the workflow gives: the request is rejected, and so is the task."""
+        found = await self._task()
+        if found is None:
+            return None
+        task, agent = found
+        if task.status is TaskStatus.WAITING_APPROVAL:
+            reason = at.text or "Nobody answered in time."
+            self.tasks.set_status(task, transition(task.status, Command.REJECT))
+            for approval in await self.approvals.lock_pending_for_task(self.company_id, task.id):
+                approval.status, approval.decided_at = ApprovalStatus.REJECTED, self.tasks.now()
+                approval.comment = reason
+                self.tasks.journal.also("approval.decided", approval.id)
+            cursor = self._cursor(task)
+            if cursor is not None:
+                cursor.state, cursor.detail = StepState.FAILED, f"Rejected: {reason[:1].lower()}{reason[1:]}"
+            self.tasks.log(task, f"Rejected: {reason[:1].lower()}{reason[1:]}", EventTone.FAILURE)
+            await self.tasks.journal.record(
+                ActivityType.APPROVAL,
+                f"“{task.title}” was rejected: nobody answered in time",
+                topic="task.updated",
+                entity_id=task.id,
+                outcome=EventTone.FAILURE,
+                agent_id=agent.id,
+                task_id=task.id,
+            )
+        return await self._view(task, agent)
+
+    async def fail(self, at: At) -> View | None:
+        """The current step could not be done. The task waits, failed, for a person to retry or cancel it."""
+        found = await self._task()
+        if found is None:
+            return None
+        task, agent = found
+        cursor = self._cursor(task)
+        if task.status is TaskStatus.RUNNING and cursor is not None and cursor.key == at.node:
+            self.tasks.set_status(task, transition(task.status, Command.FAIL))
+            cursor.state, cursor.detail = StepState.FAILED, at.text
+            task.failure, task.eta_minutes = at.text, None
+            self.tasks.log(task, f"Failed at “{cursor.label}”: {at.text}", EventTone.FAILURE)
+            await self.tasks.journal.record(
+                ActivityType.TASK,
+                f"{agent.name} could not finish “{task.title}”",
+                topic="task.updated",
+                entity_id=task.id,
+                outcome=EventTone.FAILURE,
+                agent_id=agent.id,
+                task_id=task.id,
+            )
+        return await self._view(task, agent)

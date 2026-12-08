@@ -6,7 +6,8 @@ from opsdesk_api.core.errors import ConflictError, NotFoundError
 from opsdesk_api.modules.activity.enums import ActivityType
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.tasks.enums import EventTone, StepState, TaskStatus
-from opsdesk_api.modules.tasks.service import TaskChange, TaskService, advance, progress_of
+from opsdesk_api.modules.tasks.service import TaskChange, TaskService
+from opsdesk_api.modules.tasks.signals import wake_engine
 from opsdesk_api.modules.tasks.state import Command, transition
 
 from .enums import ApprovalStatus
@@ -27,7 +28,11 @@ class ApprovalService:
         self.tasks = TaskService(session, context)
 
     async def decide(self, approval_id: UUID, *, approve: bool, comment: str | None = None) -> TaskChange:
-        """Approve or reject, and move the task on: the decision and the task change are one transaction."""
+        """Approve or reject. The decision and the task's new status are one transaction.
+
+        An approved task is running again, and the workflow engine takes it from the step that waited. A
+        rejected task is finished.
+        """
         company_id = self.context.company_id
         found = await self.approvals.get(company_id, approval_id)
         if found is None:
@@ -50,30 +55,25 @@ class ApprovalService:
         approval.decided_by = self.context.user.id
         approval.comment = comment
 
-        if approve:
-            self.tasks.log(task, f"Approved by {who}{note}", EventTone.SUCCESS)
-            if advance(task.steps, self.tasks.now()):
-                # The approved action was the last step.
-                status = transition(status, Command.COMPLETE)
-                task.progress, task.eta_minutes = 100, None
-                task.output = task.output or "Completed after approval."
-                self.tasks.log(task, "Task completed", EventTone.SUCCESS)
-            else:
-                task.progress, task.eta_minutes = progress_of(task.steps), 3
-        else:
-            task.eta_minutes = None
-            for step in task.steps:
-                if step.state is StepState.CURRENT:
-                    step.state, step.detail = StepState.FAILED, f"Rejected by {who}"
-            self.tasks.log(task, f"Rejected by {who}{note}", EventTone.FAILURE)
+        task.eta_minutes = None
+        waiting = next((step for step in task.steps if step.state is StepState.CURRENT), None)
+        if waiting is not None:
+            # Requests from before the engine name no step: this one is about the step that waited.
+            approval.node_id = approval.node_id or waiting.key
+            waiting.detail = f"{'Approved' if approve else 'Rejected'} by {who}"
+            if not approve:
+                waiting.state = StepState.FAILED
+        tone = EventTone.SUCCESS if approve else EventTone.FAILURE
+        self.tasks.log(task, f"{'Approved' if approve else 'Rejected'} by {who}{note}", tone)
         self.tasks.set_status(task, status)
+        wake_engine(self.tasks.session, task)
 
         await self.tasks.journal.record(
             ActivityType.APPROVAL,
             f"{who} {approval.status.value} “{task.title}”",
             topic="approval.decided",
             entity_id=approval.id,
-            outcome=EventTone.SUCCESS if approve else EventTone.FAILURE,
+            outcome=tone,
             agent_id=approval.agent_id,
             task_id=task.id,
         )

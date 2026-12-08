@@ -1,6 +1,7 @@
 """Saving actions on tasks, approvals and repeating tasks, called over HTTP as signed-in members."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -13,8 +14,7 @@ from opsdesk_api.models import Agent, Company, Schedule, Task
 from opsdesk_api.modules.agents.models import Workflow
 from opsdesk_api.modules.identity.enums import Role
 from opsdesk_api.modules.system.models import IdempotencyKey, OutboxEvent
-from opsdesk_api.modules.tasks.enums import StepState, TaskStatus
-from opsdesk_api.modules.tasks.models import TaskStep
+from opsdesk_api.modules.tasks.enums import TaskStatus
 from opsdesk_api.modules.tasks.service import workflow_note, workflow_route
 
 from .conftest import Member, add_member
@@ -66,8 +66,10 @@ async def test_a_new_task_is_queued_with_the_next_reference(demo: Member) -> Non
     assert (task["status"], task["priority"], task["progress"]) == ("queued", "high", 0)
     assert task["description"] == "Added from the workspace."
     assert task["source"] == {"document": "Typed request", "channel": "Workspace"}
-    assert [step["label"] for step in task["steps"]] == ["Read the request", "Do the work", "Report the result"]
+    # The steps of the agent's workflow, as far as they are sure to come: what follows the check is not known yet.
+    assert [step["label"] for step in task["steps"]] == ["Task received", "Do the work", "Matches an approval rule?"]
     assert states(task) == ["pending", "pending", "pending"]
+    assert task["steps"][0]["detail"] == "Added by hand"
     assert log(task) == ["Task created by Asha"]
     assert (await demo.post("/tasks", body, expect=201))["ref"] == "ACC-7844"
 
@@ -210,7 +212,7 @@ async def test_pause_then_resume(demo: Member) -> None:
 
     assert (paused["status"], paused["etaMinutes"]) == ("paused", None)
     assert log(paused)[-1] == "Paused by Asha"
-    assert (resumed["task"]["status"], resumed["task"]["etaMinutes"]) == ("running", 8)
+    assert (resumed["task"]["status"], resumed["task"]["etaMinutes"]) == ("running", None)
     assert resumed["approvals"] == []
     assert log(resumed["task"])[-2:] == ["Paused by Asha", "Resumed by Asha"]
     assert states(resumed["task"]) == states(task)
@@ -310,11 +312,9 @@ async def test_handing_off_starts_the_task_again_with_the_new_agent(demo: Member
 
     assert (moved["agentId"], moved["status"], moved["progress"]) == (purchase["id"], "queued", 0)
     assert (moved["failure"], moved["finishedAt"], moved["etaMinutes"]) == (None, None, None)
-    assert [step["label"] for step in moved["steps"]] == [
-        "Read the handover from Customer Support Agent",
-        "Do the work",
-        "Report the result",
-    ]
+    # The new agent's workflow, from the top.
+    assert [step["label"] for step in moved["steps"]] == ["Task received", "Do the work", "Changes outside data?"]
+    assert moved["steps"][0]["detail"] == "Handed over by Customer Support Agent"
     assert states(moved) == ["pending", "pending", "pending"]
     [handoff] = moved["handoffs"]
     assert (handoff["fromAgentId"], handoff["toAgentId"]) == (task["agentId"], purchase["id"])
@@ -425,7 +425,7 @@ async def approval_by_ref(member: Member, ref: str) -> dict[str, Any]:
     return next(item for item in (await member.get("/approvals"))["items"] if item["ref"] == ref)
 
 
-async def test_approving_moves_the_task_to_its_next_step(demo: Member) -> None:
+async def test_an_approved_task_is_running_again(demo: Member) -> None:
     approval = await approval_by_ref(demo, "APR-311")
     before = await demo.get(f"/tasks/{approval['taskId']}")
     assert states(before) == ["done", "done", "done", "current", "pending"]
@@ -438,35 +438,13 @@ async def test_approving_moves_the_task_to_its_next_step(demo: Member) -> None:
     assert (decided["status"], decided["comment"]) == ("approved", "Vendor verified.")
     assert decided["decidedAt"] is not None
     assert decided["decidedBy"] is not None
-    assert (task["status"], task["progress"], task["etaMinutes"]) == ("running", 80, 3)
-    assert states(task) == ["done", "done", "done", "done", "current"]
-    assert task["steps"][3]["at"] is not None
+    # The decision is saved. Going on from the step that waited is the workflow engine's part.
+    assert (task["status"], task["progress"], task["etaMinutes"]) == ("running", before["progress"], None)
+    assert states(task) == ["done", "done", "done", "current", "pending"]
+    assert task["steps"][3]["detail"] == "Approved by Asha"
     assert log(task)[-1] == "Approved by Asha: “Vendor verified.”"
     assert await approval_by_ref(demo, "APR-311") == decided
     assert f"Asha approved “{task['title']}”" in await messages(demo)
-
-
-async def test_approving_the_last_step_completes_the_task(acme: Member, admin_db: Database) -> None:
-    async with admin_db.session() as session:
-        company = await session.get_one(Company, acme.company_id)
-        agent = await make_agent(session, company)
-        task = await make_task(session, agent, status=TaskStatus.WAITING_APPROVAL, progress=50)
-        session.add_all(
-            TaskStep(company_id=company.id, task_id=task.id, position=position, label=label, state=state)
-            for position, (label, state) in enumerate([("Read", StepState.DONE), ("Post", StepState.CURRENT)])
-        )
-        approval = await make_approval(session, task)
-
-    change = await acme.post(f"/approvals/{approval.id}/decision", {"decision": "approved"})
-
-    done = change["task"]
-    assert (done["status"], done["progress"], done["etaMinutes"]) == ("completed", 100, None)
-    assert done["output"] == "Completed after approval."
-    assert done["finishedAt"] is not None
-    assert states(done) == ["done", "done"]
-    assert log(done) == ["Approved by Asha", "Task completed"]
-    [agent_now] = await acme.get("/agents")
-    assert agent_now["stats"]["completedToday"] == 1
 
 
 async def test_rejecting_stops_the_task(demo: Member) -> None:
@@ -707,7 +685,9 @@ async def make_due(db: Database, schedule_id: str, **values: Any) -> datetime:
     return due
 
 
-async def test_pausing_and_resuming_a_schedule(demo: Member, admin_db: Database) -> None:
+async def test_pausing_and_resuming_a_schedule(
+    demo: Member, admin_db: Database, run_due: Callable[[], Awaitable[int]]
+) -> None:
     schedule = await new_schedule(demo)
 
     paused = await demo.patch(f"/schedules/{schedule['id']}", {"paused": True})
@@ -718,7 +698,7 @@ async def test_pausing_and_resuming_a_schedule(demo: Member, admin_db: Database)
     assert paused["nextRunAt"] == schedule["nextRunAt"]
     assert resumed["paused"] is False
     assert resumed["nextRunAt"] == schedule["nextRunAt"]  # counted from now, not from the missed time
-    assert (await demo.post("/schedules/run-due"))["tasks"] == []
+    assert await run_due() == 0
 
 
 async def test_changing_the_rule_and_the_priority(demo: Member) -> None:
@@ -758,42 +738,49 @@ async def test_deleting_a_schedule_keeps_its_tasks(demo: Member) -> None:
     await demo.post(f"/schedules/{schedule['id']}/run", expect=404)
 
 
-async def test_due_schedules_create_one_task_each_however_late(demo: Member, vera: Member, admin_db: Database) -> None:
+async def test_due_schedules_create_one_task_each_however_late(
+    demo: Member, admin_db: Database, run_due: Callable[[], Awaitable[int]]
+) -> None:
     due, later, paused = [await new_schedule(demo, title=title) for title in ("Due", "Later", "Paused")]
     await make_due(admin_db, due["id"])
     await make_due(admin_db, paused["id"], paused=True)
 
-    run = await vera.post("/schedules/run-due")  # any member's open browser may ask
-    again = await vera.post("/schedules/run-due")
+    made = await run_due()
+    again = await run_due()
 
-    [task], [schedule] = run["tasks"], run["schedules"]
-    assert (task["title"], task["scheduleId"]) == ("Due", due["id"])
-    assert log(task) == ["Task created by its schedule"]
-    assert (schedule["id"], schedule["runCount"]) == (due["id"], 1)
+    assert (made, again) == (1, 0)
+    [task] = (await demo.get("/tasks", q="Due"))["items"]
+    assert (task["title"], task["scheduleId"], task["status"]) == ("Due", due["id"], "queued")
+    assert log(await demo.get(f"/tasks/{task['id']}")) == ["Task created by its schedule"]
+    schedule = next(item for item in await demo.get("/schedules") if item["id"] == due["id"])
+    assert schedule["runCount"] == 1
     assert schedule["nextRunAt"] == later["nextRunAt"]  # three days late, yet one task and the next run ahead
-    assert again == {"schedules": [], "tasks": []}
 
 
-async def test_two_browsers_asking_at_once_create_one_task(demo: Member, admin_db: Database) -> None:
+async def test_two_workers_asking_at_once_create_one_task(
+    demo: Member, admin_db: Database, run_due: Callable[[], Awaitable[int]]
+) -> None:
     schedule = await new_schedule(demo)
     await make_due(admin_db, schedule["id"])
 
-    runs = await asyncio.gather(*(demo.post("/schedules/run-due") for _ in range(4)))
+    made = await asyncio.gather(*(run_due() for _ in range(4)))
 
-    assert sum(len(run["tasks"]) for run in runs) == 1
+    assert sum(made) == 1
     async with admin_db.session() as session:
         count = sa.select(sa.func.count()).select_from(Task).where(Task.schedule_id == UUID(schedule["id"]))
         assert await session.scalar(count) == 1
 
 
-async def test_a_schedule_for_an_agent_that_is_switched_off_waits(demo: Member, admin_db: Database) -> None:
+async def test_a_schedule_for_an_agent_that_is_switched_off_waits(
+    demo: Member, admin_db: Database, run_due: Callable[[], Awaitable[int]]
+) -> None:
     schedule = await new_schedule(demo)
     await make_due(admin_db, schedule["id"])
     async with admin_db.session() as session:
         await session.execute(sa.update(Agent).where(Agent.id == UUID(schedule["agentId"])).values(enabled=False))
 
-    run = await demo.post("/schedules/run-due")
+    assert await run_due() == 0
 
-    assert run["tasks"] == []
-    assert run["schedules"][0]["runCount"] == 0
-    assert datetime.fromisoformat(run["schedules"][0]["nextRunAt"]) > utcnow()
+    [after] = await demo.get("/schedules")
+    assert after["runCount"] == 0
+    assert datetime.fromisoformat(after["nextRunAt"]) > utcnow()

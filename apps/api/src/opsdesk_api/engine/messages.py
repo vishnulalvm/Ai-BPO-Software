@@ -1,0 +1,94 @@
+"""What the workflow and its activities say to each other. Plain data: Temporal stores every value in the
+run's history as JSON, and the workflow must be able to import this module without anything else."""
+
+from dataclasses import dataclass, field
+
+from .plan import Node, Plan
+
+TASK_QUEUE = "opsdesk"
+WORKFLOW = "TaskRun"
+WAKE = "wake"  # the signal: "something about the task changed, look at it"
+
+
+def workflow_id(task_id: str) -> str:
+    """One execution per task at a time: Temporal refuses a second one with the same id."""
+    return f"task-{task_id}"
+
+
+@dataclass(frozen=True)
+class Ref:
+    """The task a run works on. ``run_id`` is the execution's own id: the database refuses a write from an
+    execution that no longer owns the task."""
+
+    company_id: str
+    task_id: str
+    run_id: str = ""
+
+
+@dataclass(frozen=True)
+class View:
+    """What the database says about the task. The workflow keeps no position of its own: it reads this
+    after everything it does and after every wake, and goes on from what it says."""
+
+    status: str
+    # The step that runs now (or the one that failed), and the steps that are done, oldest first.
+    cursor: str | None = None
+    done: list[str] = field(default_factory=list)
+    # The approval request made at the current step: "pending", "approved", "rejected". None: not asked.
+    approval: str | None = None
+    # Seconds since that request was made.
+    waited: float = 0.0
+    # Queued, and its agent is paused or switched off: nothing starts until that changes.
+    held: bool = False
+
+
+@dataclass(frozen=True)
+class Begun:
+    view: View
+    plan: Plan
+    # Seconds to wait before a step that stands in for real work, so a run can be followed on screen.
+    pace: float = 0.0
+
+
+@dataclass(frozen=True)
+class Work:
+    ref: Ref
+    node: Node
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What doing a step gave."""
+
+    # Shown under the step. None keeps what is there.
+    detail: str | None = None
+    # A line for the task's log.
+    note: str | None = None
+    # The branch a condition took. For a handoff step: 0 when it was skipped and the run goes on.
+    branch: int | None = None
+    # A handoff step: the agent the task goes to, and the note it goes with.
+    hand_to: str | None = None
+    hand_note: str | None = None
+
+
+@dataclass(frozen=True)
+class Move:
+    """A step is done: record it and place the task on the next one."""
+
+    done: str | None
+    outcome: Outcome
+    # The step that starts now. None: nothing is left, the task is finished (or goes to the next agent).
+    current: str | None
+    # The steps to list after it as still to come.
+    ahead: list[str]
+    progress: int
+    eta_minutes: int | None = None
+
+
+@dataclass(frozen=True)
+class At:
+    """Something to do at one step: ask for approval, remind, give up waiting, record a failure."""
+
+    ref: Ref
+    node: str
+    text: str = ""

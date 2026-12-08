@@ -16,3 +16,18 @@ class CompanyContext:
 
     def can(self, permission: Permission) -> bool:
         return can(self.role, permission)
+
+
+@dataclass(frozen=True)
+class EngineContext:
+    """The workflow engine acting in one company: no person is behind the change.
+
+    ``name`` is who the logs say did it, usually the agent the task belongs to.
+    """
+
+    company_id: UUID
+    name: str
+
+
+# Whoever a saved change is made by.
+Acting = CompanyContext | EngineContext

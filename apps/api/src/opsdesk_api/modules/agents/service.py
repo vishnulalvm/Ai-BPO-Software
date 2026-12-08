@@ -17,6 +17,7 @@ from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.integrations.repository import IntegrationRepository
 from opsdesk_api.modules.tasks.enums import OPEN_STATUSES, TaskStatus
 from opsdesk_api.modules.tasks.models import Task
+from opsdesk_api.modules.tasks.signals import wake_queued_tasks
 
 from .enums import AgentStatus, ModelProvider
 from .graph import InvalidWorkflowError, check_graph
@@ -204,6 +205,7 @@ class AgentService:
         check_version(agent, data.version, "This agent")
         sent, who = data.model_fields_set, self.journal.who
         messages: list[str] = []
+        could_work = agent.enabled and not agent.paused
 
         if data.name is not None and data.name != agent.name:
             await self._check_name(data.name, except_id=agent.id)
@@ -239,6 +241,9 @@ class AgentService:
             await self.journal.record(
                 ActivityType.AGENT, message, topic="agent.updated", entity_id=agent.id, agent_id=agent.id
             )
+        if agent.enabled and not agent.paused and not could_work:
+            # Tasks that were queued while the agent could not work start now.
+            await wake_queued_tasks(self.session, self.company_id, agent.id)
         await self.session.flush()
         workflow = workflow or await self.agents.get_active_workflow(self.company_id, agent.id)
         return AgentChange(await self._fresh(agent), workflow)

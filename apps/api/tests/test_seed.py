@@ -60,6 +60,8 @@ async def test_row_counts_match_the_frontend_seed(seeded: SeedResult, seed: Seed
         "task_events": sum(len(task.log) for task in seed.tasks),
         "task_steps": sum(len(task.steps) for task in seed.tasks),
         "tasks": len(seed.tasks),
+        # A note for the workflow engine about every task that waits in the queue.
+        "task_signals": sum(1 for task in seed.tasks if task.status is TaskStatus.QUEUED),
         "usage_records": len(seed.usage.by_agent),
         "users": 1,
     }

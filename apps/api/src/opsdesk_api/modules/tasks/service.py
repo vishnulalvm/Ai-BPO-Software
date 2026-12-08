@@ -1,8 +1,9 @@
-"""Changes to tasks and repeating tasks. Every method runs in the request's transaction and leaves an activity
+"""Changes to tasks and repeating tasks. Every method runs in the caller's transaction and leaves an activity
 line and an outbox event behind (``Journal``).
 
-Until the workflow engine arrives (Phase 08) nothing executes: these methods move a task between statuses,
-exactly as a person asked, and the log says who did it.
+These methods do what a person asked: they move a task between statuses, and the log says who did it. The
+work itself is done by the workflow engine (``opsdesk_api.engine``), which follows every change made here:
+each one ends with ``wake_engine``.
 """
 
 from collections.abc import Sequence
@@ -15,20 +16,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from opsdesk_api.core.db import utcnow
 from opsdesk_api.core.errors import InvalidError, NotFoundError
+from opsdesk_api.engine.plan import TRIGGER, Plan, Walk, compile_plan, standard_graph
 from opsdesk_api.modules.activity.enums import ActivityType
 from opsdesk_api.modules.activity.service import Journal
-from opsdesk_api.modules.agents.models import Agent
+from opsdesk_api.modules.agents.models import Agent, Workflow
 from opsdesk_api.modules.agents.repository import AgentRepository
 from opsdesk_api.modules.approvals.enums import ApprovalStatus
 from opsdesk_api.modules.approvals.models import Approval
 from opsdesk_api.modules.approvals.repository import ApprovalRepository
 from opsdesk_api.modules.companies.repository import CompanyRepository
-from opsdesk_api.modules.identity.context import CompanyContext
+from opsdesk_api.modules.identity.context import Acting
 
 from .enums import TERMINAL_STATUSES, EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
 from .models import Schedule, Task, TaskEvent, TaskHandoff, TaskStep
 from .repository import ScheduleRepository, TaskRepository
 from .schedule import next_run, zone_of
+from .signals import wake_engine
 from .state import Command, transition
 
 PRIORITY_LABEL = {Priority.LOW: "Low", Priority.MEDIUM: "Medium", Priority.HIGH: "High", Priority.URGENT: "Urgent"}
@@ -59,22 +62,29 @@ class NewTask:
     created_by: str | None = None
 
 
-def progress_of(steps: Sequence[TaskStep]) -> int:
-    done = sum(1 for step in steps if step.state is StepState.DONE)
-    return round(done / len(steps) * 100) if steps else 0
+# How the first step says where a task came from.
+ORIGIN = {"Workspace": "Added by hand", "Schedule": "Added by its schedule", "Chat": "Asked for in chat"}
 
 
-def advance(steps: Sequence[TaskStep], now: datetime) -> bool:
-    """Mark the current step done and start the next. True when there is no next step: the task is finished."""
-    index = next((i for i, step in enumerate(steps) if step.state is StepState.CURRENT), None)
-    if index is None:
-        return True
-    steps[index].state = StepState.DONE
-    steps[index].at = now
-    if index + 1 < len(steps):
-        steps[index + 1].state = StepState.CURRENT
-        return False
-    return True
+def first_steps(task: Task, plan: Plan, *, origin: str | None, started: bool) -> list[TaskStep]:
+    """The steps to list for a task that is about to run ``plan``: its first step and those sure to follow.
+
+    Steps behind a condition are added when the run gets there (``RunService.move``).
+    """
+    walk = Walk(plan)
+    nodes = [plan.nodes[node_id] for node_id in ([walk.cursor, *walk.ahead()] if walk.cursor else [])]
+    return [
+        TaskStep(
+            company_id=task.company_id,
+            task_id=task.id,
+            position=position,
+            node_id=node.id,
+            label=node.label,
+            detail=origin if position == 0 and node.kind == TRIGGER else None,
+            state=StepState.CURRENT if started and position == 0 else StepState.PENDING,
+        )
+        for position, node in enumerate(nodes)
+    ]
 
 
 def workflow_route(graph: dict[str, Any] | None, agent_id: UUID, enabled: set[UUID], skip: set[UUID]) -> list[UUID]:
@@ -100,7 +110,7 @@ def workflow_note(graph: dict[str, Any] | None, to_agent_id: UUID) -> str | None
 
 
 class TaskService:
-    def __init__(self, session: AsyncSession, context: CompanyContext) -> None:
+    def __init__(self, session: AsyncSession, context: Acting) -> None:
         self.session = session
         self.context = context
         self.company_id = context.company_id
@@ -144,15 +154,26 @@ class TaskService:
         task.status = status
         task.finished_at = self.now() if status in TERMINAL_STATUSES else None
 
-    async def _fresh_steps(self, task: Task, first: str) -> None:
-        """Replace the task's steps with the three every agent starts from."""
+    async def plan_for(self, agent: Agent) -> tuple[Workflow | None, Plan]:
+        """What the agent runs now: its saved workflow, or the standard one when it has none."""
+        workflow = await self.agents.get_active_workflow(self.company_id, agent.id)
+        graph = workflow.graph if workflow else standard_graph(agent.description, agent.approval_policy.value)
+        return workflow, compile_plan(graph)
+
+    async def list_steps(self, task: Task, agent: Agent, *, origin: str | None = None, started: bool = False) -> Plan:
+        """Give the task to the agent's current workflow: remember the version and list its first steps.
+
+        A task keeps this version until it is handed to another agent, whatever is saved in the builder later.
+        ``task.steps`` must be loaded (``TaskRepository.lock``); a new task has none.
+        """
+        workflow, plan = await self.plan_for(agent)
+        task.workflow_id = workflow.id if workflow else None
         for step in list(task.steps):
             await self.session.delete(step)
         await self.session.flush()
-        self.session.add_all(
-            TaskStep(company_id=task.company_id, task_id=task.id, position=position, label=label)
-            for position, label in enumerate([first, "Do the work", "Report the result"])
-        )
+        origin = origin or ORIGIN.get((task.source or {}).get("channel", ""))
+        self.session.add_all(first_steps(task, plan, origin=origin, started=started))
+        return plan
 
     # Commands
 
@@ -163,7 +184,7 @@ class TaskService:
         for agent_id in route:
             if agent_id not in enabled:
                 raise InvalidError("Every agent in the chain must exist and be switched on.", field="route")
-        workflow = await self.agents.get_active_workflow(self.company_id, agent.id)
+        workflow, plan = await self.plan_for(agent)
         if not route:
             # No chain was chosen: the agent's own workflow says who comes next.
             route = workflow_route(workflow.graph if workflow else None, agent.id, set(enabled), set())
@@ -182,11 +203,9 @@ class TaskService:
             route=route,
         )
         await self.tasks.add(task)
-        self.session.add_all(
-            TaskStep(company_id=self.company_id, task_id=task.id, position=position, label=label)
-            for position, label in enumerate(["Read the request", "Do the work", "Report the result"])
-        )
+        self.session.add_all(first_steps(task, plan, origin=ORIGIN.get(new.channel), started=False))
         self.log(task, f"Task created by {new.created_by or self.journal.who}")
+        wake_engine(self.session, task)
         await self.journal.record(
             ActivityType.TASK,
             f"Task added: “{task.title}”",
@@ -210,11 +229,9 @@ class TaskService:
             task.eta_minutes = None
         elif command is Command.RESUME:
             message, tone = f"Resumed by {who}", EventTone.INFO
-            task.eta_minutes = 8
         elif command is Command.RETRY:
             message, tone = f"Retry started by {who}", EventTone.INFO
             task.failure = None
-            task.eta_minutes = 8
             for step in task.steps:
                 if step.state is StepState.FAILED:
                     step.state, step.detail = StepState.CURRENT, "Retrying"
@@ -227,12 +244,13 @@ class TaskService:
                 for approval in approvals:
                     approval.status = ApprovalStatus.REJECTED
                     approval.decided_at = self.now()
-                    approval.decided_by = self.context.user.id
+                    approval.decided_by = self.journal.actor_id
                     approval.comment = f"The task was cancelled by {who}."
         else:  # the router only lets the four commands above through
             raise ValueError(f"Not a command for a person: {command}")
 
         self.log(task, message, tone)
+        wake_engine(self.session, task)
         await self.journal.record(
             ActivityType.TASK,
             f"{message}: “{task.title}”",
@@ -268,6 +286,12 @@ class TaskService:
         if to_agent_id == task.agent_id:
             raise InvalidError("This task is already with that agent. Pick another one.", field="toAgentId")
         to = await self.agent(to_agent_id)
+        await self.pass_on(task, to, by=HandoffBy.PERSON, note=note)
+        return await self.tasks.reload(task)
+
+    async def pass_on(self, task: Task, to: Agent, *, by: HandoffBy, note: str | None = None) -> None:
+        """Give a locked task to another agent: for a person's request, and for the engine when a workflow
+        says so. The task goes back to the queue with the new agent's steps, and the engine starts it again."""
         self.set_status(task, transition(task.status, Command.HANDOFF))
 
         from_agent = await self.agents.get(self.company_id, task.agent_id)
@@ -288,7 +312,7 @@ class TaskService:
                 from_agent_id=task.agent_id,
                 to_agent_id=to.id,
                 at=self.now(),
-                by=HandoffBy.PERSON,
+                by=by,
                 note=note,
             )
         )
@@ -297,10 +321,13 @@ class TaskService:
         task.failure = None
         task.eta_minutes = None
         task.progress = 0
-        await self._fresh_steps(task, f"Read the handover from {from_name}")
+        await self.list_steps(task, to, origin=f"Handed over by {from_name}")
 
-        message = f"Handed off from {from_name} to {to.name} by {self.journal.who}"
+        message = f"Handed off from {from_name} to {to.name}"
+        if by is HandoffBy.PERSON:
+            message += f" by {self.journal.who}"
         self.log(task, f"{message}: “{note}”" if note else message)
+        wake_engine(self.session, task)
         await self.journal.record(
             ActivityType.TASK,
             f"{message}: “{task.title}”",
@@ -309,7 +336,6 @@ class TaskService:
             agent_id=to.id,
             task_id=task.id,
         )
-        return await self.tasks.reload(task)
 
 
 @dataclass(frozen=True)
@@ -344,7 +370,7 @@ class ScheduleRun:
 
 
 class ScheduleService:
-    def __init__(self, session: AsyncSession, context: CompanyContext) -> None:
+    def __init__(self, session: AsyncSession, context: Acting) -> None:
         self.session = session
         self.context = context
         self.company_id = context.company_id
@@ -464,15 +490,14 @@ class ScheduleService:
     async def run_due(self) -> ScheduleRun:
         """Create one task for every schedule whose time has come.
 
-        Until the workflow engine keeps time (Phase 08), an open browser asks for this. Asking twice, or from
-        two browsers at once, creates nothing twice: each schedule is locked, and its next time moves on in the
-        same transaction as its task.
+        The engine's clock calls this for every company that has one. Two workers asking at once create
+        nothing twice: each schedule is locked, and its next time moves on in the same transaction as its task.
         """
         now = utcnow()
         run = ScheduleRun()
         enabled = await self.tasks.enabled_agents()
         for schedule in await self.schedules.lock_due(self.company_id, now):
-            # One task however many runs were missed while nobody had the app open.
+            # One task however many runs were missed while no worker was running.
             rule = Rule(schedule.repeat_every, schedule.time_of_day, schedule.weekday, schedule.month_day)
             schedule.next_run_at = await self._next(rule, now)
             self.journal.also("schedule.updated", schedule.id)

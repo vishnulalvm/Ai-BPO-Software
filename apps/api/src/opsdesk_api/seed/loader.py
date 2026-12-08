@@ -34,6 +34,7 @@ from opsdesk_api.models import (
     Membership,
     Task,
     TaskEvent,
+    TaskSignal,
     TaskStep,
     UsageRecord,
     User,
@@ -261,6 +262,11 @@ class _Loader:
 
         tasks = {t.id: self.task(cid, agents[t.agent_id].id, t) for t in seed.tasks}
         await self.insert(list(tasks.values()))
+        # Queued means "starts when the agent is free": the workflow engine picks these up. Tasks that are
+        # shown as under way stay as they are drawn until someone acts on them.
+        await self.insert(
+            [TaskSignal(company_id=cid, task_id=task.id) for task in tasks.values() if task.status is TaskStatus.QUEUED]
+        )
         children: list[Any] = []
         for t in seed.tasks:
             task_id = tasks[t.id].id

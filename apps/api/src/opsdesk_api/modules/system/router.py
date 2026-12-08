@@ -1,5 +1,7 @@
+from datetime import timedelta
 from typing import Annotated
 
+import sqlalchemy as sa
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import StreamingResponse
 
@@ -8,13 +10,28 @@ from opsdesk_api.core.schemas import ApiModel
 from opsdesk_api.deps import CompanyContextDep, SessionDep
 
 from .live import EventReader, follow
-from .models import OutboxPosition
+from .models import EngineStatus, OutboxPosition
 
 router = APIRouter(tags=["live"])
 
 
 class StreamPosition(ApiModel):
     position: int
+
+
+class EngineOut(ApiModel):
+    # False: no worker is running. Tasks stay where they are until one is started again.
+    running: bool
+
+
+@router.get("/engine", tags=["tasks"])
+async def engine_status(request: Request, context: CompanyContextDep, session: SessionDep) -> EngineOut:
+    """Whether the workflow engine is running tasks right now. A worker reports in every few seconds."""
+    settings: Settings = request.app.state.settings
+    alive = sa.select(
+        sa.func.coalesce(EngineStatus.seen_at > sa.func.now() - timedelta(seconds=settings.engine_alive_seconds), False)
+    ).where(EngineStatus.id == 1)
+    return EngineOut(running=bool(await session.scalar(alive)))
 
 
 @router.get("/stream/position")

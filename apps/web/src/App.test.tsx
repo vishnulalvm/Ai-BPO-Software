@@ -56,19 +56,13 @@ describe("App", () => {
 
   it("loads the company again, without hiding the screen, when an action finds the data out of date", async () => {
     signInAs("owner");
-    let decided = false;
     const data = replies();
     const calls = mockApi({
       ...workspaceRoutes(data),
-      // Someone else approved the request after this browser loaded it.
-      "GET /approvals": () => ({
-        body: { items: decided ? [{ ...data.approvals[0]!, status: "approved" }] : data.approvals, nextCursor: null },
-      }),
-      "GET /tasks": () => ({
-        body: { items: decided ? [{ ...data.tasks[0]!, status: "running" }] : data.tasks, nextCursor: null },
-      }),
       "POST /approvals/approval-1/decision": () => {
-        decided = true;
+        // Someone else approved the request after this browser loaded it.
+        data.approvals[0]!.status = "approved";
+        data.tasks[0]!.status = "running";
         return problem(409, "already-decided", "This request was already approved. Nothing was changed.");
       },
     });
@@ -81,7 +75,8 @@ describe("App", () => {
     await act(() => useStore.getState().decideApproval("approval-1", "rejected"));
 
     expect(screen.getByText("This request was already approved. Nothing was changed.")).toBeInTheDocument();
-    await waitFor(() => expect(useStore.getState().approvals[0]?.status).toBe("approved"));
+    // The request no longer waits, so it is not among the ones that load with the company.
+    await waitFor(() => expect(useStore.getState().approvals).toEqual([]));
     expect(useStore.getState().tasks[0]?.status).toBe("running");
     expect(loads()).toBe(2);
     expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument();

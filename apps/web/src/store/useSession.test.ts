@@ -71,6 +71,47 @@ describe("load", () => {
   });
 });
 
+describe("refresh", () => {
+  it("takes a new role without leaving the company", async () => {
+    useSession.setState({ status: "ready", user: ASHA, memberships: [northstar, acme], companyId: "company-acme" });
+    mockApi({ "GET /me": { body: { user: ASHA, memberships: [northstar, membership("viewer", "Acme Traders", "company-acme")] } } });
+
+    await state().refresh();
+
+    expect(state()).toMatchObject({ status: "ready", companyId: "company-acme" });
+    expect(renderHook(() => useCan("tasks.create")).result.current).toBe(false);
+  });
+
+  it("moves to another company when the person was removed from the open one", async () => {
+    useSession.setState({ status: "ready", user: ASHA, memberships: [northstar, acme], companyId: "company-acme" });
+    const calls = mockApi({ "GET /me": { body: { user: ASHA, memberships: [northstar] } }, "GET /members": { body: [] } });
+
+    await state().refresh();
+    await unwrap(client.GET("/api/v1/members"));
+
+    expect(state().companyId).toBe("company-northstar");
+    expect(calls[1]?.headers.get("X-Company-ID")).toBe("company-northstar");
+    expect(localStorage.getItem("opsdesk-company")).toBe("company-northstar");
+  });
+
+  it("keeps what it has when the account cannot be read", async () => {
+    signInAs("manager");
+    mockApi({ "GET /me": problem(500, "internal-error", "Something went wrong on our side.") });
+
+    await state().refresh();
+
+    expect(state()).toMatchObject({ status: "ready", companyId: "company-northstar", error: null });
+  });
+
+  it("does nothing before the account has loaded", async () => {
+    const calls = mockApi({});
+
+    await state().refresh();
+
+    expect(calls).toHaveLength(0);
+  });
+});
+
 describe("companies", () => {
   it("switches company and sends the new one with later requests", async () => {
     useSession.setState({ status: "ready", user: ASHA, memberships: [northstar, acme], companyId: "company-northstar" });

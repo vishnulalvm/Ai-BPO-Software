@@ -1,5 +1,7 @@
 import { create } from "zustand";
-import { toAgent, toApproval, toChat, toChatMessages, toSchedule, toSettings, toTaskDetail } from "../api/adapt";
+import { toAgent, toApproval, toChat, toChatMessages, toSchedule, toSettings, toTask, toTaskDetail } from "../api/adapt";
+import type { StreamStatus } from "../api/stream";
+import { fetchClosedTasks, searchTasks } from "../api/workspace";
 import * as api from "../api/writes";
 import { ApiError, errorMessage, type Schemas } from "../lib/api";
 import { uid } from "../lib/format";
@@ -20,6 +22,7 @@ import type {
   Schedule,
   Settings,
   Task,
+  TaskCount,
   TaskEvent,
   UsageRecord,
   Workflow,
@@ -36,7 +39,13 @@ export interface Toast {
 export interface Workspace {
   company: Company;
   agents: Agent[];
+  /** Every open task, and the finished ones that were loaded: the newest, and older ones that were asked for. */
   tasks: Task[];
+  /** Where the list of finished tasks continues on the server. Null when all of them are loaded. */
+  olderTasks: string | null;
+  /** The server's task counts, for totals that include finished tasks that are not loaded. */
+  taskCounts: TaskCount[];
+  /** Every request that waits for a decision, and the decided ones of tasks that were opened. */
   approvals: Approval[];
   activity: ActivityEvent[];
   integrations: Integration[];
@@ -47,6 +56,11 @@ export interface Workspace {
 }
 
 export type TaskAction = "pause" | "resume" | "retry" | "cancel";
+
+export type LiveStatus = StreamStatus | "off";
+
+/** The feed shows recent lines only. */
+const ACTIVITY_KEPT = 100;
 
 export type AgentDraft = Pick<
   Agent,
@@ -132,6 +146,40 @@ interface Actions {
   removeDepartment: (id: string) => Promise<void>;
   updateSettings: (patch: Partial<Omit<Settings, "version">>, options?: SaveOptions) => Promise<Saved>;
 
+  /*
+   * What live updates bring in: fresh copies, from the server, of things that changed elsewhere (another
+   * person, another window, the server itself). `api/live.ts` fetches them and waits for this browser's own
+   * saves to the same thing first.
+   */
+  receiveTasks: (tasks: Task[]) => void;
+  receiveApprovals: (approvals: Approval[]) => void;
+  receiveTaskCounts: (counts: TaskCount[]) => void;
+  /** The whole list, in the company's order. */
+  receiveAgents: (agents: Agent[]) => void;
+  /** The whole list. */
+  receiveSchedules: (schedules: Schedule[]) => void;
+  receiveCompany: (company: Company) => void;
+  receiveSettings: (settings: Settings) => void;
+  receiveIntegrations: (integrations: Integration[]) => void;
+  receiveActivity: (event: ActivityEvent) => void;
+  /** A chat with its messages. */
+  receiveChat: (chat: Chat) => void;
+  forgetChat: (chatId: string) => void;
+  /** Members, roles or invitations changed. */
+  teamChanged: () => void;
+  setLive: (status: LiveStatus) => void;
+
+  /*
+   * Older rows, read on request. They only add what is not loaded yet: what is on screen is kept current by
+   * the actions and the live updates, and may be newer than a page that was read a moment ago.
+   */
+  addTasks: (tasks: Task[]) => void;
+  addApprovals: (approvals: Approval[]) => void;
+  /** Loads the next page of finished tasks. */
+  loadOlderTasks: () => Promise<Saved>;
+  /** Asks the server for tasks with this text, so that ones older than the loaded pages are found too. */
+  findTasks: (text: string, signal: AbortSignal) => Promise<void>;
+
   /** Replaces everything with a company's data, fresh from the API. */
   hydrate: (workspaceId: string, workspace: Workspace) => void;
   /** Asks for the company's data again: the server said a row is not what this browser shows. */
@@ -145,6 +193,10 @@ type State = Workspace & {
   workspaceId: string | null;
   /** Goes up each time the data should be fetched again. `WorkspaceGate` watches it. */
   reloads: number;
+  /** Goes up when the team changed elsewhere. The team panel watches it. */
+  teamChanges: number;
+  /** The live connection: changes made elsewhere arrive while it is `live`. `off` before a company has loaded. */
+  live: LiveStatus;
   drawerTaskId: string | null;
   handoffTaskId: string | null;
   toasts: Toast[];
@@ -178,6 +230,8 @@ export const emptyWorkspace = (): Workspace => ({
   },
   agents: [],
   tasks: [],
+  olderTasks: null,
+  taskCounts: [],
   approvals: [],
   activity: [],
   integrations: [],
@@ -229,6 +283,12 @@ const toRepeat = (rule: RepeatRule): Schemas["RepeatRuleIn"] => ({
   monthDay: rule.every === "month" ? (rule.monthDay ?? null) : null,
 });
 
+/** The rows that are not listed yet. */
+function missing<T extends { id: string }>(list: T[], rows: T[]): T[] {
+  const known = new Set(list.map((row) => row.id));
+  return rows.filter((row) => !known.has(row.id));
+}
+
 /** Replaces the rows that are already listed and puts new ones first. */
 function upsert<T extends { id: string }>(list: T[], rows: T[]): T[] {
   const incoming = new Map(rows.map((row) => [row.id, row]));
@@ -245,15 +305,41 @@ const byNextRun = (a: Schedule, b: Schedule) => a.nextRunAt.localeCompare(b.next
 const queues = new Map<string, Promise<unknown>>();
 /** What the server last confirmed for a thing that has saves on their way. A failed save goes back to this. */
 const confirmed = new Map<string, unknown>();
+/** How many saves to a thing are queued or on their way. */
 const waiting = new Map<string, number>();
 
 function inOrder<T>(key: string, work: () => Promise<T>): Promise<T> {
+  waiting.set(key, (waiting.get(key) ?? 0) + 1);
   const turn = (queues.get(key) ?? Promise.resolve()).then(work, work);
-  queues.set(
-    key,
-    turn.catch(() => undefined),
-  );
+  const settled = turn
+    .catch(() => undefined)
+    .then(() => {
+      const left = (waiting.get(key) ?? 1) - 1;
+      if (left > 0) {
+        waiting.set(key, left);
+      } else {
+        waiting.delete(key);
+        confirmed.delete(key);
+        if (queues.get(key) === settled) queues.delete(key);
+      }
+    });
+  queues.set(key, settled);
   return turn;
+}
+
+const matching = (prefixes: string[]) => [...waiting.keys()].filter((key) => prefixes.some((prefix) => key.startsWith(prefix)));
+
+/** Whether a save to a thing whose key starts with one of these is queued or on its way ("task:", "settings"). */
+export const saving = (...prefixes: string[]) => matching(prefixes).length > 0;
+
+/**
+ * Resolves when no such save is left. Live updates wait for this before they fetch a thing again: what a save
+ * returns is at least as new, and a copy fetched in between would undo, on screen, the change the person just made.
+ */
+export async function savesSettled(...prefixes: string[]): Promise<void> {
+  for (let keys = matching(prefixes); keys.length > 0; keys = matching(prefixes)) {
+    await Promise.all(keys.map((key) => queues.get(key)));
+  }
 }
 
 export const useStore = create<State>()((set, get) => {
@@ -284,9 +370,7 @@ export const useStore = create<State>()((set, get) => {
     const { key, read, write, change, send } = spec;
     const shown = read();
     if (shown === undefined) return failed(new ApiError(404, "not-found", "We couldn't find that. It may have been removed."), spec);
-    const ahead = waiting.get(key) ?? 0;
-    if (ahead === 0) confirmed.set(key, shown);
-    waiting.set(key, ahead + 1);
+    if (!waiting.has(key)) confirmed.set(key, shown);
     write(change(shown));
 
     return inOrder(key, async () => {
@@ -300,14 +384,6 @@ export const useStore = create<State>()((set, get) => {
       } catch (error) {
         write(confirmed.get(key) as E);
         return failed(error, spec);
-      } finally {
-        const left = (waiting.get(key) ?? 1) - 1;
-        if (left > 0) {
-          waiting.set(key, left);
-        } else {
-          waiting.delete(key);
-          confirmed.delete(key);
-        }
       }
     });
   }
@@ -359,6 +435,8 @@ export const useStore = create<State>()((set, get) => {
     ...emptyWorkspace(),
     workspaceId: null,
     reloads: 0,
+    teamChanges: 0,
+    live: "off",
     drawerTaskId: null,
     handoffTaskId: null,
     toasts: [],
@@ -454,7 +532,8 @@ export const useStore = create<State>()((set, get) => {
         }));
       }
       try {
-        const sent = await api.sendChatMessage(chatId, body);
+        // Messages to one chat go out in order. Live updates of the chat wait until they are through.
+        const sent = await (chatId ? inOrder(`chat:${chatId}`, () => api.sendChatMessage(chatId, body)) : api.sendChatMessage(null, body));
         // The server keeps the files' names with the task. The message shows them until the page reloads.
         const messages = toChatMessages(sent.messages).map((m) => (m.role === "user" && attachments.length ? { ...m, attachments } : m));
         const added = new Set(messages.map((m) => m.id));
@@ -753,6 +832,68 @@ export const useStore = create<State>()((set, get) => {
         },
         quiet: options?.quiet,
       }),
+
+    receiveTasks: putTasks,
+    receiveApprovals: putApprovals,
+    receiveTaskCounts: (taskCounts) => set({ taskCounts }),
+
+    addTasks: (tasks) => set((s) => ({ tasks: [...s.tasks, ...missing(s.tasks, tasks)] })),
+    addApprovals: (approvals) => set((s) => ({ approvals: [...s.approvals, ...missing(s.approvals, approvals)] })),
+
+    loadOlderTasks: async () => {
+      const { olderTasks: cursor, workspaceId } = get();
+      if (!cursor) return ok(undefined);
+      try {
+        const page = await fetchClosedTasks(cursor);
+        // The company's data was loaded again meanwhile: this page continues a list that is gone.
+        if (get().olderTasks !== cursor || get().workspaceId !== workspaceId) return ok(undefined);
+        get().addTasks(page.items.map(toTask));
+        set({ olderTasks: page.nextCursor });
+        return ok(undefined);
+      } catch (error) {
+        return failed(error);
+      }
+    },
+
+    findTasks: async (text, signal) => {
+      try {
+        const found = await searchTasks(text, signal);
+        if (!signal.aborted) get().addTasks(found.map(toTask));
+      } catch (error) {
+        if (!signal.aborted) failed(error);
+      }
+    },
+    receiveAgents: (agents) => set({ agents }),
+    receiveSchedules: (schedules) => set({ schedules: [...schedules].sort(byNextRun) }),
+    receiveCompany: (company) => set({ company }),
+    receiveSettings: (settings) => set({ settings }),
+    receiveIntegrations: (integrations) => set({ integrations }),
+
+    receiveActivity: (event) => set((s) => ({ activity: [event, ...s.activity.filter((e) => e.id !== event.id)].slice(0, ACTIVITY_KEPT) })),
+
+    receiveChat: (chat) =>
+      set((s) => {
+        const shown = s.chats.find((c) => c.id === chat.id)?.messages ?? [];
+        const local = new Map(shown.map((m) => [m.id, m]));
+        const fetched = new Set(chat.messages.map((m) => m.id));
+        const messages = [
+          // The server keeps a message's file names with the task, not with the message. Keep the ones shown here.
+          ...chat.messages.map((m) => {
+            const attachments = local.get(m.id)?.attachments;
+            return attachments ? { ...m, attachments } : m;
+          }),
+          // A message that is being sent right now.
+          ...shown.filter((m) => m.pending && !fetched.has(m.id)),
+        ];
+        // First in the list: the chat with the newest message.
+        return { chats: [{ ...chat, messages, messagesLoaded: true }, ...s.chats.filter((c) => c.id !== chat.id)] };
+      }),
+
+    forgetChat: (chatId) => set((s) => ({ chats: s.chats.filter((c) => c.id !== chatId) })),
+
+    teamChanged: () => set((s) => ({ teamChanges: s.teamChanges + 1 })),
+
+    setLive: (live) => set({ live }),
 
     hydrate: (workspaceId, workspace) =>
       set((s) => ({

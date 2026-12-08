@@ -5,6 +5,17 @@ import { company, settings, usage } from "../data/company";
 import { integrations } from "../data/integrations";
 import { tasks } from "../data/tasks";
 import { useStore, type Workspace } from "../store/useStore";
+import type { Task, TaskCount } from "../types";
+
+/** What the server's task summary says for these tasks. */
+export function countTasks(tasks: Pick<Task, "agentId" | "status">[]): TaskCount[] {
+  const counts = new Map<string, TaskCount>();
+  for (const { agentId, status } of tasks) {
+    const key = `${agentId} ${status}`;
+    counts.set(key, { agentId, status, count: (counts.get(key)?.count ?? 0) + 1 });
+  }
+  return [...counts.values()];
+}
 
 /** The demo company (the same data the API is seeded with), in the shape the screens use. */
 export const demoWorkspace = (): Workspace =>
@@ -12,6 +23,8 @@ export const demoWorkspace = (): Workspace =>
     company: { ...company, version: 1 },
     agents: agents.map((agent) => ({ ...agent, version: 1 })),
     tasks,
+    olderTasks: null,
+    taskCounts: countTasks(tasks),
     approvals,
     activity,
     integrations,

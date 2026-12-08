@@ -85,6 +85,13 @@ export interface Workflow {
 
 export type TaskStatus = "queued" | "running" | "waiting_approval" | "paused" | "completed" | "failed" | "rejected" | "cancelled";
 
+/** How many tasks an agent has in one status, counted by the server: the board loads only part of the finished ones. */
+export interface TaskCount {
+  agentId: string;
+  status: TaskStatus;
+  count: number;
+}
+
 export type Priority = "low" | "medium" | "high" | "urgent";
 
 export type StepState = "done" | "current" | "pending" | "failed";

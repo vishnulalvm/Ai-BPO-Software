@@ -21,7 +21,7 @@ import { Button, IconButton } from "../components/ui/Button";
 import { useDismiss } from "../components/ui/Menu";
 import { clock, cn, relative, uid } from "../lib/format";
 import { href, navigate } from "../lib/route";
-import { useChatMessages } from "../api/details";
+import { useChatMessages, useTask } from "../api/details";
 import { useStore } from "../store/useStore";
 import type { Agent, Attachment, Chat, ChatMessage } from "../types";
 
@@ -506,9 +506,15 @@ function AttachmentList({ files, align }: { files: Attachment[]; align: "start" 
 }
 
 function TaskLink({ taskId }: { taskId: string }) {
-  const task = useStore((s) => s.tasks.find((t) => t.id === taskId));
+  const { task, loading, error } = useTask(taskId);
   const openTask = useStore((s) => s.openTask);
-  if (!task) return <p className="mt-2 text-caption text-ink-3">This task was removed.</p>;
+  if (!task) {
+    return (
+      <p role={loading ? "status" : undefined} className="mt-2 text-caption text-ink-3">
+        {loading ? "Loading the task…" : (error ?? "This task was removed.")}
+      </p>
+    );
+  }
   return (
     <button
       type="button"

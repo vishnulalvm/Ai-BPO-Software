@@ -7,6 +7,7 @@ import { errorMessage } from "../lib/api";
 import { useMembership, useSession } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import { toWorkspace } from "./adapt";
+import { followCompany } from "./live";
 import { workspaceQuery } from "./workspace";
 
 /**
@@ -39,7 +40,17 @@ export function WorkspaceGate({ children }: { children: ReactNode }) {
     if (companyId) void queryClient.invalidateQueries({ queryKey: ["company", companyId] });
   }, [reloads, companyId, queryClient]);
 
-  if (loadedId === companyId && companyId) return children;
+  // Live updates start from the stream position that was read just before the data: nothing falls in between.
+  // A later reload of the data does not restart them: what the stream sends again is only read again.
+  const loaded = loadedId === companyId && Boolean(companyId);
+  const position = data?.position;
+  useEffect(() => {
+    if (!loaded || position === undefined) return;
+    return followCompany(position);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, companyId]);
+
+  if (loaded) return children;
 
   const name = membership?.company.name ?? "your company";
   if (error && !isFetching) {

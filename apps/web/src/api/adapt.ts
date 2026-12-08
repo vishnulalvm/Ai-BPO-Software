@@ -260,6 +260,11 @@ export function toSchedule(schedule: Schemas["ScheduleOut"]): Schedule {
 
 /** Everything `fetchWorkspace` returns, as the API sent it. */
 export interface WorkspaceReplies {
+  /** Where the event stream stood just before the rest was read. Live updates start from here. */
+  position: number;
+  /** Where the list of finished tasks continues, when there are more than were loaded. */
+  olderTasks: string | null;
+  taskCounts: Schemas["TaskCount"][];
   company: Schemas["CompanyDetail"];
   settings: Schemas["SettingsOut"];
   agents: Schemas["AgentOut"][];
@@ -273,13 +278,20 @@ export interface WorkspaceReplies {
   schedules: Schemas["ScheduleOut"][];
 }
 
+/** Agents with their workflows, in the order the API lists them. */
+export function toAgents(agents: Schemas["AgentOut"][], workflows: Schemas["WorkflowOut"][]): Agent[] {
+  const workflowByAgent = new Map(workflows.map((workflow) => [workflow.agentId, workflow]));
+  return agents.map((agent) => toAgent(agent, workflowByAgent.get(agent.id)));
+}
+
 export function toWorkspace(replies: WorkspaceReplies, user: SessionUser, membership: Membership): Workspace {
-  const workflowByAgent = new Map(replies.workflows.map((workflow) => [workflow.agentId, workflow]));
   return {
     company: toCompany(replies.company, user, membership),
     settings: toSettings(replies.settings),
-    agents: replies.agents.map((agent) => toAgent(agent, workflowByAgent.get(agent.id))),
+    agents: toAgents(replies.agents, replies.workflows),
     tasks: replies.tasks.map(toTask),
+    olderTasks: replies.olderTasks,
+    taskCounts: replies.taskCounts,
     approvals: replies.approvals.map(toApproval),
     activity: replies.activity.map(toActivity),
     integrations: replies.integrations.map(toIntegration),

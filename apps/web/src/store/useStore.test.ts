@@ -4,7 +4,7 @@ import type { Schemas } from "../lib/api";
 import { ASHA, mockApi, problem, signInAs } from "../test/api";
 import { AGENT, APPROVAL, CHAT, COMPANY, SETTINGS, TASK_DETAIL, WORKFLOW, replies } from "../test/replies";
 import { useSession } from "./useSession";
-import { useStore } from "./useStore";
+import { saving, savesSettled, useStore } from "./useStore";
 
 const AT = "2026-12-08T06:00:00Z";
 const state = () => useStore.getState();
@@ -745,6 +745,216 @@ describe("company and settings", () => {
 
     expect(state().settings.billingMode).toBe("managed");
     expect(lastToast()?.message).toBe("Only an owner can change how AI usage is billed.");
+  });
+});
+
+describe("what live updates bring in", () => {
+  it("replaces a task that is listed and puts a new one first", () => {
+    const changed = { ...task(), status: "running" as const };
+    const made = { ...task(), id: "task-2", ref: "ACC-7843" };
+
+    state().receiveTasks([made, changed]);
+
+    expect(state().tasks.map((t) => [t.id, t.status])).toEqual([
+      ["task-2", "waiting_approval"],
+      ["task-1", "running"],
+    ]);
+  });
+
+  it("keeps the newest 100 lines of the feed, each once", () => {
+    const line = (n: number) => ({ id: `line-${n}`, at: AT, type: "task" as const, message: `Line ${n}`, outcome: "info" as const });
+
+    for (let n = 1; n <= 120; n += 1) state().receiveActivity(line(n));
+    state().receiveActivity(line(120));
+
+    expect(state().activity).toHaveLength(100);
+    expect(
+      state()
+        .activity.slice(0, 2)
+        .map((e) => e.id),
+    ).toEqual(["line-120", "line-119"]);
+  });
+
+  it("keeps a message's files and a message that is being sent when the chat is read again", () => {
+    const file = { id: "f1", name: "rent.pdf", size: 1, type: "application/pdf" };
+    const other = { id: "chat-2", title: "Other", createdAt: AT, updatedAt: AT, messages: [], messagesLoaded: false };
+    useStore.setState({
+      chats: [
+        other,
+        {
+          ...state().chats[0]!,
+          messagesLoaded: true,
+          messages: [
+            { id: "m1", at: AT, role: "user", text: "Pay rent", attachments: [file] },
+            { id: "local-1", at: AT, role: "user", text: "And the deposit", pending: true },
+          ],
+        },
+      ],
+    });
+
+    state().receiveChat({
+      ...state().chats[1]!,
+      messages: [
+        { id: "m1", at: AT, role: "user", text: "Pay rent" },
+        { id: "m2", at: AT, role: "agent", text: "Done." },
+      ],
+    });
+
+    // The chat with the newest message is listed first.
+    expect(state().chats.map((c) => c.id)).toEqual(["chat-1", "chat-2"]);
+    expect(state().chats[0]!.messages.map((m) => m.id)).toEqual(["m1", "m2", "local-1"]);
+    expect(state().chats[0]!.messages[0]!.attachments).toEqual([file]);
+
+    state().forgetChat("chat-1");
+    expect(state().chats.map((c) => c.id)).toEqual(["chat-2"]);
+  });
+
+  it("knows when a save is on its way, and when all of them are through", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    mockApi({
+      "PATCH /tasks/task-1": async () => {
+        await held;
+        return { body: stored({ priority: "urgent" }) };
+      },
+    });
+    expect(saving("task:task-1")).toBe(false);
+
+    const first = state().setTaskPriority("task-1", "low");
+    const second = state().setTaskPriority("task-1", "urgent");
+    let settled = false;
+    const through = savesSettled("task:").then(() => (settled = true));
+
+    expect(saving("task:task-1")).toBe(true);
+    expect(saving("task:")).toBe(true);
+    expect(saving("agent:", "settings")).toBe(false);
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    release();
+    await Promise.all([first, second, through]);
+
+    expect(settled).toBe(true);
+    expect(saving("task:task-1")).toBe(false);
+    expect(task().priority).toBe("urgent");
+  });
+
+  it("sends messages to one chat in the order they were written", async () => {
+    useStore.setState({ chats: [{ ...state().chats[0]!, messages: [], messagesLoaded: true }] });
+    const sent = (id: string, text: string): Schemas["ChatSentOut"] => ({
+      chat: { ...CHAT, updatedAt: AT },
+      messages: [{ id, at: AT, role: "user", text, agentIds: [AGENT.id], agentId: null, taskId: null }],
+      tasks: [],
+    });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const calls = mockApi({
+      "POST /chats/chat-1/messages": async ({ body }) => {
+        const { text } = body as { text: string };
+        if (text === "One") await held;
+        return { status: 201, body: sent(text === "One" ? "m10" : "m11", text) };
+      },
+    });
+
+    const one = state().sendChat("chat-1", { text: "One", agentIds: [AGENT.id], attachments: [] });
+    const two = state().sendChat("chat-1", { text: "Two", agentIds: [AGENT.id], attachments: [] });
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // The second waits for the first.
+    expect(saving("chat:chat-1")).toBe(true);
+    expect(calls).toHaveLength(1);
+    release();
+    await Promise.all([one, two]);
+
+    expect(calls.map((call) => (call.body as { text: string }).text)).toEqual(["One", "Two"]);
+    expect(state().chats[0]!.messages.map((m) => m.id)).toEqual(["m10", "m11"]);
+    expect(saving("chat:chat-1")).toBe(false);
+  });
+});
+
+describe("older tasks", () => {
+  const old = (n: number): Schemas["TaskOut"] => ({ ...TASK_DETAIL, id: `old-${n}`, ref: `ACC-${n}`, status: "completed" });
+
+  it("adds the next page of finished tasks and leaves what is on screen as it is", async () => {
+    useStore.setState({ olderTasks: "page-2" });
+    const calls = mockApi({
+      // The page was read a moment ago: its copy of a task that is on screen may be the older one.
+      "GET /tasks": { body: { items: [{ ...TASK_DETAIL, status: "completed" }, old(1), old(2)], nextCursor: "page-3" } },
+    });
+
+    const saved = await state().loadOlderTasks();
+
+    expect(saved.ok).toBe(true);
+    expect(state().tasks.map((t) => [t.id, t.status])).toEqual([
+      ["task-1", "waiting_approval"],
+      ["old-1", "completed"],
+      ["old-2", "completed"],
+    ]);
+    expect(state().olderTasks).toBe("page-3");
+    expect(calls[0]!.query.get("cursor")).toBe("page-2");
+    expect(calls[0]!.query.getAll("status")).toEqual(["completed", "rejected", "cancelled"]);
+  });
+
+  it("says why when the page could not be loaded, and can be asked again", async () => {
+    useStore.setState({ olderTasks: "page-2" });
+    let down = true;
+    mockApi({ "GET /tasks": () => (down ? DOWN : { body: { items: [old(1)], nextCursor: null } }) });
+
+    expect(await state().loadOlderTasks()).toMatchObject({ ok: false });
+    expect(lastToast()?.message).toBe("Something went wrong on our side. Try again in a moment.");
+    expect(state().olderTasks).toBe("page-2");
+
+    down = false;
+    await state().loadOlderTasks();
+
+    expect(state().tasks.map((t) => t.id)).toEqual(["task-1", "old-1"]);
+    expect(state().olderTasks).toBeNull();
+  });
+
+  it("asks for nothing when every finished task is loaded", async () => {
+    const calls = mockApi({});
+
+    expect(await state().loadOlderTasks()).toEqual({ ok: true, value: undefined });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("drops a page that arrives after the company's data was loaded again", async () => {
+    useStore.setState({ olderTasks: "page-2" });
+    mockApi({
+      "GET /tasks": () => {
+        useStore.setState({ olderTasks: "fresh" });
+        return { body: { items: [old(1)], nextCursor: "page-3" } };
+      },
+    });
+
+    await state().loadOlderTasks();
+
+    expect(state().tasks.map((t) => t.id)).toEqual(["task-1"]);
+    expect(state().olderTasks).toBe("fresh");
+  });
+
+  it("adds what the server finds for a search", async () => {
+    const calls = mockApi({ "GET /tasks": { body: { items: [old(7)], nextCursor: null } } });
+
+    await state().findTasks("ACC-7", new AbortController().signal);
+
+    expect(calls[0]!.query.get("q")).toBe("ACC-7");
+    expect(calls[0]!.query.getAll("status")).toEqual([]);
+    expect(state().tasks.map((t) => t.id)).toEqual(["task-1", "old-7"]);
+  });
+
+  it("says why when a search failed, and stays quiet about one that was given up", async () => {
+    mockApi({ "GET /tasks": DOWN });
+    const given = new AbortController();
+
+    const search = state().findTasks("ACC", given.signal);
+    given.abort();
+    await search;
+    expect(state().toasts).toHaveLength(0);
+
+    await state().findTasks("ACC", new AbortController().signal);
+    expect(lastToast()?.message).toBe("Something went wrong on our side. Try again in a moment.");
   });
 });
 

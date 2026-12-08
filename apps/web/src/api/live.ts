@@ -1,0 +1,186 @@
+/**
+ * Live updates: what changes elsewhere (another person, another window, the server) shows up without a reload.
+ *
+ * The event stream says what changed, by id. Each kind of event has one answer here: read that thing again
+ * through its normal endpoint and hand it to the store. So an event can arrive twice, late or in a burst and
+ * the result is the same, and nothing is shown that the person could not read anyway.
+ */
+import { ApiError, type Schemas } from "../lib/api";
+import { useSession } from "../store/useSession";
+import { saving, savesSettled, useStore } from "../store/useStore";
+import {
+  toActivity,
+  toAgents,
+  toApproval,
+  toChat,
+  toChatMessages,
+  toCompany,
+  toIntegration,
+  toSchedule,
+  toSettings,
+  toTaskDetail,
+} from "./adapt";
+import { followStream, type StreamStatus } from "./stream";
+import {
+  fetchAgents,
+  fetchApproval,
+  fetchChat,
+  fetchCompany,
+  fetchIntegrations,
+  fetchSchedules,
+  fetchSettings,
+  fetchTask,
+  fetchTaskCounts,
+} from "./workspace";
+
+/** What an event carries: the id of what changed, or for the activity feed the new line itself. */
+interface EventData {
+  id?: string | null;
+  activity?: Schemas["ActivityEventOut"];
+}
+
+/** Several events about one thing within this time lead to one read. */
+const GATHER_MS = 40;
+
+const store = () => useStore.getState();
+
+/**
+ * Reads a thing again and shows it, unless this browser is saving a change to it: then it waits for the save
+ * (whose reply is at least as new) and reads once more.
+ */
+async function fresh<T>(keys: string[], read: () => Promise<T>, show: (value: T) => void): Promise<void> {
+  for (;;) {
+    await savesSettled(...keys);
+    const value = await read();
+    if (!saving(...keys)) return show(value);
+  }
+}
+
+const refreshTask = (id: string) => async () => {
+  const before = store().tasks.find((task) => task.id === id);
+  await fresh(
+    [`task:${id}`],
+    () => fetchTask(id),
+    (task) => store().receiveTasks([toTaskDetail(task)]),
+  );
+  const after = store().tasks.find((task) => task.id === id);
+  // An agent's counters ("completed today") are the server's: read them again when a task was finished elsewhere.
+  if (after?.status === "completed" && before?.status !== "completed") await refreshAgents();
+};
+
+/** Totals that include the finished tasks this browser has not loaded. */
+const refreshTaskCounts = async () => store().receiveTaskCounts(await fetchTaskCounts());
+
+const refreshApproval = (id: string) => async () => {
+  for (;;) {
+    const approval = await fetchApproval(id);
+    // Deciding and cancelling change the request together with its task, under the task's name.
+    const key = `task:${approval.taskId}`;
+    if (!saving(key)) return store().receiveApprovals([toApproval(approval)]);
+    await savesSettled(key);
+  }
+};
+
+const refreshAgents = () =>
+  fresh(["agent:", "agents:order"], fetchAgents, ({ agents, workflows }) => store().receiveAgents(toAgents(agents, workflows)));
+
+const refreshSchedules = () => fresh(["schedule:"], fetchSchedules, (schedules) => store().receiveSchedules(schedules.map(toSchedule)));
+
+const refreshSettings = () => fresh(["settings"], fetchSettings, (settings) => store().receiveSettings(toSettings(settings)));
+
+const refreshIntegrations = async () => store().receiveIntegrations((await fetchIntegrations()).map(toIntegration));
+
+const refreshCompany = () =>
+  fresh(["company", "department:"], fetchCompany, (company) => {
+    const { user, memberships, companyId } = useSession.getState();
+    const membership = memberships.find((m) => m.company.id === companyId);
+    if (user && membership) store().receiveCompany(toCompany(company, user, membership));
+  });
+
+const refreshChat = (id: string) => async () => {
+  try {
+    await fresh(
+      [`chat:${id}`],
+      () => fetchChat(id),
+      (chat) => store().receiveChat({ ...toChat(chat), messages: toChatMessages(chat.messages) }),
+    );
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 404)) throw error;
+    store().forgetChat(id); // deleted in the meantime
+  }
+};
+
+/** The team changed. When it is about this person (a new role, or removed), their own account is read again. */
+const refreshTeam = (userId: string | undefined) => async () => {
+  store().teamChanged();
+  if (userId && userId === useSession.getState().user?.id) {
+    await useSession.getState().refresh();
+    await refreshCompany();
+  }
+};
+
+/** Keeps one company's screen up to date until `stop` is called. */
+export function followCompany(position: number): () => void {
+  const controller = new AbortController();
+  /** `waiting`: a read is scheduled. `reading`: on its way. `again`: on its way, and another event came. */
+  const reads = new Map<string, "waiting" | "reading" | "again">();
+  /** A read failed, so something on screen may be old. Everything is loaded again when the stream is next up to date. */
+  let behind = false;
+
+  const refresh = (key: string, read: () => Promise<void>, delay = GATHER_MS) => {
+    const state = reads.get(key);
+    if (state === "reading") reads.set(key, "again");
+    if (state) return;
+    reads.set(key, "waiting");
+    setTimeout(() => {
+      if (controller.signal.aborted) return;
+      reads.set(key, "reading");
+      read()
+        .catch(() => {
+          behind = true;
+        })
+        .finally(() => {
+          const again = reads.get(key) === "again";
+          reads.delete(key);
+          if (again) refresh(key, read, 0);
+        });
+    }, delay);
+  };
+
+  const onEvent = (type: string, data: unknown) => {
+    const { id, activity } = (data ?? {}) as EventData;
+    const [family] = type.split(".");
+    if (family === "task" && id) {
+      refresh(`task:${id}`, refreshTask(id));
+      refresh("task-counts", refreshTaskCounts);
+    } else if (family === "approval" && id) refresh(`approval:${id}`, refreshApproval(id));
+    else if (family === "agent" || family === "agents") refresh("agents", refreshAgents);
+    else if (family === "schedule") refresh("schedules", refreshSchedules);
+    else if (family === "company" || family === "department") refresh("company", refreshCompany);
+    else if (family === "settings") refresh("settings", refreshSettings);
+    else if (family === "integration") refresh("integrations", refreshIntegrations);
+    else if (family === "member" || family === "invitation") refresh(`team:${id ?? ""}`, refreshTeam(id ?? undefined));
+    else if (type === "chat.deleted" && id) store().forgetChat(id);
+    else if (family === "chat" && id) refresh(`chat:${id}`, refreshChat(id));
+    else if (type === "activity.created" && activity) store().receiveActivity(toActivity(activity));
+    // Anything else is from a newer server than this page. A reload of the page will know it.
+  };
+
+  const onStatus = (status: StreamStatus) => {
+    if (controller.signal.aborted) return;
+    store().setLive(status);
+    if (status === "live" && behind) {
+      behind = false;
+      store().reload();
+    }
+    // The server refused the stream: signed out, or no longer in this company. The account knows which.
+    if (status === "ended") void useSession.getState().refresh();
+  };
+
+  void followStream({ after: position, onEvent, onReset: () => store().reload(), onStatus, signal: controller.signal });
+
+  return () => {
+    controller.abort();
+    store().setLive("off");
+  };
+}

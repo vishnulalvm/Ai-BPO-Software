@@ -4,6 +4,7 @@
  */
 import type { WorkspaceReplies } from "../api/adapt";
 import type { Schemas } from "../lib/api";
+import type { Call } from "./api";
 
 const AT = "2026-12-01T06:00:00Z";
 
@@ -156,11 +157,14 @@ export const USAGE: Schemas["UsageOut"] = {
 /** A company with one of everything. */
 export const replies = (): WorkspaceReplies =>
   structuredClone({
+    position: 0,
     company: COMPANY,
     settings: SETTINGS,
     agents: [AGENT],
     workflows: [WORKFLOW],
     tasks: [TASK],
+    olderTasks: null,
+    taskCounts: [{ agentId: TASK.agentId, status: TASK.status, count: 1 }],
     approvals: [APPROVAL],
     activity: [
       {
@@ -207,11 +211,14 @@ export const replies = (): WorkspaceReplies =>
 
 /** What a company created a minute ago has: itself, default settings and nothing else. */
 export const emptyReplies = (): WorkspaceReplies => ({
+  position: 0,
   company: { ...COMPANY, industry: "", location: "", departments: [] },
   settings: { ...SETTINGS, approvalRules: [], monthlyActionLimit: null },
   agents: [],
   workflows: [],
   tasks: [],
+  olderTasks: null,
+  taskCounts: [],
   approvals: [],
   activity: [],
   integrations: [],
@@ -222,15 +229,37 @@ export const emptyReplies = (): WorkspaceReplies => ({
 
 const page = <T>(items: T[]) => ({ items, nextCursor: null });
 
-/** Routes for `mockApi` that answer every read the app makes on load. */
+/**
+ * Routes for `mockApi` that answer every read the app makes on load. The task and approval lists answer the
+ * filters the app sends (`status`, `q`, `taskId`), as the API does.
+ */
 export function workspaceRoutes(data: WorkspaceReplies = replies()) {
+  const tasks = ({ query }: Call) => {
+    const statuses = query.getAll("status");
+    const text = query.get("q")?.toLowerCase();
+    const found = data.tasks
+      .filter((task) => statuses.length === 0 || statuses.includes(task.status))
+      .filter((task) => !text || `${task.ref} ${task.title}`.toLowerCase().includes(text));
+    // Only the list of finished tasks is read a page at a time.
+    const paged = statuses.includes("completed") && !text;
+    return { body: { items: found, nextCursor: paged ? data.olderTasks : null } };
+  };
+  const approvals = ({ query }: Call) => ({
+    body: page(
+      data.approvals
+        .filter((approval) => !query.get("status") || approval.status === query.get("status"))
+        .filter((approval) => !query.get("taskId") || approval.taskId === query.get("taskId")),
+    ),
+  });
   return {
+    "GET /stream/position": { body: { position: data.position } },
     "GET /company": { body: data.company },
     "GET /settings": { body: data.settings },
     "GET /agents": { body: data.agents },
     "GET /workflows": { body: data.workflows },
-    "GET /tasks": { body: page(data.tasks) },
-    "GET /approvals": { body: page(data.approvals) },
+    "GET /tasks": tasks,
+    "GET /tasks/summary": { body: { counts: data.taskCounts } },
+    "GET /approvals": approvals,
     "GET /activity": { body: page(data.activity) },
     "GET /integrations": { body: data.integrations },
     "GET /usage": { body: data.usage },

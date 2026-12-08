@@ -40,7 +40,7 @@ import {
 } from "@dnd-kit/core";
 import { horizontalListSortingStrategy, SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { useMemo, useState, type PointerEventHandler, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type PointerEventHandler, type ReactNode } from "react";
 import { AGENT_ICONS } from "../components/Badges";
 import { EmptyState } from "../components/Common";
 import { NewTaskModal } from "../components/NewTaskModal";
@@ -50,12 +50,12 @@ import { TaskList } from "../components/TaskList";
 import { Button, IconButton } from "../components/ui/Button";
 import { SearchInput } from "../components/ui/Fields";
 import { Menu } from "../components/ui/Menu";
-import { cn, isToday, pluralize } from "../lib/format";
+import { cn, count, isToday, pluralize } from "../lib/format";
 import { navigate } from "../lib/route";
-import { byBoardOrder, HUES, isOpen, taskRef } from "../lib/selectors";
+import { byBoardOrder, CLOSED_STATUSES, HUES, isOpen, taskRef } from "../lib/selectors";
 import { useCan } from "../store/useSession";
 import { useStore } from "../store/useStore";
-import type { Agent, Approval, Task } from "../types";
+import type { Agent, Approval, Task, TaskStatus } from "../types";
 
 type Filter = "all" | "running" | "approval" | "failed" | "done";
 
@@ -123,6 +123,7 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
   const agents = useStore((s) => s.agents);
   const tasks = useStore((s) => s.tasks);
   const approvals = useStore((s) => s.approvals);
+  const taskCounts = useStore((s) => s.taskCounts);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>(initialFilter && initialFilter in MATCH ? (initialFilter as Filter) : "all");
   const [adding, setAdding] = useState<{ agentId?: string; repeat?: "day" } | null>(null);
@@ -148,6 +149,28 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
   );
 
   const enabled = useMemo(() => agents.filter((a) => a.enabled), [agents]);
+
+  // Finished tasks older than the loaded ones: the server finds them when the person searches, and the
+  // next page loads when they ask for it.
+  const olderTasks = useStore((s) => s.olderTasks);
+  const loadOlderTasks = useStore((s) => s.loadOlderTasks);
+  const findTasks = useStore((s) => s.findTasks);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const loadedFinished = tasks.filter((t) => !isOpen(t)).length;
+  const allFinished = Math.max(
+    loadedFinished,
+    taskCounts.filter((c) => CLOSED_STATUSES.includes(c.status)).reduce((sum, c) => sum + c.count, 0),
+  );
+  useEffect(() => {
+    const text = query.trim();
+    if (text.length < 2 || !olderTasks) return;
+    const search = new AbortController();
+    const timer = setTimeout(() => void findTasks(text, search.signal), 300);
+    return () => {
+      clearTimeout(timer);
+      search.abort();
+    };
+  }, [query, olderTasks, findTasks]);
   const visibleTasks = useMemo(() => tasks.filter((t) => enabled.some((a) => a.id === t.agentId)), [tasks, enabled]);
 
   const approvalByTask = useMemo(() => {
@@ -156,14 +179,21 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
     return map;
   }, [approvals]);
 
+  const openCount = visibleTasks.filter(isOpen).length;
+  // Every open task is loaded, so those are counted here. Of the finished ones only the newest are loaded:
+  // their totals are the server's (and never less than what is on screen, while a new count is on its way).
+  const closedCount = (status: TaskStatus) =>
+    Math.max(
+      visibleTasks.filter((t) => t.status === status).length,
+      taskCounts.filter((c) => c.status === status && enabled.some((a) => a.id === c.agentId)).reduce((sum, c) => sum + c.count, 0),
+    );
   const counts: Record<Filter, number> = {
-    all: visibleTasks.length,
+    all: openCount + CLOSED_STATUSES.reduce((sum, status) => sum + closedCount(status), 0),
     running: visibleTasks.filter(MATCH.running).length,
     approval: visibleTasks.filter(MATCH.approval).length,
     failed: visibleTasks.filter(MATCH.failed).length,
-    done: visibleTasks.filter(MATCH.done).length,
+    done: closedCount("completed"),
   };
-  const openCount = visibleTasks.filter(isOpen).length;
   const doneToday = visibleTasks.filter((t) => t.status === "completed" && isToday(t.updatedAt)).length;
 
   const narrowed = Boolean(query.trim()) || filter !== "all";
@@ -348,6 +378,24 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
               {draggingTask && <CardPreview taskId={draggingTask} approvalByTask={approvalByTask} />}
             </DragOverlay>
           </DndContext>
+        </div>
+      )}
+
+      {olderTasks && (
+        <div className="mt-auto flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t border-line bg-surface px-4 py-2 sm:px-6">
+          <p className="text-caption text-ink-2">
+            Showing the newest {count(loadedFinished)} of {pluralize(allFinished, "finished task")}.
+          </p>
+          <Button
+            size="sm"
+            disabled={loadingOlder}
+            onClick={() => {
+              setLoadingOlder(true);
+              void loadOlderTasks().finally(() => setLoadingOlder(false));
+            }}
+          >
+            {loadingOlder ? "Loading…" : "Show older tasks"}
+          </Button>
         </div>
       )}
 

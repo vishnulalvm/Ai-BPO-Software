@@ -2,6 +2,9 @@ import type { Agent, AgentHue, AgentStatus, ApprovalPolicy, ModelProvider, Prior
 
 export const OPEN_STATUSES: TaskStatus[] = ["queued", "running", "waiting_approval", "paused", "failed"];
 
+/** Finished for good. There can be many, so the board loads the newest and asks for older ones on request. */
+export const CLOSED_STATUSES: TaskStatus[] = ["completed", "rejected", "cancelled"];
+
 export const isOpen = (task: Task) => OPEN_STATUSES.includes(task.status);
 
 /** What to call a task in front of people: "ACC-7842", never a database id when a reference exists. */

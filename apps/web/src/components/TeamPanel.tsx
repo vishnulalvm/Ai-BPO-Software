@@ -126,6 +126,8 @@ export function TeamPanel() {
   // Bumped after every change, so the lists always show what the server holds.
   const [version, setVersion] = useState(0);
   const reload = () => setVersion((v) => v + 1);
+  // Someone else changed the team (or joined it): load the lists again.
+  const changedElsewhere = useStore((s) => s.teamChanges);
 
   useEffect(() => {
     let stale = false;
@@ -135,7 +137,7 @@ export function TeamPanel() {
     return () => {
       stale = true;
     };
-  }, [canManage, version]);
+  }, [canManage, version, changedElsewhere]);
 
   if (!membership || !me) return null;
   const myRole = membership.role;

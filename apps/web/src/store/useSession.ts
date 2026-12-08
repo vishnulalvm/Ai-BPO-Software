@@ -26,6 +26,8 @@ interface SessionState {
   account: AccountActions | null;
 
   load: () => Promise<void>;
+  /** Reads the account again without leaving the screen: a role changed, or a company was left. */
+  refresh: () => Promise<void>;
   switchCompany: (companyId: string) => void;
   createCompany: (name: string) => Promise<Membership>;
   setAccount: (account: AccountActions | null) => void;
@@ -77,6 +79,19 @@ export const useSession = create<SessionState>()((set, get) => ({
       set({ status: "ready", user: me.user, memberships: me.memberships, companyId });
     } catch (error) {
       set({ status: "failed", error: errorMessage(error), errorCode: error instanceof ApiError ? error.code : null });
+    }
+  },
+
+  refresh: async () => {
+    if (get().status !== "ready") return;
+    try {
+      const me = await unwrap(client.GET("/api/v1/me"));
+      const companyId = pick(me.memberships, get().companyId);
+      setApiCompany(companyId);
+      remember(companyId);
+      set({ user: me.user, memberships: me.memberships, companyId });
+    } catch {
+      // Not now. The next request says so if the session itself is gone.
     }
   },
 

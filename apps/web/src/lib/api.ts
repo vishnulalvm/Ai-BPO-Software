@@ -45,17 +45,26 @@ export function setApiCompany(id: string | null) {
   companyId = id;
 }
 
+const ORIGIN = globalThis.location?.origin ?? "";
+
+/** Who is asking and for which company. The token is fetched fresh: it lasts about a minute. */
+export async function authHeaders(): Promise<Record<string, string>> {
+  const token = await tokenSource();
+  return { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(companyId ? { "X-Company-ID": companyId } : {}) };
+}
+
+/** The full address of an API path, for the one request the typed client cannot make: the event stream. */
+export const apiUrl = (path: `/api/v1/${string}`) => `${ORIGIN}${path}`;
+
 export const client = createClient<paths>({
-  baseUrl: globalThis.location?.origin ?? "",
+  baseUrl: ORIGIN,
   // Looked up on every call, not once at start-up, so tests can replace `fetch`.
   fetch: (request) => globalThis.fetch(request),
 });
 
 client.use({
   async onRequest({ request }) {
-    const token = await tokenSource();
-    if (token) request.headers.set("Authorization", `Bearer ${token}`);
-    if (companyId) request.headers.set("X-Company-ID", companyId);
+    for (const [name, value] of Object.entries(await authHeaders())) request.headers.set(name, value);
     return request;
   },
 });

@@ -10,6 +10,7 @@ import { CHAT_DETAIL, TASK_DETAIL, replies } from "../test/replies";
 import { toWorkspace } from "./adapt";
 
 const state = () => useStore.getState();
+const NO_APPROVALS = { body: { items: [], nextCursor: null } };
 
 beforeEach(() => {
   const own = signInAs("manager");
@@ -21,7 +22,7 @@ beforeEach(() => {
 
 describe("task log", () => {
   it("loads when the task is opened and shows the task by its reference", async () => {
-    const calls = mockApi({ "GET /tasks/task-1": { body: TASK_DETAIL } });
+    const calls = mockApi({ "GET /tasks/task-1": { body: TASK_DETAIL }, "GET /approvals": NO_APPROVALS });
     state().openTask("task-1");
 
     renderWithQueries(<TaskDetailDrawer />);
@@ -31,7 +32,7 @@ describe("task log", () => {
     expect(await within(drawer).findByText("Task created from an email")).toBeInTheDocument();
     expect(within(drawer).getByText(/^2\s+events$/)).toBeInTheDocument();
     expect(within(drawer).queryByRole("status")).not.toBeInTheDocument();
-    expect(calls).toHaveLength(1);
+    expect(calls.map((call) => call.path).sort()).toEqual(["/approvals", "/tasks/task-1"]);
   });
 
   it("is not fetched for a task that an action just brought back whole", async () => {
@@ -81,6 +82,7 @@ describe("task log", () => {
     mockApi({
       "GET /tasks/task-1": () =>
         down ? problem(404, "not-found", "We couldn't find that. It may have been removed.") : { body: TASK_DETAIL },
+      "GET /approvals": NO_APPROVALS,
     });
     state().openTask("task-1");
 

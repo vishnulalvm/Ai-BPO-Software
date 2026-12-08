@@ -136,6 +136,46 @@ function AccountMenu() {
   );
 }
 
+/**
+ * Says whether changes made elsewhere are arriving. Quiet while they are: a dot. A lost connection is named,
+ * because the screen may then be behind.
+ */
+function LiveStatus() {
+  const live = useStore((s) => s.live);
+  if (live === "live") {
+    return (
+      <span role="status" title="Live: changes show up as they happen" className="flex size-6 items-center justify-center max-sm:hidden">
+        <span aria-hidden="true" className="size-2 rounded-full bg-ok" />
+        <span className="sr-only">Live</span>
+      </span>
+    );
+  }
+  if (live === "retrying") {
+    return (
+      <span
+        role="status"
+        className="flex h-8 items-center gap-2 rounded-md bg-warn-soft px-3 text-caption font-medium whitespace-nowrap text-warn"
+      >
+        <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-warn" />
+        Reconnecting…
+      </span>
+    );
+  }
+  if (live === "ended") {
+    return (
+      <button
+        type="button"
+        onClick={() => window.location.reload()}
+        title="Changes made elsewhere are not arriving. Reload the page to see them."
+        className="flex h-8 items-center gap-2 rounded-md bg-warn-soft px-3 text-caption font-medium whitespace-nowrap text-warn transition-colors hover:bg-warn-soft/70"
+      >
+        Reload to see changes
+      </button>
+    );
+  }
+  return null;
+}
+
 export function Header({ page }: { page: PageId }) {
   const membership = useMembership();
   const company = membership?.company.name ?? "Opsdesk";
@@ -156,6 +196,7 @@ export function Header({ page }: { page: PageId }) {
       <Tabs page={page} />
 
       <div className="ms-auto flex items-center gap-2">
+        <LiveStatus />
         {pending > 0 && (
           <a
             href={href("/board?filter=approval")}

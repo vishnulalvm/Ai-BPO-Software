@@ -45,7 +45,7 @@ Storage key: `{companyId}/{yyyy}/{mm}/{attachmentId}/{safeName}`.
 1. `attachments` table (status: uploading/scanning/ready/rejected), storage backends, presign endpoints.
 2. Frontend upload component with progress; replace metadata-only attachments.
 3. Processing activity: MIME check, scan (stub locally), text extraction, page thumbnails (optional).
-4. Expose to agent tools: `read_attachment`, `extract_invoice` (LangGraph graph from Phase 09).
+4. Expose to agent tools: `read_attachment`, `extract_invoice` (a step of the Phase 09 runtime).
 5. Indian invoice specifics: GSTIN validation (checksum), HSN codes, CGST/SGST/IGST split, amount-in-words check.
 6. Retention policy setting per company.
 

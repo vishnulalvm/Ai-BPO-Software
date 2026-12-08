@@ -31,7 +31,7 @@ Turn the Opsdesk frontend prototype into a production system where AI agents rea
   (RLS per    (cache,    (S3 / R2,       |
    tenant,    limits;    local disk     Temporal worker (apps/api, own process)
    events)    not yet)   in dev)         |  activities
-                                         ├─ LangGraph agent runtime ── Claude / OpenAI / Gemini
+                                         ├─ Agent runtime (own loop) ── Claude / OpenAI / Gemini
                                          ├─ Cloud connectors (Gmail, Sheets, Excel, CRM)
                                          └─ Connector gateway ⇄ Local connector (apps/connector)
                                                                    on customer LAN: Tally, folders, ERP
@@ -46,7 +46,7 @@ Turn the Opsdesk frontend prototype into a production system where AI agents rea
 | D3 | Database | **PostgreSQL 15+** (15 installed locally; managed 16/17 in prod is compatible) | JSONB for workflow graphs, row-level security for tenants, LISTEN/NOTIFY | MySQL, MongoDB |
 | D4 | ORM / migrations | **SQLAlchemy 2.0 (async)** + **Alembic** | Industry standard, typed, mature | SQLModel (thin layer, less control), Tortoise |
 | D5 | Durable execution | **Temporal** | Retries, timers, human-in-the-loop waits, pause/resume as signals. Matches the task model exactly | Celery (no durable state), Prefect/Airflow (batch-oriented), Inngest (hosted-first) |
-| D6 | Agent reasoning | **LangGraph** inside Temporal activities | Graph-based, tool calling, checkpoints, multi-provider | Raw SDK loops (more code), CrewAI (less control) |
+| D6 | Agent reasoning | The providers' **official SDKs** behind one interface of ours, and our own loop, inside Temporal activities (changed in Phase 09, D1; was LangGraph) | A step is one question with a few lookups. The providers differ where a wrapper hides it: thinking, refusals, caching, guaranteed shapes | LangGraph and LangChain clients (a framework for a loop of 30 lines), LiteLLM, CrewAI |
 | D7 | Frontend server state | **TanStack Query** + generated client (`openapi-typescript` + `openapi-fetch`) | Caching, optimistic updates, retries; types cannot drift from backend | RTK Query, SWR |
 | D8 | Client state | **Zustand** kept for UI-only state | Already in place | — |
 | D9 | Live updates | **Server-Sent Events**, fanned out between API processes by PostgreSQL `LISTEN/NOTIFY` (Phase 07, D1) | One-way server→client is all we need; works through proxies; simple; no extra service | WebSockets (bidirectional not needed yet), Redis Pub/Sub (one more service to run) |
@@ -106,7 +106,7 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 | 06 | [Mutations](06-mutations.md) | 05 | All actions persist server-side | ✅ Done |
 | 07 | [Real-time updates](07-realtime.md) | 06 | Live board/drawer via SSE | ✅ Done |
 | 08 | [Workflow engine](08-workflow-engine.md) | 06, 07 | Builder graphs run in Temporal | Done |
-| 09 | [Agent runtime](09-agent-runtime.md) | 08 | LLM-powered steps | Proposed |
+| 09 | [Agent runtime](09-agent-runtime.md) | 08 | LLM-powered steps | Done |
 | 10 | [Chat](10-chat.md) | 09 | Real agent conversations | Proposed |
 | 11 | [Files and documents](11-files-documents.md) | 06 | Uploads, extraction | Proposed |
 | 12 | [Cloud integrations](12-cloud-integrations.md) | 08 | Gmail, Sheets, Excel, CRM | Proposed |
@@ -129,7 +129,8 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | What | Why it is blocked | Where |
 | --- | --- | --- |
 | Create the Clerk application, add its keys, add the three session-token claims | Needs a Clerk account. Until then sign-in has never run against Clerk, and Phase 04 stays In progress | [04](04-auth-tenancy.md), section 9 |
-| Push the branches and open pull requests | Nothing is on GitHub. Eight phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
+| Push the branches and open pull requests | Nothing is on GitHub. Nine phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
+| Add a provider key to `apps/api/.env` (`OPSDESK_ANTHROPIC_API_KEY`) and restart the worker | No agent has called a real model yet: there is no key on the development machine | [09](09-agent-runtime.md), Not verified |
 | Decide who may create a company | Today anyone who can sign in can. Needed before a public launch | Phase 15 |
 
 **Not verified yet**
@@ -138,6 +139,7 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | --- | --- | --- |
 | The real Clerk token against `core/auth.py`, Clerk's sign-in screens in the app, the invitation email call | Tests with locally signed tokens and the documented claims | The owner's Clerk keys exist: sign in, invite a second address, then add a Playwright sign-in test with `@clerk/testing` and set Phase 04 to Done |
 | The CI workflow on GitHub: the API job's database (Phases 03 and 04), the web job's PostgreSQL service, uv, role password and contract check (Phase 05), the end-to-end tests that load the demo company before each run (Phase 06), and the Temporal CLI that the web job installs and the SDK's test server that the API job downloads (Phase 08) | `just ci` runs the same steps locally and passes | The first push |
+| A real AI provider: Claude, OpenAI and Gemini through their SDKs, the model ids and prices in `runtime/registry.py`, and the evals (Phase 09) | Each adapter against the provider's documented wire format; the whole path, worker included, against a local stand-in for the Messages API. `just evals` is skipped without a key | The owner's provider key exists: run a task, then `just evals` |
 | Temporal Cloud, and a worker restarted by hand in the middle of a run (Phase 08) | Tests against Temporal's test server and the local dev server; a terminated execution is picked up again | A staging environment exists (Phase 18) |
 | Live updates behind a corporate proxy and in the Tauri webview (Phase 07) | The stream is plain HTTP with a ping every 15 seconds; tested in Chromium against the real API | A customer network or the desktop shell (Phase 19) exists to try it in |
 
@@ -145,14 +147,19 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 
 | What | Phase |
 | --- | --- |
-| Tasks run, and no step does real work: actions, messages, notifications and loops say "Not run", conditions take the first branch | 09 (agent runtime), 12 and 13 (tools), 16 (notifications) |
-| An agent runs all its tasks at once: no limit per agent or per company | 09 |
+| Agents reach nothing outside Opsdesk: they read the task and other tasks, draft messages into the task's result, and send, post or save nothing. The standard workflow's "Save the result" step can only say what is missing | 12 and 13 (connections) |
+| Notification and loop steps say "Not run" | 16 (notifications); loops are open |
+| A message set to "Send after approval" asks before the draft is written | 12 |
+| The record of model calls (`model_calls`) has no screen and no retention rule | 17 |
+| A worker makes four model calls at a time; no limit per agent or per company, and the monthly action limit in Settings is not enforced | 15 |
+| The key that encrypts companies' provider keys is an environment variable, not in a KMS | 18 |
+| A provider key is not tried when it is saved; a wrong one shows on the first task | Open |
 | The approver named on an approval step is not used: any member who may decide can | 14 |
 | Webhook and event triggers (a new email, a file, a sheet row) | 12, 13 |
 | Long-waiting runs need continue-as-new, and changes to the workflow code need replay tests, before real customers have runs that last months | 18 |
 | Finished tasks load a page at a time and long lists are not virtualised | When lists grow |
 | Agents answer in chat with one fixed line. Typing indicators and streamed answers (moved from Phase 07) | 10 |
-| File attachments on tasks and chat messages are names only. A chat message shows its files until the page reloads | 11 |
+| File attachments on tasks and chat messages are names only, so an agent cannot read a document. A chat message shows its files until the page reloads | 11 |
 | Integrations cannot be connected or changed from the app | 12 |
 | Agents cannot be deleted, only switched off. Sign-ins are not written to the activity feed (role changes, removals and invitations are) | 14 |
 | Invitation emails come from Clerk and do not name the company or the inviter | 16 |

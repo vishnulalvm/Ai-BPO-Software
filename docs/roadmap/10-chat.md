@@ -22,7 +22,7 @@ The Chat screen becomes a real conversation: the user messages one or more agent
 
 ## 3. Tech stack
 
-- LangGraph conversational graph with checkpointer (`langgraph-checkpoint-postgres`) keyed by chat id.
+- LangGraph conversational graph with checkpointer (`langgraph-checkpoint-postgres`) keyed by chat id. Phase 09 did not take LangGraph (its D1): decide again here, and use the runtime's `ChatModel` and `ModelRouter` either way.
 - Streaming: LLM token stream → API → SSE (`chat.token` events) or a dedicated streaming response (`text/event-stream`) for the request.
 - Frontend: existing `Chat.tsx`; incremental rendering; Markdown rendering via `react-markdown` + sanitisation.
 

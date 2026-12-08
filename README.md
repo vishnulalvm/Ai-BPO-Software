@@ -2,7 +2,7 @@
 
 A desktop-first platform where AI agents run business operations (accounts, sales, purchasing, inventory, support) for a company, and people approve the risky actions.
 
-**Current state: tasks run through their agent's workflow; no step does real work yet.** The web app loads a company's agents, tasks, approvals and settings from the API and PostgreSQL, and every action (approve, create a task, send a chat message, edit an agent or a setting) is saved there. A worker runs each task through the workflow drawn in the Agent Builder, in Temporal: it follows the steps and branches, waits for approval where the workflow asks for it, waits out delays, and hands the task to the next agent. The steps that need a tool or an AI model say "Not run" and the run goes on: no agent calls an AI model and nothing connects to Gmail, Tally or other systems yet. A sample company, **Northstar Distribution**, comes with the seed. The plan to make it fully functional is in [`docs/roadmap/`](docs/roadmap/00-architecture.md).
+**Current state: agents work on tasks with an AI model, and reach nothing outside the app yet.** The web app loads a company's agents, tasks, approvals and settings from the API and PostgreSQL, and every action (approve, create a task, send a chat message, edit an agent or a setting) is saved there. A worker runs each task through the workflow drawn in the Agent Builder, in Temporal: it follows the steps and branches, waits for approval where the workflow asks for it, waits out delays, and hands the task to the next agent. Actions, messages and conditions are done by the agent's AI model (Claude, OpenAI or Gemini) once the worker has a provider key; without one those steps say "Not run" with the reason and the run goes on. Nothing connects to Gmail, Tally or other systems yet, so an agent reads the task and drafts, and sends or posts nothing. A sample company, **Northstar Distribution**, comes with the seed. The plan to make it fully functional is in [`docs/roadmap/`](docs/roadmap/00-architecture.md).
 
 ## Quick start
 
@@ -38,6 +38,8 @@ just worker     # the worker that runs the tasks
 ```
 
 Without them everything else works: tasks are saved and wait in the queue, and the app says "Agents are not working right now." They start when the worker is back.
+
+For agents to call an AI model, add an account key for a provider to `apps/api/.env` (`OPSDESK_ANTHROPIC_API_KEY`, `OPSDESK_OPENAI_API_KEY` or `OPSDESK_GEMINI_API_KEY`; see `apps/api/.env.example`) and restart `just worker`. Without a key, Settings, AI providers says what is missing and the steps that need a model say "Not run". A company can also pay its providers itself: choose "Bring your own key" under Usage and billing and save the key under AI providers. It is stored encrypted and never shown again.
 
 ### Sign-in (optional)
 
@@ -80,10 +82,11 @@ Roles: **owner** (everything, including billing and deleting the company), **adm
 | `just typecheck` | TypeScript and mypy checks                                   |
 | `just test`      | Unit tests (Vitest and pytest). pytest uses `opsdesk_test`   |
 | `just e2e`       | End-to-end tests (Playwright): the production build against the API and the `opsdesk_e2e` database |
+| `just evals`     | Give a real AI model sample steps and check its answers. Costs money; needs a provider key in `apps/api/.env`, skipped without one |
 | `just build`     | Production build to `apps/web/dist`                          |
 | `just ci`        | Everything CI runs, in order                                 |
 
-The first `just e2e` needs the test browser: `pnpm --filter @opsdesk/web exec playwright install --only-shell chromium`. Playwright starts its own API on port 8010 with the development sign-in, its own Temporal server on port 7243 (so it needs the Temporal CLI) and a worker, and loads the demo company into `opsdesk_e2e` each time, so it does not touch your `opsdesk` database or a running `just api`, `just temporal` or `just worker`.
+The first `just e2e` needs the test browser: `pnpm --filter @opsdesk/web exec playwright install --only-shell chromium`. Playwright starts its own API on port 8010 with the development sign-in, its own Temporal server on port 7243 (so it needs the Temporal CLI), a worker and a stand-in for the AI provider on port 8012 (no test calls a real one or uses a key from your `.env`), and loads the demo company into `opsdesk_e2e` each time, so it does not touch your `opsdesk` database or a running `just api`, `just temporal` or `just worker`.
 
 ## Repository layout
 
@@ -141,7 +144,7 @@ lefthook.yml          Pre-commit hooks (Prettier, ESLint)
 
 ## Stack
 
-React 19, TypeScript (strict), Vite 8, Tailwind CSS 4, Zustand, TanStack Query, openapi-fetch with types from openapi-typescript, React Flow (`@xyflow/react`), dnd-kit, Lucide icons, Geist fonts. Sign-in: Clerk. Backend: Python 3.12, FastAPI, Pydantic, structlog, PostgreSQL with row-level security, SQLAlchemy 2 (async, asyncpg), Alembic, PyJWT, Temporal (Python SDK). Tooling: pnpm and uv workspaces, ESLint, Prettier, Ruff, mypy, Vitest, pytest, Playwright, lefthook, GitHub Actions.
+React 19, TypeScript (strict), Vite 8, Tailwind CSS 4, Zustand, TanStack Query, openapi-fetch with types from openapi-typescript, React Flow (`@xyflow/react`), dnd-kit, Lucide icons, Geist fonts. Sign-in: Clerk. Backend: Python 3.12, FastAPI, Pydantic, structlog, PostgreSQL with row-level security, SQLAlchemy 2 (async, asyncpg), Alembic, PyJWT, Temporal (Python SDK), the Anthropic, OpenAI and Google Gen AI SDKs. Tooling: pnpm and uv workspaces, ESLint, Prettier, Ruff, mypy, Vitest, pytest, Playwright, lefthook, GitHub Actions.
 
 TypeScript 7 runs `tsc`. Because typescript-eslint does not support TypeScript 7 yet, the `typescript` package in `apps/web` is aliased to `@typescript/typescript6` for tooling, and TypeScript 7 is installed as `@typescript/native`. Remove the alias once typescript-eslint supports TypeScript 7.
 
@@ -155,13 +158,17 @@ The board loads every open task and the newest 100 finished ones. Older ones loa
 
 A task is one run in Temporal. The API never calls Temporal: an action leaves a note in the database, in the same transaction as the change, and the worker starts or wakes the task's run. The run reads the task from the database after everything it does, so a pause, a cancel or a decision takes effect at once, and a run that is lost goes on from the task's list of steps. Pausing stops a task after the step that is at work. In local development the worker waits 2 seconds before each working step (`OPSDESK_ENGINE_STEP_SECONDS`), so a run can be followed on the board. Details: [`docs/roadmap/08-workflow-engine.md`](docs/roadmap/08-workflow-engine.md).
 
+## Agents and AI models
+
+An action, a message and a condition are each one question to the agent's model: who the agent is, the task, what earlier steps found, and the step to do. The answer has a fixed shape and becomes the step's line, rows in the task's table, the outcome of a check and the task's result. The model can look up the company's other tasks and nothing else. A call that fails is tried again, then with a second model of the same provider; if that fails too the task is failed with a reason and can be retried. Every call is recorded in the company's own rows (`model_calls`: prompt, answer, tokens, cost, time). Text that comes from a task or a lookup is marked as content, and the model is told that orders inside it do not count. Details: [`docs/roadmap/09-agent-runtime.md`](docs/roadmap/09-agent-runtime.md).
+
 ## What is mocked today
 
-- **Agents and tasks:** a task runs through its workflow, and the steps that need a tool or an AI model say "Not run" (Phases 09, 12 and 13). Conditions take their first branch.
+- **Agents and tasks:** agents read tasks and write; they cannot open a document, a mailbox or the books, and a drafted message is not sent (Phases 11, 12 and 13). Notification and loop steps say "Not run".
 - **Chat:** your message and the tasks it makes are saved. The agent's answer is one fixed line (Phase 10). Attached files are saved as names only (Phase 11).
 - **Approvals:** the decision is saved and the run goes on or ends. Nothing is posted, paid or sent.
-- **Integrations and AI providers:** status labels only. No connection, no API keys.
+- **Integrations:** status labels only. No connection.
 
 ## Roadmap
 
-Start with [`docs/roadmap/00-architecture.md`](docs/roadmap/00-architecture.md). Each phase has its own document, and phases are delivered one at a time. The target stack is FastAPI, PostgreSQL, Temporal and LangGraph behind this frontend. `FUTURE_IMPLEMENTATION.md` is the earlier sketch that the roadmap replaces.
+Start with [`docs/roadmap/00-architecture.md`](docs/roadmap/00-architecture.md). Each phase has its own document, and phases are delivered one at a time. The target stack is FastAPI, PostgreSQL, Temporal and the AI providers' own SDKs behind this frontend. `FUTURE_IMPLEMENTATION.md` is the earlier sketch that the roadmap replaces.

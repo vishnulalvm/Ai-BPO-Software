@@ -29,7 +29,7 @@ We can see what the system is doing, find and fix problems fast, and the platfor
 | Instrumentation | **OpenTelemetry** (FastAPI, SQLAlchemy, httpx, Temporal interceptors, browser SDK) |
 | Backend for traces/metrics/logs | **Grafana Cloud** (free tier; Tempo, Loki, Prometheus) or Honeycomb/Datadog |
 | Errors | **Sentry** (React + Python) |
-| LLM tracing | **Langfuse** (from Phase 09) |
+| LLM tracing | The `model_calls` table (Phase 09, D2: prompts stay in the company's own rows). An export to Langfuse or OpenTelemetry is optional |
 | Uptime | Better Stack / UptimeRobot |
 | Rate limiting | Redis-based limiter (`limits` / `slowapi`) per user, company, IP |
 | Scanning | GitHub Dependabot, **CodeQL**, `pip-audit`, `pnpm audit`, **Trivy** for images, **gitleaks** for secrets |
@@ -40,7 +40,7 @@ We can see what the system is doing, find and fix problems fast, and the platfor
 ```
 apps/* ──OTLP──▶ OpenTelemetry Collector ──▶ Grafana Cloud (traces, metrics, logs)
 apps/* ──▶ Sentry (errors, releases, source maps)
-Worker LLM calls ──▶ Langfuse
+Worker LLM calls ──▶ model_calls (PostgreSQL)
 Alerts: SLO burn rate (API 99.9% availability, p95 < 500 ms), workflow failure spikes, DLQ size
 ```
 
@@ -66,7 +66,7 @@ Alerts: SLO burn rate (API 99.9% availability, p95 < 500 ms), workflow failure s
 
 ## 7. Dependencies and prerequisites
 
-- Accounts: Sentry, Grafana Cloud, Langfuse.
+- Accounts: Sentry, Grafana Cloud.
 
 ## 8. Scalability and extensions
 

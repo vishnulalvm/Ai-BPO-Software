@@ -87,6 +87,23 @@ class IdentityService:
         log.info("user_created", user_id=str(user.id))
         return user
 
+    async def local_sign_in(self, principal: Principal) -> User:
+        """The user with the development sign-in's email, created when missing.
+
+        The row is found by email and never linked to a provider account, so the same person can sign in
+        through the real provider later.
+        """
+        assert principal.email is not None
+        user = await self.users.get_by_email(principal.email)
+        if user is None:
+            name = principal.email.partition("@")[0]
+            await self.session.execute(
+                insert(User).values(id=uuid7(), email=principal.email, name=name).on_conflict_do_nothing()
+            )
+            user = await self.users.get_by_email(principal.email)
+            assert user is not None
+        return user
+
     async def accept_invitations(self, user: User, principal: Principal) -> int:
         """Join every company that invited this person's verified address. Returns how many were joined."""
         if not (principal.email and principal.email_verified):

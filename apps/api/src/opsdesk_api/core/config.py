@@ -46,6 +46,11 @@ class Settings(BaseSettings):
         default=None, description="Optional. When set, Clerk emails people who are invited to a company."
     )
     app_url: str = Field(default="http://localhost:5173", description="Where the web app is served.")
+    dev_login_email: str | None = Field(
+        default=None,
+        description="Local development without an identity provider: every request with no token acts as the "
+        "person with this email. Refused outside the local and test environments.",
+    )
 
     @property
     def docs_enabled(self) -> bool:
@@ -76,6 +81,11 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_production(self) -> Self:
+        # First, so that nothing else in a deployed configuration can hide it.
+        if self.dev_login_email and self.env not in ("local", "test"):
+            raise ValueError("OPSDESK_DEV_LOGIN_EMAIL is for local development only. Remove it.")
+        if self.dev_login_email and self.auth_issuer:
+            raise ValueError("Set OPSDESK_DEV_LOGIN_EMAIL or OPSDESK_AUTH_ISSUER, not both")
         if self.env in ("staging", "production") and "*" in self.cors_origins:
             raise ValueError("A wildcard CORS origin is not allowed in staging or production")
         if self.env in ("staging", "production") and "database_url" not in self.model_fields_set:

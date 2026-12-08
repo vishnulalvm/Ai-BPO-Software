@@ -19,6 +19,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .core.auth import Principal, TokenVerifier
+from .core.config import Settings
 from .core.db import Database, set_rls_context
 from .core.errors import AppError, ForbiddenError, UnauthorizedError
 from .modules.identity.context import CompanyContext
@@ -45,6 +46,11 @@ async def get_principal(
     request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
 ) -> Principal:
     if credentials is None:
+        settings: Settings = request.app.state.settings
+        if settings.dev_login_email:
+            # Local development without an identity provider (the setting is refused anywhere else).
+            email = settings.dev_login_email.strip().lower()
+            return Principal(subject=f"local|{email}", email=email, email_verified=True, name=None, local=True)
         raise UnauthorizedError("Sign in to continue.")
     verifier: TokenVerifier = request.app.state.token_verifier
     return await verifier.verify(credentials.credentials)
@@ -54,7 +60,8 @@ PrincipalDep = Annotated[Principal, Depends(get_principal)]
 
 
 async def get_current_user(principal: PrincipalDep, session: SessionDep) -> User:
-    user = await IdentityService(session).sign_in(principal)
+    identity = IdentityService(session)
+    user = await (identity.local_sign_in(principal) if principal.local else identity.sign_in(principal))
     await set_rls_context(
         session, user_id=user.id, user_email=principal.email if principal.email_verified else None, company_id=None
     )

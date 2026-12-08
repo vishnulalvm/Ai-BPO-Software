@@ -50,6 +50,8 @@ class Principal:
     email: str | None
     email_verified: bool
     name: str | None
+    # True for the local development sign-in: no provider vouched for this person.
+    local: bool = False
 
 
 async def fetch_jwks(url: str, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, Any]:
@@ -115,7 +117,9 @@ class TokenVerifier:
 
     @classmethod
     def from_settings(cls, settings: Settings, fetch: JwksFetcher = fetch_jwks) -> "TokenVerifier":
-        if settings.jwks_url is None:
+        if settings.dev_login_email:
+            log.warning("dev_login_enabled", email=settings.dev_login_email, hint="Requests need no token.")
+        elif settings.jwks_url is None:
             log.warning("auth_not_configured", hint="Set OPSDESK_AUTH_ISSUER. Until then every request is rejected.")
         return cls(
             issuer=settings.auth_issuer,

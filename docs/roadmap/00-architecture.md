@@ -121,6 +121,41 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 
 Phases 11–17 can be reordered by business priority once 08 is done. Phase 17 practices (logging, error handling) apply from Phase 02 onward.
 
+### Pending work (8 December 2026)
+
+Work that finished phases left open, and who it waits for. Each phase doc has the detail in its Outcome section. Update this list when an item closes.
+
+**Waiting for the owner**
+
+| What | Why it is blocked | Where |
+| --- | --- | --- |
+| Create the Clerk application, add its keys, add the three session-token claims | Needs a Clerk account. Until then sign-in has never run against Clerk, and Phase 04 stays In progress | [04](04-auth-tenancy.md), section 9 |
+| Push the branches and open pull requests | Nothing is on GitHub. Five phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
+| Decide who may create a company | Today anyone who can sign in can. Needed before a public launch | Phase 15 |
+
+**Not verified yet**
+
+| What | Checked how, so far | Closes when |
+| --- | --- | --- |
+| The real Clerk token against `core/auth.py`, Clerk's sign-in screens in the app, the invitation email call | Tests with locally signed tokens and the documented claims | The owner's Clerk keys exist: sign in, invite a second address, then add a Playwright sign-in test with `@clerk/testing` and set Phase 04 to Done |
+| The CI workflow on GitHub: the API job's database (Phases 03 and 04) and the web job's PostgreSQL service, uv, role password and contract check (Phase 05) | `just ci` runs the same steps locally and passes | The first push |
+
+**Carried into later phases**
+
+| What | Phase |
+| --- | --- |
+| Actions change the browser's copy only and are lost on reload | 06 |
+| New tasks need the next reference (`ACC-7843`) from the database | 06 |
+| Agents cannot be deleted while they have tasks; archive them | 06 |
+| Sign-ins and role changes are not written to `activity_events` | 06 |
+| The first load fetches every task and approval (pages of 100, at most 2,000 each). The board needs filtered, paged queries, and long lists need virtual scrolling | 06, then when lists grow |
+| Agent status and the repeating-task scheduler run in the browser | 06 (status), 08 (scheduler) |
+| Seed agents have no saved workflow; the builder draws a default. Saved graphs must refer to integrations by id, not by the prototype's names | 06 |
+| Another person's change appears only after a reload | 07 |
+| File attachments on tasks and chat messages are names only | 11 |
+| Invitation emails come from Clerk and do not name the company or the inviter | 16 |
+| Composite foreign keys so a row cannot point at another company's row (row-level security and repository filters cover it today) | Open; decide in 17 |
+
 ## 8. Cross-cutting conventions
 
 - **Contract first:** backend Pydantic schemas are the source of truth; the frontend consumes generated types. `src/types.ts` seeds the first schema.

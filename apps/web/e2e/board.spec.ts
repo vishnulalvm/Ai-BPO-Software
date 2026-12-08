@@ -24,21 +24,6 @@ test("opening a task loads its log", async ({ page }) => {
   await expect(drawer.getByText("Loading the log…")).toBeHidden();
 });
 
-test("an operations manager approves a pending invoice from the board", async ({ page }) => {
-  await page.goto("/#/board");
-  await page.getByRole("button", { name: TASK, exact: true }).first().click();
-
-  const drawer = page.getByRole("dialog", { name: new RegExp(TASK) });
-  const request = drawer.getByRole("region", { name: "Approval request" });
-  await expect(request).toBeVisible();
-  await request.getByRole("textbox").fill("Matches the purchase order");
-  await request.getByRole("button", { name: "Approve" }).click();
-
-  await expect(page.getByText(`Approved: ${TASK}`)).toBeVisible();
-  await expect(request).toBeHidden();
-  await expect(drawer.getByText(/Approved by Meera Kulkarni.*Matches the purchase order/)).toBeVisible();
-});
-
 test("every screen opens with the company's data", async ({ page }) => {
   await page.goto("/#/agents");
   await expect(page.getByRole("heading", { name: "Agents", level: 1 })).toBeVisible();

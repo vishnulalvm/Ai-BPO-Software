@@ -29,7 +29,7 @@ Turn the Opsdesk frontend prototype into a production system where AI agents rea
          /        |          |        \
   PostgreSQL   Redis     Object store   Temporal server
   (RLS per    (cache,    (S3 / R2,       |
-   tenant,    limits;    local disk     Temporal worker (apps/worker)
+   tenant,    limits;    local disk     Temporal worker (apps/api, own process)
    events)    not yet)   in dev)         |  activities
                                          ├─ LangGraph agent runtime ── Claude / OpenAI / Gemini
                                          ├─ Cloud connectors (Gmail, Sheets, Excel, CRM)
@@ -63,8 +63,7 @@ Every phase doc can amend these with a short "Decision change" note.
 /
 ├─ apps/
 │  ├─ web/          React frontend (current src/ moves here)
-│  ├─ api/          FastAPI service
-│  ├─ worker/       Temporal worker: workflows + activities + LangGraph agents
+│  ├─ api/          FastAPI service, and the Temporal worker (`opsdesk_api.engine`, a second process: Phase 08, D1)
 │  └─ connector/    Local connector for Tally / folders (Phase 13)
 ├─ packages/
 │  └─ contracts/    Generated TypeScript API types (from OpenAPI)
@@ -106,7 +105,7 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 | 05 | [API contract and reads](05-api-contract-reads.md) | 04 | Frontend reads from API | ✅ Done |
 | 06 | [Mutations](06-mutations.md) | 05 | All actions persist server-side | ✅ Done |
 | 07 | [Real-time updates](07-realtime.md) | 06 | Live board/drawer via SSE | ✅ Done |
-| 08 | [Workflow engine](08-workflow-engine.md) | 06, 07 | Builder graphs run in Temporal | Proposed |
+| 08 | [Workflow engine](08-workflow-engine.md) | 06, 07 | Builder graphs run in Temporal | Done |
 | 09 | [Agent runtime](09-agent-runtime.md) | 08 | LLM-powered steps | Proposed |
 | 10 | [Chat](10-chat.md) | 09 | Real agent conversations | Proposed |
 | 11 | [Files and documents](11-files-documents.md) | 06 | Uploads, extraction | Proposed |
@@ -130,7 +129,7 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | What | Why it is blocked | Where |
 | --- | --- | --- |
 | Create the Clerk application, add its keys, add the three session-token claims | Needs a Clerk account. Until then sign-in has never run against Clerk, and Phase 04 stays In progress | [04](04-auth-tenancy.md), section 9 |
-| Push the branches and open pull requests | Nothing is on GitHub. Seven phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
+| Push the branches and open pull requests | Nothing is on GitHub. Eight phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
 | Decide who may create a company | Today anyone who can sign in can. Needed before a public launch | Phase 15 |
 
 **Not verified yet**
@@ -138,17 +137,19 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | What | Checked how, so far | Closes when |
 | --- | --- | --- |
 | The real Clerk token against `core/auth.py`, Clerk's sign-in screens in the app, the invitation email call | Tests with locally signed tokens and the documented claims | The owner's Clerk keys exist: sign in, invite a second address, then add a Playwright sign-in test with `@clerk/testing` and set Phase 04 to Done |
-| The CI workflow on GitHub: the API job's database (Phases 03 and 04), the web job's PostgreSQL service, uv, role password and contract check (Phase 05), and the end-to-end tests that load the demo company before each run (Phase 06) | `just ci` runs the same steps locally and passes | The first push |
+| The CI workflow on GitHub: the API job's database (Phases 03 and 04), the web job's PostgreSQL service, uv, role password and contract check (Phase 05), the end-to-end tests that load the demo company before each run (Phase 06), and the Temporal CLI that the web job installs and the SDK's test server that the API job downloads (Phase 08) | `just ci` runs the same steps locally and passes | The first push |
+| Temporal Cloud, and a worker restarted by hand in the middle of a run (Phase 08) | Tests against Temporal's test server and the local dev server; a terminated execution is picked up again | A staging environment exists (Phase 18) |
 | Live updates behind a corporate proxy and in the Tauri webview (Phase 07) | The stream is plain HTTP with a ping every 15 seconds; tested in Chromium against the real API | A customer network or the desktop shell (Phase 19) exists to try it in |
 
 **Carried into later phases**
 
 | What | Phase |
 | --- | --- |
-| Tasks stay queued: nothing runs them. Task actions and approvals change the status only | 08 |
-| Repeating tasks are made by the server, but only when a browser that has the app open asks (`POST /schedules/run-due`). The server needs its own clock | 08 |
-| Agent status and "completed today" are worked out in the browser from the loaded tasks | 08 |
-| The screens follow people's actions live. Nothing changes by itself until tasks run, and the workflow engine must write the same events (`Journal.record`) | 08 |
+| Tasks run, and no step does real work: actions, messages, notifications and loops say "Not run", conditions take the first branch | 09 (agent runtime), 12 and 13 (tools), 16 (notifications) |
+| An agent runs all its tasks at once: no limit per agent or per company | 09 |
+| The approver named on an approval step is not used: any member who may decide can | 14 |
+| Webhook and event triggers (a new email, a file, a sheet row) | 12, 13 |
+| Long-waiting runs need continue-as-new, and changes to the workflow code need replay tests, before real customers have runs that last months | 18 |
 | Finished tasks load a page at a time and long lists are not virtualised | When lists grow |
 | Agents answer in chat with one fixed line. Typing indicators and streamed answers (moved from Phase 07) | 10 |
 | File attachments on tasks and chat messages are names only. A chat message shows its files until the page reloads | 11 |
@@ -156,7 +157,7 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | Agents cannot be deleted, only switched off. Sign-ins are not written to the activity feed (role changes, removals and invitations are) | 14 |
 | Invitation emails come from Clerk and do not name the company or the inviter | 16 |
 | A hidden tab holds no live connection, so notifications need their own delivery | 16 |
-| The relay's `LISTEN` needs a direct database connection, not a transaction-mode pooler | 18 |
+| The relay's and the worker's `LISTEN` need a direct database connection, not a transaction-mode pooler | 18 |
 | Composite foreign keys so a row cannot point at another company's row (row-level security and repository filters cover it today) | Open; decide in 17 |
 
 ## 8. Cross-cutting conventions

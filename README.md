@@ -2,7 +2,7 @@
 
 A desktop-first platform where AI agents run business operations (accounts, sales, purchasing, inventory, support) for a company, and people approve the risky actions.
 
-**Current state: every action is saved; no agent does real work yet.** The web app loads a company's agents, tasks, approvals and settings from the API and PostgreSQL, and every action (approve, create a task, send a chat message, edit an agent or a setting) is saved there. A sample company, **Northstar Distribution**, comes with the seed. Tasks stay queued, because nothing runs them yet. No agent calls an AI model and nothing connects to Gmail, Tally or other systems yet. The plan to make it fully functional is in [`docs/roadmap/`](docs/roadmap/00-architecture.md).
+**Current state: tasks run through their agent's workflow; no step does real work yet.** The web app loads a company's agents, tasks, approvals and settings from the API and PostgreSQL, and every action (approve, create a task, send a chat message, edit an agent or a setting) is saved there. A worker runs each task through the workflow drawn in the Agent Builder, in Temporal: it follows the steps and branches, waits for approval where the workflow asks for it, waits out delays, and hands the task to the next agent. The steps that need a tool or an AI model say "Not run" and the run goes on: no agent calls an AI model and nothing connects to Gmail, Tally or other systems yet. A sample company, **Northstar Distribution**, comes with the seed. The plan to make it fully functional is in [`docs/roadmap/`](docs/roadmap/00-architecture.md).
 
 ## Quick start
 
@@ -29,6 +29,15 @@ just dev        # web app: http://localhost:5173
 ```
 
 The web app needs the API. If the API is not running, the app says that it could not load and offers a retry.
+
+To have agents run the tasks, install the Temporal CLI once (`brew install temporal`) and start two more terminals:
+
+```bash
+just temporal   # Temporal: localhost:7233, its own screen at http://localhost:8233
+just worker     # the worker that runs the tasks
+```
+
+Without them everything else works: tasks are saved and wait in the queue, and the app says "Agents are not working right now." They start when the worker is back.
 
 ### Sign-in (optional)
 
@@ -58,6 +67,8 @@ Roles: **owner** (everything, including billing and deleting the company), **adm
 | ---------------- | ------------------------------------------------------------ |
 | `just dev`       | Start the web app with hot reload                            |
 | `just api`       | Start the API with auto-reload                               |
+| `just temporal`  | Start a local Temporal server (needs `brew install temporal`). Its data is in `.temporal/` |
+| `just worker`    | Start the worker that runs the tasks. Needs `just temporal`  |
 | `just db-create` | Create the local databases (`opsdesk`, `opsdesk_test`, `opsdesk_e2e`) and the `opsdesk_app` role |
 | `just migrate`   | Apply database migrations                                    |
 | `just migration "<what changed>"` | Write a migration from model changes. Review it before committing |
@@ -72,7 +83,7 @@ Roles: **owner** (everything, including billing and deleting the company), **adm
 | `just build`     | Production build to `apps/web/dist`                          |
 | `just ci`        | Everything CI runs, in order                                 |
 
-The first `just e2e` needs the test browser: `pnpm --filter @opsdesk/web exec playwright install --only-shell chromium`. Playwright starts its own API on port 8010 with the development sign-in, and loads the demo company into `opsdesk_e2e` each time, so it does not touch your `opsdesk` database or a running `just api`.
+The first `just e2e` needs the test browser: `pnpm --filter @opsdesk/web exec playwright install --only-shell chromium`. Playwright starts its own API on port 8010 with the development sign-in, its own Temporal server on port 7243 (so it needs the Temporal CLI) and a worker, and loads the demo company into `opsdesk_e2e` each time, so it does not touch your `opsdesk` database or a running `just api`, `just temporal` or `just worker`.
 
 ## Repository layout
 
@@ -98,6 +109,7 @@ apps/
       api/v1/         Health checks and the router that includes every module's endpoints
       openapi.py      Writes the OpenAPI document (`just contracts`)
       modules/        One folder per domain: enums, models, repository; service, schemas and router where it has endpoints
+      engine/         The worker: the task workflow, its activities, the dispatcher (`python -m opsdesk_api.engine`)
       models.py       Every model in one import
       seed/           Demo company: northstar.json and its loader
     migrations/       Alembic migrations
@@ -110,7 +122,7 @@ lefthook.yml          Pre-commit hooks (Prettier, ESLint)
 .github/workflows/    CI
 ```
 
-`apps/worker` and `apps/connector` arrive in later phases. API settings use the `OPSDESK_` prefix; see `apps/api/.env.example`.
+`apps/connector` arrives in a later phase. API settings use the `OPSDESK_` prefix; see `apps/api/.env.example`.
 
 ### Demo data
 
@@ -129,7 +141,7 @@ lefthook.yml          Pre-commit hooks (Prettier, ESLint)
 
 ## Stack
 
-React 19, TypeScript (strict), Vite 8, Tailwind CSS 4, Zustand, TanStack Query, openapi-fetch with types from openapi-typescript, React Flow (`@xyflow/react`), dnd-kit, Lucide icons, Geist fonts. Sign-in: Clerk. Backend: Python 3.12, FastAPI, Pydantic, structlog, PostgreSQL with row-level security, SQLAlchemy 2 (async, asyncpg), Alembic, PyJWT. Tooling: pnpm and uv workspaces, ESLint, Prettier, Ruff, mypy, Vitest, pytest, Playwright, lefthook, GitHub Actions.
+React 19, TypeScript (strict), Vite 8, Tailwind CSS 4, Zustand, TanStack Query, openapi-fetch with types from openapi-typescript, React Flow (`@xyflow/react`), dnd-kit, Lucide icons, Geist fonts. Sign-in: Clerk. Backend: Python 3.12, FastAPI, Pydantic, structlog, PostgreSQL with row-level security, SQLAlchemy 2 (async, asyncpg), Alembic, PyJWT, Temporal (Python SDK). Tooling: pnpm and uv workspaces, ESLint, Prettier, Ruff, mypy, Vitest, pytest, Playwright, lefthook, GitHub Actions.
 
 TypeScript 7 runs `tsc`. Because typescript-eslint does not support TypeScript 7 yet, the `typescript` package in `apps/web` is aliased to `@typescript/typescript6` for tooling, and TypeScript 7 is installed as `@typescript/native`. Remove the alias once typescript-eslint supports TypeScript 7.
 
@@ -139,12 +151,15 @@ What another person does (or you, in another window) shows up without a reload. 
 
 The board loads every open task and the newest 100 finished ones. Older ones load with "Show older tasks" or when you search.
 
+## Tasks that run
+
+A task is one run in Temporal. The API never calls Temporal: an action leaves a note in the database, in the same transaction as the change, and the worker starts or wakes the task's run. The run reads the task from the database after everything it does, so a pause, a cancel or a decision takes effect at once, and a run that is lost goes on from the task's list of steps. Pausing stops a task after the step that is at work. In local development the worker waits 2 seconds before each working step (`OPSDESK_ENGINE_STEP_SECONDS`), so a run can be followed on the board. Details: [`docs/roadmap/08-workflow-engine.md`](docs/roadmap/08-workflow-engine.md).
+
 ## What is mocked today
 
-- **Agents and tasks:** a task is saved and stays queued. Nothing runs it and no AI model is called (Phases 08 and 09).
+- **Agents and tasks:** a task runs through its workflow, and the steps that need a tool or an AI model say "Not run" (Phases 09, 12 and 13). Conditions take their first branch.
 - **Chat:** your message and the tasks it makes are saved. The agent's answer is one fixed line (Phase 10). Attached files are saved as names only (Phase 11).
-- **Approvals:** the decision is saved and moves the task on. Nothing is posted, paid or sent.
-- **Repeating tasks:** the server makes each task, but only while someone has the app open (Phase 08).
+- **Approvals:** the decision is saved and the run goes on or ends. Nothing is posted, paid or sent.
 - **Integrations and AI providers:** status labels only. No connection, no API keys.
 
 ## Roadmap

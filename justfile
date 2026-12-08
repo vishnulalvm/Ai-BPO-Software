@@ -82,6 +82,10 @@ test:
     pnpm test
     cd apps/api && uv run pytest --cov --cov-fail-under=90
 
+# Give a real model sample steps and check its answers. Costs money: needs a provider key in apps/api/.env
+evals *args:
+    cd apps/api && uv run pytest tests/evals.py {{ args }}
+
 # Run end-to-end tests: the built web app against the API and the opsdesk_e2e database (see `just db-create`)
 e2e:
     pnpm --filter @opsdesk/web e2e

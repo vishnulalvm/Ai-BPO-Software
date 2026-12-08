@@ -137,6 +137,28 @@ describe("live updates", () => {
     expect(reads("/tasks/task-1")).toBe(1);
   });
 
+  it("drops what it read when another company was opened meanwhile", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { stream, reads } = follow({
+      "GET /tasks/task-1": async () => {
+        await held;
+        return { body: { ...TASK_DETAIL, status: "running" } };
+      },
+      "GET /tasks/summary": COUNTS,
+    });
+    stream.send("task.updated", { id: "task-1" });
+    await waitFor(() => expect(reads("/tasks/task-1")).toBe(1));
+
+    stop();
+    const acme = membership("owner", "Acme Traders", "company-acme");
+    state().hydrate(acme.company.id, toWorkspace({ ...replies(), tasks: [], approvals: [] }, ASHA, acme));
+    release();
+    await pause();
+
+    expect(state().tasks).toEqual([]);
+  });
+
   it("shows a decision that someone else made", async () => {
     const { stream } = follow({
       "GET /approvals/approval-1": {

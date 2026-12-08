@@ -44,14 +44,22 @@ const GATHER_MS = 40;
 
 const store = () => useStore.getState();
 
+/** Says, later, whether the screen still shows the company it shows now. A read can outlive a switch of company. */
+function sameCompany(): () => boolean {
+  const loaded = store().workspaceId;
+  return () => store().workspaceId === loaded;
+}
+
 /**
  * Reads a thing again and shows it, unless this browser is saving a change to it: then it waits for the save
- * (whose reply is at least as new) and reads once more.
+ * (whose reply is at least as new) and reads once more. `keys` name the saves to wait for.
  */
 async function fresh<T>(keys: string[], read: () => Promise<T>, show: (value: T) => void): Promise<void> {
+  const still = sameCompany();
   for (;;) {
     await savesSettled(...keys);
     const value = await read();
+    if (!still()) return;
     if (!saving(...keys)) return show(value);
   }
 }
@@ -69,11 +77,13 @@ const refreshTask = (id: string) => async () => {
 };
 
 /** Totals that include the finished tasks this browser has not loaded. */
-const refreshTaskCounts = async () => store().receiveTaskCounts(await fetchTaskCounts());
+const refreshTaskCounts = () => fresh([], fetchTaskCounts, (counts) => store().receiveTaskCounts(counts));
 
 const refreshApproval = (id: string) => async () => {
+  const still = sameCompany();
   for (;;) {
     const approval = await fetchApproval(id);
+    if (!still()) return;
     // Deciding and cancelling change the request together with its task, under the task's name.
     const key = `task:${approval.taskId}`;
     if (!saving(key)) return store().receiveApprovals([toApproval(approval)]);
@@ -88,7 +98,8 @@ const refreshSchedules = () => fresh(["schedule:"], fetchSchedules, (schedules) 
 
 const refreshSettings = () => fresh(["settings"], fetchSettings, (settings) => store().receiveSettings(toSettings(settings)));
 
-const refreshIntegrations = async () => store().receiveIntegrations((await fetchIntegrations()).map(toIntegration));
+const refreshIntegrations = () =>
+  fresh([], fetchIntegrations, (integrations) => store().receiveIntegrations(integrations.map(toIntegration)));
 
 const refreshCompany = () =>
   fresh(["company", "department:"], fetchCompany, (company) => {
@@ -98,6 +109,7 @@ const refreshCompany = () =>
   });
 
 const refreshChat = (id: string) => async () => {
+  const still = sameCompany();
   try {
     await fresh(
       [`chat:${id}`],
@@ -106,7 +118,7 @@ const refreshChat = (id: string) => async () => {
     );
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 404)) throw error;
-    store().forgetChat(id); // deleted in the meantime
+    if (still()) store().forgetChat(id); // deleted in the meantime
   }
 };
 

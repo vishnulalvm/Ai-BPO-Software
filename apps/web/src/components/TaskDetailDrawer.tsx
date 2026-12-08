@@ -380,7 +380,8 @@ function DrawerBody({ task }: { task: Task }) {
                   className="mt-3 rounded-md bg-paper px-3 py-2.5 outline-none focus:ring-2 focus:ring-accent/30"
                 >
                   <p className="text-caption text-ink-2">Result</p>
-                  <p className="mt-0.5 text-label font-normal text-ink">{task.output}</p>
+                  {/* A result can be a drafted message: its lines are kept. */}
+                  <p className="mt-0.5 text-label font-normal break-words whitespace-pre-wrap text-ink">{task.output}</p>
                 </div>
               )}
             </Section>

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { loadDemo } from "../test/workspace";
 import { useStore } from "./useStore";
 
 const state = () => useStore.getState();
@@ -15,9 +16,7 @@ const taskById = (id: string) => {
   return task;
 };
 
-beforeEach(() => {
-  state().resetDemo();
-});
+beforeEach(loadDemo);
 
 describe("seed data", () => {
   it("points every pending approval at a task waiting for approval", () => {

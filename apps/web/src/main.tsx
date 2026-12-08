@@ -1,13 +1,24 @@
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { Component, StrictMode, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "@xyflow/react/dist/style.css";
 import App from "./App";
+import { createQueryClient } from "./api/queryClient";
 import { AuthGate } from "./auth/AuthGate";
 import "./index.css";
 
-/** Last-resort error screen. Offers the one fix that always works in a local-state prototype. */
+try {
+  // Earlier builds kept a copy of the demo data in this browser. Nothing reads it now.
+  window.localStorage.removeItem("opsdesk-demo-v1");
+} catch {
+  // Storage is blocked: there is nothing to remove.
+}
+
+const queryClient = createQueryClient();
+
+/** Last-resort error screen for a fault in the app itself. Data comes from the server, so a reload starts clean. */
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state: { error: Error | null } = { error: null };
 
@@ -24,10 +35,10 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
     return (
       <div className="flex min-h-dvh items-center justify-center bg-paper p-6">
         <div className="w-full max-w-md rounded-lg border border-line bg-surface p-6">
-          <h1 className="text-heading">The prototype hit an error</h1>
+          <h1 className="text-heading">We couldn't show this screen</h1>
           <p className="mt-2 text-body text-ink-2">
-            We couldn't draw this screen. Saved demo data in this browser may be out of date. Clear it and reload to start from a clean
-            copy.
+            Something in the app failed. Reload to try again. If it keeps happening, send the line below to the person who looks after
+            Opsdesk for you.
           </p>
           <p className="mono mt-3 rounded-md bg-paper px-3 py-2 text-caption text-ink-2">{this.state.error.message}</p>
           <div className="mt-5 flex gap-2">
@@ -35,21 +46,9 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
               type="button"
               className="h-9 rounded-md bg-accent px-3.5 text-label text-white hover:bg-accent-strong"
               onClick={() => {
-                try {
-                  window.localStorage.removeItem("opsdesk-demo-v1");
-                } catch {
-                  // Ignore blocked storage and reload anyway.
-                }
                 window.location.hash = "";
                 window.location.reload();
               }}
-            >
-              Clear demo data and reload
-            </button>
-            <button
-              type="button"
-              className="h-9 rounded-md border border-line-2 bg-surface px-3.5 text-label hover:bg-paper"
-              onClick={() => window.location.reload()}
             >
               Reload
             </button>
@@ -66,9 +65,11 @@ if (!root) throw new Error("Missing #root element");
 createRoot(root).render(
   <StrictMode>
     <ErrorBoundary>
-      <AuthGate>
-        <App />
-      </AuthGate>
+      <QueryClientProvider client={queryClient}>
+        <AuthGate>
+          <App />
+        </AuthGate>
+      </QueryClientProvider>
     </ErrorBoundary>
   </StrictMode>,
 );

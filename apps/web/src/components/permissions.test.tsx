@@ -5,6 +5,7 @@ import { Settings } from "../pages/Settings";
 import { useSession } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import { ASHA, membership, mockApi, signInAs } from "../test/api";
+import { loadDemo } from "../test/workspace";
 import { ApprovalActions } from "./ApprovalActions";
 import { Header } from "./Header";
 
@@ -14,14 +15,10 @@ const pendingApproval = () => {
   return approval;
 };
 
-beforeEach(() => useStore.getState().resetDemo());
+beforeEach(loadDemo);
 
 describe("approval buttons", () => {
-  it("are there in demo mode and for a manager", () => {
-    const { unmount } = render(<ApprovalActions approval={pendingApproval()} />);
-    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
-    unmount();
-
+  it("are there for a manager", () => {
     signInAs("manager");
     render(<ApprovalActions approval={pendingApproval()} />);
     expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
@@ -40,11 +37,31 @@ describe("approval buttons", () => {
 });
 
 describe("header", () => {
-  it("shows the demo company and no account menu when sign-in is off", () => {
+  it("has no account menu before the account has loaded", () => {
     render(<Header page="board" />);
 
-    expect(screen.getByText("Northstar Distribution")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Account menu/ })).not.toBeInTheDocument();
+  });
+
+  it("offers no sign-out where there is no sign-in provider", async () => {
+    const user = userEvent.setup();
+    signInAs("owner");
+    render(<Header page="board" />);
+
+    await user.click(screen.getByRole("button", { name: /Account menu/ }));
+
+    expect(screen.getByRole("menuitem", { name: "Create company" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Sign out" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Manage account" })).not.toBeInTheDocument();
+  });
+
+  it("does not count another company's approvals while its own data loads", () => {
+    const acme = membership("owner", "Acme Traders", "company-acme");
+    useSession.setState({ status: "ready", user: ASHA, memberships: [acme], companyId: acme.company.id });
+
+    render(<Header page="board" />);
+
+    expect(screen.queryByText(/waiting for you/)).not.toBeInTheDocument();
   });
 
   it("only tells people who can approve that approvals are waiting for them", () => {
@@ -107,18 +124,11 @@ describe("header", () => {
 });
 
 describe("settings", () => {
-  it("has no Team section in demo mode", () => {
-    render(<Settings section="team" onReset={() => {}} />);
-
-    expect(screen.queryByRole("button", { name: "Team" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Company profile" })).toBeInTheDocument();
-  });
-
   it("shows the team to a signed-in member", async () => {
     signInAs("operator");
     mockApi({ "GET /members": { body: [] } });
 
-    render(<Settings section="team" onReset={() => {}} />);
+    render(<Settings section="team" />);
 
     expect(screen.getByRole("heading", { name: "Team" })).toBeInTheDocument();
     expect(await screen.findByRole("list", { name: "Members" })).toBeInTheDocument();
@@ -127,7 +137,7 @@ describe("settings", () => {
   it("is read-only below admin", () => {
     signInAs("manager");
 
-    render(<Settings section="company" onReset={() => {}} />);
+    render(<Settings section="company" />);
 
     expect(screen.getByText("You can look at these settings. Only admins and owners can change them.")).toBeInTheDocument();
     expect(screen.getByLabelText("Company name")).toBeDisabled();
@@ -136,7 +146,7 @@ describe("settings", () => {
   it("is editable for an admin", () => {
     signInAs("admin");
 
-    render(<Settings section="company" onReset={() => {}} />);
+    render(<Settings section="company" />);
 
     expect(screen.queryByText(/Only admins and owners can change them/)).not.toBeInTheDocument();
     expect(screen.getByLabelText("Company name")).toBeEnabled();

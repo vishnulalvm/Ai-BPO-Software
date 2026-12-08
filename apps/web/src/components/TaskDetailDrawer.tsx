@@ -15,8 +15,10 @@ import {
   X,
 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
-import { cn, fullTime, money, relative } from "../lib/format";
+import { cn, fullTime, money, pluralize, relative } from "../lib/format";
+import { useTaskLog } from "../api/details";
 import { href } from "../lib/route";
+import { taskRef } from "../lib/selectors";
 import { useStore } from "../store/useStore";
 import type { Approval, Task } from "../types";
 import { ApprovalActions } from "./ApprovalActions";
@@ -80,7 +82,7 @@ function ApprovalPanel({ approval, task }: { approval: Approval; task: Task }) {
       </Field>
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-caption text-ink-2">Demo only. Nothing is posted, paid or sent.</p>
+        <p className="text-caption text-ink-2">Nothing is posted, paid or sent yet.</p>
         <ApprovalActions approval={approval} size="md" comment={comment} />
       </div>
     </section>
@@ -186,6 +188,8 @@ function DrawerBody({ task }: { task: Task }) {
     (s) => s.approvals.filter((a) => a.taskId === task.id).sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))[0],
   );
   const outputRef = useRef<HTMLDivElement>(null);
+  const log = useTaskLog(task);
+  const taskLabel = taskRef(task);
   useOverlay(ref, () => close(null));
 
   const current = task.steps.find((s) => s.state === "current" || s.state === "failed");
@@ -206,7 +210,7 @@ function DrawerBody({ task }: { task: Task }) {
         ref={ref}
         role="dialog"
         aria-modal="true"
-        aria-label={`Task ${task.id}: ${task.title}`}
+        aria-label={`Task ${taskLabel}: ${task.title}`}
         tabIndex={-1}
         className="absolute inset-y-0 end-0 flex w-full max-w-180 animate-drawer-in flex-col bg-surface shadow-drawer outline-none"
       >
@@ -217,13 +221,13 @@ function DrawerBody({ task }: { task: Task }) {
               <button
                 type="button"
                 onClick={() => {
-                  void navigator.clipboard?.writeText(task.id);
-                  toast(`Task ID ${task.id} copied`, "info");
+                  void navigator.clipboard?.writeText(taskLabel);
+                  toast(`Task ID ${taskLabel} copied`, "info");
                 }}
                 className="mono flex h-7 items-center gap-1.5 rounded-md px-2 text-caption text-ink-2 hover:bg-paper-2 hover:text-ink"
                 title="Copy task ID"
               >
-                {task.id}
+                {taskLabel}
                 <Copy className="size-3" />
               </button>
               <IconButton label="Close task details" size="sm" onClick={() => close(null)}>
@@ -382,7 +386,25 @@ function DrawerBody({ task }: { task: Task }) {
             </Section>
           </div>
 
-          <Section title="Execution log" aside={<span className="text-caption text-ink-2">{task.log.length} events</span>}>
+          <Section
+            title="Execution log"
+            aside={
+              log.loading || log.error ? undefined : <span className="text-caption text-ink-2">{pluralize(task.log.length, "event")}</span>
+            }
+          >
+            {log.loading && (
+              <p role="status" className="text-caption text-ink-2">
+                Loading the log…
+              </p>
+            )}
+            {log.error && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-caption text-ink-2">We couldn't load the log. {log.error}</p>
+                <Button size="sm" onClick={log.retry}>
+                  Try again
+                </Button>
+              </div>
+            )}
             <ExecutionTimeline events={task.log} />
           </Section>
         </div>

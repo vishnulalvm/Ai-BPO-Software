@@ -39,6 +39,8 @@ export interface Agent {
   paused: boolean;
   provider: ModelProvider;
   approvalPolicy: ApprovalPolicy;
+  /** Start of this agent's task references: "ACC" gives ACC-7842. */
+  taskPrefix?: string;
   /** Integration ids this agent may use. */
   tools: ID[];
   lastActivityAt: string;
@@ -110,6 +112,10 @@ export interface TaskField {
 
 export interface Task {
   id: ID;
+  /** The reference people read and quote, e.g. "ACC-7842". Show it with `taskRef`: older data has only the id. */
+  ref?: string;
+  /** False until the task's log has been fetched. Missing on tasks made in this browser, which have it all. */
+  logLoaded?: boolean;
   title: string;
   description: string;
   category: string;
@@ -193,7 +199,8 @@ export interface Integration {
 export interface UsageRecord {
   periodLabel: string;
   actionsUsed: number;
-  actionsLimit: number;
+  /** Actions included per month. Null: no limit. */
+  actionsLimit: number | null;
   cost: number;
   byAgent: { agentId: ID; actions: number }[];
 }
@@ -239,6 +246,8 @@ export interface ChatMessage {
 
 export interface Chat {
   id: ID;
+  /** False until the chat's messages have been fetched. Missing on chats started in this browser. */
+  messagesLoaded?: boolean;
   title: string;
   createdAt: string;
   updatedAt: string;

@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, Paperclip } from "lucide-react";
 import { useMemo, useState } from "react";
 import { cn, relative } from "../lib/format";
-import { byBoardOrder, PRIORITY_RANK } from "../lib/selectors";
+import { byBoardOrder, PRIORITY_RANK, taskRef } from "../lib/selectors";
 import { useStore } from "../store/useStore";
 import type { Agent, Task } from "../types";
 import { AgentMark } from "./Badges";
@@ -109,7 +109,7 @@ export function TaskList({ tasks, agents }: { tasks: Task[]; agents: Agent[] }) 
                         {task.title}
                       </button>
                       <p className="flex items-center gap-1.5 truncate text-caption text-ink-3">
-                        <span className="mono">{task.id}</span>
+                        <span className="mono">{taskRef(task)}</span>
                         <span aria-hidden="true">·</span>
                         <span className="truncate">{task.category}</span>
                         {task.attachments && task.attachments.length > 0 && (

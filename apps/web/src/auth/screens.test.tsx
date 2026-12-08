@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { useSession } from "../store/useSession";
 import { ASHA, membership, mockApi, problem } from "../test/api";
 import { SessionGate } from "./screens";
@@ -11,8 +11,6 @@ const renderGate = (onSignOut = vi.fn()) =>
       <p>The app</p>
     </SessionGate>,
   );
-
-beforeEach(() => useSession.setState({ status: "idle" }));
 
 describe("SessionGate", () => {
   it("shows the app once the account has loaded", async () => {
@@ -100,5 +98,52 @@ describe("SessionGate", () => {
     await user.click(await screen.findByRole("button", { name: "Sign out" }));
 
     expect(onSignOut).toHaveBeenCalledOnce();
+  });
+});
+
+describe("SessionGate without a sign-in provider", () => {
+  const renderLocal = () =>
+    render(
+      <SessionGate>
+        <p>The app</p>
+      </SessionGate>,
+    );
+
+  it("lets the API's development user in", async () => {
+    mockApi({ "GET /me": { body: { user: ASHA, memberships: [membership("owner")] } } });
+
+    renderLocal();
+
+    expect(await screen.findByText("The app")).toBeInTheDocument();
+  });
+
+  it("tells a developer what to set when the API wants a sign-in", async () => {
+    mockApi({ "GET /me": problem(401, "unauthorized", "Sign in to continue.") });
+
+    renderLocal();
+
+    expect(await screen.findByRole("heading", { name: "Sign-in is not set up" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("OPSDESK_DEV_LOGIN_EMAIL");
+    expect(screen.getByRole("alert")).toHaveTextContent("VITE_CLERK_PUBLISHABLE_KEY");
+    expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
+  });
+
+  it("offers a retry and no sign-out when the API cannot be reached", async () => {
+    mockApi({ "GET /me": problem(503, "unavailable", "The server had a problem. Try again in a moment.") });
+
+    renderLocal();
+
+    expect(await screen.findByRole("heading", { name: "We couldn't load your account" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
+  });
+
+  it("has no sign-out on the first company form", async () => {
+    mockApi({ "GET /me": { body: { user: ASHA, memberships: [] } } });
+
+    renderLocal();
+
+    expect(await screen.findByRole("heading", { name: "Set up your company" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
   });
 });

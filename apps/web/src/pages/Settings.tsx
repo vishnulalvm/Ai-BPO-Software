@@ -1,4 +1,4 @@
-import { Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { AgentRoster } from "../components/AgentRoster";
 import { StatusBadge } from "../components/Badges";
@@ -13,7 +13,7 @@ import { useCan, useSession } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import type { ModelProvider, Settings as SettingsData, TaskStatus } from "../types";
 
-type SectionId = "company" | "team" | "departments" | "agents" | "statuses" | "rules" | "notifications" | "providers" | "billing" | "demo";
+type SectionId = "company" | "team" | "departments" | "agents" | "statuses" | "rules" | "notifications" | "providers" | "billing";
 
 const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "company", label: "Company profile" },
@@ -25,7 +25,6 @@ const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "notifications", label: "Notifications" },
   { id: "providers", label: "AI providers" },
   { id: "billing", label: "Usage and billing" },
-  { id: "demo", label: "Demo data" },
 ];
 
 function SectionShell({ title, summary, children, aside }: { title: string; summary: string; children: ReactNode; aside?: ReactNode }) {
@@ -86,7 +85,7 @@ function CompanySection() {
         <Field label="Time zone">
           {(id) => <TextInput id={id} value={company.timezone} onChange={(e) => update({ timezone: e.target.value })} />}
         </Field>
-        <Field label="Currency" hint="Fixed to Indian rupees in this prototype.">
+        <Field label="Currency" hint="Fixed to Indian rupees for now.">
           {(id) => <TextInput id={id} value="INR, Indian rupee" disabled readOnly />}
         </Field>
       </div>
@@ -236,7 +235,7 @@ function NotificationsSection({ settings, update }: SectionProps) {
   const n = settings.notifications;
   const set = (patch: Partial<typeof n>) => update({ notifications: { ...n, ...patch } });
   return (
-    <SectionShell title="Notifications" summary="Choose what reaches your inbox. No email is sent from the prototype.">
+    <SectionShell title="Notifications" summary="Choose what reaches your inbox. No email is sent yet.">
       <ul className="divide-y divide-line">
         <ToggleRow
           label="Approval requests"
@@ -272,7 +271,7 @@ function ProvidersSection({ settings, update }: SectionProps) {
   return (
     <SectionShell
       title="AI providers"
-      summary="Which providers agents may use, and the default for new agents. The prototype never asks for API keys and makes no AI calls."
+      summary="Which providers agents may use, and the default for new agents. Opsdesk does not ask for API keys or make AI calls yet."
     >
       <Field label="Default provider for new agents" className="max-w-72">
         {(id) => (
@@ -311,7 +310,7 @@ function ProvidersSection({ settings, update }: SectionProps) {
 
 function BillingSection({ settings, update }: SectionProps) {
   const usage = useStore((s) => s.usage);
-  const pct = Math.round((usage.actionsUsed / usage.actionsLimit) * 100);
+  const pct = usage.actionsLimit ? Math.min(100, Math.round((usage.actionsUsed / usage.actionsLimit) * 100)) : 0;
   const modes = [
     {
       id: "managed" as const,
@@ -321,22 +320,25 @@ function BillingSection({ settings, update }: SectionProps) {
     {
       id: "byok" as const,
       label: "Bring your own key",
-      detail: "You connect your own provider accounts and pay them directly. Keys would be added in production, never in this prototype.",
+      detail: "You connect your own provider accounts and pay them directly. Adding keys is not available yet.",
     },
   ];
   return (
-    <SectionShell title="Usage and billing" summary={`Mock usage for ${usage.periodLabel}.`}>
+    <SectionShell title="Usage and billing" summary={`Agent actions and their cost in ${usage.periodLabel}.`}>
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <p className="tnum text-label font-normal">
-          <span className="font-semibold">{count(usage.actionsUsed)}</span> of {count(usage.actionsLimit)} actions used
+          <span className="font-semibold">{count(usage.actionsUsed)}</span>
+          {usage.actionsLimit === null ? " actions used, no monthly limit" : ` of ${count(usage.actionsLimit)} actions used`}
         </p>
         <p className="text-label font-normal text-ink-2">
           Estimated cost <span className="num font-semibold text-ink">{money(usage.cost)}</span>
         </p>
       </div>
-      <div className="mt-2">
-        <Progress value={pct} label="Actions used this period" />
-      </div>
+      {usage.actionsLimit !== null && (
+        <div className="mt-2">
+          <Progress value={pct} label="Actions used this period" />
+        </div>
+      )}
 
       <fieldset className="mt-6">
         <legend className="mb-2 flex items-center gap-1.5 text-label">
@@ -374,43 +376,22 @@ function BillingSection({ settings, update }: SectionProps) {
   );
 }
 
-function DemoSection({ onReset }: { onReset: () => void }) {
-  return (
-    <SectionShell title="Demo data" summary="Your changes are saved in this browser's local storage. Nothing is stored on a server.">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <p className="max-w-[60ch] text-label font-normal text-ink-2">
-          Resetting restores the original agents, tasks, approvals, integrations and settings for Northstar Distribution.
-        </p>
-        <Button variant="danger" icon={<RotateCcw className="size-4" />} onClick={onReset}>
-          Reset demo data
-        </Button>
-      </div>
-    </SectionShell>
-  );
-}
-
-export function Settings({ section, onReset }: { section?: string | null; onReset: () => void }) {
+export function Settings({ section }: { section?: string | null }) {
   const settings = useStore((s) => s.settings);
   const update = useStore((s) => s.updateSettings);
-  // The team lives on the server, so the section needs sign-in. The demo has no team to manage.
-  const signedIn = useSession((s) => s.status === "ready");
   const companyId = useSession((s) => s.companyId);
   const canEdit = useCan("settings.edit");
-  const sections = SECTIONS.filter((s) => s.id !== "team" || signedIn);
-  const active: SectionId = sections.some((s) => s.id === section) ? (section as SectionId) : "company";
+  const active: SectionId = SECTIONS.some((s) => s.id === section) ? (section as SectionId) : "company";
   const props = { settings, update };
 
   return (
     <div className="mx-auto max-w-300 space-y-6 px-4 py-6 sm:px-6">
-      <PageHeader
-        title="Settings"
-        summary="Shape the workspace around your business: departments, agents, wording, rules and providers. Everything here is local demo state."
-      />
+      <PageHeader title="Settings" summary="Shape the workspace around your business: departments, agents, wording, rules and providers." />
 
       <div className="grid gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]">
         <nav aria-label="Settings sections" className="lg:sticky lg:top-6 lg:self-start">
           <ul className="quiet-scroll flex gap-0.5 overflow-x-auto max-lg:pb-1 lg:flex-col">
-            {sections.map((s) => (
+            {SECTIONS.map((s) => (
               <li key={s.id} className="shrink-0">
                 <button
                   type="button"
@@ -450,7 +431,6 @@ export function Settings({ section, onReset }: { section?: string | null; onRese
                 {active === "notifications" && <NotificationsSection {...props} />}
                 {active === "providers" && <ProvidersSection {...props} />}
                 {active === "billing" && <BillingSection {...props} />}
-                {active === "demo" && <DemoSection onReset={onReset} />}
               </fieldset>
             </>
           )}

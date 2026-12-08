@@ -16,11 +16,12 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
 import { AGENT_ICONS, AgentMark, StatusBadge } from "../components/Badges";
-import { HUES } from "../lib/selectors";
-import { IconButton } from "../components/ui/Button";
+import { HUES, taskRef } from "../lib/selectors";
+import { Button, IconButton } from "../components/ui/Button";
 import { useDismiss } from "../components/ui/Menu";
 import { clock, cn, relative, uid } from "../lib/format";
 import { href, navigate } from "../lib/route";
+import { useChatMessages } from "../api/details";
 import { useStore } from "../store/useStore";
 import type { Agent, Attachment, Chat, ChatMessage } from "../types";
 
@@ -498,7 +499,7 @@ function TaskLink({ taskId }: { taskId: string }) {
         <span className="block truncate text-label">{task.title}</span>
         <span className="mt-1 flex items-center gap-1.5 text-caption text-ink-2">
           <SquareCheck className="size-3.5 text-accent" />
-          <span className="mono">{task.id}</span>
+          <span className="mono">{taskRef(task)}</span>
         </span>
       </span>
       <StatusBadge status={task.status} />
@@ -566,6 +567,7 @@ function Typing({ agent }: { agent: Agent }) {
 function Thread({ chat }: { chat: Chat }) {
   const agents = useStore((s) => s.agents);
   const typing = useStore((s) => s.typing[chat.id] ?? NONE);
+  const earlier = useChatMessages(chat);
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -574,6 +576,19 @@ function Thread({ chat }: { chat: Chat }) {
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-8">
+      {earlier.loading && (
+        <p role="status" className="text-center text-caption text-ink-2">
+          Loading messages…
+        </p>
+      )}
+      {earlier.error && (
+        <div role="alert" className="flex flex-col items-center gap-2 text-center">
+          <p className="text-caption text-ink-2">We couldn't load this chat's messages. {earlier.error}</p>
+          <Button size="sm" onClick={earlier.retry}>
+            Try again
+          </Button>
+        </div>
+      )}
       {chat.messages.map((m) => (
         <div key={m.id} className="animate-rise-in">
           <Message message={m} agents={agents} />

@@ -89,8 +89,13 @@ function AccountMenu() {
       },
     })),
     { label: "Create company", icon: <Plus />, onSelect: () => setCreating(true) },
-    { label: "Manage account", icon: <UserRound />, separated: true, disabled: !account, onSelect: () => account?.manageAccount() },
-    { label: "Sign out", icon: <LogOut />, disabled: !account, onSelect: () => account?.signOut() },
+    // Local development has no sign-in provider, so nothing to manage or sign out of.
+    ...(account
+      ? [
+          { label: "Manage account", icon: <UserRound />, separated: true, onSelect: account.manageAccount },
+          { label: "Sign out", icon: <LogOut />, onSelect: account.signOut },
+        ]
+      : []),
   ];
 
   return (
@@ -132,9 +137,11 @@ function AccountMenu() {
 }
 
 export function Header({ page }: { page: PageId }) {
-  const demoCompany = useStore((s) => s.company.name);
-  const company = useMembership()?.company.name ?? demoCompany;
-  const pendingCount = useStore((s) => s.approvals.filter((a) => a.status === "pending").length);
+  const membership = useMembership();
+  const company = membership?.company.name ?? "Opsdesk";
+  // While another company's data loads, the store still holds the last one's. Do not count it.
+  const loaded = useStore((s) => s.workspaceId) === membership?.company.id;
+  const pendingCount = useStore((s) => s.approvals.filter((a) => a.status === "pending").length) * (loaded ? 1 : 0);
   // "Waiting for you" is only true for people who can decide.
   const pending = useCan("approvals.decide") ? pendingCount : 0;
 

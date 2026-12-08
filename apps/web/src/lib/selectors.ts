@@ -4,6 +4,9 @@ export const OPEN_STATUSES: TaskStatus[] = ["queued", "running", "waiting_approv
 
 export const isOpen = (task: Task) => OPEN_STATUSES.includes(task.status);
 
+/** What to call a task in front of people: "ACC-7842", never a database id when a reference exists. */
+export const taskRef = (task: Pick<Task, "id" | "ref">) => task.ref ?? task.id;
+
 /** Agent status is derived so it can never disagree with the task list. */
 export function agentStatus(agent: Agent, tasks: Task[]): AgentStatus {
   if (!agent.enabled) return "disabled";

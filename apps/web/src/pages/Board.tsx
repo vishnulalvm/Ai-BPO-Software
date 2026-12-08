@@ -52,7 +52,7 @@ import { SearchInput } from "../components/ui/Fields";
 import { Menu } from "../components/ui/Menu";
 import { cn, isToday, pluralize } from "../lib/format";
 import { navigate } from "../lib/route";
-import { byBoardOrder, HUES, isOpen } from "../lib/selectors";
+import { byBoardOrder, HUES, isOpen, taskRef } from "../lib/selectors";
 import { useCan } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import type { Agent, Approval, Task } from "../types";
@@ -176,7 +176,7 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
         tasks: tasks
           .filter((t) => t.agentId === agent.id)
           .filter(MATCH[filter])
-          .filter((t) => !q || `${t.id} ${t.title} ${t.description} ${t.category}`.toLowerCase().includes(q))
+          .filter((t) => !q || `${taskRef(t)} ${t.title} ${t.description} ${t.category}`.toLowerCase().includes(q))
           .sort(byBoardOrder),
       }))
       .filter((c) => !narrowed || c.tasks.length > 0);

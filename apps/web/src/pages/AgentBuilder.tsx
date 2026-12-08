@@ -515,7 +515,7 @@ export function AgentBuilder({ agentId }: { agentId?: string }) {
       <div className="p-6">
         <EmptyState
           title="This agent doesn't exist"
-          body="It may have been removed, or the demo data was reset."
+          body="It may have been removed."
           action={<Button onClick={() => navigate("/agents")}>Back to agents</Button>}
         />
       </div>

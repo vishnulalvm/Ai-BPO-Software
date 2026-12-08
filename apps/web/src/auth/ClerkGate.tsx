@@ -35,7 +35,7 @@ function SignedIn({ children }: { children: ReactNode }) {
   return <SessionGate onSignOut={() => void clerk.signOut()}>{children}</SessionGate>;
 }
 
-/** Sign-in with Clerk. Loaded only when a publishable key is set, so demo builds carry none of it. */
+/** Sign-in with Clerk. Loaded only when a publishable key is set, so builds without one carry none of it. */
 export default function ClerkGate({ children }: { children: ReactNode }) {
   return (
     <ClerkProvider publishableKey={CLERK_PUBLISHABLE_KEY} afterSignOutUrl="/">

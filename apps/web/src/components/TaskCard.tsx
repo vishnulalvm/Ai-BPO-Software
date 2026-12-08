@@ -17,7 +17,7 @@ import {
 import type { CSSProperties } from "react";
 import { cn, money, relative } from "../lib/format";
 import type { TaskAction } from "../store/useStore";
-import { HUES, PRIORITY_LABEL } from "../lib/selectors";
+import { HUES, PRIORITY_LABEL, taskRef } from "../lib/selectors";
 import { useStore } from "../store/useStore";
 import type { Agent, Approval, Priority, Task, TaskStatus } from "../types";
 import { ApprovalActions } from "./ApprovalActions";
@@ -164,7 +164,7 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
       </h3>
       <p className="mt-0.5 truncate text-caption text-ink-2">
         {task.scheduleId && <Repeat aria-label="Repeating task" className="me-1 inline size-3 -translate-y-px text-accent" />}
-        <span className="mono">{task.id}</span>
+        <span className="mono">{taskRef(task)}</span>
         <span aria-hidden="true" className="px-1.5 text-line-2">
           ·
         </span>

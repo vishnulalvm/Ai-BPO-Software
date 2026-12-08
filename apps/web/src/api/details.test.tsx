@@ -1,0 +1,130 @@
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it } from "vitest";
+import { TaskDetailDrawer } from "../components/TaskDetailDrawer";
+import { ChatPage } from "../pages/Chat";
+import { useStore } from "../store/useStore";
+import { ASHA, mockApi, problem, signInAs } from "../test/api";
+import { renderWithQueries } from "../test/render";
+import { CHAT_DETAIL, TASK_DETAIL, replies } from "../test/replies";
+import { toWorkspace } from "./adapt";
+
+const state = () => useStore.getState();
+
+beforeEach(() => {
+  const own = signInAs("manager");
+  state().hydrate(own.company.id, toWorkspace(replies(), ASHA, own));
+  // jsdom has no layout: the chat page asks whether the window is wide.
+  window.matchMedia = (query: string) => ({ matches: true, media: query }) as MediaQueryList;
+  Element.prototype.scrollIntoView = () => undefined;
+});
+
+describe("task log", () => {
+  it("loads when the task is opened and shows the task by its reference", async () => {
+    const calls = mockApi({ "GET /tasks/task-1": { body: TASK_DETAIL } });
+    state().openTask("task-1");
+
+    renderWithQueries(<TaskDetailDrawer />);
+
+    const drawer = screen.getByRole("dialog", { name: "Task ACC-7842: Pay Sharma Traders" });
+    expect(within(drawer).getByRole("status")).toHaveTextContent("Loading the log…");
+    expect(await within(drawer).findByText("Task created from an email")).toBeInTheDocument();
+    expect(within(drawer).getByText(/^2\s+events$/)).toBeInTheDocument();
+    expect(within(drawer).queryByRole("status")).not.toBeInTheDocument();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("keeps what happened in this browser after the lines from the server", async () => {
+    mockApi({ "GET /tasks/task-1": { body: TASK_DETAIL } });
+    state().decideApproval("approval-1", "approved");
+    state().openTask("task-1");
+
+    renderWithQueries(<TaskDetailDrawer />);
+    await screen.findByText("Task created from an email");
+
+    const log = state().tasks[0]?.log.map((event) => event.message) ?? [];
+    expect(log.slice(0, 2)).toEqual(["Task created from an email", "Approval requested"]);
+    expect(log.length).toBeGreaterThan(2);
+    expect(log[2]).toMatch(/^Approved by Asha Menon/);
+  });
+
+  it("is not fetched again for a task that has it, or for one made in this browser", () => {
+    const calls = mockApi({});
+    state().setTaskLog("task-1", []);
+    const localId = state().addTask({
+      title: "Call the bank",
+      description: "",
+      agentId: "agent-accounts",
+      priority: "low",
+      attachments: [],
+    });
+
+    state().openTask("task-1");
+    const { unmount } = renderWithQueries(<TaskDetailDrawer />);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    unmount();
+
+    state().openTask(localId);
+    renderWithQueries(<TaskDetailDrawer />);
+    expect(screen.getByText("Task created by Asha Menon")).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("says when the log could not be loaded and loads it on the next try", async () => {
+    const user = userEvent.setup();
+    let down = true;
+    mockApi({
+      "GET /tasks/task-1": () =>
+        down ? problem(404, "not-found", "We couldn't find that. It may have been removed.") : { body: TASK_DETAIL },
+    });
+    state().openTask("task-1");
+
+    renderWithQueries(<TaskDetailDrawer />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("We couldn't load the log. We couldn't find that. It may have been removed.");
+    // The rest of the task is still there.
+    expect(screen.getByRole("heading", { name: "Pay Sharma Traders" })).toBeInTheDocument();
+
+    down = false;
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText("Approval requested")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("chat messages", () => {
+  it("load when the chat is opened", async () => {
+    const calls = mockApi({ "GET /chats/chat-1": { body: CHAT_DETAIL } });
+
+    renderWithQueries(<ChatPage chatId="chat-1" />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Loading messages…");
+    expect(await screen.findByText("Chase the overdue invoices")).toBeInTheDocument();
+    expect(screen.getByText("I made a task for it.")).toBeInTheDocument();
+    // The reply links to its task by reference.
+    expect(screen.getByText("ACC-7842")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("says when they could not be loaded and loads them on the next try", async () => {
+    const user = userEvent.setup();
+    let down = true;
+    mockApi({
+      "GET /chats/chat-1": () =>
+        down ? problem(500, "internal-error", "The server had a problem. Try again in a moment.") : { body: CHAT_DETAIL },
+    });
+
+    renderWithQueries(<ChatPage chatId="chat-1" />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("We couldn't load this chat's messages. The server had a problem. Try again in a moment.");
+
+    down = false;
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText("I made a task for it.")).toBeInTheDocument();
+  });
+});

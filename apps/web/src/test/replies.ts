@@ -1,0 +1,237 @@
+/**
+ * API replies for tests, typed from the contract: when the API changes shape, these stop compiling.
+ * Ids are short strings where the API sends UUIDs; nothing in the web app looks inside an id.
+ */
+import type { WorkspaceReplies } from "../api/adapt";
+import type { Schemas } from "../lib/api";
+
+const AT = "2026-12-01T06:00:00Z";
+
+export const COMPANY: Schemas["CompanyDetail"] = {
+  id: "company-northstar",
+  slug: "northstar-distribution",
+  name: "Northstar Distribution",
+  industry: "Wholesale distribution",
+  location: "Pune",
+  timezone: "Asia/Kolkata",
+  currency: "INR",
+  locale: "en-IN",
+  departments: [{ id: "dep-accounts", name: "Accounts" }],
+};
+
+export const SETTINGS: Schemas["SettingsOut"] = {
+  statusLabels: {
+    queued: "Queued",
+    running: "Running",
+    waiting_approval: "Waiting for approval",
+    paused: "Paused",
+    completed: "Completed",
+    failed: "Failed",
+    cancelled: "Cancelled",
+  },
+  approvalRules: [
+    {
+      id: "rule-1",
+      key: "payments",
+      label: "Payments above a limit",
+      detail: "Ask before paying.",
+      enabled: true,
+      thresholdMinor: 5_000_000,
+    },
+    { id: "rule-2", key: "emails", label: "Emails to customers", detail: "Ask before sending.", enabled: false, thresholdMinor: null },
+  ],
+  notifications: { approvals: true, failures: true, dailyDigest: false, integrationAlerts: true },
+  defaultProvider: "claude",
+  enabledProviders: { claude: true, openai: false, gemini: false },
+  billingMode: "managed",
+  monthlyActionLimit: 5000,
+};
+
+export const AGENT: Schemas["AgentOut"] = {
+  id: "agent-accounts",
+  name: "Accounts agent",
+  departmentId: "dep-accounts",
+  description: "Books bills and chases payments.",
+  purpose: "Keep the books current.",
+  icon: "calculator",
+  hue: "blue",
+  enabled: true,
+  paused: false,
+  provider: "claude",
+  approvalPolicy: "selected",
+  taskPrefix: "ACC",
+  tools: ["int-tally"],
+  lastActivityAt: AT,
+  status: "attention",
+  stats: { completedToday: 3, succeeded7d: 12, failed7d: 1, openTasks: 2 },
+};
+
+export const WORKFLOW: Schemas["WorkflowOut"] = {
+  id: "wf-1",
+  agentId: AGENT.id,
+  version: 2,
+  createdAt: AT,
+  graph: {
+    nodes: [
+      { id: "n1", kind: "trigger", x: 0, y: 0, title: "A bill arrives", description: "", config: { source: "email" } },
+      { id: "n2", kind: "condition", x: 240, y: 0, title: "Above the limit?", description: "", branches: ["Yes", "No"], showOnNode: null },
+    ],
+    edges: [{ id: "e1", source: "n1", target: "n2", sourceHandle: null }],
+  },
+};
+
+export const TASK: Schemas["TaskOut"] = {
+  id: "task-1",
+  ref: "ACC-7842",
+  title: "Pay Sharma Traders",
+  description: "Bill ST/24/118 is due on Friday.",
+  category: "Vendor payment",
+  agentId: AGENT.id,
+  status: "waiting_approval",
+  priority: "high",
+  createdAt: AT,
+  updatedAt: AT,
+  finishedAt: null,
+  progress: 60,
+  etaMinutes: null,
+  steps: [
+    { id: "s1", label: "Read the bill", detail: null, state: "done", at: AT },
+    { id: "s2", label: "Wait for approval", detail: "Above the payment limit", state: "current", at: null },
+  ],
+  handoffs: [{ id: "h1", fromAgentId: "agent-purchase", toAgentId: AGENT.id, at: AT, by: "agent", note: null }],
+  route: [],
+  fields: [],
+  source: null,
+  validation: null,
+  output: null,
+  failure: null,
+  scheduleId: null,
+};
+
+export const TASK_DETAIL: Schemas["TaskDetail"] = {
+  ...TASK,
+  events: [
+    { id: "ev1", at: AT, message: "Task created from an email", tone: "info" },
+    { id: "ev2", at: AT, message: "Approval requested", tone: "warning" },
+  ],
+};
+
+export const APPROVAL: Schemas["ApprovalOut"] = {
+  id: "approval-1",
+  ref: "ACC-7842",
+  taskId: TASK.id,
+  agentId: AGENT.id,
+  action: "Pay Sharma Traders",
+  reason: "The amount is above the payment limit.",
+  amountMinor: 18_450_050,
+  requestedAt: AT,
+  status: "pending",
+  decidedAt: null,
+  decidedBy: null,
+  comment: null,
+};
+
+export const CHAT: Schemas["ChatOut"] = { id: "chat-1", title: "Chase overdue invoices", createdAt: AT, updatedAt: AT };
+
+export const CHAT_DETAIL: Schemas["ChatDetail"] = {
+  ...CHAT,
+  messages: [
+    { id: "m1", at: AT, role: "user", text: "Chase the overdue invoices", agentIds: [AGENT.id], agentId: null, taskId: null },
+    { id: "m2", at: AT, role: "agent", text: "I made a task for it.", agentIds: [], agentId: AGENT.id, taskId: TASK.id },
+  ],
+};
+
+export const USAGE: Schemas["UsageOut"] = {
+  periodStart: "2026-11-30T18:30:00Z",
+  periodEnd: "2026-12-31T18:30:00Z",
+  actionsUsed: 1240,
+  actionsLimit: 5000,
+  costMinor: 318_000,
+  byAgent: [{ agentId: AGENT.id, actions: 1240, costMinor: 318_000 }],
+};
+
+/** A company with one of everything. */
+export const replies = (): WorkspaceReplies =>
+  structuredClone({
+    company: COMPANY,
+    settings: SETTINGS,
+    agents: [AGENT],
+    workflows: [WORKFLOW],
+    tasks: [TASK],
+    approvals: [APPROVAL],
+    activity: [
+      {
+        id: "act-1",
+        at: AT,
+        type: "approval",
+        agentId: AGENT.id,
+        taskId: TASK.id,
+        message: "Approval requested",
+        outcome: "warning",
+      },
+    ],
+    integrations: [
+      {
+        id: "int-tally",
+        kind: "tally",
+        name: "Tally",
+        description: "Books and ledgers.",
+        status: "connected",
+        account: "Northstar FY26",
+        lastSyncAt: AT,
+        note: null,
+        permissions: ["Read ledgers"],
+      },
+    ],
+    usage: USAGE,
+    chats: [CHAT],
+    schedules: [
+      {
+        id: "sch-1",
+        title: "Send the weekly cash report",
+        description: "",
+        agentId: AGENT.id,
+        priority: "medium",
+        repeat: { every: "week", time: "09:00", weekday: 1, monthDay: null },
+        paused: false,
+        createdAt: AT,
+        nextRunAt: "2026-12-14T03:30:00Z",
+        lastRunAt: null,
+        runCount: 0,
+      },
+    ],
+  });
+
+/** What a company created a minute ago has: itself, default settings and nothing else. */
+export const emptyReplies = (): WorkspaceReplies => ({
+  company: { ...COMPANY, industry: "", location: "", departments: [] },
+  settings: { ...SETTINGS, approvalRules: [], monthlyActionLimit: null },
+  agents: [],
+  workflows: [],
+  tasks: [],
+  approvals: [],
+  activity: [],
+  integrations: [],
+  usage: { ...USAGE, actionsUsed: 0, actionsLimit: null, costMinor: 0, byAgent: [] },
+  chats: [],
+  schedules: [],
+});
+
+const page = <T>(items: T[]) => ({ items, nextCursor: null });
+
+/** Routes for `mockApi` that answer every read the app makes on load. */
+export function workspaceRoutes(data: WorkspaceReplies = replies()) {
+  return {
+    "GET /company": { body: data.company },
+    "GET /settings": { body: data.settings },
+    "GET /agents": { body: data.agents },
+    "GET /workflows": { body: data.workflows },
+    "GET /tasks": { body: page(data.tasks) },
+    "GET /approvals": { body: page(data.approvals) },
+    "GET /activity": { body: page(data.activity) },
+    "GET /integrations": { body: data.integrations },
+    "GET /usage": { body: data.usage },
+    "GET /chats": { body: data.chats },
+    "GET /schedules": { body: data.schedules },
+  };
+}

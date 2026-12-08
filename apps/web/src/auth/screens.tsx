@@ -31,7 +31,7 @@ function Card({ children }: { children: ReactNode }) {
   return <div className="w-full max-w-md rounded-xl border border-line bg-surface p-6">{children}</div>;
 }
 
-function CreateCompanyScreen({ email, onSignOut }: { email: string; onSignOut: () => void }) {
+function CreateCompanyScreen({ email, onSignOut }: { email: string; onSignOut?: () => void }) {
   return (
     <AuthFrame>
       <Card>
@@ -43,9 +43,11 @@ function CreateCompanyScreen({ email, onSignOut }: { email: string; onSignOut: (
         <CompanyForm
           submitLabel="Create company"
           footer={
-            <Button variant="ghost" onClick={onSignOut}>
-              Sign out
-            </Button>
+            onSignOut && (
+              <Button variant="ghost" onClick={onSignOut}>
+                Sign out
+              </Button>
+            )
           }
         />
       </Card>
@@ -84,9 +86,10 @@ export function ProblemScreen({ title, message, actions }: { title: string; mess
  * Stands between a signed-in user and the app: loads who they are and which companies they are in,
  * and asks for a company when they have none.
  */
-export function SessionGate({ children, onSignOut }: { children: ReactNode; onSignOut: () => void }) {
+export function SessionGate({ children, onSignOut }: { children: ReactNode; onSignOut?: () => void }) {
   const status = useSession((s) => s.status);
   const error = useSession((s) => s.error);
+  const errorCode = useSession((s) => s.errorCode);
   const user = useSession((s) => s.user);
   const hasCompany = useSession((s) => s.companyId !== null);
   const load = useSession((s) => s.load);
@@ -96,14 +99,22 @@ export function SessionGate({ children, onSignOut }: { children: ReactNode; onSi
   }, [load]);
 
   if (status === "failed") {
+    const retry = { label: "Try again", primary: true, onSelect: () => void load() };
+    // No sign-in is configured in this build and the API has no development user. Only a developer sees this.
+    if (!onSignOut && errorCode === "unauthorized") {
+      return (
+        <ProblemScreen
+          title="Sign-in is not set up"
+          message="This build has no sign-in and the API is not accepting requests without one. For local development, set OPSDESK_DEV_LOGIN_EMAIL in apps/api/.env and restart the API. To use real sign-in, set VITE_CLERK_PUBLISHABLE_KEY in apps/web/.env."
+          actions={[retry]}
+        />
+      );
+    }
     return (
       <ProblemScreen
         title="We couldn't load your account"
         message={error ?? ""}
-        actions={[
-          { label: "Sign out", onSelect: onSignOut },
-          { label: "Try again", primary: true, onSelect: () => void load() },
-        ]}
+        actions={onSignOut ? [{ label: "Sign out", onSelect: onSignOut }, retry] : [retry]}
       />
     );
   }

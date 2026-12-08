@@ -1,0 +1,284 @@
+/**
+ * API replies → the shapes the screens were built on (`types.ts`).
+ *
+ * The differences are few and all handled here: money arrives in paise and the screens count rupees, a task's
+ * log and a chat's messages arrive later than the list they belong to, and "no value" is null on the wire and
+ * a missing key in the screens' types.
+ */
+import type { Schemas } from "../lib/api";
+import { ROLE_LABEL } from "../lib/permissions";
+import { HUES } from "../lib/selectors";
+import type { Membership, SessionUser } from "../store/useSession";
+import type { Workspace } from "../store/useStore";
+import type {
+  ActivityEvent,
+  Agent,
+  AgentHue,
+  AgentIconKey,
+  Approval,
+  Chat,
+  ChatMessage,
+  Company,
+  Integration,
+  Schedule,
+  Settings,
+  Task,
+  TaskEvent,
+  UsageRecord,
+  Workflow,
+} from "../types";
+
+const rupees = (minor: number) => minor / 100;
+
+/** null → undefined, so optional fields in the screens' types stay absent. */
+const optional = <T>(value: T | null | undefined): T | undefined => value ?? undefined;
+
+const ICONS: AgentIconKey[] = ["calculator", "trending", "cart", "package", "users", "headset", "truck", "file", "megaphone", "wrench"];
+
+export function toWorkflow(workflow: Schemas["WorkflowOut"]): Workflow {
+  return {
+    nodes: (workflow.graph.nodes ?? []).map((node) => ({
+      id: node.id,
+      kind: node.kind,
+      x: node.x,
+      y: node.y,
+      title: node.title,
+      description: node.description,
+      config: node.config ?? {},
+      branches: optional(node.branches),
+      showOnNode: optional(node.showOnNode),
+    })),
+    edges: (workflow.graph.edges ?? []).map((edge) => ({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      sourceHandle: edge.sourceHandle,
+    })),
+  };
+}
+
+export function toAgent(agent: Schemas["AgentOut"], workflow?: Schemas["WorkflowOut"]): Agent {
+  return {
+    id: agent.id,
+    name: agent.name,
+    departmentId: agent.departmentId,
+    description: agent.description,
+    purpose: agent.purpose,
+    // Display tokens are free text in the API. An agent made by a newer client still gets an icon and a colour.
+    icon: ICONS.includes(agent.icon as AgentIconKey) ? (agent.icon as AgentIconKey) : "file",
+    hue: agent.hue in HUES ? (agent.hue as AgentHue) : "slate",
+    enabled: agent.enabled,
+    paused: agent.paused,
+    provider: agent.provider,
+    approvalPolicy: agent.approvalPolicy,
+    taskPrefix: agent.taskPrefix,
+    tools: agent.tools,
+    lastActivityAt: agent.lastActivityAt ?? "",
+    stats: { completedToday: agent.stats.completedToday, succeeded7d: agent.stats.succeeded7d, failed7d: agent.stats.failed7d },
+    workflow: workflow ? toWorkflow(workflow) : undefined,
+  };
+}
+
+export const toTaskLog = (events: Schemas["TaskEventOut"][]): TaskEvent[] =>
+  events.map((event) => ({ id: event.id, at: event.at, message: event.message, tone: event.tone }));
+
+export function toTask(task: Schemas["TaskOut"]): Task {
+  return {
+    id: task.id,
+    ref: task.ref,
+    title: task.title,
+    description: task.description,
+    category: task.category,
+    agentId: task.agentId,
+    status: task.status,
+    priority: task.priority,
+    createdAt: task.createdAt,
+    updatedAt: task.updatedAt,
+    progress: task.progress,
+    etaMinutes: optional(task.etaMinutes),
+    steps: task.steps.map((step) => ({
+      id: step.id,
+      label: step.label,
+      detail: optional(step.detail),
+      state: step.state,
+      at: optional(step.at),
+    })),
+    // The log is fetched when the task is opened.
+    log: [],
+    logLoaded: false,
+    source: optional(task.source),
+    fields: task.fields.length ? task.fields : undefined,
+    validation: optional(task.validation),
+    output: optional(task.output),
+    failure: optional(task.failure),
+    scheduleId: optional(task.scheduleId),
+    handoffs: task.handoffs.length
+      ? task.handoffs.map((h) => ({ id: h.id, from: h.fromAgentId, to: h.toAgentId, at: h.at, by: h.by, note: optional(h.note) }))
+      : undefined,
+    route: task.route.length ? task.route : undefined,
+  };
+}
+
+export function toApproval(approval: Schemas["ApprovalOut"]): Approval {
+  return {
+    id: approval.id,
+    taskId: approval.taskId,
+    agentId: approval.agentId,
+    action: approval.action,
+    reason: approval.reason,
+    amount: approval.amountMinor === null ? undefined : rupees(approval.amountMinor),
+    requestedAt: approval.requestedAt,
+    status: approval.status,
+    decidedAt: optional(approval.decidedAt),
+    comment: optional(approval.comment),
+  };
+}
+
+export function toActivity(event: Schemas["ActivityEventOut"]): ActivityEvent {
+  return {
+    id: event.id,
+    at: event.at,
+    type: event.type,
+    agentId: optional(event.agentId),
+    taskId: optional(event.taskId),
+    message: event.message,
+    outcome: event.outcome,
+  };
+}
+
+export function toIntegration(integration: Schemas["IntegrationOut"]): Integration {
+  return {
+    id: integration.id,
+    kind: integration.kind,
+    name: integration.name,
+    description: integration.description,
+    status: integration.status,
+    account: optional(integration.account),
+    lastSyncAt: optional(integration.lastSyncAt),
+    note: optional(integration.note),
+    permissions: integration.permissions,
+  };
+}
+
+export function toSettings(settings: Schemas["SettingsOut"]): Settings {
+  return {
+    // The API sends a label for every status.
+    statusLabels: settings.statusLabels as Settings["statusLabels"],
+    approvalRules: settings.approvalRules.map((rule) => ({
+      id: rule.id,
+      label: rule.label,
+      detail: rule.detail,
+      enabled: rule.enabled,
+      threshold: rule.thresholdMinor === null ? undefined : rupees(rule.thresholdMinor),
+    })),
+    notifications: settings.notifications,
+    defaultProvider: settings.defaultProvider,
+    enabledProviders: settings.enabledProviders as Settings["enabledProviders"],
+    billingMode: settings.billingMode,
+  };
+}
+
+const monthFormat = new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric" });
+
+export function toUsage(usage: Schemas["UsageOut"], timezone: string): UsageRecord {
+  let period: string;
+  try {
+    period = new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric", timeZone: timezone }).format(new Date(usage.periodStart));
+  } catch {
+    // A time zone name this browser does not know.
+    period = monthFormat.format(new Date(usage.periodStart));
+  }
+  return {
+    periodLabel: period,
+    actionsUsed: usage.actionsUsed,
+    actionsLimit: usage.actionsLimit,
+    cost: rupees(usage.costMinor),
+    byAgent: usage.byAgent.flatMap((row) => (row.agentId ? [{ agentId: row.agentId, actions: row.actions }] : [])),
+  };
+}
+
+export function toCompany(company: Schemas["CompanyDetail"], user: SessionUser, membership: Membership): Company {
+  return {
+    id: company.id,
+    name: company.name,
+    industry: company.industry,
+    location: company.location,
+    timezone: company.timezone,
+    currency: "INR",
+    departments: company.departments,
+    user: { name: user.name, email: user.email, role: membership.title || ROLE_LABEL[membership.role] },
+  };
+}
+
+export const toChat = (chat: Schemas["ChatOut"]): Chat => ({
+  id: chat.id,
+  title: chat.title,
+  createdAt: chat.createdAt,
+  updatedAt: chat.updatedAt,
+  // Messages are fetched when the chat is opened.
+  messages: [],
+  messagesLoaded: false,
+});
+
+export const toChatMessages = (messages: Schemas["ChatMessageOut"][]): ChatMessage[] =>
+  messages.map((message) => ({
+    id: message.id,
+    at: message.at,
+    role: message.role,
+    text: message.text,
+    agentIds: message.agentIds.length ? message.agentIds : undefined,
+    agentId: optional(message.agentId),
+    taskId: optional(message.taskId),
+  }));
+
+export function toSchedule(schedule: Schemas["ScheduleOut"]): Schedule {
+  return {
+    id: schedule.id,
+    title: schedule.title,
+    description: schedule.description,
+    agentId: schedule.agentId,
+    priority: schedule.priority,
+    repeat: {
+      every: schedule.repeat.every,
+      time: schedule.repeat.time,
+      weekday: optional(schedule.repeat.weekday),
+      monthDay: optional(schedule.repeat.monthDay),
+    },
+    paused: schedule.paused,
+    createdAt: schedule.createdAt,
+    nextRunAt: schedule.nextRunAt,
+    lastRunAt: optional(schedule.lastRunAt),
+    runCount: schedule.runCount,
+  };
+}
+
+/** Everything `fetchWorkspace` returns, as the API sent it. */
+export interface WorkspaceReplies {
+  company: Schemas["CompanyDetail"];
+  settings: Schemas["SettingsOut"];
+  agents: Schemas["AgentOut"][];
+  workflows: Schemas["WorkflowOut"][];
+  tasks: Schemas["TaskOut"][];
+  approvals: Schemas["ApprovalOut"][];
+  activity: Schemas["ActivityEventOut"][];
+  integrations: Schemas["IntegrationOut"][];
+  usage: Schemas["UsageOut"];
+  chats: Schemas["ChatOut"][];
+  schedules: Schemas["ScheduleOut"][];
+}
+
+export function toWorkspace(replies: WorkspaceReplies, user: SessionUser, membership: Membership): Workspace {
+  const workflowByAgent = new Map(replies.workflows.map((workflow) => [workflow.agentId, workflow]));
+  return {
+    company: toCompany(replies.company, user, membership),
+    settings: toSettings(replies.settings),
+    agents: replies.agents.map((agent) => toAgent(agent, workflowByAgent.get(agent.id))),
+    tasks: replies.tasks.map(toTask),
+    approvals: replies.approvals.map(toApproval),
+    activity: replies.activity.map(toActivity),
+    integrations: replies.integrations.map(toIntegration),
+    usage: toUsage(replies.usage, replies.company.timezone),
+    chats: replies.chats.map(toChat),
+    schedules: replies.schedules.map(toSchedule),
+  };
+}

@@ -185,7 +185,8 @@ export interface paths {
         put?: never;
         /**
          * Start Chat
-         * @description Start a chat with a first message. Each agent named gets a task and answers that it has it.
+         * @description Start a chat with a first message. The reply holds the message and an empty answer for each agent
+         *     that will write one; the answers follow over the event stream.
          */
         post: operations["start_chat_api_v1_chats_post"];
         delete?: never;
@@ -212,7 +213,11 @@ export interface paths {
         delete: operations["delete_chat_api_v1_chats__chat_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Rename Chat
+         * @description Give one of your chats another title.
+         */
+        patch: operations["rename_chat_api_v1_chats__chat_id__patch"];
         trace?: never;
     };
     "/api/v1/chats/{chat_id}/messages": {
@@ -229,6 +234,48 @@ export interface paths {
          * @description Add a message to one of your chats. The reply holds only what this request added.
          */
         post: operations["send_message_api_v1_chats__chat_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chats/{chat_id}/messages/{message_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Answer
+         * @description Ask again for an answer that failed or was stopped. 409 when it is finished, is being written, or
+         *     has already created a task.
+         */
+        post: operations["retry_answer_api_v1_chats__chat_id__messages__message_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chats/{chat_id}/messages/{message_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Answer
+         * @description Stop an answer that is being written. What was written stays, and so does a task the agent has
+         *     already created. Stopping an answer that is not being written changes nothing.
+         */
+        post: operations["stop_answer_api_v1_chats__chat_id__messages__message_id__stop_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1108,12 +1155,17 @@ export interface components {
              * Format: date-time
              */
             at: string;
+            /** Attachments */
+            attachments: string[];
             /**
              * Id
              * Format: uuid
              */
             id: string;
+            /** Replyto */
+            replyTo: string | null;
             role: components["schemas"]["ChatRole"];
+            state: components["schemas"]["ChatState"];
             /** Taskid */
             taskId: string | null;
             /** Text */
@@ -1138,6 +1190,11 @@ export interface components {
              * Format: date-time
              */
             updatedAt: string;
+        };
+        /** ChatRename */
+        ChatRename: {
+            /** Title */
+            title: string;
         };
         /**
          * ChatRole
@@ -1167,9 +1224,13 @@ export interface components {
             chat: components["schemas"]["ChatOut"];
             /** Messages */
             messages: components["schemas"]["ChatMessageOut"][];
-            /** Tasks */
-            tasks: components["schemas"]["TaskDetail"][];
         };
+        /**
+         * ChatState
+         * @description Where a message is. A person's message is done when it is saved; an agent's answer takes time.
+         * @enum {string}
+         */
+        ChatState: "done" | "writing" | "stopped" | "failed";
         /** CompanyCreate */
         CompanyCreate: {
             /** Name */
@@ -2578,6 +2639,44 @@ export interface operations {
             };
         };
     };
+    rename_chat_api_v1_chats__chat_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatRename"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     send_message_api_v1_chats__chat_id__messages_post: {
         parameters: {
             query?: never;
@@ -2605,6 +2704,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatSentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_answer_api_v1_chats__chat_id__messages__message_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                chat_id: string;
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatMessageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_answer_api_v1_chats__chat_id__messages__message_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                chat_id: string;
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatMessageOut"];
                 };
             };
             /** @description Validation Error */

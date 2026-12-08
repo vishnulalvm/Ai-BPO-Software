@@ -802,13 +802,35 @@
             "title": "At",
             "type": "string"
           },
+          "attachments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Attachments",
+            "type": "array"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
           },
+          "replyTo": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replyto"
+          },
           "role": {
             "$ref": "#/components/schemas/ChatRole"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ChatState"
           },
           "taskId": {
             "anyOf": [
@@ -832,8 +854,11 @@
           "at",
           "role",
           "text",
+          "state",
           "agentIds",
+          "attachments",
           "agentId",
+          "replyTo",
           "taskId"
         ],
         "title": "ChatMessageOut",
@@ -868,6 +893,22 @@
           "updatedAt"
         ],
         "title": "ChatOut",
+        "type": "object"
+      },
+      "ChatRename": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "ChatRename",
         "type": "object"
       },
       "ChatRole": {
@@ -934,22 +975,25 @@
             },
             "title": "Messages",
             "type": "array"
-          },
-          "tasks": {
-            "items": {
-              "$ref": "#/components/schemas/TaskDetail"
-            },
-            "title": "Tasks",
-            "type": "array"
           }
         },
         "required": [
           "chat",
-          "messages",
-          "tasks"
+          "messages"
         ],
         "title": "ChatSentOut",
         "type": "object"
+      },
+      "ChatState": {
+        "description": "Where a message is. A person's message is done when it is saved; an agent's answer takes time.",
+        "enum": [
+          "done",
+          "writing",
+          "stopped",
+          "failed"
+        ],
+        "title": "ChatState",
+        "type": "string"
       },
       "CompanyCreate": {
         "properties": {
@@ -4256,7 +4300,7 @@
         ]
       },
       "post": {
-        "description": "Start a chat with a first message. Each agent named gets a task and answers that it has it.",
+        "description": "Start a chat with a first message. The reply holds the message and an empty answer for each agent\nthat will write one; the answers follow over the event stream.",
         "operationId": "start_chat_api_v1_chats_post",
         "parameters": [
           {
@@ -4466,6 +4510,82 @@
         "tags": [
           "chats"
         ]
+      },
+      "patch": {
+        "description": "Give one of your chats another title.",
+        "operationId": "rename_chat_api_v1_chats__chat_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Rename Chat",
+        "tags": [
+          "chats"
+        ]
       }
     },
     "/api/v1/chats/{chat_id}/messages": {
@@ -4561,6 +4681,162 @@
           }
         ],
         "summary": "Send Message",
+        "tags": [
+          "chats"
+        ]
+      }
+    },
+    "/api/v1/chats/{chat_id}/messages/{message_id}/retry": {
+      "post": {
+        "description": "Ask again for an answer that failed or was stopped. 409 when it is finished, is being written, or\nhas already created a task.",
+        "operationId": "retry_answer_api_v1_chats__chat_id__messages__message_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Message Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMessageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Retry Answer",
+        "tags": [
+          "chats"
+        ]
+      }
+    },
+    "/api/v1/chats/{chat_id}/messages/{message_id}/stop": {
+      "post": {
+        "description": "Stop an answer that is being written. What was written stays, and so does a task the agent has\nalready created. Stopping an answer that is not being written changes nothing.",
+        "operationId": "stop_answer_api_v1_chats__chat_id__messages__message_id__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Message Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMessageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Stop Answer",
         "tags": [
           "chats"
         ]

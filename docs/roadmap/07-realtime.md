@@ -56,7 +56,8 @@ Browser: fetch-event-source → event router → TanStack Query cache patches
 
 ## 7. Dependencies and prerequisites
 
-- Phase 06 outbox.
+- Phase 06 outbox. Rows are written with every change; this phase adds the relay that publishes them and removes delivered rows.
+- Carried from Phase 06 (its D16): the board's filtered, paged reads. The first load still fetches every task and approval.
 - Redis running locally.
 
 ## 8. Scalability and extensions

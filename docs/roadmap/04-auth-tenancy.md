@@ -122,6 +122,6 @@ Not verified by anything yet: the real Clerk token format against `core/auth.py`
 - **The screens showed the browser's demo data after sign-in.** Fixed in Phase 05: every screen now reads the signed-in person's company from the API. Phase 05 also added a development sign-in (`OPSDESK_DEV_LOGIN_EMAIL`) for working without Clerk keys; it does not replace the steps above.
 - **Who may create a company (Phase 15).** Today: anyone who can sign in.
 - **Invitation emails (Phase 16).** Clerk's email is a stopgap; it does not name the company or the inviter.
-- **Sign-in audit (step 8).** Clerk's own logs only. `activity_events` gets sign-in and role-change rows when Phase 06 adds the audit writer.
+- **Sign-in audit (step 8).** Clerk's own logs only. Phase 06 writes role changes, removals and invitations to `activity_events`. Sign-in history is left for the audit log (Phase 14).
 - **Background workers (Phase 08)** must call `set_rls_context` for each activity, as the request dependency does.
 - **Rate limiting** on `POST /invitations` and `POST /companies` (Phase 17).

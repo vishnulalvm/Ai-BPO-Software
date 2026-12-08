@@ -104,7 +104,7 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 | 03 | [Database and data model](03-database.md) | 02 | Schema + migrations + seed | ✅ Done |
 | 04 | [Auth and tenancy](04-auth-tenancy.md) | 03 | Login, roles, RLS | In progress |
 | 05 | [API contract and reads](05-api-contract-reads.md) | 04 | Frontend reads from API | ✅ Done |
-| 06 | [Mutations](06-mutations.md) | 05 | All actions persist server-side | Proposed |
+| 06 | [Mutations](06-mutations.md) | 05 | All actions persist server-side | ✅ Done |
 | 07 | [Real-time updates](07-realtime.md) | 06 | Live board/drawer via SSE | Proposed |
 | 08 | [Workflow engine](08-workflow-engine.md) | 06, 07 | Builder graphs run in Temporal | Proposed |
 | 09 | [Agent runtime](09-agent-runtime.md) | 08 | LLM-powered steps | Proposed |
@@ -130,7 +130,7 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | What | Why it is blocked | Where |
 | --- | --- | --- |
 | Create the Clerk application, add its keys, add the three session-token claims | Needs a Clerk account. Until then sign-in has never run against Clerk, and Phase 04 stays In progress | [04](04-auth-tenancy.md), section 9 |
-| Push the branches and open pull requests | Nothing is on GitHub. Five phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
+| Push the branches and open pull requests | Nothing is on GitHub. Six phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
 | Decide who may create a company | Today anyone who can sign in can. Needed before a public launch | Phase 15 |
 
 **Not verified yet**
@@ -138,21 +138,22 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | What | Checked how, so far | Closes when |
 | --- | --- | --- |
 | The real Clerk token against `core/auth.py`, Clerk's sign-in screens in the app, the invitation email call | Tests with locally signed tokens and the documented claims | The owner's Clerk keys exist: sign in, invite a second address, then add a Playwright sign-in test with `@clerk/testing` and set Phase 04 to Done |
-| The CI workflow on GitHub: the API job's database (Phases 03 and 04) and the web job's PostgreSQL service, uv, role password and contract check (Phase 05) | `just ci` runs the same steps locally and passes | The first push |
+| The CI workflow on GitHub: the API job's database (Phases 03 and 04), the web job's PostgreSQL service, uv, role password and contract check (Phase 05), and the end-to-end tests that load the demo company before each run (Phase 06) | `just ci` runs the same steps locally and passes | The first push |
 
 **Carried into later phases**
 
 | What | Phase |
 | --- | --- |
-| Actions change the browser's copy only and are lost on reload | 06 |
-| New tasks need the next reference (`ACC-7843`) from the database | 06 |
-| Agents cannot be deleted while they have tasks; archive them | 06 |
-| Sign-ins and role changes are not written to `activity_events` | 06 |
-| The first load fetches every task and approval (pages of 100, at most 2,000 each). The board needs filtered, paged queries, and long lists need virtual scrolling | 06, then when lists grow |
-| Agent status and the repeating-task scheduler run in the browser | 06 (status), 08 (scheduler) |
-| Seed agents have no saved workflow; the builder draws a default. Saved graphs must refer to integrations by id, not by the prototype's names | 06 |
-| Another person's change appears only after a reload | 07 |
-| File attachments on tasks and chat messages are names only | 11 |
+| Tasks stay queued: nothing runs them. Task actions and approvals change the status only | 08 |
+| Repeating tasks are made by the server, but only when a browser that has the app open asks (`POST /schedules/run-due`). The server needs its own clock | 08 |
+| Agent status and "completed today" are worked out in the browser from the loaded tasks | 08 |
+| Outbox rows are written with every change, never read and never deleted. They need the relay | 07 |
+| The first load fetches every task and approval (pages of 100, at most 2,000 each). The board needs filtered, paged queries, and long lists need virtual scrolling | 07, then when lists grow |
+| Another person's change appears only after a reload, or when one of your own saves is refused as out of date | 07 |
+| Agents answer in chat with one fixed line | 10 |
+| File attachments on tasks and chat messages are names only. A chat message shows its files until the page reloads | 11 |
+| Integrations cannot be connected or changed from the app | 12 |
+| Agents cannot be deleted, only switched off. Sign-ins are not written to the activity feed (role changes, removals and invitations are) | 14 |
 | Invitation emails come from Clerk and do not name the company or the inviter | 16 |
 | Composite foreign keys so a row cannot point at another company's row (row-level security and repository filters cover it today) | Open; decide in 17 |
 

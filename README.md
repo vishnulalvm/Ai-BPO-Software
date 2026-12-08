@@ -2,7 +2,7 @@
 
 A desktop-first platform where AI agents run business operations (accounts, sales, purchasing, inventory, support) for a company, and people approve the risky actions.
 
-**Current state: the screens read from the API; nothing is saved yet.** The web app loads a company's agents, tasks, approvals and settings from the API and PostgreSQL. A sample company, **Northstar Distribution**, comes with the seed. Actions (approve, create a task, edit an agent) change the browser's copy only and are gone after a reload; saving them is Phase 06. No agent calls an AI model and nothing connects to Gmail, Tally or other systems yet. The plan to make it fully functional is in [`docs/roadmap/`](docs/roadmap/00-architecture.md).
+**Current state: every action is saved; no agent does real work yet.** The web app loads a company's agents, tasks, approvals and settings from the API and PostgreSQL, and every action (approve, create a task, send a chat message, edit an agent or a setting) is saved there. A sample company, **Northstar Distribution**, comes with the seed. Tasks stay queued, because nothing runs them yet. No agent calls an AI model and nothing connects to Gmail, Tally or other systems yet. The plan to make it fully functional is in [`docs/roadmap/`](docs/roadmap/00-architecture.md).
 
 ## Quick start
 
@@ -135,9 +135,10 @@ TypeScript 7 runs `tsc`. Because typescript-eslint does not support TypeScript 7
 
 ## What is mocked today
 
-- **Saving:** every screen reads from the API, and only the team (members, roles, invitations) and new companies are saved. Every other change lives in the browser until you reload. The app says so under the header. Phase 06 saves them.
-- **Agents and tasks:** work is simulated in the browser. No AI model is called.
-- **Approvals:** change the browser's copy only. Nothing is posted, paid or sent.
+- **Agents and tasks:** a task is saved and stays queued. Nothing runs it and no AI model is called (Phases 08 and 09).
+- **Chat:** your message and the tasks it makes are saved. The agent's answer is one fixed line (Phase 10). Attached files are saved as names only (Phase 11).
+- **Approvals:** the decision is saved and moves the task on. Nothing is posted, paid or sent.
+- **Repeating tasks:** the server makes each task, but only while someone has the app open (Phase 08).
 - **Integrations and AI providers:** status labels only. No connection, no API keys.
 
 ## Roadmap

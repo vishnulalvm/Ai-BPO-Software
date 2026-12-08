@@ -108,8 +108,8 @@ Not verified: the changed CI web job on GitHub (PostgreSQL service, uv, the role
 
 ### Left open for later phases
 
-- **Changes are lost on reload (Phase 06).** Approving, creating a task, editing an agent or a setting changes the browser's copy only. The app says so under the header.
-- **The first load fetches every task and approval** (pages of 100, at most 2,000 rows each). Fine for a company's first months. Phase 06 moves the board to filtered, paged queries; `@tanstack/react-virtual` when lists get long.
+- **Changes are lost on reload (Phase 06).** Approving, creating a task, editing an agent or a setting changes the browser's copy only. The app says so under the header. Closed by Phase 06.
+- **The first load fetches every task and approval** (pages of 100, at most 2,000 rows each). Fine for a company's first months. The board's filtered, paged queries moved to Phase 07 (Phase 06, D16); `@tanstack/react-virtual` when lists get long.
 - **Agent status and the scheduler still run in the browser** (D5).
 - **No live updates (Phase 07).** Another person's change appears after a reload.
 - **Sign-in with Clerk is still untested** (Phase 04, section 9). Reads use the same token check as the Phase 04 endpoints.

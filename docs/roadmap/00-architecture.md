@@ -103,7 +103,7 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 | 02 | [Backend skeleton](02-backend-skeleton.md) | 01 | Running FastAPI with health checks | ✅ Done |
 | 03 | [Database and data model](03-database.md) | 02 | Schema + migrations + seed | ✅ Done |
 | 04 | [Auth and tenancy](04-auth-tenancy.md) | 03 | Login, roles, RLS | In progress |
-| 05 | [API contract and reads](05-api-contract-reads.md) | 04 | Frontend reads from API | Proposed |
+| 05 | [API contract and reads](05-api-contract-reads.md) | 04 | Frontend reads from API | ✅ Done |
 | 06 | [Mutations](06-mutations.md) | 05 | All actions persist server-side | Proposed |
 | 07 | [Real-time updates](07-realtime.md) | 06 | Live board/drawer via SSE | Proposed |
 | 08 | [Workflow engine](08-workflow-engine.md) | 06, 07 | Builder graphs run in Temporal | Proposed |

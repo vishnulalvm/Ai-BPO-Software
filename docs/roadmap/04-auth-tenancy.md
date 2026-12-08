@@ -119,7 +119,7 @@ Not verified by anything yet: the real Clerk token format against `core/auth.py`
 
 ### Left open for later phases
 
-- **The screens still show the browser's demo data after sign-in.** A person who creates "Acme" sees Northstar's tasks until Phase 05 makes the screens read from the API. The header and the Team section are the only parts that show the real company.
+- **The screens showed the browser's demo data after sign-in.** Fixed in Phase 05: every screen now reads the signed-in person's company from the API. Phase 05 also added a development sign-in (`OPSDESK_DEV_LOGIN_EMAIL`) for working without Clerk keys; it does not replace the steps above.
 - **Who may create a company (Phase 15).** Today: anyone who can sign in.
 - **Invitation emails (Phase 16).** Clerk's email is a stopgap; it does not name the company or the inviter.
 - **Sign-in audit (step 8).** Clerk's own logs only. `activity_events` gets sign-in and role-change rows when Phase 06 adds the audit writer.

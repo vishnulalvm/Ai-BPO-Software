@@ -67,6 +67,17 @@ class OutboxEvent(IdMixin, TenantMixin, Base):
     published_at: Mapped[datetime | None]  # when it was numbered; rows are deleted a day later
 
 
+class EngineStatus(Base):
+    """One row: when a workflow worker last said it was alive. The API reads it to tell people when nothing
+    is running their tasks."""
+
+    __tablename__ = "engine_status"
+    __table_args__ = (sa.CheckConstraint("id = 1", name="single_row"),)
+
+    id: Mapped[int] = mapped_column(sa.SmallInteger, primary_key=True, default=1)
+    seen_at: Mapped[datetime | None]
+
+
 class OutboxPosition(Base):
     """One row: how far the numbering has come, and up to which number old events have been deleted.
 

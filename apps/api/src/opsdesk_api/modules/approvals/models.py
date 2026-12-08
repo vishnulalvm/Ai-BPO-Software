@@ -26,6 +26,9 @@ class Approval(IdMixin, TenantMixin, Base):
     ref: Mapped[str] = mapped_column(sa.String(32))  # human-readable reference, e.g. "APR-311"
     task_id: Mapped[UUID] = mapped_column(sa.ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
     agent_id: Mapped[UUID] = mapped_column(sa.ForeignKey("agents.id"))
+    # The step of the task that waits for this decision (``TaskStep.key``). None until the request is
+    # decided or the engine picks the task up, for requests written before the engine existed.
+    node_id: Mapped[str | None]
     action: Mapped[str]
     reason: Mapped[str]
     amount_minor: Mapped[int | None] = mapped_column(sa.BigInteger)  # paise, in the company's currency

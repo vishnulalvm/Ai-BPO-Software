@@ -6,7 +6,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column
+from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column, utcnow
 
 from .enums import EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
 
@@ -76,7 +76,10 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
     failure: Mapped[str | None]
     # Agents still to work on this task, in order. The current agent hands off to the first.
     route: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), default=list)
-    temporal_workflow_id: Mapped[str | None]  # set by the workflow engine (Phase 08)
+    # The workflow engine's execution that works on this task now. Every write the engine makes names its
+    # run id and is refused when another execution has taken the task over (see ``engine/runs.py``).
+    temporal_workflow_id: Mapped[str | None]
+    temporal_run_id: Mapped[str | None]
     finished_at: Mapped[datetime | None]  # when the task reached a terminal status; agent statistics count on it
 
     steps: Mapped[list["TaskStep"]] = relationship(lazy="raise", order_by="TaskStep.position")
@@ -103,10 +106,32 @@ class TaskStep(IdMixin, TenantMixin, Base):
 
     task_id: Mapped[UUID] = mapped_column(sa.ForeignKey("tasks.id", ondelete="CASCADE"))
     position: Mapped[int]
+    # The workflow step this row shows. None on rows written before the engine existed: their own id stands in.
+    node_id: Mapped[str | None]
     label: Mapped[str]
     detail: Mapped[str | None]
     state: Mapped[StepState] = mapped_column(enum_column(StepState, "state"), default=StepState.PENDING)
     at: Mapped[datetime | None]
+
+    @property
+    def key(self) -> str:
+        """What the engine and approval requests call this step."""
+        return self.node_id or str(self.id)
+
+
+class TaskSignal(IdMixin, TenantMixin, Base):
+    """A note to the workflow engine: "something about this task changed, look at it".
+
+    Written in the transaction of the change (a new task, a pause, a decision), so the engine hears of every
+    committed change and of none that was rolled back. The engine's dispatcher passes it on to Temporal and
+    deletes the row. It carries no detail: the engine reads the task itself, so a note delivered twice or
+    late does no harm.
+    """
+
+    __tablename__ = "task_signals"
+
+    task_id: Mapped[UUID] = mapped_column(sa.ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow, server_default=sa.func.now())
 
 
 class TaskEvent(IdMixin, TenantMixin, Base):

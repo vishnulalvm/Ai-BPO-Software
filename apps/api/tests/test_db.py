@@ -12,7 +12,7 @@ from .factories import make_company
 
 # The only tables that are not owned by one company. `outbox_position` is one row of counters for the
 # event stream, which the API's role can read and cannot write.
-GLOBAL_TABLES = {"companies", "users", "outbox_position"}
+GLOBAL_TABLES = {"companies", "users", "outbox_position", "engine_status"}
 
 
 def test_every_tenant_table_has_a_company_id() -> None:

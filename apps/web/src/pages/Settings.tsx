@@ -3,18 +3,21 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { AgentRoster } from "../components/AgentRoster";
 import { StatusBadge } from "../components/Badges";
 import { PageHeader } from "../components/Common";
+import { TeamPanel } from "../components/TeamPanel";
 import { Button, IconButton } from "../components/ui/Button";
 import { Field, Progress, Select, Switch, TextInput, Tip } from "../components/ui/Fields";
 import { cn, count, money } from "../lib/format";
 import { navigate } from "../lib/route";
 import { PROVIDER_LABEL } from "../lib/selectors";
+import { useCan, useSession } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import type { ModelProvider, Settings as SettingsData, TaskStatus } from "../types";
 
-type SectionId = "company" | "departments" | "agents" | "statuses" | "rules" | "notifications" | "providers" | "billing" | "demo";
+type SectionId = "company" | "team" | "departments" | "agents" | "statuses" | "rules" | "notifications" | "providers" | "billing" | "demo";
 
 const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "company", label: "Company profile" },
+  { id: "team", label: "Team" },
   { id: "departments", label: "Departments" },
   { id: "agents", label: "Agents" },
   { id: "statuses", label: "Task statuses" },
@@ -389,7 +392,12 @@ function DemoSection({ onReset }: { onReset: () => void }) {
 export function Settings({ section, onReset }: { section?: string | null; onReset: () => void }) {
   const settings = useStore((s) => s.settings);
   const update = useStore((s) => s.updateSettings);
-  const active: SectionId = SECTIONS.some((s) => s.id === section) ? (section as SectionId) : "company";
+  // The team lives on the server, so the section needs sign-in. The demo has no team to manage.
+  const signedIn = useSession((s) => s.status === "ready");
+  const companyId = useSession((s) => s.companyId);
+  const canEdit = useCan("settings.edit");
+  const sections = SECTIONS.filter((s) => s.id !== "team" || signedIn);
+  const active: SectionId = sections.some((s) => s.id === section) ? (section as SectionId) : "company";
   const props = { settings, update };
 
   return (
@@ -402,7 +410,7 @@ export function Settings({ section, onReset }: { section?: string | null; onRese
       <div className="grid gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]">
         <nav aria-label="Settings sections" className="lg:sticky lg:top-6 lg:self-start">
           <ul className="quiet-scroll flex gap-0.5 overflow-x-auto max-lg:pb-1 lg:flex-col">
-            {SECTIONS.map((s) => (
+            {sections.map((s) => (
               <li key={s.id} className="shrink-0">
                 <button
                   type="button"
@@ -421,15 +429,31 @@ export function Settings({ section, onReset }: { section?: string | null; onRese
         </nav>
 
         <div className="min-w-0">
-          {active === "company" && <CompanySection />}
-          {active === "departments" && <DepartmentsSection />}
-          {active === "agents" && <AgentsSection />}
-          {active === "statuses" && <StatusesSection {...props} />}
-          {active === "rules" && <RulesSection {...props} />}
-          {active === "notifications" && <NotificationsSection {...props} />}
-          {active === "providers" && <ProvidersSection {...props} />}
-          {active === "billing" && <BillingSection {...props} />}
-          {active === "demo" && <DemoSection onReset={onReset} />}
+          {active === "team" ? (
+            <SectionShell title="Team" summary="The people who can sign in to this company, and what each of them may do.">
+              <TeamPanel key={companyId} />
+            </SectionShell>
+          ) : (
+            <>
+              {!canEdit && (
+                <p className="mb-4 rounded-lg border border-line bg-paper px-4 py-3 text-caption text-ink-2">
+                  You can look at these settings. Only admins and owners can change them.
+                </p>
+              )}
+              {/* A disabled fieldset switches off every control inside it. The API refuses the change as well. */}
+              <fieldset disabled={!canEdit} className="min-w-0">
+                {active === "company" && <CompanySection />}
+                {active === "departments" && <DepartmentsSection />}
+                {active === "agents" && <AgentsSection />}
+                {active === "statuses" && <StatusesSection {...props} />}
+                {active === "rules" && <RulesSection {...props} />}
+                {active === "notifications" && <NotificationsSection {...props} />}
+                {active === "providers" && <ProvidersSection {...props} />}
+                {active === "billing" && <BillingSection {...props} />}
+                {active === "demo" && <DemoSection onReset={onReset} />}
+              </fieldset>
+            </>
+          )}
         </div>
       </div>
     </div>

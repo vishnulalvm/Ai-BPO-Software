@@ -1,37 +1,20 @@
-import { Bot, Columns3, MessageSquare, Settings, type LucideIcon } from "lucide-react";
+import { Bot, Building2, Columns3, LogOut, MessageSquare, Plus, Settings, UserRound, type LucideIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { cn } from "../lib/format";
+import { cn, initials } from "../lib/format";
+import { ROLE_LABEL } from "../lib/permissions";
 import { href, type PageId } from "../lib/route";
+import { useCan, useMembership, useSession } from "../store/useSession";
 import { useStore } from "../store/useStore";
+import { CompanyForm } from "./CompanyForm";
+import { Logo } from "./Logo";
+import { Menu, type MenuItem } from "./ui/Menu";
+import { Modal } from "./ui/Overlay";
 
 const TABS: { page: PageId; label: string; icon: LucideIcon }[] = [
   { page: "chat", label: "Chat", icon: MessageSquare },
   { page: "board", label: "Board", icon: Columns3 },
   { page: "agents", label: "Agents", icon: Bot },
 ];
-
-export function Logo() {
-  return (
-    <svg viewBox="0 0 32 32" className="size-7 shrink-0" aria-hidden="true">
-      <defs>
-        <linearGradient id="logo-grad" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#4f7ff5" />
-          <stop offset="1" stopColor="#2a5bd8" />
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="9" fill="url(#logo-grad)" />
-      <path
-        d="M9 21V11h6.5a3.5 3.5 0 0 1 0 7H13"
-        fill="none"
-        stroke="#fff"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="22" cy="20.5" r="1.9" fill="#fff" />
-    </svg>
-  );
-}
 
 /** Pill tabs with one white indicator that slides to the active tab. */
 function Tabs({ page }: { page: PageId }) {
@@ -81,9 +64,79 @@ function Tabs({ page }: { page: PageId }) {
   );
 }
 
+/** The signed-in person: switch company, start another one, manage the account, sign out. */
+function AccountMenu() {
+  const user = useSession((s) => s.user);
+  const memberships = useSession((s) => s.memberships);
+  const companyId = useSession((s) => s.companyId);
+  const switchCompany = useSession((s) => s.switchCompany);
+  const account = useSession((s) => s.account);
+  const toast = useStore((s) => s.toast);
+  const [creating, setCreating] = useState(false);
+
+  if (!user) return null;
+
+  const items: MenuItem[] = [
+    ...memberships.map(({ company, role }): MenuItem => ({
+      label: company.name,
+      hint: ROLE_LABEL[role],
+      icon: <Building2 />,
+      selected: company.id === companyId,
+      onSelect: () => {
+        if (company.id === companyId) return;
+        switchCompany(company.id);
+        toast(`Switched to ${company.name}`, "info");
+      },
+    })),
+    { label: "Create company", icon: <Plus />, onSelect: () => setCreating(true) },
+    { label: "Manage account", icon: <UserRound />, separated: true, disabled: !account, onSelect: () => account?.manageAccount() },
+    { label: "Sign out", icon: <LogOut />, disabled: !account, onSelect: () => account?.signOut() },
+  ];
+
+  return (
+    <>
+      <Menu
+        width="w-64"
+        heading={user.email}
+        items={items}
+        trigger={(props) => (
+          <button
+            type="button"
+            aria-label={`Account menu for ${user.name}`}
+            title={user.name}
+            className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-caption font-semibold text-accent transition-colors hover:bg-accent-soft/70"
+            {...props}
+          >
+            {initials(user.name)}
+          </button>
+        )}
+      />
+      {creating && (
+        <Modal
+          title="Create a company"
+          description="You become its owner. Your other companies stay as they are."
+          width="sm"
+          onClose={() => setCreating(false)}
+        >
+          <CompanyForm
+            submitLabel="Create company"
+            onCreated={() => {
+              setCreating(false);
+              toast("Company created. You are its owner.");
+            }}
+          />
+        </Modal>
+      )}
+    </>
+  );
+}
+
 export function Header({ page }: { page: PageId }) {
-  const company = useStore((s) => s.company.name);
-  const pending = useStore((s) => s.approvals.filter((a) => a.status === "pending").length);
+  const demoCompany = useStore((s) => s.company.name);
+  const company = useMembership()?.company.name ?? demoCompany;
+  const pendingCount = useStore((s) => s.approvals.filter((a) => a.status === "pending").length);
+  // "Waiting for you" is only true for people who can decide.
+  const pending = useCan("approvals.decide") ? pendingCount : 0;
 
   return (
     <header className="relative z-(--z-sticky) flex h-15 shrink-0 items-center gap-3 border-b border-line bg-surface/90 px-4 backdrop-blur sm:gap-5 sm:px-6">
@@ -116,6 +169,7 @@ export function Header({ page }: { page: PageId }) {
         >
           <Settings className="size-4.5 transition-transform duration-500 group-hover:rotate-90" />
         </a>
+        <AccountMenu />
       </div>
     </header>
   );

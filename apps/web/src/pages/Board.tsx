@@ -53,6 +53,7 @@ import { Menu } from "../components/ui/Menu";
 import { cn, isToday, pluralize } from "../lib/format";
 import { navigate } from "../lib/route";
 import { byBoardOrder, HUES, isOpen } from "../lib/selectors";
+import { useCan } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import type { Agent, Approval, Task } from "../types";
 
@@ -125,6 +126,7 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>(initialFilter && initialFilter in MATCH ? (initialFilter as Filter) : "all");
   const [adding, setAdding] = useState<{ agentId?: string; repeat?: "day" } | null>(null);
+  const canCreate = useCan("tasks.create");
   const [showSchedules, setShowSchedules] = useState(false);
   const scheduleCount = useStore((s) => s.schedules.filter((x) => !x.paused).length);
   const [view, setViewState] = useState<View>(readView);
@@ -248,15 +250,17 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
             {scheduleCount > 0 && <span className="tnum rounded-md bg-accent-soft px-1.5 text-caption text-accent">{scheduleCount}</span>}
           </button>
           <ViewSwitch view={view} onChange={setView} />
-          <Button
-            variant="primary"
-            className="rounded-xl"
-            icon={<Plus className="size-4" />}
-            onClick={() => setAdding({})}
-            aria-label="New task"
-          >
-            <span className="max-sm:hidden">New task</span>
-          </Button>
+          {canCreate && (
+            <Button
+              variant="primary"
+              className="rounded-xl"
+              icon={<Plus className="size-4" />}
+              onClick={() => setAdding({})}
+              aria-label="New task"
+            >
+              <span className="max-sm:hidden">New task</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -428,6 +432,7 @@ interface ColumnProps {
 }
 
 function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAddTask, onMove, isFirst, isLast }: ColumnProps) {
+  const canCreate = useCan("tasks.create");
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: agent.id,
     data: { type: "column" },
@@ -515,9 +520,11 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
                 <p className="text-caption text-ink-2">{statusLine}</p>
               </div>
             </div>
-            <IconButton label={`Add task for ${agent.name}`} size="sm" onClick={onAddTask}>
-              <Plus className="size-4" />
-            </IconButton>
+            {canCreate && (
+              <IconButton label={`Add task for ${agent.name}`} size="sm" onClick={onAddTask}>
+                <Plus className="size-4" />
+              </IconButton>
+            )}
             <Menu
               trigger={(props) => (
                 <IconButton label={`${agent.name} options`} size="sm" {...props}>
@@ -526,7 +533,7 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
               )}
               items={[
                 { label: "Edit workflow", icon: <Pencil />, onSelect: () => navigate(`/agents/${agent.id}`) },
-                { label: "Add task", icon: <Plus />, onSelect: onAddTask },
+                { label: "Add task", icon: <Plus />, onSelect: onAddTask, disabled: !canCreate },
                 { label: "Move to first", icon: <ArrowLeftToLine />, onSelect: () => onMove("first"), disabled: isFirst },
                 { label: "Move left", icon: <ArrowLeft />, onSelect: () => onMove("left"), disabled: isFirst },
                 { label: "Move right", icon: <ArrowRight />, onSelect: () => onMove("right"), disabled: isLast },
@@ -577,13 +584,15 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
                 <Icon className="size-7" strokeWidth={1.75} />
               </span>
               <p className="mt-4 text-label text-ink">Nothing in progress</p>
-              <button
-                type="button"
-                onClick={onAddTask}
-                className="mt-3 h-8 rounded-lg border border-line bg-surface px-3 text-label font-normal text-ink-2 shadow-card transition-colors hover:border-line-2 hover:text-ink"
-              >
-                Give {agent.name} a task
-              </button>
+              {canCreate && (
+                <button
+                  type="button"
+                  onClick={onAddTask}
+                  className="mt-3 h-8 rounded-lg border border-line bg-surface px-3 text-label font-normal text-ink-2 shadow-card transition-colors hover:border-line-2 hover:text-ink"
+                >
+                  Give {agent.name} a task
+                </button>
+              )}
             </div>
           )}
 

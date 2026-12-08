@@ -7,6 +7,7 @@ import { cn, pluralize } from "../lib/format";
 import { href, navigate } from "../lib/route";
 import { agentStatus, AGENT_STATUS_LABEL, HUES, isOpen, PROVIDER_LABEL } from "../lib/selectors";
 import { defaultWorkflow } from "../lib/workflow";
+import { useCan } from "../store/useSession";
 import { useStore } from "../store/useStore";
 
 export function Agents() {
@@ -15,6 +16,7 @@ export function Agents() {
   const departments = useStore((s) => s.company.departments);
   const updateAgent = useStore((s) => s.updateAgent);
   const on = agents.filter((a) => a.enabled).length;
+  const canEdit = useCan("agents.edit");
 
   return (
     <div className="min-h-full bg-paper">
@@ -26,9 +28,11 @@ export function Agents() {
               {on} of {pluralize(agents.length, "agent")} switched on. Each one runs its own workflow and gets a column on the board.
             </p>
           </div>
-          <Button variant="primary" className="rounded-xl" icon={<Plus className="size-4" />} onClick={() => navigate("/agents/new")}>
-            New agent
-          </Button>
+          {canEdit && (
+            <Button variant="primary" className="rounded-xl" icon={<Plus className="size-4" />} onClick={() => navigate("/agents/new")}>
+              New agent
+            </Button>
+          )}
         </div>
 
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -128,17 +132,19 @@ export function Agents() {
               </li>
             );
           })}
-          <li style={{ animationDelay: `${agents.length * 45}ms` }} className="animate-rise-in">
-            <a
-              href={href("/agents/new")}
-              className="group flex h-full min-h-56 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-line-2 text-label text-ink-2 transition-colors hover:border-accent hover:bg-accent-soft/40 hover:text-accent"
-            >
-              <span className="flex size-11 items-center justify-center rounded-xl bg-paper-2 transition-all duration-300 group-hover:rotate-90 group-hover:bg-accent group-hover:text-white">
-                <Plus className="size-5" />
-              </span>
-              New agent
-            </a>
-          </li>
+          {canEdit && (
+            <li style={{ animationDelay: `${agents.length * 45}ms` }} className="animate-rise-in">
+              <a
+                href={href("/agents/new")}
+                className="group flex h-full min-h-56 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-line-2 text-label text-ink-2 transition-colors hover:border-accent hover:bg-accent-soft/40 hover:text-accent"
+              >
+                <span className="flex size-11 items-center justify-center rounded-xl bg-paper-2 transition-all duration-300 group-hover:rotate-90 group-hover:bg-accent group-hover:text-white">
+                  <Plus className="size-5" />
+                </span>
+                New agent
+              </a>
+            </li>
+          )}
         </ul>
       </div>
     </div>

@@ -26,6 +26,7 @@ import { cn, uid } from "../lib/format";
 import { href, navigate } from "../lib/route";
 import { HUES, POLICY_HELP, POLICY_LABEL, PROVIDER_LABEL } from "../lib/selectors";
 import { defaultWorkflow, makeNode, NODE_KINDS, NODE_SPECS, starterWorkflow, type NodeField } from "../lib/workflow";
+import { useCan } from "../store/useSession";
 import { useStore, type AgentDraft } from "../store/useStore";
 import type { AgentHue, AgentIconKey, ApprovalPolicy, ModelProvider, Workflow, WorkflowNode } from "../types";
 
@@ -664,6 +665,7 @@ function Builder({ agentId }: { agentId?: string }) {
 
   const deselectAll = () => setNodes((nds) => nds.map((n) => (n.selected ? { ...n, selected: false } : n)));
 
+  const canEdit = useCan("agents.edit");
   const save = () => {
     if (!meta.name.trim()) {
       setError("Give the agent a name, for example “Returns Agent”.");
@@ -717,7 +719,13 @@ function Builder({ agentId }: { agentId?: string }) {
           >
             <span className="max-sm:sr-only">Agent settings</span>
           </Button>
-          <Button size="sm" variant="primary" onClick={save} disabled={!dirty}>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={save}
+            disabled={!dirty || !canEdit}
+            title={canEdit ? undefined : "Only admins and owners can change agents"}
+          >
             {existing ? "Save" : "Create agent"}
           </Button>
         </div>

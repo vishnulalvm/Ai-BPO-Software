@@ -242,6 +242,8 @@ class TaskService:
             agent_id=task.agent_id,
             task_id=task.id,
         )
+        for approval in approvals:
+            self.journal.also("approval.decided", approval.id)
         return TaskChange(await self.tasks.reload(task), approvals)
 
     async def set_priority(self, task_id: UUID, priority: Priority) -> Task:
@@ -455,6 +457,7 @@ class ScheduleService:
     async def run_now(self, schedule_id: UUID) -> ScheduleRun:
         schedule = await self._locked(schedule_id)
         task = await self._run(schedule, created_by=None)
+        self.journal.also("schedule.updated", schedule.id)
         await self.session.flush()
         return ScheduleRun([schedule], [task])
 
@@ -472,6 +475,7 @@ class ScheduleService:
             # One task however many runs were missed while nobody had the app open.
             rule = Rule(schedule.repeat_every, schedule.time_of_day, schedule.weekday, schedule.month_day)
             schedule.next_run_at = await self._next(rule, now)
+            self.journal.also("schedule.updated", schedule.id)
             run.schedules.append(schedule)
             if schedule.agent_id in enabled:  # an agent that is switched off gets no new work
                 run.tasks.append(await self._run(schedule, created_by="its schedule"))

@@ -34,6 +34,17 @@ class Settings(BaseSettings):
     database_pool_size: int = Field(default=5, ge=1)
     database_max_overflow: int = Field(default=5, ge=0)
 
+    # Live updates (GET /api/v1/stream).
+    stream_max_seconds: float = Field(
+        default=600, gt=0, description="A stream ends after this long. The client opens it again with a fresh token."
+    )
+    live_sweep_seconds: float = Field(
+        default=5, gt=0, description="How often the relay looks for events whose notification did not arrive."
+    )
+    live_keep_hours: int = Field(
+        default=24, ge=1, description="How long sent events are kept for reconnecting clients."
+    )
+
     # Sign-in (Clerk, or any OIDC provider that signs RS256 tokens and publishes a JWKS).
     auth_issuer: str | None = Field(
         default=None, description="The token issuer. For Clerk: the Frontend API URL, e.g. https://x.clerk.accounts.dev"
@@ -68,6 +79,11 @@ class Settings(BaseSettings):
         if self.env == "local" and "database_url" not in self.model_fields_set:
             return LOCAL_DATABASE_ADMIN_URL
         return self.database_url.get_secret_value()
+
+    @property
+    def listen_database_url(self) -> str:
+        """The API's connection string as asyncpg itself takes it, for the relay's LISTEN connection."""
+        return self.database_url.get_secret_value().replace(DATABASE_DRIVER, "postgresql://", 1)
 
     @property
     def jwks_url(self) -> str | None:

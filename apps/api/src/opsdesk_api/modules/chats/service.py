@@ -127,6 +127,8 @@ class ChatService:
                 say(ChatRole.AGENT, reply, agent_id=agent.id, task_id=task.id)
 
         chat.updated_at = sent.messages[-1].at
+        # For the person's other windows. Nobody else can read the chat, so nobody else is told.
+        self.tasks.journal.also("chat.message", chat.id, only_user=user_id)
         await self.session.flush()
         return sent
 
@@ -136,5 +138,6 @@ class ChatService:
         if chat is None:
             raise NotFoundError("This chat does not exist.")
         # No line in the company's activity feed: a chat is private to its owner.
-        emit(self.session, chat.company_id, "chat.deleted", id=str(chat.id), actor=str(self.context.user.id))
+        user_id = self.context.user.id
+        emit(self.session, chat.company_id, "chat.deleted", only_user=user_id, id=str(chat.id), actor=str(user_id))
         await self.chats.remove(chat)

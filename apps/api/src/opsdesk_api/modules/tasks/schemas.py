@@ -91,6 +91,18 @@ class TaskDetail(TaskOut):
     events: list[TaskEventOut]
 
 
+class TaskCount(ApiModel):
+    agent_id: UUID
+    status: TaskStatus
+    count: int
+
+
+class TaskSummary(ApiModel):
+    """How many tasks each agent has in each status. Pairs with no task are left out."""
+
+    counts: list[TaskCount]
+
+
 class RepeatRuleOut(ApiModel):
     every: RepeatEvery
     # 24-hour "HH:MM" in the company's time zone.

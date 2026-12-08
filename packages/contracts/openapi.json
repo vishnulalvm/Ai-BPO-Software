@@ -2291,6 +2291,19 @@
         "title": "StepState",
         "type": "string"
       },
+      "StreamPosition": {
+        "properties": {
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "position"
+        ],
+        "title": "StreamPosition",
+        "type": "object"
+      },
       "TaskActionIn": {
         "additionalProperties": false,
         "properties": {
@@ -2329,6 +2342,29 @@
           "approvals"
         ],
         "title": "TaskChangeOut",
+        "type": "object"
+      },
+      "TaskCount": {
+        "properties": {
+          "agentId": {
+            "format": "uuid",
+            "title": "Agentid",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus"
+          }
+        },
+        "required": [
+          "agentId",
+          "status",
+          "count"
+        ],
+        "title": "TaskCount",
         "type": "object"
       },
       "TaskCreate": {
@@ -2916,6 +2952,23 @@
           "at"
         ],
         "title": "TaskStepOut",
+        "type": "object"
+      },
+      "TaskSummary": {
+        "description": "How many tasks each agent has in each status. Pairs with no task are left out.",
+        "properties": {
+          "counts": {
+            "items": {
+              "$ref": "#/components/schemas/TaskCount"
+            },
+            "title": "Counts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "counts"
+        ],
+        "title": "TaskSummary",
         "type": "object"
       },
       "TaskUpdate": {
@@ -3782,6 +3835,25 @@
             }
           },
           {
+            "description": "Only the requests of this task.",
+            "in": "query",
+            "name": "taskId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the requests of this task.",
+              "title": "Taskid"
+            }
+          },
+          {
             "description": "`nextCursor` from the previous page. Omit for the first page.",
             "in": "query",
             "name": "cursor",
@@ -3862,6 +3934,73 @@
           }
         ],
         "summary": "List Approvals",
+        "tags": [
+          "approvals"
+        ]
+      }
+    },
+    "/api/v1/approvals/{approval_id}": {
+      "get": {
+        "operationId": "get_approval_api_v1_approvals__approval_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Approval Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Approval",
         "tags": [
           "approvals"
         ]
@@ -5790,6 +5929,156 @@
         ]
       }
     },
+    "/api/v1/stream": {
+      "get": {
+        "description": "What changes in the company, as it happens (server-sent events).\n\nAn event names what changed: `{\"type\": \"task.updated\", \"at\": \"\u2026\", \"data\": {\"id\": \"\u2026\"}}`. Fetch the thing\nitself through its read endpoint. Events about a chat go to the chat's owner only.\n\n- `ready` follows the events that were missed: the stream is up to date from here on.\n- `reset` means the events after `Last-Event-ID` are no longer kept (they are kept for a day): load the\n  company's data again.\n- The stream ends after a few minutes, when the server restarts and when the person leaves the company.\n  Open it again with the `id` of the last event received and a fresh token.",
+        "operationId": "stream_api_v1_stream_get",
+        "parameters": [
+          {
+            "description": "Send what happened after this event. Omit to start from now.",
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Send what happened after this event. Omit to start from now.",
+              "title": "Last-Event-Id"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "properties": {
+                    "data": {
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Stream",
+        "tags": [
+          "live"
+        ]
+      }
+    },
+    "/api/v1/stream/position": {
+      "get": {
+        "description": "Where the event stream stands now.\n\nRead this before loading a company's data, then open `GET /stream` with `Last-Event-ID` set to it.\nA change made while the data was loading is then sent again by the stream, and is never missed.",
+        "operationId": "stream_position_api_v1_stream_position_get",
+        "parameters": [
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamPosition"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Stream Position",
+        "tags": [
+          "live"
+        ]
+      }
+    },
     "/api/v1/tasks": {
       "get": {
         "description": "Tasks, a page at a time. Each has its steps and handoffs; the log comes with the single task.",
@@ -6051,6 +6340,64 @@
           }
         ],
         "summary": "Create Task",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/v1/tasks/summary": {
+      "get": {
+        "description": "Task counts by agent and status, for totals on screens that load only part of the task list.",
+        "operationId": "summarise_tasks_api_v1_tasks_summary_get",
+        "parameters": [
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Summarise Tasks",
         "tags": [
           "tasks"
         ]

@@ -4,6 +4,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from opsdesk_api.core.db import utcnow
+from opsdesk_api.core.ids import uuid7
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.system.outbox import emit
@@ -11,13 +12,16 @@ from opsdesk_api.modules.tasks.enums import EventTone
 
 from .enums import ActivityType
 from .models import ActivityEvent
+from .schemas import ActivityEventOut
 
 
 class Journal:
     """What every saved action leaves behind, in the action's own transaction.
 
-    A line in the company's activity feed (for people) and an outbox event (for live updates and the
-    workflow engine). Services call ``record`` once per action, so neither can be forgotten or disagree.
+    A line in the company's activity feed (for people) and outbox events (for live updates and the
+    workflow engine): one that names what changed (``topic``, ``entity_id``) and one with the line itself.
+    Services call ``record`` once per action, so neither can be forgotten or disagree. An action that
+    changes a second thing (a decision also moves the task on) names it with ``also``.
     """
 
     def __init__(self, session: AsyncSession, context: CompanyContext) -> None:
@@ -28,6 +32,17 @@ class Journal:
     def who(self) -> str:
         """The acting person's name, as it appears in logs: "Paused by Meera Kulkarni"."""
         return self.context.user.name or self.context.user.email
+
+    def also(self, topic: str, entity_id: UUID, *, only_user: UUID | None = None) -> None:
+        """Name one more thing the action changed, so that open screens fetch it too. No activity line."""
+        emit(
+            self.session,
+            self.context.company_id,
+            topic,
+            only_user=only_user,
+            id=str(entity_id),
+            actor=str(self.context.user.id),
+        )
 
     async def record(
         self,
@@ -42,17 +57,17 @@ class Journal:
     ) -> None:
         company_id = self.context.company_id
         now = utcnow()
-        self.session.add(
-            ActivityEvent(
-                company_id=company_id,
-                at=now,
-                type=kind,
-                agent_id=agent_id,
-                task_id=task_id,
-                message=message,
-                outcome=outcome,
-            )
+        line = ActivityEvent(
+            id=uuid7(),
+            company_id=company_id,
+            at=now,
+            type=kind,
+            agent_id=agent_id,
+            task_id=task_id,
+            message=message,
+            outcome=outcome,
         )
+        self.session.add(line)
         if agent_id is not None:
             await self.session.execute(
                 sa.update(Agent)
@@ -67,5 +82,12 @@ class Journal:
             actor=str(self.context.user.id),
             agentId=str(agent_id) if agent_id else None,
             taskId=str(task_id) if task_id else None,
+        )
+        # The line never changes and every member may read the feed, so the event carries it whole.
+        emit(
+            self.session,
+            company_id,
+            "activity.created",
+            activity=ActivityEventOut.model_validate(line).model_dump(mode="json", by_alias=True),
         )
         await self.session.flush()

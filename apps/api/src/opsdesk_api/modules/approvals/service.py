@@ -77,5 +77,6 @@ class ApprovalService:
             agent_id=approval.agent_id,
             task_id=task.id,
         )
+        self.tasks.journal.also("task.updated", task.id)
         assert task.status is not TaskStatus.WAITING_APPROVAL
         return TaskChange(await self.tasks.tasks.reload(task), [approval])

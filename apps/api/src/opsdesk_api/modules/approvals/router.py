@@ -1,8 +1,9 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
+from opsdesk_api.core.errors import NotFoundError
 from opsdesk_api.core.pagination import DEFAULT_LIMIT, Cursor, Limit, Page
 from opsdesk_api.deps import CompanyContextDep, SessionDep, require
 from opsdesk_api.modules.identity.context import CompanyContext
@@ -24,14 +25,23 @@ async def list_approvals(
     context: CompanyContextDep,
     session: SessionDep,
     status: ApprovalStatus | None = None,
+    task_id: Annotated[UUID | None, Query(alias="taskId", description="Only the requests of this task.")] = None,
     cursor: Cursor = None,
     limit: Limit = DEFAULT_LIMIT,
 ) -> Page[ApprovalOut]:
     """Approval requests, newest first. Reading is open to every member; deciding needs `approvals.decide`."""
     approvals, next_cursor = await ApprovalRepository(session).page(
-        context.company_id, status=status, cursor=cursor, limit=limit
+        context.company_id, status=status, task_id=task_id, cursor=cursor, limit=limit
     )
     return Page(items=[ApprovalOut.model_validate(approval) for approval in approvals], next_cursor=next_cursor)
+
+
+@router.get("/approvals/{approval_id}")
+async def get_approval(approval_id: UUID, context: CompanyContextDep, session: SessionDep) -> ApprovalOut:
+    approval = await ApprovalRepository(session).get(context.company_id, approval_id)
+    if approval is None:
+        raise NotFoundError("This approval request does not exist.")
+    return ApprovalOut.model_validate(approval)
 
 
 @router.post("/approvals/{approval_id}/decision", response_model=TaskChangeOut)

@@ -131,6 +131,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/approvals/{approval_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Approval */
+        get: operations["get_approval_api_v1_approvals__approval_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/approvals/{approval_id}/decision": {
         parameters: {
             query?: never;
@@ -567,6 +584,58 @@ export interface paths {
         patch: operations["update_settings_api_v1_settings_patch"];
         trace?: never;
     };
+    "/api/v1/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream
+         * @description What changes in the company, as it happens (server-sent events).
+         *
+         *     An event names what changed: `{"type": "task.updated", "at": "…", "data": {"id": "…"}}`. Fetch the thing
+         *     itself through its read endpoint. Events about a chat go to the chat's owner only.
+         *
+         *     - `ready` follows the events that were missed: the stream is up to date from here on.
+         *     - `reset` means the events after `Last-Event-ID` are no longer kept (they are kept for a day): load the
+         *       company's data again.
+         *     - The stream ends after a few minutes, when the server restarts and when the person leaves the company.
+         *       Open it again with the `id` of the last event received and a fresh token.
+         */
+        get: operations["stream_api_v1_stream_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/position": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream Position
+         * @description Where the event stream stands now.
+         *
+         *     Read this before loading a company's data, then open `GET /stream` with `Last-Event-ID` set to it.
+         *     A change made while the data was loading is then sent again by the stream, and is never missed.
+         */
+        get: operations["stream_position_api_v1_stream_position_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks": {
         parameters: {
             query?: never;
@@ -645,6 +714,26 @@ export interface paths {
          * @description Move the task to another agent, who starts it from the top. Not while it waits for approval.
          */
         post: operations["hand_off_task_api_v1_tasks__task_id__handoff_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Summarise Tasks
+         * @description Task counts by agent and status, for totals on screens that load only part of the task list.
+         */
+        get: operations["summarise_tasks_api_v1_tasks_summary_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1535,6 +1624,11 @@ export interface components {
          * @enum {string}
          */
         StepState: "done" | "current" | "pending" | "failed";
+        /** StreamPosition */
+        StreamPosition: {
+            /** Position */
+            position: number;
+        };
         /** TaskActionIn */
         TaskActionIn: {
             /**
@@ -1548,6 +1642,17 @@ export interface components {
             /** Approvals */
             approvals: components["schemas"]["ApprovalOut"][];
             task: components["schemas"]["TaskDetail"];
+        };
+        /** TaskCount */
+        TaskCount: {
+            /**
+             * Agentid
+             * Format: uuid
+             */
+            agentId: string;
+            /** Count */
+            count: number;
+            status: components["schemas"]["TaskStatus"];
         };
         /** TaskCreate */
         TaskCreate: {
@@ -1751,6 +1856,14 @@ export interface components {
             /** Label */
             label: string;
             state: components["schemas"]["StepState"];
+        };
+        /**
+         * TaskSummary
+         * @description How many tasks each agent has in each status. Pairs with no task are left out.
+         */
+        TaskSummary: {
+            /** Counts */
+            counts: components["schemas"]["TaskCount"][];
         };
         /** TaskUpdate */
         TaskUpdate: {
@@ -2147,6 +2260,8 @@ export interface operations {
                 /** @description How many items to return. */
                 limit?: number;
                 status?: components["schemas"]["ApprovalStatus"] | null;
+                /** @description Only the requests of this task. */
+                taskId?: string | null;
             };
             header?: {
                 /** @description The company to act in. From GET /api/v1/me. */
@@ -2164,6 +2279,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_ApprovalOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_approval_api_v1_approvals__approval_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalOut"];
                 };
             };
             /** @description Validation Error */
@@ -3179,6 +3328,72 @@ export interface operations {
             };
         };
     };
+    stream_api_v1_stream_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Send what happened after this event. Omit to start from now. */
+                "Last-Event-ID"?: number | null;
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_position_api_v1_stream_position_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamPosition"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_tasks_api_v1_tasks_get: {
         parameters: {
             query?: {
@@ -3397,6 +3612,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    summarise_tasks_api_v1_tasks_summary_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskSummary"];
                 };
             };
             /** @description Validation Error */

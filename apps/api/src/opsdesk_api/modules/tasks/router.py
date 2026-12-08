@@ -24,10 +24,12 @@ from .schemas import (
     ScheduleUpdate,
     TaskActionIn,
     TaskChangeOut,
+    TaskCount,
     TaskCreate,
     TaskDetail,
     TaskHandoffIn,
     TaskOut,
+    TaskSummary,
     TaskUpdate,
 )
 from .service import NewTask, Rule, ScheduleRun, ScheduleService, TaskChange, TaskService
@@ -105,6 +107,15 @@ async def list_tasks(
         limit=limit,
     )
     return Page(items=[TaskOut.model_validate(task) for task in tasks], next_cursor=next_cursor)
+
+
+@router.get("/tasks/summary")
+async def summarise_tasks(context: CompanyContextDep, session: SessionDep) -> TaskSummary:
+    """Task counts by agent and status, for totals on screens that load only part of the task list."""
+    counts = await TaskRepository(session).count_by_agent_and_status(context.company_id)
+    return TaskSummary(
+        counts=[TaskCount(agent_id=agent_id, status=status, count=count) for agent_id, status, count in counts]
+    )
 
 
 @router.get("/tasks/{task_id}")

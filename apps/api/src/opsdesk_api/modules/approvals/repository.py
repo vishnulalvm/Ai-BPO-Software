@@ -19,12 +19,20 @@ class ApprovalRepository(Repository):
         return (await self.session.scalars(query.order_by(Approval.requested_at.desc(), Approval.id))).all()
 
     async def page(
-        self, company_id: UUID, *, status: ApprovalStatus | None = None, cursor: str | None = None, limit: int = 50
+        self,
+        company_id: UUID,
+        *,
+        status: ApprovalStatus | None = None,
+        task_id: UUID | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
     ) -> tuple[Sequence[Approval], str | None]:
         """One page, newest request first, and the cursor for the next page."""
         query = select(Approval).where(Approval.company_id == company_id)
         if status is not None:
             query = query.where(Approval.status == status)
+        if task_id is not None:
+            query = query.where(Approval.task_id == task_id)
         return await paginate(
             self.session, query, newest_first=Approval.requested_at, row_id=Approval.id, cursor=cursor, limit=limit
         )

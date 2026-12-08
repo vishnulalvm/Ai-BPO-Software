@@ -608,10 +608,13 @@ async def test_every_saved_action_leaves_an_event_for_other_systems(demo: Member
     await demo.post(f"/tasks/{task['id']}/actions", {"action": "pause"}, expect=409)
 
     async with admin_db.session() as session:
-        events = (await session.scalars(sa.select(OutboxEvent))).all()
-    [event] = events  # the refused action wrote nothing
-    assert (event.topic, event.company_id, event.published_at) == ("task.updated", demo.company_id, None)
+        events = (await session.scalars(sa.select(OutboxEvent).order_by(OutboxEvent.created_at))).all()
+    event, line = events  # one change and its line in the feed; the refused action wrote nothing
+    # Not numbered yet: the relay does that once the change is committed (see test_live.py).
+    assert (event.topic, event.company_id, event.seq, event.user_id) == ("task.updated", demo.company_id, None, None)
     assert (event.payload["id"], event.payload["taskId"]) == (task["id"], task["id"])
+    assert line.topic == "activity.created"
+    assert line.payload["activity"]["message"] == f"Paused by Asha: “{task['title']}”"
 
 
 # Repeating tasks

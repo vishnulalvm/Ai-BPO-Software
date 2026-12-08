@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from importlib.metadata import version
 
 from fastapi import FastAPI
@@ -16,13 +17,18 @@ from .core.errors import register_exception_handlers
 from .core.logging import configure_logging
 from .core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
 from .modules.identity.invitation_email import invitation_mailer
+from .modules.system.live import Hub, Relay, closing_on_exit_signals
 
 API_PREFIX = "/api"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    yield
+    relay: Relay = app.state.relay
+    relay.start()
+    with closing_on_exit_signals(app.state.hub):
+        yield
+    await relay.stop()
     await app.state.db.dispose()
 
 
@@ -47,6 +53,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_overflow=settings.database_max_overflow,
     )
     add_readiness_check(app, "database", app.state.db.ping)
+    # Live updates: the hub holds this process's open streams, the relay feeds it from PostgreSQL.
+    app.state.hub = Hub()
+    app.state.relay = Relay(
+        settings.listen_database_url,
+        app.state.hub,
+        sweep_seconds=settings.live_sweep_seconds,
+        keep=timedelta(hours=settings.live_keep_hours),
+    )
     app.state.token_verifier = TokenVerifier.from_settings(settings)
     app.state.invitation_mailer = invitation_mailer(settings)
 

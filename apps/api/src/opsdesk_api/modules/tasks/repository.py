@@ -51,6 +51,15 @@ class TaskRepository(Repository):
             self.session, query, newest_first=newest_first, row_id=Task.id, cursor=cursor, limit=limit
         )
 
+    async def count_by_agent_and_status(self, company_id: UUID) -> Sequence[tuple[UUID, TaskStatus, int]]:
+        query = (
+            select(Task.agent_id, Task.status, func.count())
+            .where(Task.company_id == company_id)
+            .group_by(Task.agent_id, Task.status)
+            .order_by(Task.agent_id, Task.status)
+        )
+        return [(agent_id, status, count) for agent_id, status, count in (await self.session.execute(query)).all()]
+
     async def get(self, company_id: UUID, task_id: UUID) -> Task | None:
         """One task with its steps, log and handoffs."""
         query = select(Task).where(Task.company_id == company_id, Task.id == task_id)

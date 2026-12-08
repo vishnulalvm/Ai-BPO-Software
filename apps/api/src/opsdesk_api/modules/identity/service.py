@@ -12,6 +12,7 @@ from opsdesk_api.core.ids import uuid7
 from opsdesk_api.modules.activity.enums import ActivityType
 from opsdesk_api.modules.activity.service import Journal
 from opsdesk_api.modules.companies.models import Company
+from opsdesk_api.modules.system.outbox import emit
 
 from .context import CompanyContext
 from .enums import Role
@@ -122,6 +123,7 @@ class IdentityService:
             )
             invitation.accepted_at = now
             invitation.accepted_by = user.id
+            emit(self.session, invitation.company_id, "member.joined", id=str(user.id), actor=str(user.id))
             await self.session.flush()
             log.info("invitation_accepted", user_id=str(user.id), company_id=str(invitation.company_id))
         if invitations:
@@ -198,6 +200,7 @@ class MemberService:
         invitation = await self.members.get_invitation(context.company_id, invitation_id)
         if invitation is None or invitation.accepted_at is not None:
             raise NotFoundError("This invitation does not exist or was already accepted.")
+        emit(self.session, context.company_id, "invitation.revoked", id=str(invitation.id), actor=str(context.user.id))
         await self.members.delete(invitation)
 
     async def _note(self, context: CompanyContext, message: str, topic: str, entity_id: UUID | None = None) -> None:

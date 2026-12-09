@@ -1,5 +1,6 @@
 """The connector's commands, as the person who sets up the office computer types them."""
 
+import io
 import socket
 import stat
 import sys
@@ -197,3 +198,16 @@ def test_running_needs_a_pairing_and_unpairing_forgets_it(home: Path, opsdesk: F
     code, said = typed(home, "status")
     assert code == 1
     assert "cannot be read" in said
+
+
+def test_a_console_without_the_letters_does_not_stop_the_program(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The console of an older Windows: no typographic quotation marks, no rupee sign.
+    written = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(written, encoding="cp437"))
+
+    assert main(["status"], directory=home) == 1
+    print("“Invoices” ₹1,050.00")
+    sys.stdout.flush()
+
+    assert b"Not paired." in written.getvalue()
+    assert b"?Invoices? ?1,050.00" in written.getvalue()

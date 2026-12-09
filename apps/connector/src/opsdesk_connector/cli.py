@@ -9,6 +9,7 @@ opsdesk-connector unpair
 """
 
 import argparse
+import contextlib
 import logging
 import logging.handlers
 import platform
@@ -199,7 +200,18 @@ def parser() -> argparse.ArgumentParser:
     return top
 
 
+def _write_what_the_console_can() -> None:
+    """An office computer's console may not have the quotation marks and the rupee sign this program
+    writes. There such a letter becomes a question mark: it must never stop the program."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            with contextlib.suppress(OSError, ValueError):
+                reconfigure(errors="replace")
+
+
 def main(argv: Sequence[str] | None = None, *, directory: Path | None = None, say: Say = print) -> int:
+    _write_what_the_console_can()
     args = parser().parse_args(argv)
     directory = directory or home()
     try:

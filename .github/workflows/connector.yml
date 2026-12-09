@@ -1,0 +1,47 @@
+name: Connector for Windows
+
+# Builds Opsdesk Connector as one program file for the office computer. Run by hand (Actions, "Run workflow")
+# or by pushing a tag `connector-v<version>`. The file is not signed: Windows asks before it runs it the
+# first time. Signing, an installer, running as a Windows service and updating by itself are not built yet
+# (see docs/roadmap/13-local-connector.md).
+on:
+  workflow_dispatch:
+  push:
+    tags: ["connector-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: opsdesk-connector.exe
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - run: uv sync --all-packages --locked
+
+      # The same tests as CI, here on Windows: its paths, its file locks and its console differ.
+      - name: Tests of the connector on Windows
+        working-directory: apps/connector
+        run: uv run pytest
+
+      - name: Build
+        run: >
+          uv run --with pyinstaller==6.11.1 pyinstaller --onefile --console --name opsdesk-connector
+          --paths apps/connector/src --distpath dist --workpath build/connector --specpath build/connector
+          apps/connector/packaging/entry.py
+
+      - name: The program starts
+        run: dist/opsdesk-connector.exe --help
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opsdesk-connector-windows
+          path: dist/opsdesk-connector.exe
+          if-no-files-found: error

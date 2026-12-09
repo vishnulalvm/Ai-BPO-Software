@@ -135,6 +135,21 @@ export const file = (id: string, name: string, more: Partial<Schemas["FileOut"]>
   ...more,
 });
 
+/** An integration this server can connect, not connected yet. */
+export const GMAIL: Schemas["IntegrationOut"] = {
+  id: "int-gmail",
+  kind: "gmail",
+  name: "Gmail",
+  description: "Read invoices from a mailbox, and save reply drafts.",
+  status: "not_connected",
+  account: null,
+  lastSyncAt: null,
+  note: null,
+  permissions: ["Read the messages and attachments of this mailbox", "Save drafts in this mailbox"],
+  connectable: true,
+  setup: null,
+};
+
 export const APPROVAL: Schemas["ApprovalOut"] = {
   id: "approval-1",
   ref: "ACC-7842",
@@ -233,7 +248,10 @@ export const replies = (): WorkspaceReplies =>
         lastSyncAt: AT,
         note: null,
         permissions: ["Read ledgers"],
+        connectable: false,
+        setup: "Tally cannot be connected from Opsdesk yet.",
       },
+      GMAIL,
     ],
     providers: PROVIDERS,
     usage: USAGE,

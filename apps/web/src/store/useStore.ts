@@ -1,5 +1,16 @@
 import { create } from "zustand";
-import { toAgent, toApproval, toChat, toChatMessages, toProvider, toSchedule, toSettings, toTask, toTaskDetail } from "../api/adapt";
+import {
+  toAgent,
+  toApproval,
+  toChat,
+  toChatMessages,
+  toIntegration,
+  toProvider,
+  toSchedule,
+  toSettings,
+  toTask,
+  toTaskDetail,
+} from "../api/adapt";
 import type { StreamStatus } from "../api/stream";
 import { fetchClosedTasks, searchTasks } from "../api/workspace";
 import * as api from "../api/writes";
@@ -158,6 +169,9 @@ interface Actions {
   /** Saves the company's own API key for a provider, in place of the one saved before. The key is not kept here. */
   saveProviderKey: (provider: ModelProvider, key: string) => Promise<Saved>;
   removeProviderKey: (provider: ModelProvider) => Promise<Saved>;
+  /** Begins connecting an integration. Gives the provider's sign-in address to send the browser to. */
+  connectIntegration: (id: string) => Promise<Saved<string>>;
+  disconnectIntegration: (id: string) => Promise<Saved>;
 
   /*
    * What live updates bring in: fresh copies, from the server, of things that changed elsewhere (another
@@ -868,6 +882,25 @@ export const useStore = create<State>()((set, get) => {
       } catch (error) {
         // The field stays open with the key in it, and shows the reason itself.
         return failed(error, { quiet: true });
+      }
+    },
+
+    connectIntegration: async (id) => {
+      try {
+        return ok((await api.connectIntegration(id)).url);
+      } catch (error) {
+        return failed(error);
+      }
+    },
+
+    disconnectIntegration: async (id) => {
+      try {
+        const reply = toIntegration(await inOrder(`integration:${id}`, () => api.disconnectIntegration(id)));
+        set((s) => ({ integrations: s.integrations.map((one) => (one.id === id ? reply : one)) }));
+        get().toast(`${reply.name} disconnected`, "info");
+        return ok(undefined);
+      } catch (error) {
+        return failed(error);
       }
     },
 

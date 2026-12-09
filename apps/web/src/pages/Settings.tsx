@@ -3,6 +3,7 @@ import { useId, useState, type FormEvent, type InputHTMLAttributes, type ReactNo
 import { AgentRoster } from "../components/AgentRoster";
 import { StatusBadge } from "../components/Badges";
 import { ConfirmDialog, PageHeader } from "../components/Common";
+import { IntegrationsPanel } from "../components/IntegrationsPanel";
 import { TeamPanel } from "../components/TeamPanel";
 import { Button, IconButton } from "../components/ui/Button";
 import { Field, Progress, Select, Switch, TextInput, Tip } from "../components/ui/Fields";
@@ -13,7 +14,18 @@ import { useCan, useSession } from "../store/useSession";
 import { useStore, type Saved } from "../store/useStore";
 import type { ModelProvider, ProviderStatus, Settings as SettingsData, TaskStatus } from "../types";
 
-type SectionId = "company" | "team" | "departments" | "agents" | "statuses" | "rules" | "notifications" | "files" | "providers" | "billing";
+type SectionId =
+  | "company"
+  | "team"
+  | "departments"
+  | "agents"
+  | "statuses"
+  | "rules"
+  | "notifications"
+  | "integrations"
+  | "files"
+  | "providers"
+  | "billing";
 
 const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "company", label: "Company profile" },
@@ -23,6 +35,7 @@ const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "statuses", label: "Task statuses" },
   { id: "rules", label: "Approval rules" },
   { id: "notifications", label: "Notifications" },
+  { id: "integrations", label: "Integrations" },
   { id: "files", label: "Files" },
   { id: "providers", label: "AI providers" },
   { id: "billing", label: "Usage and billing" },
@@ -756,6 +769,13 @@ export function Settings({ section }: { section?: string | null }) {
           {active === "team" ? (
             <SectionShell title="Team" summary="The people who can sign in to this company, and what each of them may do.">
               <TeamPanel key={companyId} />
+            </SectionShell>
+          ) : active === "integrations" ? (
+            <SectionShell
+              title="Integrations"
+              summary="The accounts and systems your agents work in. An agent can use one only while it is connected here."
+            >
+              <IntegrationsPanel />
             </SectionShell>
           ) : (
             <>

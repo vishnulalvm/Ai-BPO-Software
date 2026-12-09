@@ -205,6 +205,9 @@ export interface Integration {
   lastSyncAt?: string;
   note?: string;
   permissions: string[];
+  /** Whether it can be connected from here. When not, `setup` says why. */
+  connectable: boolean;
+  setup?: string;
 }
 
 export interface UsageRecord {

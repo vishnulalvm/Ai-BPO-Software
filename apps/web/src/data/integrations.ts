@@ -1,7 +1,8 @@
 import type { Integration } from "../types";
 import { ago } from "./clock";
 
-export const integrations: Integration[] = [
+// Whether one can be connected is the server's to say: it depends on what that server is registered with.
+export const integrations: Omit<Integration, "connectable" | "setup">[] = [
   {
     id: "gmail",
     kind: "gmail",

@@ -50,6 +50,13 @@ export const completeFile = (fileId: string) =>
 export const fileLink = (fileId: string, view: boolean) =>
   unwrap(client.GET("/api/v1/files/{file_id}/link", { params: { path: { file_id: fileId }, query: { view } } }));
 
+/** Begins connecting an integration. The answer is where to send the browser: the provider's sign-in. */
+export const connectIntegration = (id: string) =>
+  unwrap(client.POST("/api/v1/integrations/{integration_id}/connect", { params: { path: { integration_id: id } } }));
+
+export const disconnectIntegration = (id: string) =>
+  unwrap(client.POST("/api/v1/integrations/{integration_id}/disconnect", { params: { path: { integration_id: id } } }));
+
 /** Takes back a file that was uploaded and not attached. */
 export const discardFile = (fileId: string) => unwrap(client.DELETE("/api/v1/files/{file_id}", { params: { path: { file_id: fileId } } }));
 

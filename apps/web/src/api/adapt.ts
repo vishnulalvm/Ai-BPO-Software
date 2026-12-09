@@ -174,6 +174,8 @@ export function toIntegration(integration: Schemas["IntegrationOut"]): Integrati
     lastSyncAt: optional(integration.lastSyncAt),
     note: optional(integration.note),
     permissions: integration.permissions,
+    connectable: integration.connectable ?? false,
+    setup: optional(integration.setup),
   };
 }
 

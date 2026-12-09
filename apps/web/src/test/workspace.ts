@@ -27,7 +27,7 @@ export const demoWorkspace = (): Workspace =>
     taskCounts: countTasks(tasks),
     approvals,
     activity,
-    integrations,
+    integrations: integrations.map((integration) => ({ ...integration, connectable: false })),
     // Opsdesk pays the providers, and has an account with each: the ones that are switched on are ready.
     providers: (["claude", "openai", "gemini"] as const).map((provider) => ({
       provider,

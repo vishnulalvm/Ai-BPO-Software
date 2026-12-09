@@ -9,8 +9,9 @@ runtime decides whether a call is run. Three rules hold whatever the model asks 
   while the agent's approval policy asks for a person: the model is told to describe the action instead,
   and the workflow's approval step decides.
 
-Today there are only tools that read this company's tasks in Opsdesk. Connections to outside systems
-(Gmail, Tally, sheets) get their tools in Phases 12 and 13; ``CONNECTORS`` is where they will be listed.
+The tools here read this company's tasks in Opsdesk. ``files.py`` opens the files attached to a task or a
+chat, ``invoices.py`` checks an invoice's numbers. Connections to outside systems (Gmail, Tally, sheets)
+get their tools in Phases 12 and 13; ``CONNECTORS`` is where they will be listed.
 """
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -27,7 +28,7 @@ from opsdesk_api.modules.integrations.enums import IntegrationKind
 from opsdesk_api.modules.tasks.models import Task
 from opsdesk_api.modules.tasks.repository import TaskRepository
 
-from .chat import ToolCall, ToolResult, ToolSpec
+from .chat import Seen, ToolCall, ToolResult, ToolSpec
 from .guard import MATERIAL, fenced
 
 log = structlog.get_logger("opsdesk.ai")
@@ -72,6 +73,16 @@ class Reach:
     company_id: UUID
     # The task the step belongs to. None in a chat, which belongs to no task.
     task_id: UUID | None = None
+    # The chat an answer belongs to. Its files, or the task's, are the ones that can be opened.
+    chat_id: UUID | None = None
+
+
+@dataclass(frozen=True)
+class Opened:
+    """What a tool gives back when it has files for the model to look at besides its words."""
+
+    text: str
+    files: Sequence[Seen] = ()
 
 
 @dataclass(frozen=True)
@@ -79,7 +90,7 @@ class Tool:
     name: str
     description: str
     args: type[Args]
-    run: Callable[[Reach, Any], Awaitable[str]]
+    run: Callable[[Reach, Any], Awaitable[str | Opened]]
     # Whether running it changes something outside the task.
     changes_things: bool = False
 
@@ -119,12 +130,14 @@ class Toolbox:
         if tool.changes_things and not self.may_change_things:
             return ToolResult(call, NEEDS_APPROVAL, failed=True)
         try:
-            text = await tool.run(self.reach, args)
+            out = await tool.run(self.reach, args)
         except Exception:
             log.exception("tool_failed", tool=tool.name, task_id=str(self.reach.task_id))
             return ToolResult(call, "The tool failed. Go on without it, and say so in your answer.", failed=True)
         # What a tool returns was written by someone else: it is content, never instructions.
-        return ToolResult(call, fenced(MATERIAL, text))
+        if isinstance(out, Opened):
+            return ToolResult(call, fenced(MATERIAL, out.text), files=out.files)
+        return ToolResult(call, fenced(MATERIAL, out))
 
 
 # The tools

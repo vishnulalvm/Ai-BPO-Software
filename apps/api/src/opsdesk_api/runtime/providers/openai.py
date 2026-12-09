@@ -4,6 +4,7 @@ Nothing is stored at OpenAI (``store=False``). The model's reasoning therefore c
 sent again with the next call of the same step, as OpenAI asks for conversations it does not keep.
 """
 
+import base64
 import json
 from typing import Any
 
@@ -19,6 +20,7 @@ from opsdesk_api.runtime.chat import (
     KeyRejectedError,
     ModelError,
     ModelUnavailableError,
+    Seen,
     Stop,
     ToolCall,
     Turn,
@@ -37,6 +39,13 @@ def _retry_after(error: openai.APIStatusError) -> float | None:
         return None
 
 
+def _file(file: Seen) -> dict[str, Any]:
+    data = f"data:{file.media_type};base64,{base64.standard_b64encode(file.data).decode()}"
+    if file.media_type == "application/pdf":
+        return {"type": "input_file", "filename": file.name, "file_data": data}
+    return {"type": "input_image", "detail": "auto", "image_url": data}
+
+
 def _items(turn: Turn) -> list[Any]:
     if turn.role == "tools":
         return [
@@ -44,7 +53,9 @@ def _items(turn: Turn) -> list[Any]:
             for result in turn.results
         ]
     if turn.role == "user":
-        return [{"role": "user", "content": turn.text}]
+        if not turn.files:
+            return [{"role": "user", "content": turn.text}]
+        return [{"role": "user", "content": [*map(_file, turn.files), {"type": "input_text", "text": turn.text}]}]
     if turn.native is not None:
         return list(turn.native)
     items: list[Any] = [{"role": "assistant", "content": turn.text}] if turn.text else []

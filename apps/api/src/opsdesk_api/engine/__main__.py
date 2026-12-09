@@ -15,6 +15,8 @@ from temporalio.worker import Worker
 from opsdesk_api.core.config import Settings, get_settings
 from opsdesk_api.core.db import Database
 from opsdesk_api.core.logging import configure_logging
+from opsdesk_api.modules.files.janitor import FileJanitor
+from opsdesk_api.modules.files.storage import Storage, storage_from
 from opsdesk_api.runtime.agent import AgentRuntime
 
 from .activities import Activities
@@ -32,7 +34,9 @@ async def connect(settings: Settings) -> Client:
     )
 
 
-def build(settings: Settings, db: Database, client: Client, runtime: AgentRuntime) -> tuple[Worker, Dispatcher]:
+def build(
+    settings: Settings, db: Database, client: Client, runtime: AgentRuntime, storage: Storage
+) -> tuple[Worker, Dispatcher]:
     activities = Activities(db, executors_with(runtime), pace=settings.step_seconds)
     worker = Worker(
         client,
@@ -51,6 +55,9 @@ def build(settings: Settings, db: Database, client: Client, runtime: AgentRuntim
         task_queue=settings.temporal_task_queue,
         sweep_seconds=settings.engine_sweep_seconds,
         clock_seconds=settings.engine_clock_seconds,
+        # The worker also takes files out of storage that are no longer kept.
+        janitor=FileJanitor(db, storage),
+        tidy_seconds=settings.files_tidy_seconds,
     )
     return worker, dispatcher
 
@@ -70,8 +77,9 @@ async def main() -> None:
         raise SystemExit(
             f"Cannot reach Temporal at {settings.temporal_address}. Start it with `just temporal`, then try again."
         ) from None
-    runtime = AgentRuntime(db, settings)
-    worker, dispatcher = build(settings, db, client, runtime)
+    storage = storage_from(settings)
+    runtime = AgentRuntime(db, settings, storage=storage)
+    worker, dispatcher = build(settings, db, client, runtime, storage)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

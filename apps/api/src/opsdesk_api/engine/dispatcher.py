@@ -27,6 +27,7 @@ from temporalio.client import Client
 from temporalio.service import RPCError, RPCStatusCode
 
 from opsdesk_api.core.db import Database, set_rls_context
+from opsdesk_api.modules.files.janitor import FileJanitor
 from opsdesk_api.modules.identity.context import EngineContext
 from opsdesk_api.modules.tasks.enums import TERMINAL_STATUSES, TaskStatus
 from opsdesk_api.modules.tasks.service import ScheduleService
@@ -51,6 +52,8 @@ class Dispatcher:
         task_queue: str,
         sweep_seconds: float = 5.0,
         clock_seconds: float = 20.0,
+        janitor: FileJanitor | None = None,
+        tidy_seconds: float = 900.0,
     ) -> None:
         self.db = db
         self.dsn = dsn
@@ -58,6 +61,8 @@ class Dispatcher:
         self.task_queue = task_queue
         self.sweep_seconds = sweep_seconds
         self.clock_seconds = clock_seconds
+        self.janitor = janitor
+        self.tidy_seconds = tidy_seconds
         self._kick = asyncio.Event()
 
     def _on_notify(self, *_: object) -> None:
@@ -87,7 +92,7 @@ class Dispatcher:
                     await asyncio.shield(connection.close(timeout=2))
 
     async def _work(self, connection: asyncpg.Connection) -> None:
-        next_clock = time.monotonic()
+        next_clock = next_tidy = time.monotonic()
         while True:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._kick.wait(), self.sweep_seconds)
@@ -100,6 +105,9 @@ class Dispatcher:
                     await self.run_due()
                     next_clock = time.monotonic() + self.clock_seconds
                 await self.beat()
+                if self.janitor is not None and time.monotonic() >= next_tidy:
+                    next_tidy = time.monotonic() + self.tidy_seconds
+                    await self.tidy()
             except RPCError as error:
                 # Temporal is away. The notes stay where they are; the next round tries again.
                 log.warning("engine_temporal_unreachable", error=str(error))
@@ -148,6 +156,18 @@ class Dispatcher:
                 context = EngineContext(UUID(str(company_id)), "its schedule")
                 made += len((await ScheduleService(session, context).run_due()).tasks)
         return made
+
+    async def tidy(self) -> int:
+        """Take the files out of storage that are no longer kept. Storage that does not answer is tried
+        again at the next round: nothing else the dispatcher does waits for it."""
+        assert self.janitor is not None
+        try:
+            return await self.janitor.tidy()
+        except sa.exc.DBAPIError:
+            raise
+        except Exception as error:
+            log.warning("engine_file_tidy_failed", error=str(error), kind=type(error).__name__)
+            return 0
 
     async def beat(self) -> None:
         async with self.db.session() as session:

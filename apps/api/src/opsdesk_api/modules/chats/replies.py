@@ -26,17 +26,20 @@ from uuid import UUID
 import sqlalchemy as sa
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from opsdesk_api.core.config import Settings
 from opsdesk_api.core.db import Database, utcnow
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.agents.repository import AgentRepository
+from opsdesk_api.modules.files.storage import Storage
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.models import User
 from opsdesk_api.modules.identity.repository import UserRepository
 from opsdesk_api.modules.system.outbox import emit
 from opsdesk_api.modules.tasks.models import Task
 from opsdesk_api.runtime.conversation import Asked, Conversation, Line, NoAnswerError, Pad
+from opsdesk_api.runtime.files import listed
 
 from .enums import ChatRole, ChatState
 from .models import Chat, ChatMessage
@@ -83,11 +86,12 @@ class Replies:
         settings: Settings,
         *,
         conversation: Conversation | None = None,
+        storage: Storage | None = None,
         pulse_seconds: float = PULSE_SECONDS,
         look_seconds: float = LOOK_SECONDS,
     ) -> None:
         self.db = db
-        self.conversation = conversation or Conversation(db, settings)
+        self.conversation = conversation or Conversation(db, settings, storage=storage)
         self.pulse_seconds = pulse_seconds
         self.look_seconds = look_seconds
         self._running: dict[UUID, asyncio.Task[None]] = {}
@@ -268,6 +272,7 @@ class Replies:
             await session.scalars(
                 sa.select(ChatMessage)
                 .where(ChatMessage.company_id == company_id, ChatMessage.chat_id == answer.chat_id)
+                .options(selectinload(ChatMessage.files))
                 .order_by(ChatMessage.at, ChatMessage.id)
             )
         ).all()
@@ -290,7 +295,7 @@ class Replies:
                     message.text,
                     for_me=agent.id in message.agent_ids,
                     others=[name(other) for other in message.agent_ids if other != agent.id],
-                    documents=message.documents,
+                    files=listed(message.files),
                 )
                 if message.id == answer.reply_to:
                     question, asking = line, message
@@ -315,4 +320,4 @@ class Replies:
             after = asking.agent_ids[asking.agent_ids.index(agent.id) + 1 :]
             then = [agents[other] for other in after if other in agents and agents[other].enabled]
         context = CompanyContext(user=user, company_id=company_id, role=membership.role)
-        return Asked(context=context, agent=agent, history=history, message=question, then=then)
+        return Asked(context=context, agent=agent, history=history, message=question, then=then, chat_id=answer.chat_id)

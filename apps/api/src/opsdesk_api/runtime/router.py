@@ -78,6 +78,9 @@ def _turn(turn: Turn) -> dict[str, Any]:
     out: dict[str, Any] = {"role": turn.role}
     if turn.text:
         out["text"] = _clip(turn.text)
+    if turn.files:
+        # What was shown, not the bytes themselves.
+        out["files"] = [{"name": file.name, "type": file.media_type, "bytes": len(file.data)} for file in turn.files]
     if turn.calls:
         out["calls"] = [{"id": call.id, "name": call.name, "args": call.args} for call in turn.calls]
     if turn.results:

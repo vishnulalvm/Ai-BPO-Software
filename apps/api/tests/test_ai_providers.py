@@ -4,6 +4,7 @@ Nothing here reaches a provider: the HTTP layer of each SDK is replaced, so a te
 the SDK would have sent and answers with a response in the provider's own format.
 """
 
+import base64
 import json
 from typing import Any
 
@@ -21,6 +22,7 @@ from opsdesk_api.runtime.chat import (
     KeyRejectedError,
     ModelError,
     ModelUnavailableError,
+    Seen,
     ToolCall,
     ToolResult,
     ToolSpec,
@@ -795,3 +797,72 @@ async def test_what_gemini_refuses(status: int, name: str, reason: str | None, e
     assert raised.value.provider is ModelProvider.GEMINI
     assert len(wire.requests) == 1
     assert "the-key" not in str(raised.value)
+
+
+# Files
+
+
+PDF = Seen("INV 204.pdf", "application/pdf", b"%PDF-1.4 the invoice")
+PHOTO = Seen("receipt.jpg", "image/jpeg", b"\xff\xd8\xff the receipt")
+LOOKED = Turn("user", "Note from Opsdesk: attached are the files you opened.", files=[PDF, PHOTO])
+
+
+def b64(file: Seen) -> str:
+    return base64.standard_b64encode(file.data).decode()
+
+
+async def test_claude_is_shown_a_file_before_the_words_about_it() -> None:
+    wire = Wire((200, claude_message({"type": "text", "text": '{"done": true}'})))
+    model = model_on(ModelProvider.CLAUDE, wire)
+
+    await model.complete(request("claude-sonnet-5-5", Turn("user", "Read the invoice."), LOOKED))
+
+    assert wire.sent()["messages"][1] == {
+        "role": "user",
+        "content": [
+            {
+                "type": "document",
+                "source": {"type": "base64", "media_type": "application/pdf", "data": b64(PDF)},
+                "title": "INV 204.pdf",
+            },
+            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64(PHOTO)}},
+            {"type": "text", "text": "Note from Opsdesk: attached are the files you opened."},
+        ],
+    }
+
+
+async def test_openai_is_shown_a_file_as_a_part_of_the_message() -> None:
+    wire = Wire((200, openai_response(openai_message('{"done": true}'))))
+    model = model_on(ModelProvider.OPENAI, wire)
+
+    await model.complete(request("gpt-6.2-sol", Turn("user", "Read the invoice."), LOOKED))
+
+    assert wire.sent()["input"][1] == {
+        "role": "user",
+        "content": [
+            {"type": "input_file", "filename": "INV 204.pdf", "file_data": f"data:application/pdf;base64,{b64(PDF)}"},
+            {"type": "input_image", "detail": "auto", "image_url": f"data:image/jpeg;base64,{b64(PHOTO)}"},
+            {"type": "input_text", "text": "Note from Opsdesk: attached are the files you opened."},
+        ],
+    }
+
+
+async def test_gemini_is_shown_a_file_as_bytes_of_its_type() -> None:
+    wire = Wire((200, gemini_response({"text": '{"done": true}'})))
+    model = model_on(ModelProvider.GEMINI, wire)
+
+    await model.complete(request("gemini-4-hydrogen", Turn("user", "Read the invoice."), LOOKED))
+    await model.close()
+
+    # The SDK writes the bytes in the URL-safe alphabet and the type under its own name for it.
+    def safe(file: Seen) -> str:
+        return base64.urlsafe_b64encode(file.data).decode()
+
+    assert wire.sent()["contents"][1] == {
+        "role": "user",
+        "parts": [
+            {"inlineData": {"data": safe(PDF), "mime_type": "application/pdf"}},
+            {"inlineData": {"data": safe(PHOTO), "mime_type": "image/jpeg"}},
+            {"text": "Note from Opsdesk: attached are the files you opened."},
+        ],
+    }

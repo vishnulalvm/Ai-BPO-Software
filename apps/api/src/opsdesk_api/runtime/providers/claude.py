@@ -11,6 +11,7 @@ What this adapter knows about the current models (Claude Sonnet 5.5, Claude Haik
 - Streamed, the same request gives the same message: the SDK puts it together from the events.
 """
 
+import base64
 from typing import Any
 
 import anthropic
@@ -25,6 +26,7 @@ from opsdesk_api.runtime.chat import (
     KeyRejectedError,
     ModelError,
     ModelUnavailableError,
+    Seen,
     Stop,
     ToolCall,
     Turn,
@@ -46,6 +48,13 @@ def _retry_after(error: anthropic.APIStatusError) -> float | None:
         return None
 
 
+def _file(file: Seen) -> dict[str, Any]:
+    source = {"type": "base64", "media_type": file.media_type, "data": base64.standard_b64encode(file.data).decode()}
+    if file.media_type == "application/pdf":
+        return {"type": "document", "source": source, "title": file.name}
+    return {"type": "image", "source": source}
+
+
 def _message(turn: Turn) -> dict[str, Any]:
     if turn.role == "tools":
         return {
@@ -61,7 +70,10 @@ def _message(turn: Turn) -> dict[str, Any]:
             ],
         }
     if turn.role == "user":
-        return {"role": "user", "content": turn.text}
+        if not turn.files:
+            return {"role": "user", "content": turn.text}
+        # Files first, then the words about them.
+        return {"role": "user", "content": [*map(_file, turn.files), {"type": "text", "text": turn.text}]}
     if turn.native is not None:
         return {"role": "assistant", "content": turn.native}
     blocks: list[dict[str, Any]] = [{"type": "text", "text": turn.text}] if turn.text else []

@@ -9,6 +9,7 @@ board, the activity feed and the engine see nothing new.
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
+from uuid import UUID
 
 import sqlalchemy as sa
 from pydantic import Field
@@ -17,6 +18,7 @@ from opsdesk_api.core.errors import AppError
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.approvals.enums import ApprovalStatus
 from opsdesk_api.modules.approvals.models import Approval
+from opsdesk_api.modules.files.enums import FileStatus
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.permissions import Permission
 from opsdesk_api.modules.tasks.enums import TERMINAL_STATUSES, Priority, TaskStatus
@@ -24,6 +26,7 @@ from opsdesk_api.modules.tasks.models import Task
 from opsdesk_api.modules.tasks.service import NewTask, TaskService
 
 from .agent import rupees
+from .files import files_in_reach, listed, named
 from .tools import Args, Reach, Tool
 
 TITLE_MAX = 80
@@ -55,6 +58,10 @@ class CreateTask(Args):
         "with the names, numbers and dates they gave. Add no facts they did not give."
     )
     priority: Priority = Field(description="medium, unless the person said how urgent it is.")
+    files: list[str] = Field(
+        description="The names of the files from this chat that the task needs, exactly as they are listed. "
+        "Empty when the work needs no file."
+    )
 
 
 class ListTasks(Args):
@@ -82,11 +89,10 @@ def conversation_tools(
     made: Made,
     *,
     then: Sequence[Agent] = (),
-    documents: Sequence[str] = (),
     currency: str = "INR",
 ) -> list[Tool]:
     """The tools for one answer of ``agent`` to ``context.user``. ``then``: the agents a created task goes
-    to afterwards. ``documents``: the names of the files the person's message came with."""
+    to afterwards."""
 
     async def create_task(reach: Reach, args: CreateTask) -> str:
         if made.task is not None:
@@ -97,13 +103,25 @@ def conversation_tools(
         title = _short(args.title, TITLE_MAX)
         if not title:
             return "Give the task a title."
+        # The chat's files are the person's own uploads, so the task can take them as it takes any of theirs.
+        in_chat = await files_in_reach(reach)
+        wanted: list[UUID] = []
+        for name in dict.fromkeys(args.files):
+            file = named(in_chat, name)
+            if file is None:
+                have = "; ".join(listed(in_chat)) or "none"
+                return f"There is no file called “{name}” in this chat. The files are: {have}. Create the task again."
+            if file.status is not FileStatus.READY:
+                return f"“{file.name}” is no longer kept. Ask the person to attach it again, or leave it out."
+            if file.id not in wanted:
+                wanted.append(file.id)
         new = NewTask(
             title=title,
             description=args.description.strip(),
             agent_id=agent.id,
             priority=args.priority,
             route=[other.id for other in then],
-            documents=documents,
+            files=wanted,
             channel="Chat",
         )
         try:
@@ -117,6 +135,8 @@ def conversation_tools(
             told = [f"Created task {task.ref} “{task.title}”. You are paused, so it waits until someone resumes you."]
         if then:
             told.append(f"When your part is done it goes to {_then([other.name for other in then])}.")
+        if wanted:
+            told.append(f"It carries {len(wanted)} file{'' if len(wanted) == 1 else 's'} from this chat.")
         told.append("The person sees the task under your answer and follows it on the board.")
         return " ".join(told)
 

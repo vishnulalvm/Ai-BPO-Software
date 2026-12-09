@@ -23,6 +23,7 @@ from opsdesk_api.modules.chats.enums import ChatRole, ChatState
 from opsdesk_api.modules.chats.models import LOST, Chat, ChatMessage
 from opsdesk_api.modules.chats.replies import AGENT_GONE, BROKE, INTERRUPTED, NO_LONGER_A_MEMBER, Replies, shared_start
 from opsdesk_api.modules.chats.service import title_of
+from opsdesk_api.modules.files.kinds import size_words
 from opsdesk_api.modules.identity.enums import Role
 from opsdesk_api.modules.system.models import OutboxEvent
 from opsdesk_api.modules.usage.models import UsageRecord
@@ -52,6 +53,7 @@ from opsdesk_api.runtime.conversation import (
 
 from .ai import Broken, Scripted, asks, router_with, says
 from .conftest import Member, add_member, with_keys
+from .files import INVOICE_LINES, pdf, upload
 
 pytestmark = pytest.mark.usefixtures("clean_database")
 
@@ -79,7 +81,7 @@ class Paced(Scripted):
 def answer_with[M: ChatModel](app: FastAPI, settings: Settings, model: M) -> M:
     """Put this model behind every agent's answers, on a server that has an account with every provider."""
     server = with_keys(settings)
-    conversation = Conversation(app.state.db, server, router_with(app.state.db, server, model))
+    conversation = Conversation(app.state.db, server, router_with(app.state.db, server, model), app.state.storage)
     app.state.replies = Replies(app.state.db, server, conversation=conversation, pulse_seconds=0.01, look_seconds=0.03)
     return model
 
@@ -208,10 +210,11 @@ async def test_each_agent_answers_for_itself(demo: Member, app: FastAPI, setting
     model = answer_with(app, settings, Scripted(says("Invoice 204 is not in Opsdesk yet.")))
     agents = await agents_by_name(demo)
     accounts, purchase = agents["Accounts Agent"], agents["Purchase Agent"]
+    file = await upload(demo, "invoice-204.pdf")
     body = {
         "text": "  Has invoice 204 been paid?\nThey called twice.  ",
         "agentIds": [accounts["id"], purchase["id"], accounts["id"]],
-        "attachments": ["invoice-204.pdf"],
+        "files": [file["id"], file["id"]],
     }
 
     sent = await demo.post("/chats", body, expect=201)
@@ -225,7 +228,7 @@ async def test_each_agent_answers_for_itself(demo: Member, app: FastAPI, setting
         "text": "Has invoice 204 been paid?\nThey called twice.",
         "state": "done",
         "agentIds": [accounts["id"], purchase["id"]],  # an agent named twice is asked once
-        "attachments": ["invoice-204.pdf"],
+        "files": [file],  # a file named twice is attached once
         "agentId": None,
         "replyTo": None,
         "taskId": None,
@@ -251,7 +254,8 @@ async def test_what_the_agent_is_told(demo: Member, app: FastAPI, settings: Sett
     agents = await agents_by_name(demo)
     accounts, purchase = agents["Accounts Agent"], agents["Purchase Agent"]
 
-    await ask(demo, app, "What is waiting for me?", accounts, purchase, attachments=["scan.pdf"])
+    scan = await upload(demo, "scan.pdf", pdf(INVOICE_LINES, "Terms of payment"))
+    await ask(demo, app, "What is waiting for me?", accounts, purchase, files=[scan["id"]])
 
     request = next(asked for asked in model.asked if "You are Accounts Agent" in asked.system)
     assert "Asha (owner at the company) is writing to you in Opsdesk's chat" in request.system
@@ -259,12 +263,15 @@ async def test_what_the_agent_is_told(demo: Member, app: FastAPI, settings: Sett
     assert [turn.role for turn in request.turns] == ["user"]
     assert request.turns[0].text == (
         "Note from Opsdesk: this message also went to Purchase Agent. Each of you answers for yourself.\n"
-        "Note from Opsdesk: the message came with these files: scan.pdf. They are named only: you cannot open them.\n"
+        "Note from Opsdesk: the message came with these files: "
+        f"“scan.pdf” (PDF, 2 pages, {size_words(scan['size'])}).\n"
         "<task>\nWhat is waiting for me?\n</task>"
     )
     assert [tool.name for tool in request.tools] == [
         "find_tasks",
         "read_task",
+        "read_file",
+        "check_invoice",
         "create_task",
         "list_tasks",
         "waiting_approvals",
@@ -332,7 +339,7 @@ async def test_a_message_sent_twice_with_one_key_is_answered_once(
         {"text": "   ", "agentIds": ["{agent}"]},  # nothing said and nothing attached
         {"text": "x" * 4001, "agentIds": ["{agent}"]},
         {"text": "Pay rent", "agentIds": ["{agent}"], "mode": "broadcast"},
-        {"text": "Pay rent", "agentIds": ["{agent}"], "attachments": [""]},
+        {"text": "Pay rent", "agentIds": ["{agent}"], "files": ["invoice.pdf"]},  # a name is not a file
     ],
 )
 async def test_a_message_that_says_nothing_is_refused(demo: Member, body: dict[str, Any]) -> None:
@@ -363,13 +370,16 @@ async def test_a_message_of_files_only_is_named_after_the_first(demo: Member, ap
     model = answer_with(app, settings, Scripted(says("What should I do with these?")))
     accounts = (await agents_by_name(demo))["Accounts Agent"]
 
-    sent = await demo.post("/chats", {"agentIds": [accounts["id"]], "attachments": ["a.pdf", "b.pdf"]}, expect=201)
+    files = [await upload(demo, name) for name in ("a.pdf", "b.pdf")]
+    sent = await demo.post("/chats", {"agentIds": [accounts["id"]], "files": [file["id"] for file in files]}, 201)
     await said(demo, app, sent["chat"]["id"])
 
     assert sent["chat"]["title"] == "a.pdf"
+    assert [file["name"] for file in sent["messages"][0]["files"]] == ["a.pdf", "b.pdf"]
+    size = size_words(files[0]["size"])
     assert model.asked[0].turns[0].text == (
-        "Note from Opsdesk: the message came with these files: a.pdf, b.pdf. They are named only: you cannot "
-        "open them.\n<task>\n(no words, only the files)\n</task>"
+        f"Note from Opsdesk: the message came with these files: “a.pdf” (PDF, 1 page, {size}); "
+        f"“b.pdf” (PDF, 1 page, {size}).\n<task>\n(no words, only the files)\n</task>"
     )
 
 
@@ -389,6 +399,7 @@ NEW_TASK = {
     "title": "Post the invoice from Shree Balaji",
     "description": "Asha asked to post the invoice from Shree Balaji Traders, ₹18,400, dated 2 December.",
     "priority": "high",
+    "files": [],
 }
 
 
@@ -398,9 +409,7 @@ async def test_work_becomes_a_task_of_the_agent(demo: Member, app: FastAPI, sett
     )
     accounts = (await agents_by_name(demo))["Accounts Agent"]
 
-    chat_id, (_, answer) = await ask(
-        demo, app, "Please post the invoice from Shree Balaji", accounts, attachments=["balaji.pdf"]
-    )
+    chat_id, (_, answer) = await ask(demo, app, "Please post the invoice from Shree Balaji", accounts)
 
     task = await demo.get(f"/tasks/{answer['taskId']}")
     assert (answer["state"], answer["text"]) == ("done", f"I created {task['ref']} to post the invoice.")
@@ -410,7 +419,7 @@ async def test_work_becomes_a_task_of_the_agent(demo: Member, app: FastAPI, sett
         "high",
     )
     assert (task["agentId"], task["route"]) == (accounts["id"], [])
-    assert task["source"] == {"document": "balaji.pdf", "channel": "Chat"}
+    assert (task["source"], task["files"]) == ({"document": "Typed request", "channel": "Chat"}, [])
     assert (task["status"], task["steps"][0]["detail"]) == ("queued", "Asked for in chat")
     assert task["events"][0]["message"] == "Task created by Asha"  # as the person, not as the agent
     # The model was told what happened, and nothing else of the chat changed.

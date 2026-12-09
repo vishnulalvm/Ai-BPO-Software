@@ -48,7 +48,8 @@ def _content(turn: Turn) -> types.Content:
             ],
         )
     if turn.role == "user":
-        return types.Content(role="user", parts=[types.Part(text=turn.text)])
+        seen = [types.Part.from_bytes(data=file.data, mime_type=file.media_type) for file in turn.files]
+        return types.Content(role="user", parts=[*seen, types.Part(text=turn.text)])
     if turn.native is not None:
         native: types.Content = turn.native
         return native

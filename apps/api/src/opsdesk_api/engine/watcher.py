@@ -1,23 +1,31 @@
-"""Workflows that start by themselves: an email arrives in the company's mailbox and becomes a task.
+"""Workflows that start by themselves: an email arrives in the company's mailbox, or a row is added to
+one of its sheets, and becomes a task.
 
 The dispatcher's clock calls ``Watcher.watch`` about once a minute. For every agent whose workflow starts
-with "New email arrives", and whose company has connected Gmail, it asks the mailbox for what came in
-since the last look and creates one task for each message. Asking again is what the provider's API is
-for here: push (Gmail's watch over Pub/Sub) needs a public address and a cloud project, and brings mail
-seconds sooner where a minute is soon enough.
+with "New email arrives" (and that has the company's connected Gmail among its tools) it asks the mailbox
+for what came in since the last look and creates one task for each message. For every agent whose
+workflow starts with "New row in a sheet" (and that has Google Sheets) it reads the rows below the last
+one it knows, in the sheet whose link the trigger's details give. Asking again is what the providers'
+APIs are for here: push (Gmail's watch over Pub/Sub, Drive's change notices) needs a public address and a
+cloud project, and brings things seconds sooner where a minute is soon enough.
 
 What keeps it honest:
 
-- One message, one task for an agent, whatever happens in between: the message is written down
-  (``trigger_items``) in the transaction that creates its task, and looks overlap by a few minutes.
-- Only what arrives after the agent started watching counts. The first look only notes the time.
-- A message is somebody else's words. The task says where it came from, and agents read its title and text
-  as content, never as a request from the company (``runtime.agent.task_block``).
+- One message or row, one task for an agent, whatever happens in between: it is written down
+  (``trigger_items``) in the transaction that creates its task, and looks at a mailbox overlap by a few
+  minutes.
+- Only what arrives after the agent started watching counts. The first look only notes where things stand.
+- A row becomes a task once it reads the same at two looks, so one that a person is still typing waits.
+  Rows are counted from the top: the trigger follows rows added at the end of the tab.
+- What arrived is somebody else's words. The task says where it came from, and agents read its title and
+  text as content, never as a request from the company (``runtime.agent.task_block``).
 - Attachments go through the same check as an upload before they join the task.
 """
 
+import hashlib
+import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -39,11 +47,12 @@ from opsdesk_api.modules.integrations.enums import IntegrationKind, IntegrationS
 from opsdesk_api.modules.integrations.gmail import Mail
 from opsdesk_api.modules.integrations.models import TriggerItem, TriggerState
 from opsdesk_api.modules.integrations.service import ConnectionBusyError, NotConnectedError
+from opsdesk_api.modules.integrations.sheets import NotASheetError, Tab, a1, book_id, column_name, tab_in
 from opsdesk_api.modules.tasks.enums import EventTone
 from opsdesk_api.modules.tasks.service import NewTask, TaskService
 from opsdesk_api.runtime.connectors import Hands
 
-from .plan import TRIGGER, WHEN_MAIL_ARRIVES, compile_plan
+from .plan import TRIGGER, WHEN_MAIL_ARRIVES, WHEN_ROW_IS_ADDED, compile_plan
 
 log = structlog.get_logger("opsdesk.engine")
 
@@ -57,7 +66,13 @@ LISTED_AT_MOST = 1000
 FILES_AT_MOST = 10
 TITLE_CHARS = 160
 TEXT_CHARS = 6000
+CELL_CHARS = 2000
 GMAIL = "Gmail"
+SHEETS = "Google Sheets"
+LAST_COLUMN = "ZZ"
+# The connection each kind of trigger needs, and what the activity feed calls what it watches.
+NEEDS = {WHEN_MAIL_ARRIVES: IntegrationKind.GMAIL, WHEN_ROW_IS_ADDED: IntegrationKind.SHEETS}
+WATCHED = {WHEN_MAIL_ARRIVES: "the mailbox for new email", WHEN_ROW_IS_ADDED: "its sheet for new rows"}
 
 
 @dataclass(frozen=True)
@@ -66,15 +81,34 @@ class Watch:
 
     agent_id: UUID
     agent: str
+    # What the trigger says starts the workflow.
+    source: str
     integration_id: UUID
     account: str | None
-    # What the trigger's "Details" say: for mail, words of Gmail's own search that narrow it down.
+    # What the trigger's "Details" say: for mail, words of Gmail's own search that narrow it down; for
+    # rows, the link of the sheet.
     detail: str
 
 
 def one_line(text: str, limit: int) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else f"{text[: limit - 1]}…"
+
+
+def row_title(row: list[str]) -> str:
+    """A row's first few values, as the title of its task."""
+    return one_line(" · ".join([cell.strip() for cell in row if cell.strip()][:4]), TITLE_CHARS)
+
+
+def row_text(book: str, tab: str, number: int, headings: list[str], row: list[str]) -> str:
+    """A row as a task's description: every value under the heading of its column."""
+    lines = [f"Row {number} of “{tab}” in “{book}” ({SHEETS})", ""]
+    for at, cell in enumerate(row):
+        if cell.strip():
+            heading = headings[at].strip() if at < len(headings) else ""
+            name = one_line(heading, 80) or f"Column {column_name(at + 1)}"
+            lines.append(f"{name}: {cell.strip()[:CELL_CHARS]}")
+    return "\n".join(lines)
 
 
 class Watcher:
@@ -102,13 +136,20 @@ class Watcher:
         watches = await self._watches(company_id)
         made = 0
         for watch in watches:
-            made += await self._mail(company_id, watch)
+            look = self._mail if watch.source == WHEN_MAIL_ARRIVES else self._rows
+            try:
+                made += await look(company_id, watch)
+            except NotConnectedError:
+                pass  # the integration says "needs attention" by now, where people look
+            except ConnectionBusyError:
+                pass  # the next look asks again from the same place
         return made
 
     async def _watches(self, company_id: UUID) -> list[Watch]:
-        """The agents of this company that wait for mail. An agent that stopped waiting (switched off, its
-        trigger changed, the mailbox taken from it or disconnected) loses its place: it starts anew when it
-        waits again. One whose mailbox needs to be connected again keeps it, and catches up afterwards."""
+        """The agents of this company that wait for something. An agent that stopped waiting (switched off,
+        its trigger changed, the connection taken from it or disconnected) loses its place: it starts anew
+        when it waits again. One whose connection needs to be connected again keeps it, and catches up
+        afterwards."""
         async with self.db.acting_for(company_id) as session:
             agents = AgentRepository(session)
             graphs = {workflow.agent_id: workflow.graph for workflow in await agents.list_active_workflows(company_id)}
@@ -117,22 +158,23 @@ class Watcher:
             for agent in await agents.list(company_id):
                 plan = compile_plan(graphs.get(agent.id))
                 start = plan.nodes.get(plan.start or "")
-                mailbox = next(
+                if not agent.enabled or start is None or start.kind != TRIGGER:
+                    continue
+                source = start.config.get("source", "")
+                account = next(
                     (
                         tool
                         for tool in agent.tools
-                        if tool.kind is IntegrationKind.GMAIL and tool.status is not IntegrationStatus.NOT_CONNECTED
+                        if tool.kind is NEEDS.get(source) and tool.status is not IntegrationStatus.NOT_CONNECTED
                     ),
                     None,
                 )
-                if not agent.enabled or start is None or start.kind != TRIGGER or mailbox is None:
-                    continue
-                if start.config.get("source") != WHEN_MAIL_ARRIVES:
+                if account is None:
                     continue
                 waiting.append(agent.id)
-                if mailbox.status is IntegrationStatus.CONNECTED:
+                if account.status is IntegrationStatus.CONNECTED:
                     detail = " ".join(start.config.get("detail", "").split())
-                    watches.append(Watch(agent.id, agent.name, mailbox.id, mailbox.account, detail))
+                    watches.append(Watch(agent.id, agent.name, source, account.id, account.account, detail))
             await session.execute(
                 sa.delete(TriggerState).where(
                     TriggerState.company_id == company_id,
@@ -141,15 +183,16 @@ class Watcher:
             )
             return watches
 
-    async def _state(self, company_id: UUID, watch: Watch, now: datetime) -> dict[str, Any] | None:
-        """Where the look stands. None: the agent has only now begun to wait, and this moment is noted."""
+    async def _ensure(self, company_id: UUID, watch: Watch) -> dict[str, Any]:
+        """Where the look stands. Empty: the agent has only now begun to wait for this, and nothing is noted
+        yet."""
         async with self.db.acting_for(company_id) as session:
             state = await session.scalar(
                 sa.select(TriggerState).where(
                     TriggerState.company_id == company_id, TriggerState.agent_id == watch.agent_id
                 )
             )
-            if state is not None and state.source == WHEN_MAIL_ARRIVES and state.integration_id == watch.integration_id:
+            if state is not None and state.source == watch.source and state.integration_id == watch.integration_id:
                 return dict(state.cursor)
             if state is not None:
                 await session.delete(state)
@@ -160,17 +203,19 @@ class Watcher:
                     company_id=company_id,
                     agent_id=watch.agent_id,
                     integration_id=watch.integration_id,
-                    source=WHEN_MAIL_ARRIVES,
-                    cursor={"after": now.timestamp(), "since": now.timestamp()},
-                    checked_at=now,
+                    source=watch.source,
+                    cursor={},
                 )
             )
-            return None
+            return {}
 
     async def _mail(self, company_id: UUID, watch: Watch) -> int:
         now = utcnow()
-        cursor = await self._state(company_id, watch, now)
-        if cursor is None:
+        cursor = await self._ensure(company_id, watch)
+        if "since" not in cursor:
+            # The agent begins to wait: this moment is noted, and only what comes after it counts.
+            started = {"after": now.timestamp(), "since": now.timestamp()}
+            await self._settle(company_id, watch, problem=None, cursor=started)
             return 0
         # The overlap never reaches back before the agent began to wait: what came earlier starts nothing.
         since = float(cursor.get("since", 0))
@@ -183,10 +228,6 @@ class Watcher:
             new = await self._unseen(company_id, watch, ids)
             for message_id in new[::-1][: self.at_most]:  # oldest first, as they arrived
                 made += await self._task(company_id, watch, await gmail.read(company_id, message_id))
-        except NotConnectedError:
-            return made  # the integration says "needs attention" by now, where people look
-        except ConnectionBusyError:
-            return made  # the next look asks again from the same place
         except ApiError as error:
             what = f"its filter “{watch.detail}”" if watch.detail and error.status == 400 else "the look"
             await self._settle(
@@ -196,7 +237,8 @@ class Watcher:
         if len(ids) == LISTED_AT_MOST:
             log.warning("watch_backlog_cut", company_id=str(company_id), agent=watch.agent, listed=len(ids))
         # With messages left over, the next look begins at the same place and takes the next oldest.
-        await self._settle(company_id, watch, problem=None, after=None if len(new) > self.at_most else now)
+        left_over = len(new) > self.at_most
+        await self._settle(company_id, watch, problem=None, cursor=None if left_over else {"after": now.timestamp()})
         return made
 
     async def _unseen(self, company_id: UUID, watch: Watch, ids: list[str]) -> list[str]:
@@ -215,9 +257,10 @@ class Watcher:
         return [message_id for message_id in ids if message_id not in seen]
 
     async def _settle(
-        self, company_id: UUID, watch: Watch, *, problem: str | None, after: datetime | None = None
+        self, company_id: UUID, watch: Watch, *, problem: str | None, cursor: dict[str, Any] | None = None
     ) -> None:
-        """Write down how the look went. A problem a person must solve is said once in the activity feed."""
+        """Write down how the look went, and with ``cursor`` where the next one begins. A problem a person
+        must solve is said once in the activity feed."""
         async with self.db.acting_for(company_id) as session:
             state = await session.scalar(
                 sa.select(TriggerState)
@@ -227,18 +270,104 @@ class Watcher:
             if state is None:
                 return
             state.checked_at = utcnow()
-            if after is not None:
-                state.cursor = state.cursor | {"after": after.timestamp()}
+            if cursor is not None:
+                state.cursor = state.cursor | cursor
             if problem is not None and problem != state.problem:
                 await Journal(session, EngineContext(company_id, "Opsdesk")).record(
                     ActivityType.INTEGRATION,
-                    f"{watch.agent} cannot watch the mailbox for new email. {problem}",
+                    f"{watch.agent} cannot watch {WATCHED[watch.source]}. {problem}",
                     topic="integration.attention",
                     entity_id=watch.integration_id,
                     outcome=EventTone.WARNING,
                     agent_id=watch.agent_id,
                 )
             state.problem = problem
+
+    # Rows
+
+    async def _rows(self, company_id: UUID, watch: Watch) -> int:
+        sheets = self.hands.sheets
+        cursor = await self._ensure(company_id, watch)
+        try:
+            spreadsheet = book_id(watch.detail)
+        except NotASheetError:
+            problem = (
+                "Its trigger names no spreadsheet. Put the sheet's link in the trigger's details, in the agent builder."
+            )
+            await self._settle(company_id, watch, problem=problem)
+            return 0
+        try:
+            book = await sheets.book(company_id, spreadsheet)
+            opened = tab_in(watch.detail)
+            tab = next((tab for tab in book.tabs if opened in (None, tab.id)), None)
+            if tab is None:
+                problem = "The link in its trigger opens a tab that the spreadsheet no longer has. Copy the link again."
+                await self._settle(company_id, watch, problem=problem)
+                return 0
+            if (cursor.get("book"), cursor.get("tab")) != (spreadsheet, tab.id):
+                # The agent begins to wait: the rows that are there are counted, and only later ones count.
+                await self._count(company_id, watch, spreadsheet, tab)
+                return 0
+            known = int(cursor.get("rows", 0))
+            top = max(known, 1)
+            # Twice what one look takes: the rows behind those it takes are read now, so they have settled
+            # by the next look.
+            window = a1(tab.title, f"A{top}:{LAST_COLUMN}{top + 2 * self.at_most}")
+            head, below = await sheets.read_many(company_id, spreadsheet, [a1(tab.title, "1:1"), window])
+            if known >= 1 and not (below.rows and any(cell.strip() for cell in below.rows[0])):
+                # The last row it knew is empty: rows were taken out. Which of the rest are new cannot be
+                # told, so it starts again from where the tab ends now.
+                log.info("watch_rows_removed", company_id=str(company_id), agent=watch.agent)
+                await self._count(company_id, watch, spreadsheet, tab)
+                return 0
+        except ApiError as error:
+            if error.status in (403, 404):
+                whose = f" ({watch.account})" if watch.account else ""
+                problem = (
+                    f"The connected Google account{whose} cannot open the spreadsheet its trigger names. Share the "
+                    "spreadsheet with that account, or correct the link."
+                )
+            else:
+                problem = f"Google Sheets refused the look ({error.status}): {one_line(error.reason, 200)}"
+            await self._settle(company_id, watch, problem=problem)
+            return 0
+
+        headings = head.rows[0] if head.rows else []
+        seen: dict[str, str] = cursor.get("seen") or {}
+        unsettled: dict[str, str] = {}
+        taken, made = known, 0
+        # ``below`` begins with the last row it knew (or the headings of a tab that was empty): the rows
+        # after that one are the new ones.
+        for number, row in enumerate(below.rows[1:], start=top + 1):
+            if not any(cell.strip() for cell in row):
+                continue
+            mark = hashlib.sha256(json.dumps(row, ensure_ascii=False).encode()).hexdigest()[:24]
+            if unsettled or made == self.at_most or seen.get(str(number)) != mark:
+                # Read for the first time, or changed since the last look: somebody may still be typing it.
+                # It waits a look, and so does every row after it, so tasks come in the rows' order.
+                unsettled[str(number)] = mark
+                continue
+            new = NewTask(
+                title=row_title(row) or f"Row {number} of {tab.title}",
+                agent_id=watch.agent_id,
+                description=row_text(book.title, tab.title, number, headings, row),
+                channel=SHEETS,
+                category="Sheet row",
+                created_by=f"a new row in “{book.title}” ({SHEETS})",
+                document=one_line(f"{book.title}, row {number}", 200),
+                origin={"outside": True, "sheet": {"id": spreadsheet, "tab": tab.title, "row": number}},
+            )
+            made += await self._create(company_id, watch, f"{tab.id}:{number}:{mark}", new, [])
+            taken = number
+        await self._settle(company_id, watch, problem=None, cursor={"rows": taken, "seen": unsettled})
+        return made
+
+    async def _count(self, company_id: UUID, watch: Watch, spreadsheet: str, tab: Tab) -> None:
+        rows = (await self.hands.sheets.read(company_id, spreadsheet, a1(tab.title))).rows
+        start = {"book": spreadsheet, "tab": tab.id, "rows": len(rows), "seen": {}}
+        await self._settle(company_id, watch, problem=None, cursor=start)
+
+    # Mail
 
     async def _task(self, company_id: UUID, watch: Watch, mail: Mail) -> int:
         """Make the message a task of the agent. 1 when a task was created."""
@@ -280,24 +409,28 @@ class Watcher:
                 },
             },
         )
+        return await self._create(company_id, watch, mail.id, new, files)
+
+    async def _create(self, company_id: UUID, watch: Watch, external_id: str, new: NewTask, files: list[File]) -> int:
+        """Create the task of something that arrived, once. 1 when a task was created."""
         try:
             async with self.db.acting_for(company_id) as session:
                 item_id = await session.scalar(
                     insert(TriggerItem)
-                    .values(id=uuid7(), company_id=company_id, agent_id=watch.agent_id, external_id=mail.id)
+                    .values(id=uuid7(), company_id=company_id, agent_id=watch.agent_id, external_id=external_id)
                     .on_conflict_do_nothing(index_elements=["agent_id", "external_id"])
                     .returning(TriggerItem.id)
                 )
-                if item_id is None:  # another worker was here first
+                if item_id is None:  # it has its task: another worker was here first
                     raise _TakenError
-                task = await TaskService(session, EngineContext(company_id, GMAIL)).create(new)
+                task = await TaskService(session, EngineContext(company_id, new.channel)).create(new)
                 await session.execute(sa.update(TriggerItem).where(TriggerItem.id == item_id).values(task_id=task.id))
         except (_TakenError, AppError) as error:
             await self.hands.keeper.drop(company_id, [file.id for file in files])
             if isinstance(error, AppError):
                 # The agent cannot take it (it was switched off a moment ago). Noted, so it is not tried for ever.
                 log.warning("watch_task_refused", company_id=str(company_id), agent=watch.agent, error=str(error))
-                await self._note(company_id, watch, mail.id)
+                await self._note(company_id, watch, external_id)
             return 0
         return 1
 

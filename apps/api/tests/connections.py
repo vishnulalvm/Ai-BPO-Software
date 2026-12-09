@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from email import message_from_bytes, policy
 from email.message import EmailMessage
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 from fastapi import FastAPI
@@ -23,6 +23,7 @@ from opsdesk_api.core.config import Settings
 from opsdesk_api.modules.integrations.calls import Outside
 from opsdesk_api.modules.integrations.connectors import CONNECTORS
 from opsdesk_api.modules.integrations.enums import IntegrationKind
+from opsdesk_api.modules.integrations.excel import Excel
 from opsdesk_api.modules.integrations.gmail import Gmail
 from opsdesk_api.modules.integrations.service import Connections
 from opsdesk_api.modules.integrations.sheets import Sheets
@@ -37,12 +38,15 @@ CALLBACK = f"{APP}/api/v1/oauth/callback"
 
 
 def registered(settings: Settings, **more: Any) -> Settings:
-    """These settings on a server that is registered with Google. The registration opens nothing."""
+    """These settings on a server that is registered with Google and with Microsoft. The registrations open
+    nothing."""
     return settings.model_copy(
         update={
             "google_client_id": "opsdesk-client",
             "google_client_secret": SecretStr("opsdesk-client-secret"),
-            "integration_base_urls": {"google": GOOGLE},
+            "microsoft_client_id": "opsdesk-ms-client",
+            "microsoft_client_secret": SecretStr("opsdesk-ms-secret"),
+            "integration_base_urls": {"google": GOOGLE, "microsoft": "https://microsoft.test"},
             "app_url": APP,
         }
         | more
@@ -441,11 +445,221 @@ class FakeGoogle:
         return httpx.Response(404, json={"error": {"code": 404, "message": f"No stand-in for {path}"}})
 
 
-def connected(app: FastAPI, settings: Settings, google: FakeGoogle | None = None, **more: Any) -> FakeGoogle:
-    """Put the pretend Google behind the app. Returns it, to say what the person does there and to read
-    what Opsdesk sent."""
+MICROSOFT = "https://microsoft.test"
+
+
+@dataclass
+class Sheet:
+    """One sheet of a workbook in the pretend OneDrive: a grid of values, and the table it holds, if any."""
+
+    grid: list[list[Any]]
+    # A table that covers the grid: its name. Rows added to it land at the end of the grid.
+    table: str | None = None
+
+
+@dataclass
+class ExcelFile:
+    id: str
+    path: str
+    sheets: dict[str, Sheet]
+
+
+def graph_error(status: int, code: str, message: str) -> httpx.Response:
+    """An error the way Microsoft Graph gives one."""
+    return httpx.Response(status, json={"error": {"code": code, "message": message}})
+
+
+class FakeMicrosoft:
+    """Answers the way Microsoft's sign-in and Microsoft Graph do, for one account and its OneDrive."""
+
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+        self.files: dict[str, ExcelFile] = {}
+        self.instead: list[httpx.Response | Exception] = []
+        self.email = "accounts@northstar.example"
+        self.grants: str | None = None
+        self.asked = ""
+        self.challenge = ""
+        self.issued = 0
+        self.refresh_tokens: set[str] = set()
+        self.access_tokens: set[str] = set()
+
+    def sign_in(self, url: str) -> str:
+        asked = parse_qs(urlsplit(url).query)
+        assert urlsplit(url).path == "/organizations/oauth2/v2.0/authorize"
+        self.asked, self.challenge = asked["scope"][0], asked["code_challenge"][0]
+        return "the-code"
+
+    def file(self, path: str, **sheets: "Sheet | list[list[Any]]") -> ExcelFile:
+        """A workbook in the account's OneDrive."""
+        made = {
+            name.replace("_", " "): sheet if isinstance(sheet, Sheet) else Sheet(sheet)
+            for name, sheet in sheets.items()
+        }
+        one = ExcelFile(f"01NORTHSTAR{len(self.files) + 1:04d}", path, made)
+        self.files[one.id] = one
+        return one
+
+    def calls(self, method: str = "") -> list[str]:
+        return [
+            f"{request.method} {request.url.path}"
+            for request in self.requests
+            if request.url.path.startswith("/v1.0/me/drive") and method in ("", request.method)
+        ]
+
+    @staticmethod
+    def _item(file: ExcelFile) -> dict[str, Any]:
+        folder, _, name = file.path.rpartition("/")
+        parent = {"path": f"/drive/root:/{folder}" if folder else "/drive/root:"}
+        return {"id": file.id, "name": name, "webUrl": f"https://onedrive.test/{file.path}", "parentReference": parent}
+
+    def _tokens(self) -> dict[str, Any]:
+        self.issued += 1
+        access = f"ms-access-{self.issued}"
+        self.access_tokens.add(access)
+        # Microsoft answers with the full names, and leaves out what is not a permission of Graph.
+        asked = [scope for scope in self.asked.split() if scope != "offline_access"]
+        given = self.grants if self.grants is not None else " ".join(f"https://graph.microsoft.com/{s}" for s in asked)
+        # A new refresh token comes with every renewal: the old one is to be thrown away.
+        refresh = f"ms-refresh-{self.issued}"
+        self.refresh_tokens.add(refresh)
+        return {
+            "access_token": access,
+            "expires_in": 3599,
+            "token_type": "Bearer",
+            "scope": given,
+            "refresh_token": refresh,
+        }
+
+    def _workbook(self, request: httpx.Request, file: ExcelFile, rest: str) -> httpx.Response:
+        missing = graph_error(404, "ItemNotFound", "The requested resource doesn't exist.")
+        if rest == "worksheets":
+            listed = [{"name": name, "position": at, "visibility": "Visible"} for at, name in enumerate(file.sheets)]
+            return httpx.Response(200, json={"value": listed})
+        if rest.startswith("tables/"):
+            name, _, what = rest.removeprefix("tables/").partition("/")
+            sheet = next((sheet for sheet in file.sheets.values() if sheet.table == name), None)
+            if sheet is None:
+                return missing
+            width = max(len(row) for row in sheet.grid)
+            if what == "range":
+                return httpx.Response(200, json={"columnCount": width, "rowCount": len(sheet.grid)})
+            rows = json.loads(request.content)["values"]
+            if any(len(row) != width for row in rows):
+                return graph_error(
+                    400, "InvalidArgument", "The argument is invalid or missing or has an incorrect format."
+                )
+            sheet.grid += rows
+            return httpx.Response(201, json={"index": len(sheet.grid) - 2, "values": rows})
+        name, _, what = rest.removeprefix("worksheets/").partition("/")
+        found_sheet = file.sheets.get(name)
+        if found_sheet is None:
+            return missing
+        grid = found_sheet.grid
+        if what == "tables":
+            tables = [{"id": found_sheet.table, "name": found_sheet.table}] if found_sheet.table else []
+            return httpx.Response(200, json={"value": tables})
+        if what == "usedRange(valuesOnly=true)":
+            width = max((len(row) for row in grid), default=0)
+            # An empty sheet answers with its first cell.
+            size = {"rowIndex": 0, "columnIndex": 0, "rowCount": max(len(grid), 1), "columnCount": max(width, 1)}
+            return httpx.Response(200, json={"address": f"{name}!A1", **size})
+        found = re.fullmatch(r"range\(address='([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?'\)", what)
+        if not found:
+            return graph_error(400, "BadRequest", f"No stand-in for {what}")
+        left, top = column(found.group(1)), int(found.group(2))
+        right = column(found.group(3)) if found.group(3) else left
+        bottom = int(found.group(4)) if found.group(4) else top
+        address = f"{name}!{found.group(1)}{top}" + (f":{found.group(3)}{bottom}" if found.group(3) else "")
+        if request.method == "PATCH":
+            rows = json.loads(request.content)["values"]
+            if len(rows) != bottom - top + 1 or any(len(row) != right - left + 1 for row in rows):
+                return graph_error(
+                    400,
+                    "InvalidArgument",
+                    "The number of rows or columns in the input array doesn't match the size of the range.",
+                )
+            for down, row in enumerate(rows):
+                while len(grid) < top + down:
+                    grid.append([])
+                line = grid[top + down - 1]
+                line += [""] * (right - len(line))
+                for across, value in enumerate(row):
+                    if value is not None:  # null: leave the cell as it is
+                        line[left - 1 + across] = value
+            return httpx.Response(200, json={"address": address})
+        lines = (grid[number] if number < len(grid) else [] for number in range(top - 1, bottom))
+        text = [
+            ["" if at >= len(row) or row[at] is None else str(row[at]) for at in range(left - 1, right)]
+            for row in lines
+        ]
+        return httpx.Response(200, json={"address": address, "text": text})
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        path = unquote(request.url.raw_path.decode().partition("?")[0])
+        if path == "/organizations/oauth2/v2.0/token":
+            form = {name: values[0] for name, values in parse_qs(request.content.decode()).items()}
+            if (form.get("client_id"), form.get("client_secret")) != ("opsdesk-ms-client", "opsdesk-ms-secret"):
+                return httpx.Response(401, json={"error": "invalid_client", "error_description": "AADSTS7000215"})
+            if form["grant_type"] == "authorization_code":
+                challenge = base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"].encode()).digest())
+                if form["code"] != "the-code" or challenge.rstrip(b"=").decode() != self.challenge:
+                    return httpx.Response(400, json={"error": "invalid_grant", "error_description": "AADSTS70008"})
+                return httpx.Response(200, json=self._tokens())
+            if form["refresh_token"] not in self.refresh_tokens:
+                return httpx.Response(400, json={"error": "invalid_grant", "error_description": "AADSTS70000"})
+            return httpx.Response(200, json=self._tokens())
+        if not path.startswith("/v1.0/me"):
+            return httpx.Response(404, json={"error": {"code": "NotFound", "message": f"No stand-in for {path}"}})
+        if self.instead:
+            instead = self.instead.pop(0)
+            if isinstance(instead, Exception):
+                raise instead
+            return instead
+        if request.headers.get("Authorization", "").removeprefix("Bearer ") not in self.access_tokens:
+            return graph_error(401, "InvalidAuthenticationToken", "Access token has expired or is not yet valid.")
+        if path == "/v1.0/me":
+            return httpx.Response(200, json={"mail": None, "userPrincipalName": self.email})
+        drive = path.removeprefix("/v1.0/me/drive")
+        searched = re.fullmatch(r"/root/search\(q='(.*)'\)", drive)
+        if searched:
+            words = searched.group(1).replace("''", "'").casefold()
+            # The search finds every kind of file: Opsdesk keeps the workbooks.
+            others = [{"id": "01NOTES", "name": f"{words} notes.docx", "parentReference": {"path": "/drive/root:"}}]
+            found_files = [self._item(file) for file in self.files.values() if words in file.path.casefold()]
+            return httpx.Response(200, json={"value": [*others, *found_files]})
+        if drive.startswith("/root:/"):
+            wanted = drive.removeprefix("/root:/").casefold()
+            named = next((file for file in self.files.values() if file.path.casefold() == wanted), None)
+            if named is None:
+                return graph_error(404, "itemNotFound", "The resource could not be found.")
+            return httpx.Response(200, json=self._item(named))
+        item, _, rest = drive.removeprefix("/items/").partition("/")
+        if item not in self.files:
+            return graph_error(404, "itemNotFound", "The resource could not be found.")
+        if not rest:
+            return httpx.Response(200, json=self._item(self.files[item]))
+        return self._workbook(request, self.files[item], rest.removeprefix("workbook/"))
+
+
+def connected(
+    app: FastAPI,
+    settings: Settings,
+    google: FakeGoogle | None = None,
+    microsoft: FakeMicrosoft | None = None,
+    **more: Any,
+) -> FakeGoogle:
+    """Put the pretend Google (and, when given, the pretend Microsoft) behind the app. Returns the pretend
+    Google, to say what the person does there and to read what Opsdesk sent."""
     google = google or FakeGoogle()
-    http = httpx.AsyncClient(transport=httpx.MockTransport(google))
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if microsoft is not None and request.url.host == urlsplit(MICROSOFT).hostname:
+            return microsoft(request)
+        return google(request)
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(answer))
     server = registered(settings, **more)
     app.state.connections = Connections(app.state.db, server, app.state.vault, http)
     # What agents reach through the connections: the same pretend Google, and nothing waits between tries.
@@ -454,7 +668,9 @@ def connected(app: FastAPI, settings: Settings, google: FakeGoogle | None = None
         app.state.db, server, app.state.storage, connections=app.state.connections, intake=app.state.intake
     )
     outside = Outside(app.state.connections, sleep=app.state.naps)
-    app.state.hands = replace(hands, gmail=Gmail(outside, server), sheets=Sheets(outside, server))
+    app.state.hands = replace(
+        hands, gmail=Gmail(outside, server), sheets=Sheets(outside, server), excel=Excel(outside, server)
+    )
     return google
 
 
@@ -474,7 +690,9 @@ async def come_back(member: Member, **query: str) -> dict[str, str]:
     return {name: values[0] for name, values in parse_qs(location.fragment.partition("?")[2]).items()}
 
 
-async def connect(member: Member, google: FakeGoogle, kind: IntegrationKind = IntegrationKind.GMAIL) -> dict[str, Any]:
+async def connect(
+    member: Member, google: "FakeGoogle | FakeMicrosoft", kind: IntegrationKind = IntegrationKind.GMAIL
+) -> dict[str, Any]:
     """Connect the company's account of this kind, the whole way. Gives the integration as it then is."""
     one = await integration(member, kind)
     url = (await member.post(f"/integrations/{one['id']}/connect"))["url"]

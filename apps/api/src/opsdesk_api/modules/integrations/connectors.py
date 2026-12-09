@@ -9,6 +9,7 @@ A kind with no connector here (Tally, a local folder, an ERP) cannot be connecte
 says so.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -22,9 +23,13 @@ from .models import Integration
 from .oauth import OAuthError, Provider
 
 GOOGLE = "google"
-# Asked for with every Google connection, to say which account was connected. Google names them
-# differently when it answers, so they are not among the scopes a connector insists on.
-GOOGLE_IDENTITY = ("openid", "email")
+MICROSOFT = "microsoft"
+# Asked for with every connection of a provider, besides what the tools need: at Google to say which
+# account was connected, at Microsoft for that and for a refresh token. The providers name them differently
+# when they answer, or not at all, so they are not among the scopes a connector insists on.
+ALSO_ASKED = {GOOGLE: ("openid", "email"), MICROSOFT: ("offline_access", "User.Read")}
+# Microsoft may answer with a scope's full name.
+GRAPH_SCOPE = "https://graph.microsoft.com/"
 
 
 @dataclass(frozen=True)
@@ -41,7 +46,14 @@ class Connector:
 
     @property
     def asked(self) -> tuple[str, ...]:
-        return (*GOOGLE_IDENTITY, *self.scopes) if self.provider == GOOGLE else self.scopes
+        return (*ALSO_ASKED.get(self.provider, ()), *self.scopes)
+
+    def given(self, scopes: Sequence[str]) -> bool:
+        """Whether what the person agreed to covers what the tools need."""
+        if self.provider == MICROSOFT:
+            have = {scope.removeprefix(GRAPH_SCOPE).casefold() for scope in scopes}
+            return {scope.casefold() for scope in self.scopes} <= have
+        return set(self.scopes) <= set(scopes)
 
 
 CONNECTORS: dict[IntegrationKind, Connector] = {
@@ -74,10 +86,24 @@ CONNECTORS: dict[IntegrationKind, Connector] = {
                 "No access to other Drive files",
             ),
         ),
+        Connector(
+            IntegrationKind.EXCEL,
+            MICROSOFT,
+            name="Microsoft Excel",
+            description="Work with workbooks stored in the OneDrive of a Microsoft 365 work account.",
+            # The least that reads and writes a workbook. It covers the account's own files, not the files
+            # other people shared with it (that is Files.ReadWrite.All).
+            scopes=("Files.ReadWrite",),
+            permissions=(
+                "Read and change the files in this account's OneDrive (Opsdesk opens Excel workbooks only)",
+                "Add rows and change cells in those workbooks",
+                "No access to mail, or to files other people shared with this account",
+            ),
+        ),
     )
 }
 
-PROVIDER_NAMES = {GOOGLE: "Google"}
+PROVIDER_NAMES = {GOOGLE: "Google", MICROSOFT: "Microsoft"}
 
 
 @dataclass(frozen=True)
@@ -106,6 +132,22 @@ class GoogleAddresses:
         )
 
 
+@dataclass(frozen=True)
+class MicrosoftAddresses:
+    authorize: str
+    token: str
+    graph: str = "https://graph.microsoft.com/v1.0"
+
+    @classmethod
+    def of(cls, settings: Settings) -> "MicrosoftAddresses":
+        base = (settings.integration_base_urls.get(MICROSOFT) or "").rstrip("/")
+        sign_in = f"{base or 'https://login.microsoftonline.com'}/{settings.microsoft_tenant}/oauth2/v2.0"
+        if not base:
+            return cls(authorize=f"{sign_in}/authorize", token=f"{sign_in}/token")
+        # A stand-in serves everything from one address (tests).
+        return cls(authorize=f"{sign_in}/authorize", token=f"{sign_in}/token", graph=f"{base}/v1.0")
+
+
 def provider_of(settings: Settings, key: str) -> Provider | None:
     """Opsdesk's registration with a provider on this server. None: there is none, so nothing of that
     provider can be connected here."""
@@ -122,6 +164,20 @@ def provider_of(settings: Settings, key: str) -> Provider | None:
             # offline: a refresh token, so the connection outlasts the hour an access token lives.
             # consent: Google gives a refresh token only when the person is asked, also the second time.
             consent={"access_type": "offline", "prompt": "consent", "include_granted_scopes": "false"},
+        )
+    if key == MICROSOFT and settings.microsoft_client_id and settings.microsoft_client_secret:
+        microsoft = MicrosoftAddresses.of(settings)
+        return Provider(
+            key=MICROSOFT,
+            name=PROVIDER_NAMES[MICROSOFT],
+            authorize_url=microsoft.authorize,
+            token_url=microsoft.token,
+            # Microsoft has no address to revoke a token at. Disconnecting deletes the tokens here.
+            revoke_url=None,
+            client_id=settings.microsoft_client_id,
+            client_secret=settings.microsoft_client_secret.get_secret_value(),
+            # The person picks the account, also when the browser is signed in to another one.
+            consent={"prompt": "select_account", "response_mode": "query"},
         )
     return None
 
@@ -154,12 +210,18 @@ def unconnected(company_id: UUID) -> list[Integration]:
 
 
 async def account_of(http: httpx.AsyncClient, settings: Settings, connector: Connector, access: str) -> str:
-    """Which account the tokens belong to, as the person knows it: the mailbox's address."""
-    if connector.provider != GOOGLE:  # pragma: no cover  (no other provider yet)
-        raise OAuthError("unknown_provider")
+    """Which account the tokens belong to, as the person knows it: the mailbox's address, or the name
+    they sign in to Microsoft with."""
+    headers = {"Authorization": f"Bearer {access}"}
     try:
-        response = await http.get(GoogleAddresses.of(settings).userinfo, headers={"Authorization": f"Bearer {access}"})
-        email = response.json().get("email") if response.status_code == 200 else None
+        if connector.provider == MICROSOFT:
+            url = f"{MicrosoftAddresses.of(settings).graph}/me"
+            response = await http.get(url, params={"$select": "mail,userPrincipalName"}, headers=headers)
+            me = response.json() if response.status_code == 200 else {}
+            email = me.get("mail") or me.get("userPrincipalName")
+        else:
+            response = await http.get(GoogleAddresses.of(settings).userinfo, headers=headers)
+            email = response.json().get("email") if response.status_code == 200 else None
     except (httpx.HTTPError, ValueError, AttributeError) as error:
         raise OAuthError("unreachable") from error
     if not isinstance(email, str) or "@" not in email:

@@ -45,7 +45,8 @@ class ApiError(Exception):
 
 
 def said(response: httpx.Response) -> tuple[str, set[str]]:
-    """What an error answer says, and its machine words (Google: ``error.status`` and each reason)."""
+    """What an error answer says, and its machine words (Google: ``error.status`` and each reason;
+    Microsoft: ``error.code``)."""
     try:
         error = response.json().get("error")
     except (ValueError, AttributeError):
@@ -55,7 +56,8 @@ def said(response: httpx.Response) -> tuple[str, set[str]]:
     if not isinstance(error, Mapping):
         return response.reason_phrase, set()
     reasons = {str(item.get("reason", "")) for item in error.get("errors") or [] if isinstance(item, Mapping)}
-    return str(error.get("message") or response.reason_phrase)[:500], {str(error.get("status") or ""), *reasons}
+    words = {str(error.get("status") or ""), str(error.get("code") or ""), *reasons}
+    return str(error.get("message") or response.reason_phrase)[:500], words - {""}
 
 
 class Outside:

@@ -134,10 +134,19 @@ class Settings(BaseSettings):
     # Opsdesk's own registration with Google (an OAuth client of type "Web application"). The secret is a secret.
     google_client_id: str | None = None
     google_client_secret: SecretStr | None = None
+    # Opsdesk's registration with Microsoft (an app registration with a "Web" redirect address), for Excel.
+    microsoft_client_id: str | None = None
+    microsoft_client_secret: SecretStr | None = None
+    microsoft_tenant: str = Field(
+        default="organizations",
+        description="Who may sign in at Microsoft: organizations (work or school accounts, which the Excel "
+        "calls need), or one tenant's id.",
+    )
     # JSON object in the environment, e.g. OPSDESK_INTEGRATION_BASE_URLS='{"google": "http://localhost:8014"}'
     integration_base_urls: dict[str, str] = Field(
         default_factory=dict,
-        description="Where to reach a provider (google) in place of its own addresses: a stand-in, for tests.",
+        description="Where to reach a provider (google, microsoft) in place of its own addresses: a stand-in, "
+        "for tests.",
     )
     integration_timeout_seconds: float = Field(
         default=30, gt=0, description="How long one call to a connected system may take."

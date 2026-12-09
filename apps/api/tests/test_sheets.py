@@ -16,8 +16,9 @@ from opsdesk_api.modules.integrations.enums import IntegrationKind
 from opsdesk_api.modules.integrations.models import OutsideWrite
 from opsdesk_api.modules.integrations.sheets import NotASheetError, a1, as_cell, book_id, tab_in
 from opsdesk_api.runtime.chat import ToolCall
+from opsdesk_api.runtime.grids import READ_ROWS
 from opsdesk_api.runtime.guard import MATERIAL
-from opsdesk_api.runtime.sheets import READ_ROWS, sheet_tools
+from opsdesk_api.runtime.sheets import sheet_tools
 from opsdesk_api.runtime.tools import NEEDS_APPROVAL, Reach, Toolbox
 
 from .ai import asks, did

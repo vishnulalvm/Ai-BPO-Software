@@ -88,6 +88,7 @@ async def test_a_new_company_lists_what_it_can_connect(acme: Member) -> None:
     assert [(one["kind"], one["status"], one["account"]) for one in listed] == [
         ("gmail", "not_connected", None),
         ("sheets", "not_connected", None),
+        ("excel", "not_connected", None),
     ]
     assert listed[0]["permissions"][0] == "Read the messages and attachments of this mailbox"
 

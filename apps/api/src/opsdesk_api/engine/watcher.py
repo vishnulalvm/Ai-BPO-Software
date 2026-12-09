@@ -42,12 +42,13 @@ from opsdesk_api.modules.agents.repository import AgentRepository
 from opsdesk_api.modules.files.keeper import NotKeptError
 from opsdesk_api.modules.files.models import File
 from opsdesk_api.modules.identity.context import EngineContext
+from opsdesk_api.modules.integrations.a1 import column_name
 from opsdesk_api.modules.integrations.calls import ApiError
 from opsdesk_api.modules.integrations.enums import IntegrationKind, IntegrationStatus
 from opsdesk_api.modules.integrations.gmail import Mail
 from opsdesk_api.modules.integrations.models import TriggerItem, TriggerState
 from opsdesk_api.modules.integrations.service import ConnectionBusyError, NotConnectedError
-from opsdesk_api.modules.integrations.sheets import NotASheetError, Tab, a1, book_id, column_name, tab_in
+from opsdesk_api.modules.integrations.sheets import NotASheetError, Tab, a1, book_id, tab_in
 from opsdesk_api.modules.tasks.enums import EventTone
 from opsdesk_api.modules.tasks.service import NewTask, TaskService
 from opsdesk_api.runtime.connectors import Hands

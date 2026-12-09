@@ -107,15 +107,6 @@ def a1(tab: str, cells: str = "") -> str:
     return f"{name}!{cells}" if cells else name
 
 
-def column_name(number: int) -> str:
-    """What Sheets calls a column, counted from 1: A, B, …, Z, AA."""
-    name = ""
-    while number > 0:
-        number, rest = divmod(number - 1, 26)
-        name = chr(65 + rest) + name
-    return name
-
-
 def as_cell(text: str) -> Cell:
     """What to write for a cell given as text: a number where it reads as one."""
     text = text.strip()

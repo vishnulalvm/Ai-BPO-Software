@@ -9,34 +9,18 @@ A spreadsheet is named by its link or id: the connection opens the ones its acco
 none. What a sheet holds is content, like a file.
 """
 
-import hashlib
-import json
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
-import sqlalchemy as sa
 from pydantic import Field
-from sqlalchemy.dialects.postgresql import insert
 
-from opsdesk_api.core.db import utcnow
-from opsdesk_api.core.ids import uuid7
 from opsdesk_api.modules.integrations.calls import ApiError
-from opsdesk_api.modules.integrations.models import OutsideWrite
-from opsdesk_api.modules.integrations.sheets import Book, Cell, NotASheetError, Sheets, a1, as_cell, book_id
-from opsdesk_api.modules.tasks.enums import EventTone
-from opsdesk_api.modules.tasks.models import TaskEvent
+from opsdesk_api.modules.integrations.sheets import Book, NotASheetError, Sheets, a1, book_id
 
-from .mail import careful, short
+from .grids import READ_ROWS, ROWS, added_before, cells, count, digest_of, note, numbered, problem_with
+from .mail import careful
 from .tools import Args, Reach, Tool
 
-# Rows of one read given to the model. A longer range is cut, and says how to read on.
-READ_ROWS = 200
-READ_CHARS = 20_000
-CELL_CHARS = 500
-# What one call may write.
-WRITE_ROWS = 100
-WRITE_COLUMNS = 50
-WRITE_CELL_CHARS = 5000
 LAST_COLUMN = "ZZ"
 
 SPREADSHEET = "The spreadsheet's link (https://docs.google.com/spreadsheets/d/…) or its id."
@@ -54,34 +38,14 @@ class AppendRows(Args):
     spreadsheet: str = Field(description=SPREADSHEET)
     tab: str = Field(description="The name of the tab to add to, as read_sheet lists it.")
     rows: list[list[str]] = Field(
-        description="The rows to add, each a list of cells in the order of the tab's columns. Plain digits "
-        "are written as a number (12400.50), everything else as text. Leave a cell empty with an empty text."
+        description=f"The rows to add, each a list of cells in the order of the tab's columns. {ROWS}"
     )
 
 
 class UpdateCells(Args):
     spreadsheet: str = Field(description=SPREADSHEET)
     range: str = Field(description="The cells to write, with the tab's name: Orders!E14, or Orders!B7:D7.")
-    rows: list[list[str]] = Field(
-        description="The values, row by row, from the range's first cell on. Plain digits are written as a "
-        "number, everything else as text."
-    )
-
-
-def problem_with(rows: Sequence[Sequence[str]]) -> str | None:
-    if not rows or not any(any(cell for cell in row) for row in rows):
-        return "Give at least one row with a value in it."
-    if len(rows) > WRITE_ROWS:
-        return f"One call writes at most {WRITE_ROWS} rows. Write the rest with another call."
-    if any(len(row) > WRITE_COLUMNS for row in rows):
-        return f"A row has at most {WRITE_COLUMNS} cells here."
-    if any(len(cell) > WRITE_CELL_CHARS for row in rows for cell in row):
-        return f"A cell holds at most {WRITE_CELL_CHARS} characters here."
-    return None
-
-
-def cells(rows: Sequence[Sequence[str]]) -> list[list[Cell]]:
-    return [[as_cell(cell) for cell in row] for row in rows]
+    rows: list[list[str]] = Field(description=f"The values, row by row, from the range's first cell on. {ROWS}")
 
 
 def tabs_of(book: Book) -> str:
@@ -130,14 +94,7 @@ def sheet_tools(sheets: Sheets, *, account: str | None, agent: str, in_task: boo
         if not found.rows:
             return f"{found.range or asked} holds no values."
         first = found.first_row
-        lines: list[str] = []
-        size = 0
-        for number, row in enumerate(found.rows[:READ_ROWS], start=first):
-            line = f"{number}: " + " | ".join(short(cell, CELL_CHARS) for cell in row)
-            size += len(line) + 1
-            if size > READ_CHARS:
-                break
-            lines.append(line)
+        lines = numbered(found.rows, first)
         last = first + len(lines) - 1
         head = f"{found.range}, rows {first} to {last}, each as “row number: cell | cell | …”:"
         if len(lines) < len(found.rows):
@@ -148,33 +105,6 @@ def sheet_tools(sheets: Sheets, *, account: str | None, agent: str, in_task: boo
         elif "!" not in args.range and len(found.rows) == READ_ROWS:
             lines.append(f"[These are the tab's first {READ_ROWS} rows. Read on with a range from row {last + 1}.]")
         return "\n".join([head, *lines])
-
-    async def note(reach: Reach, message: str, write: OutsideWrite | None = None) -> None:
-        """The task's log says what was changed outside, and by whom."""
-        assert reach.task_id is not None
-        async with reach.db.acting_for(reach.company_id) as session:
-            if write is not None:
-                await session.execute(
-                    insert(OutsideWrite)
-                    .values(
-                        id=write.id,
-                        company_id=reach.company_id,
-                        task_id=write.task_id,
-                        node_id=write.node_id,
-                        key=write.key,
-                        summary=write.summary,
-                    )
-                    .on_conflict_do_nothing(index_elements=["task_id", "node_id", "key"])
-                )
-            session.add(
-                TaskEvent(
-                    company_id=reach.company_id,
-                    task_id=reach.task_id,
-                    at=utcnow(),
-                    message=message,
-                    tone=EventTone.INFO,
-                )
-            )
 
     async def append_rows(reach: Reach, args: AppendRows, spreadsheet: str) -> str:
         assert reach.task_id is not None  # offered in tasks only
@@ -188,31 +118,21 @@ def sheet_tools(sheets: Sheets, *, account: str | None, agent: str, in_task: boo
         values = cells(args.rows)
         # The same rows for the same tab at the same step of the same task are added once, however often
         # the step runs.
-        digest = hashlib.sha256(json.dumps([spreadsheet, tab.id, values], ensure_ascii=False).encode()).hexdigest()
-        step = reach.step or ""
-        async with reach.db.acting_for(reach.company_id) as session:
-            before = await session.scalar(
-                sa.select(OutsideWrite.summary).where(
-                    OutsideWrite.company_id == reach.company_id,
-                    OutsideWrite.task_id == reach.task_id,
-                    OutsideWrite.node_id == step,
-                    OutsideWrite.key == digest,
-                )
-            )
+        digest = digest_of(spreadsheet, tab.id, values)
+        before = await added_before(reach, digest)
         if before is not None:
             return (
                 f"These rows are already in “{tab.title}” ({before}): this step added them when it ran before. "
                 "Nothing was added again."
             )
         written = await sheets.append(reach.company_id, spreadsheet, tab.title, values)
-        count = f"{written.rows} row{'' if written.rows == 1 else 's'}"
         where = f"“{tab.title}” of “{book.title}”"
         await note(
             reach,
-            f"{agent} added {count} to {where} in Google Sheets ({written.range})",
-            OutsideWrite(id=uuid7(), task_id=reach.task_id, node_id=step, key=digest, summary=written.range),
+            f"{agent} added {count(written.rows)} to {where} in Google Sheets ({written.range})",
+            added=(digest, written.range),
         )
-        return f"Added {count} to {where}: {written.range}."
+        return f"Added {count(written.rows)} to {where}: {written.range}."
 
     async def update_cells(reach: Reach, args: UpdateCells, spreadsheet: str) -> str:
         assert reach.task_id is not None  # offered in tasks only
@@ -228,7 +148,7 @@ def sheet_tools(sheets: Sheets, *, account: str | None, agent: str, in_task: boo
                 raise
             return f"Not done. Sheets does not accept this for the range {args.range!r}: {error.reason}"
         await note(reach, f"{agent} changed {written.range} in Google Sheets")
-        return f"Wrote {written.rows} row{'' if written.rows == 1 else 's'} into {written.range}."
+        return f"Wrote {count(written.rows)} into {written.range}."
 
     def tool(
         name: str,

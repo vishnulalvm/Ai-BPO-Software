@@ -20,6 +20,7 @@ from opsdesk_api.modules.files.service import Intake
 from opsdesk_api.modules.files.storage import Storage
 from opsdesk_api.modules.integrations.calls import Outside
 from opsdesk_api.modules.integrations.enums import IntegrationKind, IntegrationStatus
+from opsdesk_api.modules.integrations.excel import Excel
 from opsdesk_api.modules.integrations.gmail import Gmail
 from opsdesk_api.modules.integrations.models import Integration
 from opsdesk_api.modules.integrations.service import Connections
@@ -28,6 +29,7 @@ from opsdesk_api.modules.integrations.sheets import Sheets
 from .mail import mail_tools
 from .sheets import sheet_tools
 from .tools import Tool
+from .workbooks import workbook_tools
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,7 @@ class Hands:
     connections: Connections
     gmail: Gmail
     sheets: Sheets
+    excel: Excel
     keeper: Keeper
 
     @classmethod
@@ -56,6 +59,7 @@ class Hands:
             connections=connections,
             gmail=Gmail(outside, settings),
             sheets=Sheets(outside, settings),
+            excel=Excel(outside, settings),
             keeper=Keeper(db, storage, intake, max_bytes=settings.files_max_bytes),
         )
 
@@ -83,10 +87,15 @@ def _sheets(hands: Hands, link: Link, agent: Agent, in_task: bool) -> Sequence[T
     return sheet_tools(hands.sheets, account=link.account, agent=agent.name, in_task=in_task)
 
 
+def _excel(hands: Hands, link: Link, agent: Agent, in_task: bool) -> Sequence[Tool]:
+    return workbook_tools(hands.excel, account=link.account, agent=agent.name, in_task=in_task)
+
+
 # The tools each kind of connection brings. A kind that is not here has no connector yet.
 CONNECTORS: Mapping[IntegrationKind, Callable[[Hands, Link, Agent, bool], Sequence[Tool]]] = {
     IntegrationKind.GMAIL: _gmail,
     IntegrationKind.SHEETS: _sheets,
+    IntegrationKind.EXCEL: _excel,
 }
 
 # What the agent is told it can do with a connection that works. ``in_task`` picks the sentence.
@@ -106,6 +115,14 @@ WORDS: Mapping[IntegrationKind, tuple[str, str]] = {
         "spreadsheets: when no link or id is given, say that one is needed.",
         "read_sheet reads a spreadsheet the account can open, named by its link or id: read before you state "
         "what a sheet holds. Sheets are changed in a task, not here.",
+    ),
+    IntegrationKind.EXCEL: (
+        "find_workbooks finds a workbook in the account's OneDrive and read_workbook reads it: read before "
+        "you state what a workbook holds. append_workbook_rows adds rows and update_workbook_cells changes "
+        "cells: use them only where the step asks for it, and say in your answer exactly what you wrote and "
+        "where.",
+        "find_workbooks finds a workbook in the account's OneDrive and read_workbook reads it: read before "
+        "you state what a workbook holds. Workbooks are changed in a task, not here.",
     ),
 }
 

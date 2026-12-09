@@ -158,7 +158,7 @@ class Connections:
         except OAuthError as problem:
             log.warning("integration_connect_failed", kind=kind, reason=problem.code)
             return Finished("failed", integration_id)
-        if not set(connector.scopes) <= set(tokens.scopes):
+        if not connector.given(tokens.scopes):
             # The person unticked something the tools need. Half a connection would fail later, in a task.
             await revoke(self.http, provider, tokens.refresh or tokens.access)
             return Finished("partial", integration_id)
@@ -242,7 +242,10 @@ class Connections:
             entity_id=integration.id,
         )
         await session.commit()
-        if token is not None and provider is not None and not await revoke(self.http, provider, token):
+        # A provider with no address for it (Microsoft) is not told: the tokens are gone here, and the
+        # person can remove Opsdesk from the account at the provider.
+        asks = provider is not None and provider.revoke_url is not None
+        if token is not None and provider is not None and asks and not await revoke(self.http, provider, token):
             # Deleted here either way. The person can also remove Opsdesk in their account at the provider.
             log.warning("integration_revoke_failed", kind=kind)
         await session.refresh(integration)

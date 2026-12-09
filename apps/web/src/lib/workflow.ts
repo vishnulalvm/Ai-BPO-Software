@@ -32,7 +32,7 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
         type: "select",
         options: ["New email arrives", "New file in folder", "On a schedule", "New row in a sheet", "Started by hand"],
       },
-      { key: "detail", label: "Details", type: "text", placeholder: "accounts@company.com, or every weekday at 9 AM" },
+      { key: "detail", label: "Details", type: "text" },
     ],
     defaults: { source: "New email arrives", detail: "" },
   },
@@ -126,6 +126,44 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
     defaults: { agent: "", note: "" },
   },
 };
+
+/** What a field is called and what stands under it, where that depends on the step's other choices. */
+export interface FieldNote {
+  label?: string;
+  placeholder?: string;
+  hint?: string;
+}
+
+const TRIGGER_DETAIL: Record<string, FieldNote> = {
+  "New email arrives": {
+    label: "Only email that matches",
+    placeholder: "from:vendor.com has:attachment",
+    hint: "Words from Gmail's search box. Leave empty to start for every new email in the inbox. Needs Gmail connected and among this agent's tools. Opsdesk looks about once a minute.",
+  },
+  "New row in a sheet": {
+    label: "Sheet link",
+    placeholder: "https://docs.google.com/spreadsheets/d/…",
+    hint: "Open the tab in Google Sheets and paste its address. The first row is read as headings. Needs Google Sheets connected and among this agent's tools.",
+  },
+  "New file in folder": { hint: "Opsdesk cannot start a workflow from a folder yet. Add tasks by hand until it can." },
+  "On a schedule": { hint: "Opsdesk does not read a schedule from here yet. Add a repeating task for this agent instead." },
+  "Started by hand": { hint: "Starts when someone adds a task for this agent, in the workspace or in chat." },
+};
+
+const SENDING: Record<string, string> = {
+  "Save as draft": "Saved in Gmail's Drafts when this agent has Gmail. Nothing is sent.",
+  "Send after approval": "A person reads the draft and approves it. Then it is sent from the connected Gmail.",
+  "Send right away": "Sent without asking only by an agent that works on its own. Any other agent waits for approval.",
+};
+
+export function fieldNote(kind: NodeKind, key: string, config: Record<string, string>): FieldNote {
+  if (kind === "trigger" && key === "detail") return TRIGGER_DETAIL[config.source ?? ""] ?? {};
+  if (kind === "message" && key === "send") {
+    if (config.channel === "Chat") return { hint: "Opsdesk cannot send chat messages yet. The draft stays in the task's result." };
+    return { hint: SENDING[config.send ?? ""] };
+  }
+  return {};
+}
 
 export const NODE_KINDS = Object.keys(NODE_SPECS) as NodeKind[];
 

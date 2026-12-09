@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ApprovalPolicy, Workflow } from "../types";
-import { defaultWorkflow } from "./workflow";
+import { defaultWorkflow, fieldNote, NODE_SPECS } from "./workflow";
 
 const build = (approvalPolicy: ApprovalPolicy, tools = ["gmail", "tally"]) =>
   defaultWorkflow({ description: "Post invoices", tools, approvalPolicy });
@@ -41,5 +41,28 @@ describe("defaultWorkflow", () => {
   it("saves to the accounting or sheet tool when the agent has one", () => {
     const save = build("autonomous", ["gmail", "tally"]).nodes.find((n) => n.title === "Save the result")!;
     expect(save.config.tool).toBe("tally");
+  });
+});
+
+describe("fieldNote", () => {
+  const sources = NODE_SPECS.trigger.fields.find((field) => field.key === "source")!.options!;
+
+  it("says for every way to start what the details are for, or that it does not work yet", () => {
+    for (const source of sources) {
+      expect(fieldNote("trigger", "detail", { source }).hint, source).toBeTruthy();
+    }
+    expect(fieldNote("trigger", "detail", { source: "New email arrives" }).label).toBe("Only email that matches");
+    expect(fieldNote("trigger", "detail", { source: "New row in a sheet" }).label).toBe("Sheet link");
+    expect(fieldNote("trigger", "detail", { source: "New file in folder" }).hint).toMatch(/cannot start a workflow from a folder yet/);
+    expect(fieldNote("trigger", "source", { source: "New email arrives" })).toEqual({});
+  });
+
+  it("says what each way of sending does", () => {
+    const sending = NODE_SPECS.message.fields.find((field) => field.key === "send")!.options!;
+    for (const send of sending) {
+      expect(fieldNote("message", "send", { channel: "Email", send }).hint, send).toBeTruthy();
+    }
+    expect(fieldNote("message", "send", { channel: "Email", send: "Send right away" }).hint).toMatch(/waits for approval/);
+    expect(fieldNote("message", "send", { channel: "Chat", send: "Send right away" }).hint).toMatch(/cannot send chat messages yet/);
   });
 });

@@ -26,7 +26,7 @@ import { ApiError } from "../lib/api";
 import { cn, uid } from "../lib/format";
 import { href, navigate } from "../lib/route";
 import { HUES, POLICY_HELP, POLICY_LABEL, PROVIDER_LABEL } from "../lib/selectors";
-import { defaultWorkflow, makeNode, NODE_KINDS, NODE_SPECS, starterWorkflow, type NodeField } from "../lib/workflow";
+import { defaultWorkflow, fieldNote, makeNode, NODE_KINDS, NODE_SPECS, starterWorkflow, type NodeField } from "../lib/workflow";
 import { useCan } from "../store/useSession";
 import { useStore, type AgentDraft, type Saved } from "../store/useStore";
 import type { AgentHue, AgentIconKey, ApprovalPolicy, ModelProvider, Workflow, WorkflowNode } from "../types";
@@ -205,7 +205,14 @@ function NodeLibrary({ onAdd, onClose }: { onAdd: (kind: StepData["kind"]) => vo
   );
 }
 
-function ConfigField({ field, value, onChange }: { field: NodeField; value: string; onChange: (v: string) => void }) {
+interface ConfigFieldProps {
+  field: NodeField;
+  value: string;
+  hint?: string;
+  onChange: (v: string) => void;
+}
+
+function ConfigField({ field, value, hint, onChange }: ConfigFieldProps) {
   const integrations = useStore((s) => s.integrations);
   const agents = useStore((s) => s.agents);
 
@@ -234,7 +241,7 @@ function ConfigField({ field, value, onChange }: { field: NodeField; value: stri
   }
 
   return (
-    <Field label={field.label}>
+    <Field label={field.label} hint={hint}>
       {(id) =>
         field.type === "textarea" ? (
           <Textarea id={id} value={value} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} className="min-h-28" />
@@ -330,14 +337,18 @@ function NodePanel({ node, onChange, onRemoveBranch, onDuplicate, onDelete, onCl
       </PanelSection>
 
       <PanelSection title={`${spec.label} settings`}>
-        {spec.fields.map((field) => (
-          <ConfigField
-            key={field.key}
-            field={field}
-            value={data.config[field.key] ?? ""}
-            onChange={(v) => onChange({ config: { ...data.config, [field.key]: v } })}
-          />
-        ))}
+        {spec.fields.map((field) => {
+          const { hint, ...named } = fieldNote(data.kind, field.key, data.config);
+          return (
+            <ConfigField
+              key={field.key}
+              field={{ ...field, ...named }}
+              value={data.config[field.key] ?? ""}
+              hint={hint}
+              onChange={(v) => onChange({ config: { ...data.config, [field.key]: v } })}
+            />
+          );
+        })}
 
         {data.kind === "condition" && (
           <div>

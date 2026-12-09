@@ -2,15 +2,12 @@
 so the connector's own requests are what is tested."""
 
 import json
-import threading
 from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from fake_tally import FakeTally
+from fake_tally import FakeTally, serve
 
 from opsdesk_connector.config import Config
 from opsdesk_connector.store import Store
@@ -63,28 +60,6 @@ class FakeOpsdesk:
             self.files.append({**query, "data": body})
             return 200, {"tasks": 1, "refusal": None}
         return 404, {"detail": "No such address."}
-
-
-def serve(answer: Any) -> tuple[ThreadingHTTPServer, str]:
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            parts = urlsplit(self.path)
-            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            query = {name: values[0] for name, values in parse_qs(parts.query).items()}
-            status, said = answer(parts.path, query, self.headers, body)
-            data = said if isinstance(said, bytes) else (json.dumps(said).encode() if said is not None else b"")
-            self.send_response(status)
-            self.send_header("Content-Type", "text/xml" if isinstance(said, bytes) else "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def log_message(self, *_: object) -> None:
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
-    return server, f"http://127.0.0.1:{server.server_address[1]}"
 
 
 @pytest.fixture

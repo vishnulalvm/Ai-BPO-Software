@@ -36,11 +36,14 @@ export const integrations: Omit<Integration, "connectable" | "setup">[] = [
     id: "tally",
     kind: "tally",
     name: "Tally",
-    description: "Read ledgers and registers. Prepare vouchers for posting after approval.",
-    status: "connected",
-    account: "TallyPrime, Northstar Distribution FY 26-27",
-    lastSyncAt: ago(14),
-    permissions: ["Read ledgers, registers and stock items", "Create vouchers in draft", "Post vouchers after approval"],
+    description: "Look up ledgers, vouchers and stock in the company's books, and post vouchers after approval.",
+    // Real now: it is connected when the company's office computer runs Opsdesk Connector and is paired.
+    status: "not_connected",
+    permissions: [
+      "Read ledgers, vouchers and stock items of the company that is open in Tally",
+      "Post purchase, sales, payment, receipt and journal vouchers",
+      "Nothing in Tally is changed or deleted, and no other company's books are opened",
+    ],
   },
   {
     id: "erp",
@@ -65,10 +68,12 @@ export const integrations: Omit<Integration, "connectable" | "setup">[] = [
     id: "folders",
     kind: "folders",
     name: "Local folders",
-    description: "Watch folders on this computer for scans, exports and statements.",
-    status: "connected",
-    account: "3 folders: Invoices inbox, GRN scans, Attendance",
-    lastSyncAt: ago(1),
-    permissions: ["Read files in selected folders", "Move processed files to an archive folder"],
+    description: "Take in files that are put in the office's shared folders, and save files there.",
+    status: "not_connected",
+    permissions: [
+      "Read the files in the folders that were shared at the office computer",
+      "Save new files in those folders",
+      "No other folder is opened, and no file is changed or deleted",
+    ],
   },
 ];

@@ -28,6 +28,7 @@ from opsdesk_api.modules.integrations.models import Integration
 from opsdesk_api.modules.integrations.service import Connections
 from opsdesk_api.modules.integrations.sheets import Sheets
 
+from .books import book_tools
 from .mail import mail_tools
 from .office import folder_tools
 from .sheets import sheet_tools
@@ -98,6 +99,10 @@ def _excel(hands: Hands, link: Link, agent: Agent, in_task: bool) -> Sequence[To
     return workbook_tools(hands.excel, account=link.account, agent=agent.name, in_task=in_task)
 
 
+def _tally(hands: Hands, link: Link, agent: Agent, in_task: bool) -> Sequence[Tool]:
+    return book_tools(hands.office, account=link.account, agent=agent.name, in_task=in_task)
+
+
 def _folders(hands: Hands, link: Link, agent: Agent, in_task: bool) -> Sequence[Tool]:
     return folder_tools(hands.office, hands.keeper, account=link.account, agent=agent.name, in_task=in_task)
 
@@ -108,6 +113,7 @@ CONNECTORS: Mapping[IntegrationKind, Callable[[Hands, Link, Agent, bool], Sequen
     IntegrationKind.SHEETS: _sheets,
     IntegrationKind.EXCEL: _excel,
     IntegrationKind.FOLDERS: _folders,
+    IntegrationKind.TALLY: _tally,
 }
 
 # What the agent is told it can do with a connection that works. ``in_task`` picks the sentence.
@@ -135,6 +141,15 @@ WORDS: Mapping[IntegrationKind, tuple[str, str]] = {
         "where.",
         "find_workbooks finds a workbook in the account's OneDrive and read_workbook reads it: read before "
         "you state what a workbook holds. Workbooks are changed in a task, not here.",
+    ),
+    IntegrationKind.TALLY: (
+        "find_ledgers, find_stock_items and find_vouchers read the company's books in Tally: read before you "
+        "state what the books hold. post_voucher posts one voucher there: use it only where the step asks for "
+        "it, take every ledger's exact name from find_ledgers, check with find_vouchers that it is not posted "
+        "already, and say in your answer what you posted, with its number. You cannot change or delete a "
+        "voucher, and you cannot create a ledger: when one is missing, say which.",
+        "find_ledgers, find_stock_items and find_vouchers read the company's books in Tally: read before you "
+        "state what the books hold. Vouchers are posted in a task, not here.",
     ),
     IntegrationKind.FOLDERS: (
         "list_folder lists the files of a shared folder on the office computer, and fetch_folder_file brings "

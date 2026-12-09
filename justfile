@@ -75,12 +75,13 @@ fmt:
 # Type-check every package
 typecheck:
     pnpm typecheck
-    uv run mypy apps/api/src apps/api/tests apps/api/migrations
+    uv run mypy apps/api/src apps/api/tests apps/api/migrations apps/connector/src apps/connector/tests
 
 # Run unit tests
 test:
     pnpm test
     cd apps/api && uv run pytest --cov --cov-fail-under=90
+    cd apps/connector && uv run pytest --cov --cov-fail-under=90
 
 # Give a real model sample steps and check its answers. Costs money: needs a provider key in apps/api/.env
 evals *args:

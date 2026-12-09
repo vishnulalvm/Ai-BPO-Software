@@ -140,8 +140,12 @@ jobs:
         run: uv run ruff format --check
 
       - name: Type-check
-        run: uv run mypy apps/api/src apps/api/tests apps/api/migrations
+        run: uv run mypy apps/api/src apps/api/tests apps/api/migrations apps/connector/src apps/connector/tests
 
       - name: Tests
         working-directory: apps/api
+        run: uv run pytest --cov --cov-fail-under=90
+
+      - name: Tests of the connector
+        working-directory: apps/connector
         run: uv run pytest --cov --cov-fail-under=90

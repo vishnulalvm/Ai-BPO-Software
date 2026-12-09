@@ -7,15 +7,44 @@ at the start, "&#4;" in front of "Not Applicable", numbers with a space before t
 a company that is not open, and a voucher id of its own in place of the one it was given.
 """
 
+import json
+import threading
 import time
 import xml.etree.ElementTree as ET
 from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 from xml.sax.saxutils import escape, quoteattr
 
 UNKNOWN = b"<RESPONSE>Unknown Request, cannot be processed</RESPONSE>"
 FAILED = "<ENVELOPE><HEADER><VERSION>1</VERSION><STATUS>0</STATUS></HEADER><BODY><DATA>{}</DATA></BODY></ENVELOPE>"
 COMPANY_GUID = "61c6de69-1748-461c-ad3f-162cb949df9f"
+
+
+def serve(answer: Any) -> tuple[ThreadingHTTPServer, str]:
+    """A real HTTP server on this computer that answers every POST with ``answer(path, query, headers, body)``:
+    a status and a JSON body, or bytes as they are."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            parts = urlsplit(self.path)
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            query = {name: values[0] for name, values in parse_qs(parts.query).items()}
+            status, said = answer(parts.path, query, self.headers, body)
+            data = said if isinstance(said, bytes) else (json.dumps(said).encode() if said is not None else b"")
+            self.send_response(status)
+            self.send_header("Content-Type", "text/xml" if isinstance(said, bytes) else "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}"
 
 
 def two(number: Decimal) -> str:

@@ -4,12 +4,25 @@ does, with a token and nothing else."""
 import asyncio
 import contextlib
 import hashlib
-from collections.abc import AsyncIterator, Callable
+import sys
+from collections.abc import AsyncIterator, Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 from httpx import AsyncClient, Response
 
+from opsdesk_connector.config import Tally
+from opsdesk_connector.folders import RefusedError
+from opsdesk_connector.store import Store
+from opsdesk_connector.tally import TallyBooks
+
 from .conftest import V1, Member
+
+# The pretend Tally is the connector's own test double: one description of Tally for both sides.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "connector" / "tests"))
+from fake_tally import FakeTally, serve
+
+__all__ = ["FOLDERS", "TALLY", "Computer", "FakeTally", "paired", "tally_on_the_computer"]
 
 type Answer = Callable[[dict[str, Any]], dict[str, Any] | str]
 
@@ -89,3 +102,43 @@ async def paired(member: Member, name: str = "OFFICE-PC") -> Computer:
     await computer.pair(member)
     await computer.poll()
     return computer
+
+
+@contextlib.contextmanager
+def tally_on_the_computer() -> Iterator[tuple[FakeTally, Answer]]:
+    """A pretend Tally with a small distributor's books, and the connector's own Tally part in front of it.
+    The second value answers a command the way the office computer does: give it to ``Computer.at_work``,
+    and what a tool asks goes all the way into Tally's XML and back."""
+    tally = FakeTally()
+    tally.ledger("Mehta Traders", "Sundry Creditors", "27AAACM1234A1Z5", closing="48200.00")
+    tally.ledger("Mehta & Sons Packaging", "Sundry Creditors", "24AAACM9999A1Z2", kept="party")
+    tally.ledger("Purchase Account", "Purchase Accounts", closing="-915000.00")
+    tally.ledger("Input CGST", "Duties & Taxes", closing="-18250.00")
+    tally.ledger("Input SGST", "Duties & Taxes", closing="-18250.00")
+    tally.ledger("HDFC Bank", "Bank Accounts", opening="-250000.00", closing="-161340.50")
+    tally.items = [
+        {
+            "name": "Corrugated Box 12x10",
+            "group": "Packaging",
+            "unit": "nos",
+            "quantity": "1200 nos",
+            "rate": "15.00/nos",
+            "value": "-18000.00",
+        }
+    ]
+    server, tally.address = serve(lambda *request: tally.handle(*request))
+    store = Store(":memory:")
+    books = TallyBooks(Tally(url=tally.address), store)
+
+    def answer(command: dict[str, Any]) -> dict[str, Any] | str:
+        try:
+            return books.run(command["command"], command["payload"], command["key"])
+        except RefusedError as refused:
+            return str(refused)
+
+    try:
+        yield tally, answer
+    finally:
+        store.close()
+        server.shutdown()
+        server.server_close()

@@ -8,6 +8,7 @@ needs it says so instead of pretending.
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from uuid import UUID
 
 from opsdesk_api.core.config import Settings
 from opsdesk_api.core.db import Database
@@ -62,6 +63,7 @@ class Hands:
 class Link:
     """One of an agent's connections, as the agent is told about it."""
 
+    id: UUID
     kind: IntegrationKind
     name: str
     account: str | None
@@ -95,9 +97,8 @@ def links(agent: Agent, hands: Hands | None) -> list[Link]:
     """The agent's connections, each with whether it can be used right now."""
     found: dict[IntegrationKind, Link] = {}
     for integration in agent.tools:
-        found.setdefault(
-            integration.kind, Link(integration.kind, integration.name, integration.account, _idle(integration, hands))
-        )
+        link = Link(integration.id, integration.kind, integration.name, integration.account, _idle(integration, hands))
+        found.setdefault(integration.kind, link)
     # In one order every time: a prompt that begins the same way is cheaper to read again.
     return sorted(found.values(), key=lambda link: link.name)
 

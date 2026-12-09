@@ -9,7 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column, utcnow
 from opsdesk_api.modules.files.models import Attachment, File
 
-from .enums import EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
+from .enums import DraftStatus, EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
 
 
 class Schedule(IdMixin, TenantMixin, TimestampMixin, Base):
@@ -122,6 +122,35 @@ class TaskStep(IdMixin, TenantMixin, Base):
     def key(self) -> str:
         """What the engine and approval requests call this step."""
         return self.node_id or str(self.id)
+
+
+class MessageDraft(IdMixin, TenantMixin, Base):
+    """The message an agent wrote at a message step of a task: its words, where it is kept, and whether it
+    went out. One per step. What is sent is this row's text as the mailbox holds it, not a second writing:
+    a person who approves a message approves these words."""
+
+    __tablename__ = "message_drafts"
+    __table_args__ = (sa.UniqueConstraint("task_id", "node_id"),)
+
+    task_id: Mapped[UUID] = mapped_column(sa.ForeignKey("tasks.id", ondelete="CASCADE"))
+    node_id: Mapped[str]
+    # "email" or "chat message", as the step says.
+    channel: Mapped[str]
+    # Who it is for, as the agent wrote it, and the email addresses among that.
+    to: Mapped[str | None]
+    recipients: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    subject: Mapped[str | None]
+    body: Mapped[str]
+    # The agent's line about it, for the task's list of steps.
+    note: Mapped[str] = mapped_column(default="")
+    # The mailbox its draft is saved in, and the draft's id there.
+    integration_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("integrations.id", ondelete="SET NULL"))
+    external_id: Mapped[str | None]
+    # Why it is not in the mailbox, when a mailbox was there to save it in.
+    problem: Mapped[str | None]
+    status: Mapped[DraftStatus] = mapped_column(enum_column(DraftStatus, "status"), default=DraftStatus.WRITTEN)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow, server_default=sa.func.now())
+    sent_at: Mapped[datetime | None]
 
 
 class TaskSignal(IdMixin, TenantMixin, Base):

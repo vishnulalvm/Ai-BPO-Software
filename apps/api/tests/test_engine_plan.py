@@ -134,6 +134,12 @@ def test_which_steps_wait_for_a_person() -> None:
     assert Node("a", "approval").gated
     assert Node("m", "message", config={"send": "Send after approval"}).gated
     assert not Node("m", "message", config={"send": "Send right away"}).gated
+    # What an agent that does not work on its own would send right away waits for a person all the same.
+    drawn = {"nodes": [{"id": "m", "kind": "message", "config": {"send": "Send right away"}}], "edges": []}
+    assert not compile_plan(drawn).nodes["m"].gated
+    assert compile_plan(drawn, supervised=True).nodes["m"].gated
+    kept = {"nodes": [{"id": "m", "kind": "message", "config": {"send": "Save as draft"}}], "edges": []}
+    assert not compile_plan(kept, supervised=True).nodes["m"].gated
     assert not Node("a", "action").gated
 
 

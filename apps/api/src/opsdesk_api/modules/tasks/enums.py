@@ -23,6 +23,15 @@ class Priority(StrEnum):
     URGENT = "urgent"
 
 
+class DraftStatus(StrEnum):
+    """Where a message that an agent wrote is."""
+
+    WRITTEN = "written"  # kept with the task only
+    SAVED = "saved"  # a draft in the company's mailbox
+    SENT = "sent"
+    GONE = "gone"  # its draft is no longer in the mailbox: a person sent or deleted it there
+
+
 class StepState(StrEnum):
     DONE = "done"
     CURRENT = "current"

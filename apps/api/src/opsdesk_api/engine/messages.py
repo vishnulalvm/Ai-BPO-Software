@@ -76,6 +76,9 @@ class Outcome:
     fields: list[dict[str, str]] | None = None
     validation: dict[str, Any] | None = None
     output: str | None = None
+    # A message that is sent after approval, written and not yet sent: what the approval request says is
+    # waiting. None: there is nothing to approve (no message could be written), and the run goes on.
+    ask: str | None = None
 
 
 @dataclass(frozen=True)
@@ -99,3 +102,5 @@ class At:
     ref: Ref
     node: str
     text: str = ""
+    # Asking for approval: what the step has done so far, to show while the request waits.
+    outcome: Outcome | None = None

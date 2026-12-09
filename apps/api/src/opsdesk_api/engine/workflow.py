@@ -131,18 +131,28 @@ class TaskRun:
                 view = await self._do("fail", At(me, view.cursor, LOST))
             elif node is None:
                 view = await self._do("move", me, Move(None, Outcome(), None, [], 100))
+            elif node.gated and view.approval != "approved" and node.kind == MESSAGE:
+                # Written first, so the person approves words they can read. Sent by the same step after.
+                view = await self._write_then_ask(me, walk, node, begun.pace)
             elif node.gated and view.approval != "approved":
                 view = await self._do("ask", At(me, node.id, self._asking(walk)))
             else:
                 view = await self._step(me, walk, node, begun.pace)
 
+    async def _write_then_ask(self, me: Ref, walk: Walk, node: Node, pace: float) -> View | None:
+        done = await self._work(me, node, pace)
+        if isinstance(done, View) or done is None:
+            return done
+        if done.ask is None:
+            # No message came of it, and the step says why. There is nothing to approve.
+            return await self._onward(me, walk, node, done)
+        return await self._do("ask", At(me, node.id, done.ask, done))
+
     @staticmethod
     def _asking(walk: Walk) -> str:
-        """What an approval request says is waiting: the message itself, or the step the approval guards."""
+        """What an approval request says is waiting: the step the approval guards."""
         node = walk.node
         assert node is not None
-        if node.kind == MESSAGE:
-            return f"Send “{node.label}”"
         after = walk.copy()
         following = after.finish()
         return after.plan.nodes[following].label if following else node.label
@@ -182,21 +192,29 @@ class TaskRun:
                 return stopped
             self._due.pop(node.id, None)
         elif node.kind not in (TRIGGER, APPROVAL):
-            if pace > 0 and node.kind in PACED:
-                stopped = await self._rest(me, pace, self._at_work)  # stands in for the time the work will take
-                if stopped is not None:
-                    return stopped
-            try:
-                done = await self._perform(me, node)
-            except ActivityError as error:
-                cause = error.cause
-                known = isinstance(cause, ApplicationError) and cause.type == "StepFailed"
-                reason = cause.message if isinstance(cause, ApplicationError) and known else STEP_ERROR
-                return await self._do("fail", At(me, node.id, reason))
+            done = await self._work(me, node, pace)
             if isinstance(done, View) or done is None:
                 return done
             outcome = done
+        return await self._onward(me, walk, node, outcome)
 
+    async def _work(self, me: Ref, node: Node, pace: float) -> Outcome | View | None:
+        """Do the step's own work. An outcome: it is done. A view or None: the task stopped being ours to
+        run meanwhile, or the step failed and the task says so."""
+        if pace > 0 and node.kind in PACED:
+            stopped = await self._rest(me, pace, self._at_work)  # stands in for the time the work will take
+            if stopped is not None:
+                return stopped
+        try:
+            return await self._perform(me, node)
+        except ActivityError as error:
+            cause = error.cause
+            known = isinstance(cause, ApplicationError) and cause.type == "StepFailed"
+            reason = cause.message if isinstance(cause, ApplicationError) and known else STEP_ERROR
+            return await self._do("fail", At(me, node.id, reason))
+
+    async def _onward(self, me: Ref, walk: Walk, node: Node, outcome: Outcome) -> View | None:
+        """The step is done: record what it gave and place the task on the next one."""
         after = walk.copy()
         following = None if outcome.hand_to else after.finish(outcome.branch)
         ahead = after.ahead() if following else []

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from opsdesk_api.core.db import Database, utcnow
 from opsdesk_api.modules.activity.enums import ActivityType
+from opsdesk_api.modules.agents.enums import ApprovalPolicy
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.agents.repository import AgentRepository
 from opsdesk_api.modules.approvals.enums import ApprovalStatus
@@ -96,7 +97,7 @@ class RunService:
             graph = workflow.graph if workflow else None
         else:
             graph = standard_graph(agent.description, agent.approval_policy.value)
-        plan = compile_plan(graph)
+        plan = compile_plan(graph, supervised=agent.approval_policy is not ApprovalPolicy.AUTONOMOUS)
         if task.steps and all(step.node_id in plan.nodes for step in task.steps):
             return plan
         # Listed before the engine existed (or its plan is gone): go down the list as it stands. A step is
@@ -291,6 +292,10 @@ class RunService:
                 )
                 await self.approvals.add(approval)
                 cursor.detail = "Waiting for a decision"
+                if at.outcome is not None:
+                    # A message that was written before it is asked about: the person reads it on the task.
+                    cursor.detail = at.outcome.detail or cursor.detail
+                    self._keep(task, at.outcome)
                 self.tasks.log(task, f"Waiting for approval: {action}", EventTone.WARNING)
                 await self.tasks.journal.record(
                     ActivityType.APPROVAL,

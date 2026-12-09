@@ -69,20 +69,21 @@ class Desk:
         self.model = Scripted(*script)
         self.runtime = AgentRuntime(db, settings, router_with(db, settings, self.model), hands=hands)
 
-    async def job(self, node: Node) -> Job:
+    async def job(self, node: Node, *, approved: bool = False) -> Job:
         company_id = self.member.company_id
         async with self.db.acting_for(company_id) as session:
             task = await TaskRepository(session).get(company_id, UUID(self.task_id))
             assert task is not None
             agent = await AgentRepository(session).get(company_id, task.agent_id)
             assert agent is not None
-        return Job(self.db, task, agent, node)
+        return Job(self.db, task, agent, node, approved=approved)
 
     async def act(self, node: Node = WORK) -> Outcome:
         return await self.runtime.act(await self.job(node))
 
-    async def write(self, node: Node = REPLY) -> Outcome:
-        return await self.runtime.write(await self.job(node))
+    async def write(self, node: Node = REPLY, *, approved: bool = False) -> Outcome:
+        """``approved``: a person said yes to this step."""
+        return await self.runtime.write(await self.job(node, approved=approved))
 
     async def judge(self, node: Node = CHECK) -> Outcome:
         return await self.runtime.judge(await self.job(node))
@@ -490,7 +491,7 @@ async def test_a_message_is_drafted_and_kept_with_the_task(desk: Any, admin_db: 
     asked = at.asked
     assert (asked.answer_name, asked.model) == ("MessageAnswer", "claude-sonnet-5-5")
     assert "The step to do now: write the email “Reply to the customer”.\nWhat it is for: Say when it ships." in at.said
-    assert "You only write the message here. Nothing is sent in this step." in at.said
+    assert "You only write the message here. Whether and when it is sent is not yours to decide or to say." in at.said
 
 
 async def test_a_message_is_never_said_to_be_sent(desk: Any, admin_db: Database) -> None:
@@ -504,7 +505,7 @@ async def test_a_message_is_never_said_to_be_sent(desk: Any, admin_db: Database)
     outcome = await at.write(Node("m", "message", "Tell the team", {"channel": "Chat", "send": "Send after approval"}))
 
     assert outcome.detail == (
-        "Not sent: agents cannot send a message yet. The draft is in the task's result. Reports the count."
+        "Not sent: Opsdesk cannot send chat messages yet. Draft saved in the task's result. Reports the count."
     )
     assert (
         outcome.output == "Counted 412 cartons.\n\nDraft chat message\n\nThe stock count is done."

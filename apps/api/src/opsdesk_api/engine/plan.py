@@ -34,7 +34,9 @@ KIND_LABEL = {
 # (``Begun.pace``), so a run can be followed on screen even where no AI provider is set up.
 PACED = frozenset({ACTION, STEP, MESSAGE, NOTIFICATION, LOOP})
 
+SAVE_AS_DRAFT = "Save as draft"
 SEND_AFTER_APPROVAL = "Send after approval"
+SEND_RIGHT_AWAY = "Send right away"
 UNIT_SECONDS = {"minutes": 60.0, "hours": 3600.0, "days": 86400.0}
 MAX_DELAY_SECONDS = 365 * 86400.0
 # The builder's choices for an approval nobody answers: what happens, and after how long.
@@ -95,8 +97,13 @@ def patience_of(node: Node) -> tuple[str, float]:
     return PATIENCE.get(node.config.get("timeout", ""), ("wait", 0.0))
 
 
-def compile_plan(graph: Mapping[str, Any] | None) -> Plan:
-    """The plan for a graph as the builder stores it: ``{"nodes": [...], "edges": [...]}``."""
+def compile_plan(graph: Mapping[str, Any] | None, *, supervised: bool = False) -> Plan:
+    """The plan for a graph as the builder stores it: ``{"nodes": [...], "edges": [...]}``.
+
+    ``supervised``: the agent does not work on its own. A message its workflow would send right away then
+    waits for a person like one that is sent after approval: what leaves the company in its name is the
+    agent's approval policy to decide, not one setting of one step.
+    """
     raw = [node for node in (graph or {}).get("nodes", []) if isinstance(node.get("id"), str)]
     # Top to bottom, then left to right, then the order they were drawn in.
     place = {
@@ -123,6 +130,8 @@ def compile_plan(graph: Mapping[str, Any] | None) -> Plan:
         else:
             exits = [sorted({target for targets in ways.values() for target in targets}, key=place.__getitem__)]
         config = {str(key): str(value) for key, value in (node.get("config") or {}).items()}
+        if supervised and kind == MESSAGE and config.get("send") == SEND_RIGHT_AWAY:
+            config["send"] = SEND_AFTER_APPROVAL
         nodes[node_id] = Node(
             node_id, kind, str(node.get("title") or ""), config, branches, exits, str(node.get("description") or "")
         )

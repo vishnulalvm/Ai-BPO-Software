@@ -15,6 +15,7 @@ Three things keep a step honest:
 """
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 from dataclasses import dataclass, replace
@@ -25,11 +26,14 @@ from uuid import UUID
 import sqlalchemy as sa
 import structlog
 from pydantic import BaseModel, ValidationError
+from sqlalchemy.dialects.postgresql import insert
 
 from opsdesk_api.core.config import Settings
 from opsdesk_api.core.db import Database, utcnow
+from opsdesk_api.core.ids import uuid7
 from opsdesk_api.engine.executors import NOT_RUN, Job, StepFailedError
 from opsdesk_api.engine.messages import Outcome
+from opsdesk_api.engine.plan import SAVE_AS_DRAFT
 from opsdesk_api.modules.agents.enums import ApprovalPolicy
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.ai.access import Access, NoAccess
@@ -38,8 +42,12 @@ from opsdesk_api.modules.approvals.models import ApprovalRule
 from opsdesk_api.modules.companies.models import Company
 from opsdesk_api.modules.companies.service import PROVIDER_NAME
 from opsdesk_api.modules.files.storage import Storage, storage_from
-from opsdesk_api.modules.tasks.enums import StepState
-from opsdesk_api.modules.tasks.models import Task
+from opsdesk_api.modules.integrations.calls import ApiError
+from opsdesk_api.modules.integrations.enums import IntegrationKind
+from opsdesk_api.modules.integrations.gmail import BadAddressError, Mail, addresses
+from opsdesk_api.modules.integrations.service import ConnectionBusyError, NotConnectedError
+from opsdesk_api.modules.tasks.enums import DraftStatus, StepState
+from opsdesk_api.modules.tasks.models import MessageDraft, Task
 from opsdesk_api.modules.tasks.schedule import zone_of
 
 from .chat import (
@@ -73,6 +81,10 @@ LAST_ROUND = "You have used all the lookups this step allows. Give your final an
 MAX_FIELDS = 24
 TYPED = "Typed request"  # what a task's source says when no file came with it
 NO_TOOLS = "this step has no tools"
+GONE_FROM_DRAFTS = (
+    "Not sent by Opsdesk: the draft is no longer in Gmail's Drafts. It was sent or deleted there. Look in "
+    "Gmail's Sent folder."
+)
 DRAFT = {"Email": "email", "Chat": "chat message"}
 
 
@@ -128,12 +140,13 @@ MESSAGE_ANSWER = "\n".join(
     [
         "Answer with a JSON object:",
         "- ready: true if you could write the message from what you have, false if something it needs is missing.",
-        "- to: who the message is for, as the task names them (a name or an address). Null if the task does not say.",
+        "- to: who the message is for: their email address when the task or what you read gives one, else "
+        "their name as the task names them. Null if the task does not say.",
         "- subject: the subject line of an email. Null for a chat message.",
         "- body: the message itself, ready to send: polite, specific, in the company's voice, with no "
         "placeholders such as [Name]. Empty when ready is false.",
         "- note: one sentence for the task's list of steps: what the message says, or what is missing.",
-        "You only write the message here. Nothing is sent in this step.",
+        "You only write the message here. Whether and when it is sent is not yours to decide or to say.",
     ]
 )
 
@@ -386,29 +399,209 @@ class AgentRuntime:
         )
 
     async def write(self, job: Job) -> Outcome:
-        """A message: the agent writes it. Sending needs a connection, which agents cannot use yet."""
-        access = await self.router.access(job.task.company_id, job.agent.provider)
-        if isinstance(access, NoAccess):
-            return Outcome(detail=f"{NOT_RUN}: {access.reason}")
+        """A message: the agent writes it, once, and the words are kept (``message_drafts``).
+
+        With the company's Gmail connected for the agent, an email is saved there as a draft. It is sent
+        when the step says so and a person has approved it (the workflow asks after this step wrote it,
+        then runs the step again), or right away when the agent works on its own. Whatever happens the
+        step says where the message is and whether it went out.
+        """
+        node, company_id = job.node, job.task.company_id
+        kind = DRAFT.get(node.config.get("channel", ""), "email")
         brief = await self._brief(job)
-        answer = await self._ask(job, access, Tier.STANDARD, brief, message_ask(job, brief), MessageAnswer)
-        if not answer.ready or not answer.body.strip():
-            return Outcome(detail=f"{NOT_RUN}: {one_line(answer.note)}")
-        kind = DRAFT.get(job.node.config.get("channel", ""), "email")
-        head = [f"Draft {kind}" + (f" to {one_line(answer.to, 120)}" if answer.to and answer.to.strip() else "")]
-        if answer.subject and answer.subject.strip():
-            head.append(f"Subject: {one_line(answer.subject, 200)}")
-        draft = "\n".join([*head, "", clip(answer.body, 6000)])
-        # The draft is kept with the task's result: a task has no other place for a text yet.
-        output = f"{job.task.output.rstrip()}\n\n{draft}" if job.task.output else draft
-        if job.node.config.get("send", "Save as draft") == "Save as draft":
-            detail = f"Draft saved in the task's result. {one_line(answer.note, 160)}"
-        else:
-            detail = (
-                "Not sent: agents cannot send a message yet. The draft is in the task's result. "
-                f"{one_line(answer.note, 120)}"
+        mailbox = self._mailbox(brief) if kind == "email" else None
+        kept = await self._draft_of(job)
+        output: str | None = None
+        if kept is None:
+            access = await self.router.access(company_id, job.agent.provider)
+            if isinstance(access, NoAccess):
+                return Outcome(detail=f"{NOT_RUN}: {access.reason}")
+            answer = await self._ask(job, access, Tier.STANDARD, brief, message_ask(job, brief), MessageAnswer)
+            if not answer.ready or not answer.body.strip():
+                return Outcome(detail=f"{NOT_RUN}: {one_line(answer.note)}")
+            kept = await self._keep_draft(job, kind, answer, mailbox)
+            head = [f"Draft {kind}" + (f" to {kept.to}" if kept.to else "")]
+            if kept.subject:
+                head.append(f"Subject: {kept.subject}")
+            draft = "\n".join([*head, "", kept.body])
+            # The words are also shown with the task's result, where a person reads them.
+            output = clip(f"{job.task.output.rstrip()}\n\n{draft}" if job.task.output else draft, 12000)
+
+        send = node.config.get("send", SAVE_AS_DRAFT)
+        if kept.status is DraftStatus.SENT:
+            return Outcome(detail=self._sent(kept, mailbox), output=output)
+        if kept.status is DraftStatus.GONE:
+            return Outcome(detail=GONE_FROM_DRAFTS, output=output)
+        where, note = self._where(kept, mailbox), one_line(kept.note, 160)
+        if send == SAVE_AS_DRAFT:
+            return Outcome(detail=f"{where} {note}", output=output)
+        blocker = self._cannot_send(brief, kept, mailbox, kind)
+        if blocker is not None:
+            return Outcome(detail=f"Not sent: {blocker} {where} {note}", output=output)
+        if not job.approved and (node.gated or job.agent.approval_policy is not ApprovalPolicy.AUTONOMOUS):
+            # Nothing leaves before a person has read it. The workflow asks, and runs this step again.
+            to = ", ".join(kept.recipients)
+            return Outcome(
+                detail=f"{where} It is sent when a person approves. {note}",
+                output=output,
+                ask=f"Send “{node.label}” to {to}",
             )
-        return Outcome(detail=detail, output=clip(output, 12000))
+        assert mailbox is not None
+        return await self._send(job, kept, mailbox, output)
+
+    def _mailbox(self, brief: Brief) -> Link | None:
+        """The company's mailbox, when this agent can work in it."""
+        if self.hands is None:
+            return None
+        return next((link for link in brief.links if link.kind is IntegrationKind.GMAIL and not link.idle), None)
+
+    @staticmethod
+    def _where(kept: MessageDraft, mailbox: Link | None) -> str:
+        if kept.status is DraftStatus.SAVED and mailbox is not None:
+            to = f", to {', '.join(kept.recipients)}" if kept.recipients else ""
+            return f"Draft saved in Gmail ({mailbox.account}){to}."
+        if kept.problem:
+            return f"Draft saved in the task's result, not in Gmail: {kept.problem}"
+        return "Draft saved in the task's result." if mailbox is None else "The draft is in the task's result."
+
+    @staticmethod
+    def _sent(kept: MessageDraft, mailbox: Link | None) -> str:
+        account = f" from {mailbox.account}" if mailbox is not None and mailbox.account else ""
+        return f"Sent to {', '.join(kept.recipients)}{account}. {one_line(kept.note, 160)}"
+
+    @staticmethod
+    def _cannot_send(brief: Brief, kept: MessageDraft, mailbox: Link | None, kind: str) -> str | None:
+        """Why this message cannot go out, as a sentence. None: it can."""
+        if kind != "email":
+            return "Opsdesk cannot send chat messages yet."
+        if mailbox is None:
+            named = next((link for link in brief.links if link.kind is IntegrationKind.GMAIL), None)
+            if named is None:
+                return "this agent has no mailbox. Give it Gmail in the agent builder, under “Tools it can use”."
+            return f"Gmail cannot be used: {named.idle}."
+        if not kept.recipients:
+            whom = f" (it is for {kept.to})" if kept.to else ""
+            return f"the message names no email address{whom}. Add the address to the draft and send it from Gmail."
+        return None
+
+    async def _draft_of(self, job: Job) -> MessageDraft | None:
+        async with self.db.acting_for(job.task.company_id) as session:
+            kept = await session.scalar(
+                sa.select(MessageDraft).where(
+                    MessageDraft.company_id == job.task.company_id,
+                    MessageDraft.task_id == job.task.id,
+                    MessageDraft.node_id == job.node.id,
+                )
+            )
+            if kept is not None:
+                session.expunge(kept)
+            return kept
+
+    async def _origin(self, job: Job) -> Mail | None:
+        """The email the task came from, when it came from one: a message written for it is a reply."""
+        mail = (job.task.source or {}).get("mail")
+        if not isinstance(mail, dict) or not mail.get("id") or self.hands is None:
+            return None
+        try:
+            return await self.hands.gmail.read(job.task.company_id, str(mail["id"]), full=False)
+        except (NotConnectedError, ConnectionBusyError, ApiError):
+            return None  # the draft is then a message of its own
+
+    async def _keep_draft(self, job: Job, kind: str, answer: MessageAnswer, mailbox: Link | None) -> MessageDraft:
+        """Keep the words, and save them as a draft in the mailbox when there is one."""
+        company_id = job.task.company_id
+        to = one_line(answer.to or "", 200) or None
+        subject = one_line(answer.subject or "", 200) or None
+        try:
+            recipients = addresses(to or "")
+        except BadAddressError:
+            recipients = []  # a name, not an address: the draft says who it is for, and a person adds it
+        values: dict[str, Any] = {"status": DraftStatus.WRITTEN}
+        if mailbox is not None:
+            assert self.hands is not None
+            origin = await self._origin(job)
+            if origin is not None:
+                subject = subject or f"Re: {origin.subject}"
+                with contextlib.suppress(BadAddressError):
+                    recipients = recipients or addresses(origin.answer_to)
+            values["integration_id"] = mailbox.id
+            try:
+                draft = await self.hands.gmail.draft(
+                    company_id,
+                    to=recipients,
+                    subject=subject or job.node.label,
+                    body=clip(answer.body, 6000),
+                    answers=origin,
+                )
+                values |= {"status": DraftStatus.SAVED, "external_id": draft.id}
+            except NotConnectedError as error:
+                values["problem"] = error.reason
+            except ConnectionBusyError:
+                values["problem"] = "Gmail did not answer."
+            except ApiError as error:
+                values["problem"] = f"Gmail refused the draft: {one_line(error.reason, 200)}"
+        async with self.db.acting_for(company_id) as session:
+            # A step that runs twice writes one message: the first one stands.
+            await session.execute(
+                insert(MessageDraft)
+                .values(
+                    id=uuid7(),
+                    company_id=company_id,
+                    task_id=job.task.id,
+                    node_id=job.node.id,
+                    channel=kind,
+                    to=to,
+                    recipients=recipients,
+                    subject=subject,
+                    body=clip(answer.body, 6000),
+                    note=one_line(answer.note, 240),
+                    **values,
+                )
+                .on_conflict_do_nothing(index_elements=["task_id", "node_id"])
+            )
+        kept = await self._draft_of(job)
+        assert kept is not None
+        return kept
+
+    async def _send(self, job: Job, kept: MessageDraft, mailbox: Link, output: str | None) -> Outcome:
+        """Send the draft as the mailbox holds it. A failure fails the step with what to do: the words are
+        kept, and a retry sends them without writing them again."""
+        assert self.hands is not None
+        gmail, company_id = self.hands.gmail, job.task.company_id
+        values: dict[str, Any] = {}
+        try:
+            if kept.external_id is None:
+                draft = await gmail.draft(
+                    company_id, to=kept.recipients, subject=kept.subject or job.node.label, body=kept.body
+                )
+                kept.external_id = draft.id
+                await self._update_draft(kept, external_id=draft.id, status=DraftStatus.SAVED, problem=None)
+            elif not await gmail.has_draft(company_id, kept.external_id):
+                # Sent or deleted in Gmail by a person, or sent by a try of ours whose answer was lost.
+                await self._update_draft(kept, status=DraftStatus.GONE)
+                return Outcome(detail=GONE_FROM_DRAFTS, output=output)
+            await gmail.send(company_id, kept.external_id)
+            values = {"status": DraftStatus.SENT, "sent_at": utcnow()}
+        except NotConnectedError as error:
+            raise StepFailedError(f"The message was not sent. {error.reason}") from error
+        except ConnectionBusyError as error:
+            raise StepFailedError(
+                "Gmail did not answer, so the message may not have been sent. Retry the task in a minute: it "
+                "is not sent twice."
+            ) from error
+        except ApiError as error:
+            raise StepFailedError(f"Gmail refused to send the message: {one_line(error.reason, 200)}") from error
+        await self._update_draft(kept, **values)
+        to = ", ".join(kept.recipients)
+        return Outcome(
+            detail=self._sent(kept, mailbox),
+            note=f"{job.agent.name} sent “{job.node.label}” to {to}",
+            output=output,
+        )
+
+    async def _update_draft(self, kept: MessageDraft, **values: Any) -> None:
+        async with self.db.acting_for(kept.company_id) as session:
+            await session.execute(sa.update(MessageDraft).where(MessageDraft.id == kept.id).values(**values))
 
     async def judge(self, job: Job) -> Outcome:
         """A condition: the agent picks the branch, from the workflow's question and what the task holds."""

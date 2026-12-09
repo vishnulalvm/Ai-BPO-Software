@@ -197,7 +197,7 @@ async def test_a_request_can_run_out_of_time(demo: Member, engine: Engine) -> No
     assert log(rejected)[-1] == "Rejected: nobody answered in 1 day."
 
 
-async def test_a_message_can_wait_for_approval_before_it_is_sent(demo: Member, engine: Engine) -> None:
+async def test_a_message_that_could_not_be_written_asks_nobody(demo: Member, engine: Engine) -> None:
     message = {
         "id": "m",
         "kind": "message",
@@ -207,12 +207,11 @@ async def test_a_message_can_wait_for_approval_before_it_is_sent(demo: Member, e
     agent = await new_agent(demo, "Replies Agent", graph(TRIGGER, message))
     task_id = await new_task(demo, agent)
 
-    await engine.until(demo, task_id, "waiting_approval")
-    [request] = await approvals_of(demo, task_id)
-    await demo.post(f"/approvals/{request['id']}/decision", {"decision": "approved"})
     done = await engine.until(demo, task_id, "completed")
 
-    assert request["action"] == "Send “Reply to the customer”"
+    # The message is written before anybody is asked. Here none could be written (this server has no
+    # account with a provider), so there is nothing to approve: the step says why and the run goes on.
+    assert await approvals_of(demo, task_id) == []
     assert done["steps"][1]["detail"] == NOT_RUN
 
 

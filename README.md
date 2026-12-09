@@ -140,7 +140,7 @@ lefthook.yml          Pre-commit hooks (Prettier, ESLint)
 | Agents        | `#/agents`      | List of agents with status and tools                                                             |
 | Agent builder | `#/agents/:id`  | Visual workflow canvas (trigger, action, condition, approval, message, notification, delay, loop) |
 | Settings      | `#/settings`    | Company, team, departments, agents, status labels, approval rules, notifications, providers, usage |
-| Task drawer   | over any screen | Approval request, steps, extracted data, log, and pause / resume / retry / cancel / hand off      |
+| Task drawer   | over any screen | Approval request, steps, files, extracted data, log, and pause / resume / retry / cancel / hand off |
 
 ## Stack
 
@@ -164,10 +164,13 @@ An action, a message and a condition are each one question to the agent's model:
 
 In chat an agent answers a question, asks one, or creates a task for work it is asked to do; it never does the work inside the chat, so a chat can do nothing a task could not. It can look up the company's tasks and the approval requests that wait. The answer is saved as it is written and reaches every window you have open; you can stop it, and ask again for one that failed or that you stopped. Details: [`docs/roadmap/10-chat.md`](docs/roadmap/10-chat.md).
 
+## Files
+
+A file is attached in chat, on the New task form or in a task's drawer (PDF, JPG, PNG, HEIC, WebP, XLSX, CSV, DOCX, TXT, EML; 25 MB each). The browser sends it straight to storage, the server looks inside it, and it is attached only when it is what its name says and can be read; otherwise the form says why. Agents open the files of their task or chat: the model looks at an image or a short PDF itself, and gets the text of everything else. For invoices it has a check of the GSTIN, the tax split, the totals and the amount in words. Locally files are kept in `apps/api/.files`; staging and production need a bucket (`OPSDESK_FILES_BUCKET`). Settings → Files says how long a company keeps them. Details: [`docs/roadmap/11-files-documents.md`](docs/roadmap/11-files-documents.md).
+
 ## What is mocked today
 
-- **Agents and tasks:** agents read tasks and write; they cannot open a document, a mailbox or the books, and a drafted message is not sent (Phases 11, 12 and 13). Notification and loop steps say "Not run".
-- **Chat:** attached files are saved as names only, and the agent is told it cannot open them (Phase 11).
+- **Agents and tasks:** agents read tasks and the files attached to them, and write; they cannot open a mailbox or the books, and a drafted message is not sent (Phases 12 and 13). Notification and loop steps say "Not run".
 - **Approvals:** the decision is saved and the run goes on or ends. Nothing is posted, paid or sent.
 - **Integrations:** status labels only. No connection.
 

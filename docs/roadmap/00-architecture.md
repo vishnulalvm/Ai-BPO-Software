@@ -108,7 +108,7 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 | 08 | [Workflow engine](08-workflow-engine.md) | 06, 07 | Builder graphs run in Temporal | Done |
 | 09 | [Agent runtime](09-agent-runtime.md) | 08 | LLM-powered steps | Done |
 | 10 | [Chat](10-chat.md) | 09 | Real agent conversations | Done |
-| 11 | [Files and documents](11-files-documents.md) | 06 | Uploads, extraction | Proposed |
+| 11 | [Files and documents](11-files-documents.md) | 06 | Uploads, extraction | Done |
 | 12 | [Cloud integrations](12-cloud-integrations.md) | 08 | Gmail, Sheets, Excel, CRM | Proposed |
 | 13 | [Local connector](13-local-connector.md) | 08 | Tally, local folders | Proposed |
 | 14 | [Approvals and audit](14-approvals-audit.md) | 08 | Rule engine, audit log | Proposed |
@@ -120,7 +120,7 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 
 Phases 11–17 can be reordered by business priority once 08 is done. Phase 17 practices (logging, error handling) apply from Phase 02 onward.
 
-### Pending work (8 December 2026)
+### Pending work (9 December 2026)
 
 Work that finished phases left open, and who it waits for. Each phase doc has the detail in its Outcome section. Update this list when an item closes.
 
@@ -129,8 +129,9 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | What | Why it is blocked | Where |
 | --- | --- | --- |
 | Create the Clerk application, add its keys, add the three session-token claims | Needs a Clerk account. Until then sign-in has never run against Clerk, and Phase 04 stays In progress | [04](04-auth-tenancy.md), section 9 |
-| Push the branches and open pull requests | Nothing is on GitHub. Ten phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
-| Add a provider key to `apps/api/.env` (`OPSDESK_ANTHROPIC_API_KEY`) and restart the worker and the API | No agent has called a real model yet, in a task or in a chat: there is no key on the development machine | [09](09-agent-runtime.md) and [10](10-chat.md), Not verified |
+| Push the branches and open pull requests | Nothing is on GitHub. Eleven phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
+| Run a task and a chat with the real model: restart the worker and the API, then try both, with and without a file | A key for Claude is in `apps/api/.env` since Phase 11 and the evals pass with it, but nobody has used the app itself with a real model yet | [09](09-agent-runtime.md), [10](10-chat.md) and [11](11-files-documents.md), Not verified |
+| Name a bucket for files (`OPSDESK_FILES_BUCKET`) with a CORS rule for the web app's origin, before staging | Files are kept in a folder on the development machine; staging and production refuse to start without a bucket | [11](11-files-documents.md), Not verified |
 | Decide who may create a company | Today anyone who can sign in can. Needed before a public launch | Phase 15 |
 
 **Not verified yet**
@@ -139,7 +140,8 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | --- | --- | --- |
 | The real Clerk token against `core/auth.py`, Clerk's sign-in screens in the app, the invitation email call | Tests with locally signed tokens and the documented claims | The owner's Clerk keys exist: sign in, invite a second address, then add a Playwright sign-in test with `@clerk/testing` and set Phase 04 to Done |
 | The CI workflow on GitHub: the API job's database (Phases 03 and 04), the web job's PostgreSQL service, uv, role password and contract check (Phase 05), the end-to-end tests that load the demo company before each run (Phase 06), and the Temporal CLI that the web job installs and the SDK's test server that the API job downloads (Phase 08) | `just ci` runs the same steps locally and passes | The first push |
-| A real AI provider: Claude, OpenAI and Gemini through their SDKs, the model ids and prices in `runtime/registry.py`, and the evals (Phase 09) | Each adapter against the provider's documented wire format; the whole path, worker included, against a local stand-in for the Messages API. `just evals` is skipped without a key | The owner's provider key exists: run a task, then `just evals` |
+| A real AI provider in the app: Claude through the worker and the API; OpenAI and Gemini at all (Phase 09) | `just evals` ran against Claude on 9 December 2026 and all 18 cases pass, three of them with a file (Phase 11). OpenAI and Gemini: each adapter against the provider's documented wire format only. The whole path, worker included, against a local stand-in for the Messages API | A task is run in the app with the real model; keys for the other two providers exist |
+| Files in a real bucket, a real ClamAV daemon, a HEIC photo from a phone (Phase 11) | `S3Storage` against `moto`; the scanner client against a stand-in that speaks clamd's protocol; a generated HEIC file | A staging bucket exists (Phase 18): upload from the browser, which also proves the bucket's CORS rule |
 | A real model in chat: how soon its first words arrive (the target is 2 seconds), and whether it keeps to the chat's rules, such as creating a task only for work (Phase 10) | The adapters' streaming against the documented wire formats; browser, API and SDK against the stand-in, which streams the way the Messages API does | The owner's provider key exists: chat with an agent, then write evals for chat |
 | Temporal Cloud, and a worker restarted by hand in the middle of a run (Phase 08) | Tests against Temporal's test server and the local dev server; a terminated execution is picked up again | A staging environment exists (Phase 18) |
 | Live updates behind a corporate proxy and in the Tauri webview (Phase 07) | The stream is plain HTTP with a ping every 15 seconds; tested in Chromium against the real API | A customer network or the desktop shell (Phase 19) exists to try it in |
@@ -159,7 +161,8 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | Webhook and event triggers (a new email, a file, a sheet row) | 12, 13 |
 | Long-waiting runs need continue-as-new, and changes to the workflow code need replay tests, before real customers have runs that last months | 18 |
 | Finished tasks load a page at a time and long lists are not virtualised | When lists grow |
-| File attachments on tasks and chat messages are names only, so an agent cannot read a document | 11 |
+| Files only arrive when a person attaches them: no email attachments, no watched folders | 12, 13 |
+| Files cannot be searched; a scan longer than 10 pages with no text in it cannot be read; `.xls`, `.doc` and `.msg` are refused; no preview inside the app; no storage quota per company | Open (quota: 15) |
 | Chat has no evals, no `search_activity` tool and no summary of a chat that outgrows what the agent is shown (the newest 40 messages) | Open |
 | An API process that stops loses the chat answers it was writing (they say so and can be asked for again), and nothing limits how many answers are asked for at once | 15 (limits); a queue for answers if deploys make it hurt |
 | Integrations cannot be connected or changed from the app | 12 |

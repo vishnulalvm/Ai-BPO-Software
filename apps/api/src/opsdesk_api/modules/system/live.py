@@ -18,7 +18,7 @@ import json
 import signal
 import threading
 import time
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from types import FrameType
@@ -80,7 +80,7 @@ class Hub:
 
 
 @contextlib.contextmanager
-def closing_on_exit_signals(hub: Hub) -> Iterator[None]:
+def closing_on_exit_signals(*hubs: Hub) -> Iterator[None]:
     """End every stream when the process is told to stop (Ctrl+C, a deploy, a reload in development).
 
     The server finishes open responses before it shuts down, and a stream is a response that does not finish
@@ -94,7 +94,8 @@ def closing_on_exit_signals(hub: Hub) -> Iterator[None]:
     previous: dict[int, Any] = {}
 
     def handle(signum: int, frame: FrameType | None) -> None:
-        loop.call_soon_threadsafe(hub.close)
+        for hub in hubs:
+            loop.call_soon_threadsafe(hub.close)
         before = previous[signum]
         if callable(before):
             before(signum, frame)
@@ -119,10 +120,19 @@ class Relay:
     """
 
     def __init__(
-        self, dsn: str, hub: Hub, *, sweep_seconds: float = 5.0, keep: timedelta = timedelta(hours=24)
+        self,
+        dsn: str,
+        hub: Hub,
+        *,
+        sweep_seconds: float = 5.0,
+        keep: timedelta = timedelta(hours=24),
+        also: Mapping[str, Hub] | None = None,
     ) -> None:
         self.dsn = dsn
         self.hub = hub
+        # Other channels this process listens on, each with the hub whose waiters a notice wakes: the
+        # payload is the id they wait under. (The office computers' polls: ``modules.devices``.)
+        self.also = dict(also or {})
         self.sweep_seconds = sweep_seconds
         self.keep = keep
         self.connected = False
@@ -146,6 +156,10 @@ class Relay:
         with contextlib.suppress(ValueError):  # not from publish_outbox(): anyone may NOTIFY
             self.hub.wake(UUID(payload))
 
+    def _on_other(self, _connection: object, _pid: int, channel: str, payload: str) -> None:
+        with contextlib.suppress(ValueError, KeyError):
+            self.also[channel].wake(UUID(payload))
+
     async def _run(self) -> None:
         delay = 1.0
         while True:
@@ -159,10 +173,14 @@ class Relay:
             try:
                 await connection.add_listener(EVENTS_CHANNEL, self._on_events)
                 await connection.add_listener(OUTBOX_CHANNEL, self._on_outbox)
+                for channel in self.also:
+                    await connection.add_listener(channel, self._on_other)
                 self.connected, delay = True, 1.0
                 # Whatever happened while nobody listened: number it, and let every stream look.
                 self._kick.set()
                 self.hub.wake()
+                for other in self.also.values():
+                    other.wake()
                 await self._work(connection)
             except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError) as error:
                 log.warning("live_relay_disconnected", error=str(error))

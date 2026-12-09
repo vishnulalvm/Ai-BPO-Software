@@ -38,7 +38,7 @@ from opsdesk_api.modules.identity.permissions import Permission, can
 from opsdesk_api.modules.identity.repository import UserRepository
 from opsdesk_api.modules.tasks.enums import EventTone
 
-from .connectors import CONNECTORS, PROVIDER_NAMES, Connector, account_of, provider_of, setup_problem
+from .connectors import BY_COMPUTER, CONNECTORS, PROVIDER_NAMES, Connector, account_of, provider_of, setup_problem
 from .enums import IntegrationKind, IntegrationStatus
 from .models import Integration, IntegrationCredential, TriggerState
 from .oauth import OAuthError, Provider, Tokens, consent_url, exchange, pkce, renew, revoke
@@ -96,6 +96,11 @@ class Connections:
         return setup_problem(self.settings, integration.kind, integration.name)
 
     def _ready(self, integration: Integration) -> tuple[Connector, Provider]:
+        if integration.kind in BY_COMPUTER:
+            raise ConflictError(
+                f"{integration.name} is connected through the office computer, not by signing in. Set the "
+                "computer up under Integrations."
+            )
         problem = self.setup_problem(integration)
         if problem is not None:
             raise ConflictError(problem)
@@ -213,6 +218,10 @@ class Connections:
         """End the connection: the tokens are deleted here, and the provider is told to forget them. The
         integration is saved before the provider is asked, so it is ended here whatever the provider says."""
         integration = await _get(session, context.company_id, integration_id, lock=True)
+        if integration.kind in BY_COMPUTER:
+            raise ConflictError(
+                f"{integration.name} comes with the office computer. Remove the computer to disconnect it."
+            )
         credential = await _credential(session, integration.id, lock=True)
         if credential is None and integration.status is IntegrationStatus.NOT_CONNECTED:
             return integration

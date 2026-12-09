@@ -64,6 +64,16 @@ class Settings(BaseSettings):
     engine_watch_seconds: float = Field(
         default=60, gt=0, description="How often the engine looks into connected accounts for new mail and rows."
     )
+    # The office computer (Opsdesk Connector, Phase 13).
+    device_online_seconds: float = Field(
+        default=90, gt=0, description="A computer that has not asked for work for this long is offline."
+    )
+    device_poll_seconds: float = Field(
+        default=25, ge=0, description="The longest one request of a computer waits for work."
+    )
+    device_answer_seconds: float = Field(
+        default=40, gt=0, description="How long a step waits for the office computer's answer."
+    )
     engine_step_seconds: float | None = Field(
         default=None,
         ge=0,

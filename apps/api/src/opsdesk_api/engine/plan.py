@@ -37,6 +37,7 @@ PACED = frozenset({ACTION, STEP, MESSAGE, NOTIFICATION, LOOP})
 # What a trigger's "Starts when" says, for the two that the engine watches for itself.
 WHEN_MAIL_ARRIVES = "New email arrives"
 WHEN_ROW_IS_ADDED = "New row in a sheet"
+WHEN_FILE_ARRIVES = "New file in folder"
 SAVE_AS_DRAFT = "Save as draft"
 SEND_AFTER_APPROVAL = "Send after approval"
 SEND_RIGHT_AWAY = "Send right away"

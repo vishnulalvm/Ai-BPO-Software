@@ -9,6 +9,7 @@ from opsdesk_api.deps import CompanyContextDep, SessionDep, require
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.permissions import Permission
 
+from .connectors import way_of
 from .models import Integration
 from .repository import IntegrationRepository
 from .schemas import ConnectOut, IntegrationOut
@@ -29,7 +30,9 @@ Connects = Annotated[Connections, Depends(connections)]
 
 def out(integration: Integration, connects: Connections) -> IntegrationOut:
     setup = connects.setup_problem(integration)
-    return IntegrationOut.model_validate(integration).model_copy(update={"connectable": setup is None, "setup": setup})
+    return IntegrationOut.model_validate(integration).model_copy(
+        update={"connectable": setup is None, "setup": setup, "way": way_of(integration.kind)}
+    )
 
 
 @router.get("/integrations")

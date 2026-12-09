@@ -12,6 +12,7 @@ from .modules.ai.models import ModelCall, ProviderKey
 from .modules.approvals.models import Approval, ApprovalRule
 from .modules.chats.models import Chat, ChatMessage
 from .modules.companies.models import Company, CompanySettings, Department
+from .modules.devices.models import Device, DeviceCommand, PairingCode
 from .modules.files.models import Attachment, File
 from .modules.identity.models import Invitation, Membership, User
 from .modules.integrations.models import Integration
@@ -32,6 +33,8 @@ __all__ = [
     "Company",
     "CompanySettings",
     "Department",
+    "Device",
+    "DeviceCommand",
     "EngineStatus",
     "File",
     "IdempotencyKey",
@@ -40,6 +43,7 @@ __all__ = [
     "Membership",
     "ModelCall",
     "OutboxEvent",
+    "PairingCode",
     "ProviderKey",
     "Schedule",
     "Task",

@@ -31,10 +31,8 @@ from uuid import UUID
 
 import sqlalchemy as sa
 import structlog
-from sqlalchemy.dialects.postgresql import insert
 
 from opsdesk_api.core.db import Database, utcnow
-from opsdesk_api.core.errors import AppError
 from opsdesk_api.core.ids import uuid7
 from opsdesk_api.modules.activity.enums import ActivityType
 from opsdesk_api.modules.activity.service import Journal
@@ -42,6 +40,7 @@ from opsdesk_api.modules.agents.repository import AgentRepository
 from opsdesk_api.modules.files.keeper import NotKeptError
 from opsdesk_api.modules.files.models import File
 from opsdesk_api.modules.identity.context import EngineContext
+from opsdesk_api.modules.integrations import arrivals
 from opsdesk_api.modules.integrations.a1 import column_name
 from opsdesk_api.modules.integrations.calls import ApiError
 from opsdesk_api.modules.integrations.enums import IntegrationKind, IntegrationStatus
@@ -50,7 +49,7 @@ from opsdesk_api.modules.integrations.models import TriggerItem, TriggerState
 from opsdesk_api.modules.integrations.service import ConnectionBusyError, NotConnectedError
 from opsdesk_api.modules.integrations.sheets import NotASheetError, Tab, a1, book_id, tab_in
 from opsdesk_api.modules.tasks.enums import EventTone
-from opsdesk_api.modules.tasks.service import NewTask, TaskService
+from opsdesk_api.modules.tasks.service import NewTask
 from opsdesk_api.runtime.connectors import Hands
 
 from .plan import TRIGGER, WHEN_MAIL_ARRIVES, WHEN_ROW_IS_ADDED, compile_plan
@@ -414,34 +413,20 @@ class Watcher:
 
     async def _create(self, company_id: UUID, watch: Watch, external_id: str, new: NewTask, files: list[File]) -> int:
         """Create the task of something that arrived, once. 1 when a task was created."""
-        try:
-            async with self.db.acting_for(company_id) as session:
-                item_id = await session.scalar(
-                    insert(TriggerItem)
-                    .values(id=uuid7(), company_id=company_id, agent_id=watch.agent_id, external_id=external_id)
-                    .on_conflict_do_nothing(index_elements=["agent_id", "external_id"])
-                    .returning(TriggerItem.id)
-                )
-                if item_id is None:  # it has its task: another worker was here first
-                    raise _TakenError
-                task = await TaskService(session, EngineContext(company_id, new.channel)).create(new)
-                await session.execute(sa.update(TriggerItem).where(TriggerItem.id == item_id).values(task_id=task.id))
-        except (_TakenError, AppError) as error:
-            await self.hands.keeper.drop(company_id, [file.id for file in files])
-            if isinstance(error, AppError):
-                # The agent cannot take it (it was switched off a moment ago). Noted, so it is not tried for ever.
-                log.warning("watch_task_refused", company_id=str(company_id), agent=watch.agent, error=str(error))
-                await self._note(company_id, watch, external_id)
-            return 0
-        return 1
+        made = await arrivals.start(
+            self.db,
+            self.hands.keeper,
+            company_id,
+            agent_id=watch.agent_id,
+            agent=watch.agent,
+            external_id=external_id,
+            new=new,
+            files=files,
+        )
+        return 1 if made else 0
 
     async def _note(self, company_id: UUID, watch: Watch, external_id: str) -> None:
-        async with self.db.acting_for(company_id) as session:
-            await session.execute(
-                insert(TriggerItem)
-                .values(id=uuid7(), company_id=company_id, agent_id=watch.agent_id, external_id=external_id)
-                .on_conflict_do_nothing(index_elements=["agent_id", "external_id"])
-            )
+        await arrivals.note(self.db, company_id, watch.agent_id, external_id)
 
     async def _attachments(self, company_id: UUID, mail: Mail) -> tuple[list[File], list[str]]:
         """The message's attachments as files, checked. With them: why each of the others was left out."""
@@ -468,7 +453,3 @@ class Watcher:
                 await keeper.drop(company_id, [file.id for file in files])
                 raise
         return files, left_out
-
-
-class _TakenError(Exception):
-    """The message already has its task."""

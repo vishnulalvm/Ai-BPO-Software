@@ -318,7 +318,7 @@ async def test_integrations_never_include_a_credential(demo: Member) -> None:
 
     assert len(integrations) == 7
     expected = {"id", "kind", "name", "description", "status", "account", "lastSyncAt", "note", "permissions"}
-    assert set(integrations[0]) == expected | {"connectable", "setup"}
+    assert set(integrations[0]) == expected | {"connectable", "setup", "way"}
 
 
 async def test_usage_covers_this_month_against_the_limit(demo: Member) -> None:

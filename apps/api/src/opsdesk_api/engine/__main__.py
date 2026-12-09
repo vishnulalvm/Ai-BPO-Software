@@ -63,6 +63,8 @@ def build(
         # And it looks into the connected accounts: mail that arrived starts the workflows that wait for it.
         watcher=Watcher(db, hands),
         watch_seconds=settings.engine_watch_seconds,
+        # And it notices an office computer that has gone quiet.
+        office=hands.office,
     )
     return worker, dispatcher
 

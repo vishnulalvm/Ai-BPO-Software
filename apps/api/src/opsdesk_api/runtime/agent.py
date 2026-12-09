@@ -258,7 +258,10 @@ def arrived_block(task: Task) -> str:
     source = task.source or {}
     mail = source.get("mail") or {}
     sheet = source.get("sheet") or {}
-    if mail:
+    folder = source.get("folder") or {}
+    if folder:
+        how = f"a file that was put in one of the company's shared folders ({source.get('channel')})"
+    elif mail:
         how = f"an email that arrived in the company's mailbox ({source.get('channel')})"
     elif sheet:
         how = f"a row that was added to one of the company's sheets ({source.get('channel')})"

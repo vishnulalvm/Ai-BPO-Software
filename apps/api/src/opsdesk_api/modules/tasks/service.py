@@ -81,6 +81,7 @@ ORIGIN = {
     "Chat": "Asked for in chat",
     "Gmail": "Arrived by email",
     "Google Sheets": "Added as a row of a sheet",
+    "Local folders": "Arrived in a shared folder",
 }
 
 

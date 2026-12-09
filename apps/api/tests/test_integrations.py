@@ -67,19 +67,20 @@ async def begin(member: Member, google: FakeGoogle, kind: IntegrationKind = GMAI
 async def test_an_integration_says_whether_it_can_be_connected_here(
     demo: Member, app: FastAPI, settings: Settings
 ) -> None:
-    gmail, tally = await integration(demo), await integration(demo, IntegrationKind.TALLY)
+    gmail, erp = await integration(demo), await integration(demo, IntegrationKind.ERP)
 
     assert (gmail["status"], gmail["account"], gmail["connectable"]) == ("not_connected", None, False)
     assert gmail["setup"] == "Opsdesk is not registered with Google on this server yet, so Gmail cannot be connected."
-    assert (tally["connectable"], tally["setup"]) == (False, "Tally cannot be connected from Opsdesk yet.")
+    assert (gmail["way"], erp["way"]) == ("account", None)
+    assert (erp["connectable"], erp["setup"]) == (False, "Generic ERP cannot be connected from Opsdesk yet.")
     refused = await demo.post(f"/integrations/{gmail['id']}/connect", expect=409)
     assert refused["detail"] == gmail["setup"]
 
     connected(app, settings)
 
-    gmail, tally = await integration(demo), await integration(demo, IntegrationKind.TALLY)
-    assert (gmail["connectable"], gmail["setup"], tally["connectable"]) == (True, None, False)
-    assert (await demo.post(f"/integrations/{tally['id']}/connect", expect=409))["detail"] == tally["setup"]
+    gmail, erp = await integration(demo), await integration(demo, IntegrationKind.ERP)
+    assert (gmail["connectable"], gmail["setup"], erp["connectable"]) == (True, None, False)
+    assert (await demo.post(f"/integrations/{erp['id']}/connect", expect=409))["detail"] == erp["setup"]
 
 
 async def test_a_new_company_lists_what_it_can_connect(acme: Member) -> None:
@@ -88,7 +89,9 @@ async def test_a_new_company_lists_what_it_can_connect(acme: Member) -> None:
     assert [(one["kind"], one["status"], one["account"]) for one in listed] == [
         ("gmail", "not_connected", None),
         ("sheets", "not_connected", None),
+        ("folders", "not_connected", None),
         ("excel", "not_connected", None),
+        ("tally", "not_connected", None),
     ]
     assert listed[0]["permissions"][0] == "Read the messages and attachments of this mailbox"
 

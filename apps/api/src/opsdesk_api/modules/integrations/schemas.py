@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from opsdesk_api.core.schemas import ApiModel
@@ -22,6 +23,9 @@ class IntegrationOut(ApiModel):
     # with its provider. When not, ``setup`` says why, in a sentence.
     connectable: bool = False
     setup: str | None = None
+    # How it is connected: "account" (a person signs in at the provider), "computer" (the company's office
+    # computer brings it, see GET /devices), or null when Opsdesk has no connector for it yet.
+    way: Literal["account", "computer"] | None = None
 
 
 class ConnectOut(ApiModel):

@@ -14,11 +14,13 @@ from opsdesk_api.core.config import Settings
 from opsdesk_api.core.db import Database
 from opsdesk_api.core.secrets import Vault
 from opsdesk_api.modules.agents.models import Agent
+from opsdesk_api.modules.devices.service import Office
 from opsdesk_api.modules.files.keeper import Keeper
 from opsdesk_api.modules.files.scanner import scanner_from
 from opsdesk_api.modules.files.service import Intake
 from opsdesk_api.modules.files.storage import Storage
 from opsdesk_api.modules.integrations.calls import Outside
+from opsdesk_api.modules.integrations.connectors import BY_COMPUTER
 from opsdesk_api.modules.integrations.enums import IntegrationKind, IntegrationStatus
 from opsdesk_api.modules.integrations.excel import Excel
 from opsdesk_api.modules.integrations.gmail import Gmail
@@ -27,6 +29,7 @@ from opsdesk_api.modules.integrations.service import Connections
 from opsdesk_api.modules.integrations.sheets import Sheets
 
 from .mail import mail_tools
+from .office import folder_tools
 from .sheets import sheet_tools
 from .tools import Tool
 from .workbooks import workbook_tools
@@ -41,6 +44,8 @@ class Hands:
     sheets: Sheets
     excel: Excel
     keeper: Keeper
+    # The company's office computer: Tally and the shared folders.
+    office: Office
 
     @classmethod
     def of(
@@ -51,6 +56,7 @@ class Hands:
         *,
         connections: Connections | None = None,
         intake: Intake | None = None,
+        office: Office | None = None,
     ) -> "Hands":
         connections = connections or Connections(db, settings, Vault.from_settings(settings))
         outside = Outside(connections)
@@ -61,6 +67,7 @@ class Hands:
             sheets=Sheets(outside, settings),
             excel=Excel(outside, settings),
             keeper=Keeper(db, storage, intake, max_bytes=settings.files_max_bytes),
+            office=office or Office(db, settings),
         )
 
     async def close(self) -> None:
@@ -91,11 +98,16 @@ def _excel(hands: Hands, link: Link, agent: Agent, in_task: bool) -> Sequence[To
     return workbook_tools(hands.excel, account=link.account, agent=agent.name, in_task=in_task)
 
 
+def _folders(hands: Hands, link: Link, agent: Agent, in_task: bool) -> Sequence[Tool]:
+    return folder_tools(hands.office, hands.keeper, account=link.account, agent=agent.name, in_task=in_task)
+
+
 # The tools each kind of connection brings. A kind that is not here has no connector yet.
 CONNECTORS: Mapping[IntegrationKind, Callable[[Hands, Link, Agent, bool], Sequence[Tool]]] = {
     IntegrationKind.GMAIL: _gmail,
     IntegrationKind.SHEETS: _sheets,
     IntegrationKind.EXCEL: _excel,
+    IntegrationKind.FOLDERS: _folders,
 }
 
 # What the agent is told it can do with a connection that works. ``in_task`` picks the sentence.
@@ -124,6 +136,14 @@ WORDS: Mapping[IntegrationKind, tuple[str, str]] = {
         "find_workbooks finds a workbook in the account's OneDrive and read_workbook reads it: read before "
         "you state what a workbook holds. Workbooks are changed in a task, not here.",
     ),
+    IntegrationKind.FOLDERS: (
+        "list_folder lists the files of a shared folder on the office computer, and fetch_folder_file brings "
+        "one to this task's files, where read_file opens it. save_to_folder saves a new text file there: use "
+        "it only where the step asks for it, and say in your answer what you saved and where. You cannot "
+        "change, move or delete a file, and you reach no folder that is not shared.",
+        "list_folder lists the files of a shared folder on the office computer. Files are fetched and saved "
+        "in a task, not here.",
+    ),
 }
 
 
@@ -142,6 +162,9 @@ def _idle(integration: Integration, hands: Hands | None) -> str:
         return "agents cannot work in it from Opsdesk yet"
     if integration.status is IntegrationStatus.NOT_CONNECTED:
         return "it is not connected"
+    if integration.status is IntegrationStatus.ATTENTION and integration.kind in BY_COMPUTER:
+        # The office computer is off or offline, or Tally is closed: someone at the office puts it right.
+        return f"it cannot be reached right now: {integration.note or 'the office computer does not answer'}"
     if integration.status is IntegrationStatus.ATTENTION:
         return "it needs to be connected again"
     return ""

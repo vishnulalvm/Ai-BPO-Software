@@ -28,6 +28,7 @@ from temporalio.client import Client
 from temporalio.service import RPCError, RPCStatusCode
 
 from opsdesk_api.core.db import Database, set_rls_context
+from opsdesk_api.modules.devices.service import Office
 from opsdesk_api.modules.files.janitor import FileJanitor
 from opsdesk_api.modules.identity.context import EngineContext
 from opsdesk_api.modules.tasks.enums import TERMINAL_STATUSES, TaskStatus
@@ -58,6 +59,7 @@ class Dispatcher:
         tidy_seconds: float = 900.0,
         watcher: Watcher | None = None,
         watch_seconds: float = 60.0,
+        office: Office | None = None,
     ) -> None:
         self.db = db
         self.dsn = dsn
@@ -69,6 +71,7 @@ class Dispatcher:
         self.tidy_seconds = tidy_seconds
         self.watcher = watcher
         self.watch_seconds = watch_seconds
+        self.office = office
         self._kick = asyncio.Event()
 
     def _on_notify(self, *_: object) -> None:
@@ -109,6 +112,9 @@ class Dispatcher:
                     pass
                 if time.monotonic() >= next_clock:
                     await self.run_due()
+                    if self.office is not None:
+                        # An office computer that went quiet: its integrations say so.
+                        await self.office.sweep()
                     next_clock = time.monotonic() + self.clock_seconds
                 await self.beat()
                 if self.watcher is not None and time.monotonic() >= next_watch:

@@ -103,6 +103,12 @@ class Keeper:
         keeps it once. Raises ``NotKeptError``.
         """
         name = clean_name(name) or "attachment"
+        have = await self._on_task(company_id, task_id, name, len(data))
+        if have is not None:
+            return have
+        return await self.put(company_id, task_id, await self.bring(company_id, name, data), who=who, source=source)
+
+    async def _on_task(self, company_id: UUID, task_id: UUID, name: str, size: int) -> File | None:
         async with self.db.acting_for(company_id) as session:
             have = await session.scalar(
                 sa.select(File)
@@ -111,20 +117,36 @@ class Keeper:
                     File.company_id == company_id,
                     Attachment.task_id == task_id,
                     File.name == name,
-                    File.size == len(data),
+                    File.size == size,
                     File.status == FileStatus.READY,
                 )
                 .limit(1)
             )
             if have is not None:
                 session.expunge(have)
-                return have
-        file = await self.bring(company_id, name, data)
+            return have
+
+    async def put(self, company_id: UUID, task_id: UUID, file: File, *, who: str, source: str) -> File:
+        """Put a file that was brought in (``bring``) on a task. One of this name and size that is on the
+        task already is that file: the new one is let go. Raises ``NotKeptError``."""
+        have = await self._on_task(company_id, task_id, file.name, file.size)
+        if have is not None and have.id != file.id:
+            await self.drop(company_id, [file.id])
+            return have
         try:
             async with self.db.acting_for(company_id) as session:
                 tasks = TaskService(session, EngineContext(company_id, who))
-                await tasks.take(task_id, file, f"{who} saved “{name}” from {source}")
+                await tasks.take(task_id, file, f"{who} saved “{file.name}” from {source}")
         except AppError as error:
             await self.drop(company_id, [file.id])
-            raise NotKeptError(f"“{name}” was not saved: {error.detail}") from error
+            raise NotKeptError(f"“{file.name}” was not saved: {error.detail}") from error
         return file
+
+    async def brought(self, company_id: UUID, file_id: UUID) -> File | None:
+        """A file that ``bring`` kept, by its id."""
+        async with self.db.acting_for(company_id) as session:
+            file = await session.get(File, file_id)
+            if file is None or file.company_id != company_id or file.status is not FileStatus.READY:
+                return None
+            session.expunge(file)
+            return file

@@ -182,8 +182,42 @@ def provider_of(settings: Settings, key: str) -> Provider | None:
     return None
 
 
+# The kinds that are not an account at a provider: the company's office computer brings them, once Opsdesk
+# Connector runs there and is paired (``modules.devices``).
+BY_COMPUTER: dict[IntegrationKind, tuple[str, str, tuple[str, ...]]] = {
+    IntegrationKind.TALLY: (
+        "Tally",
+        "Look up ledgers, vouchers and stock in the company's books, and post vouchers after approval.",
+        (
+            "Read ledgers, vouchers and stock items of the company that is open in Tally",
+            "Post purchase, sales, payment, receipt and journal vouchers",
+            "Nothing in Tally is changed or deleted, and no other company's books are opened",
+        ),
+    ),
+    IntegrationKind.FOLDERS: (
+        "Local folders",
+        "Take in files that are put in the office's shared folders, and save files there.",
+        (
+            "Read the files in the folders that were shared at the office computer",
+            "Save new files in those folders",
+            "No other folder is opened, and no file is changed or deleted",
+        ),
+    ),
+}
+
+
+def way_of(kind: IntegrationKind) -> str | None:
+    """How this kind is connected: by signing in to an "account", through the office "computer", or not
+    at all yet (None)."""
+    if kind in BY_COMPUTER:
+        return "computer"
+    return "account" if kind in CONNECTORS else None
+
+
 def setup_problem(settings: Settings, kind: IntegrationKind, name: str) -> str | None:
     """Why this kind cannot be connected on this server, as a sentence. None: it can."""
+    if kind in BY_COMPUTER:
+        return None
     connector = CONNECTORS.get(kind)
     if connector is None:
         return f"{name} cannot be connected from Opsdesk yet."
@@ -195,17 +229,22 @@ def setup_problem(settings: Settings, kind: IntegrationKind, name: str) -> str |
 
 def unconnected(company_id: UUID) -> list[Integration]:
     """What a new company can connect: one integration per connector, not connected."""
+    accounts = [
+        (connector.kind, connector.name, connector.description, connector.permissions)
+        for connector in CONNECTORS.values()
+    ]
+    computer = [(kind, *words) for kind, words in BY_COMPUTER.items()]
     return [
         Integration(
             id=uuid7(),
             company_id=company_id,
-            kind=connector.kind,
-            name=connector.name,
-            description=connector.description,
+            kind=kind,
+            name=name,
+            description=description,
             status=IntegrationStatus.NOT_CONNECTED,
-            permissions=list(connector.permissions),
+            permissions=list(permissions),
         )
-        for connector in CONNECTORS.values()
+        for kind, name, description, permissions in [*accounts, *computer]
     ]
 
 

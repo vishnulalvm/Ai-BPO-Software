@@ -18,6 +18,8 @@ from .core.logging import configure_logging
 from .core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
 from .core.secrets import Vault
 from .modules.chats.replies import Replies
+from .modules.devices.arrivals import Arrivals
+from .modules.devices.service import DEVICES_CHANNEL, Office
 from .modules.files.scanner import scanner_from
 from .modules.files.service import Intake
 from .modules.files.storage import storage_from
@@ -33,7 +35,7 @@ API_PREFIX = "/api"
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     relay: Relay = app.state.relay
     relay.start()
-    with closing_on_exit_signals(app.state.hub):
+    with closing_on_exit_signals(app.state.hub, app.state.office.hub):
         yield
     # Before the database goes: answers that are being written end as failed and say so.
     await app.state.replies.close()
@@ -65,11 +67,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     add_readiness_check(app, "database", app.state.db.ping)
     # Live updates: the hub holds this process's open streams, the relay feeds it from PostgreSQL.
     app.state.hub = Hub()
+    # The office computer (Opsdesk Connector): it asks for work and waits here until there is some. The
+    # same relay wakes its waiting request when a command was written for it.
+    app.state.office = Office(app.state.db, settings)
     app.state.relay = Relay(
         settings.listen_database_url,
         app.state.hub,
         sweep_seconds=settings.live_sweep_seconds,
         keep=timedelta(hours=settings.live_keep_hours),
+        also={DEVICES_CHANNEL: app.state.office.hub},
     )
     app.state.token_verifier = TokenVerifier.from_settings(settings)
     app.state.invitation_mailer = invitation_mailer(settings)
@@ -86,8 +92,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # a second or two, and what takes long becomes a task for the worker.
     # What agents reach outside Opsdesk when they answer in a chat: the same connections, the same file check.
     app.state.hands = Hands.of(
-        app.state.db, settings, app.state.storage, connections=app.state.connections, intake=app.state.intake
+        app.state.db,
+        settings,
+        app.state.storage,
+        connections=app.state.connections,
+        intake=app.state.intake,
+        office=app.state.office,
     )
+    # A file the office computer finds in a watched folder becomes a task.
+    app.state.arrivals = Arrivals(app.state.db, app.state.hands.keeper)
     app.state.replies = Replies(app.state.db, settings, storage=app.state.storage, hands=app.state.hands)
 
     # Starlette runs the last-added middleware first: request context wraps CORS and everything else.

@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { attach, invoice } from "./files";
 
 /** How long a run of a few steps may take: the worker gives each working step a second (see `workerEnv`). */
 const RUN = { timeout: 20_000 };
@@ -118,4 +120,63 @@ test("work asked for in chat becomes a task: the agent says so, and the board in
   const drawer = mine.getByRole("dialog", { name: new RegExp(text) });
   await expect(drawer.getByText(/Task created by Meera/)).toBeVisible();
   await expect(drawer.getByText("Task completed")).toBeVisible(RUN);
+});
+
+test("an invoice sent in chat becomes a task with the file, and the task shows what the agent read in it", async ({ page }) => {
+  const sent = invoice(Date.now());
+  const text = `Please post this invoice ${sent.number}`;
+  await page.goto("/#/chat");
+  await page.getByRole("group", { name: "Send to" }).getByRole("button", { name: "Sales Operations Agent" }).click();
+
+  await attach(page.locator('input[type="file"]'), sent.file);
+  await page.getByLabel("Message to your agents").fill(text);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+
+  // The stand-in model creates the task with the message's file (e2e/model.mjs).
+  await expect(page.getByText(/I created task [A-Z]+-\d+ for this\./)).toBeVisible(RUN);
+  await page.getByRole("button", { name: new RegExp(`^${text}`) }).click();
+  const drawer = page.getByRole("dialog", { name: new RegExp(text) });
+
+  // The task has the file, and the agent opened it: what it read is on the task.
+  await expect(drawer.getByRole("button", { name: new RegExp(`^${sent.file.name}`) })).toBeVisible();
+  await expect(drawer.getByText(`Opened “${sent.file.name}” and read invoice ${sent.number}.`)).toBeVisible(RUN);
+  await expect(drawer.getByText("Invoice number")).toBeVisible();
+  await expect(drawer.getByText(sent.number, { exact: true })).toBeVisible();
+  await expect(drawer.getByText(sent.total, { exact: true })).toBeVisible();
+  await expect(drawer.getByText("Task completed")).toBeVisible(RUN);
+
+  // Saved: a fresh page has the task with its file, and the file comes back as it was sent.
+  await page.goto("/#/board");
+  await page.reload();
+  await page.getByRole("button", { name: /^Completed \d+$/ }).click();
+  const again = await openTask(page, text);
+  const download = page.waitForEvent("download");
+  await again.getByRole("button", { name: `Download ${sent.file.name}` }).click();
+  const path = await (await download).path();
+  expect(readFileSync(path).equals(sent.file.buffer)).toBe(true);
+});
+
+test("a file attached to a new task is on the task, and can be taken off again", async ({ browser }) => {
+  const sent = invoice(Date.now());
+  const title = `Check this invoice ${sent.number}`;
+  const page = await openBoard(browser);
+
+  await page.getByRole("button", { name: "New task" }).click();
+  const form = page.getByRole("dialog", { name: "Add a task" });
+  await form.getByLabel("What should the agent do?").fill(title);
+  // The Accounts Agent stops for a person, so the task is still open when the file is taken off.
+  await form.getByLabel("Agent", { exact: true }).selectOption({ label: "Accounts Agent" });
+  await attach(form.getByLabel("Files for the task"), sent.file, form);
+  await form.getByRole("button", { name: "Add task" }).click();
+  await expect(page.getByText(`Task added to the queue: ${title}`)).toBeVisible();
+
+  const drawer = await openTask(page, title);
+  await expect(drawer.getByRole("button", { name: new RegExp(`^${sent.file.name}`) })).toBeVisible();
+  await expect(drawer.getByText(`Opened “${sent.file.name}” and read invoice ${sent.number}.`)).toBeVisible(RUN);
+  await expect(drawer.getByRole("region", { name: "Approval request" })).toBeVisible(RUN);
+
+  await drawer.getByRole("button", { name: `Remove ${sent.file.name}` }).click();
+
+  await expect(drawer.getByRole("button", { name: new RegExp(`^${sent.file.name}`) })).toBeHidden();
+  await expect(drawer.getByText(`Meera Kulkarni removed “${sent.file.name}”`)).toBeVisible();
 });

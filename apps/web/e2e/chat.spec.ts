@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { attach, invoice } from "./files";
 
 /**
  * Agents answer through the stand-in model (e2e/model.mjs), which the API reaches the way it reaches Claude.
@@ -56,6 +57,40 @@ test("an answer can be stopped while it is written, and asked for again", async 
 
   await expect(page.getByText(/nineteen twenty$/)).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("You stopped this answer.")).toBeHidden();
+});
+
+test("a file is uploaded with a message, the agent opens it, and it can be downloaded again", async ({ page }) => {
+  const sent = invoice(Date.now());
+  await page.goto("/#/chat");
+  await page.getByRole("group", { name: "Send to" }).getByRole("button").first().click();
+
+  // The file goes to the server as soon as it is picked.
+  await attach(page.locator('input[type="file"]'), sent.file);
+  await page.getByLabel("Message to your agents").fill("Which invoice is this?");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+
+  // The stand-in model opens the file, and says what the API handed it: the PDF itself.
+  await expect(page.getByText(`It is invoice ${sent.number}, with a total of ${sent.total}.`)).toBeVisible({ timeout: 15_000 });
+
+  // The message keeps its file, also for the server.
+  await page.reload();
+  await expect(page.getByRole("button", { name: new RegExp(`^${sent.file.name}`) })).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: `Download ${sent.file.name}` }).click();
+  expect((await download).suggestedFilename()).toBe(sent.file.name);
+});
+
+test("a file that is not what its name says is not attached, and the reason is given", async ({ page }) => {
+  await page.goto("/#/chat");
+
+  await page
+    .locator('input[type="file"]')
+    .setInputFiles({ name: "statement.pdf", mimeType: "application/pdf", buffer: Buffer.from("Not a PDF at all.") });
+
+  // The server looked inside it.
+  await expect(page.getByRole("alert").getByText("“statement.pdf” is not a PDF, although its name says so.")).toBeVisible();
+  await page.getByRole("button", { name: "Dismiss statement.pdf" }).click();
+  await expect(page.getByRole("alert")).toBeHidden();
 });
 
 test("a chat can be renamed in the list", async ({ page }) => {

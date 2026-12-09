@@ -17,6 +17,7 @@ import { Modal } from "./ui/Overlay";
 type RepeatChoice = "none" | RepeatEvery;
 
 const MAX_FILES = 10;
+const WAIT = "Wait until your files are uploaded, then add the task.";
 
 const REPEAT_OPTIONS: { value: RepeatChoice; label: string }[] = [
   { value: "none", label: "Once" },
@@ -45,12 +46,14 @@ export function NewTaskModal({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   /** Why the server refused, in its words. The form stays as typed. */
-  const [refusal, setRefusal] = useState("");
+  const [refused, setRefusal] = useState("");
   const [route, setRoute] = useState<string[]>([]);
   const files = useUploads(MAX_FILES);
   const canAttach = useCan("files.add");
   const fileInput = useRef<HTMLInputElement>(null);
   const [fileHint, setFileHint] = useState("");
+  // Asked to wait for the files: once they are there, there is nothing left to say.
+  const refusal = refused === WAIT && !files.busy ? "" : refused;
   const allAgents = useStore((s) => s.agents);
   const chain = route.filter((id) => id !== agent);
   // What the chosen agent's own workflow would do if no chain is picked here.
@@ -76,7 +79,7 @@ export function NewTaskModal({
       return;
     }
     if (!rule && files.busy) {
-      setRefusal("Wait until your files are uploaded, then add the task.");
+      setRefusal(WAIT);
       return;
     }
     if (!rule && files.failed) {
@@ -146,7 +149,7 @@ export function NewTaskModal({
           {(id) => <Textarea id={id} value={description} onChange={(e) => setDescription(e.target.value)} />}
         </Field>
         {!rule && canAttach && (
-          <div className="sm:col-span-2">
+          <div className="min-w-0 sm:col-span-2">
             <p className="text-label text-ink">
               Files <span className="font-normal text-ink-2">(optional)</span>
             </p>

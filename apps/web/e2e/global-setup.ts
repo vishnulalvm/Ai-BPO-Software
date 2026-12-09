@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { API_URL, apiEnv } from "./env";
+import { API_URL, FILES_DIR, apiEnv } from "./env";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -24,6 +26,11 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, sec
  * (each waits for approval or is finished), so the numbers on screen change only through what a test does.
  */
 export default async function globalSetup() {
+  // The files of the run before belong to a company that is loaded anew below. The key the addresses are
+  // signed with stays: an API left running by an earlier run still holds it.
+  if (existsSync(FILES_DIR)) {
+    for (const name of readdirSync(FILES_DIR)) if (name !== ".key") rmSync(join(FILES_DIR, name), { recursive: true, force: true });
+  }
   execFileSync("uv", ["run", "python", "-m", "opsdesk_api.seed", "--reset"], {
     cwd: fileURLToPath(new URL("../../api", import.meta.url)),
     env: { ...process.env, ...apiEnv },

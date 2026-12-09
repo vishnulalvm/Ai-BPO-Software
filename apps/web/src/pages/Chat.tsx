@@ -35,6 +35,7 @@ import type { Agent, Chat, ChatMessage } from "../types";
 
 const MAX_FILES = 10;
 const TITLE_MAX = 80;
+const WAIT = "Wait until your files are uploaded, then send.";
 
 /* ---------- Sidebar ---------- */
 
@@ -259,7 +260,7 @@ function Composer({
   const files = useUploads(MAX_FILES);
   const canAttach = useCan("files.add");
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [hint, setHint] = useState("");
+  const [said, setHint] = useState("");
   const [dragging, setDragging] = useState(false);
   const [mode, setMode] = useState<"each" | "relay">("each");
   const [sending, setSending] = useState(false);
@@ -277,13 +278,15 @@ function Composer({
   // Each file starts uploading as it is added, so sending does not wait for it.
   const addFiles = (list: FileList | null) => setHint(files.add(list) ?? "");
 
+  // Asked to wait for the files: once they are there, there is nothing left to say.
+  const hint = said === WAIT && !files.busy ? "" : said;
   const something = text.trim().length > 0 || files.ready.length > 0;
   const canSend = something && selected.length > 0 && !sending && !files.busy && !files.failed;
 
   const submit = async () => {
     if (sending || !something) return;
     if (files.busy) {
-      setHint("Wait until your files are uploaded, then send.");
+      setHint(WAIT);
       return;
     }
     if (files.failed) {

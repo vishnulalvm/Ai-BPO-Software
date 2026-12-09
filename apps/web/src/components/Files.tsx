@@ -167,7 +167,8 @@ export function FileCard({ file, onRemove, removing }: { file: Attachment; onRem
 
 export function FileCards({ files, align = "start" }: { files: Attachment[]; align?: "start" | "end" }) {
   return (
-    <ul className={cn("flex flex-wrap gap-1.5", align === "end" && "justify-end")}>
+    // As wide as its column and no wider: a long name is cut short, not pushed off the screen.
+    <ul className={cn("flex w-full flex-wrap gap-1.5", align === "end" && "justify-end")}>
       {files.map((file) => (
         <li key={file.id} className="max-w-full min-w-0">
           <FileCard file={file} />

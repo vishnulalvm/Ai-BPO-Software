@@ -8,6 +8,10 @@
  * A step of a task is asked for in one piece. An answer in a chat is asked for as a stream (`stream: true`)
  * and is sent the way the real API sends it, as server-sent events. What the stand-in does in a chat follows
  * from the person's message alone (see `chatAnswer`).
+ *
+ * Files: the stand-in opens an attached file with `read_file`, as a model would, and reads what Opsdesk then
+ * hands it. From a PDF it takes the lines "Invoice No: …" and "Total: …" (the tests' own PDFs, e2e/files.ts,
+ * keep their text unpacked, so no PDF reader is needed here).
  */
 import { createServer } from "node:http";
 
@@ -15,6 +19,39 @@ const PORT = Number(process.argv[2] ?? 8012);
 /** Keys this stand-in accepts: the server's own, and the one a test saves for the company. */
 const KEYS = /^Bearer (e2e-platform-key|sk-e2e-[\w-]+)$/;
 
+/** The names in a list of files as Opsdesk writes one: “invoice.pdf” (PDF, 1 page, 2 KB). */
+const fileNames = (text) => [...text.matchAll(/“([^”]+)” \((?!no longer kept)/g)].map((match) => match[1]);
+
+/** What the model was given since it last spoke: the results of its tools, and the files it opened. */
+function given(body) {
+  const from = body.messages.findLastIndex((message) => message.role === "assistant") + 1;
+  const blocks = from ? body.messages.slice(from).flatMap((message) => (Array.isArray(message.content) ? message.content : [])) : [];
+  return {
+    // In a chat the turns before the person's newest message end with an answer too: only results count.
+    asked: blocks.some((block) => block.type === "tool_result"),
+    told: blocks.map((block) => (block.type === "tool_result" && typeof block.content === "string" ? block.content : "")).join("\n"),
+    documents: blocks.filter((block) => block.type === "document"),
+  };
+}
+
+/** The invoice number and the total in what was opened: a PDF as it is, or a file's text. */
+function invoiceIn({ told, documents }) {
+  const pages = documents.map((block) =>
+    [
+      ...Buffer.from(block.source.data, "base64")
+        .toString("latin1")
+        .matchAll(/\((.*?)\) Tj/g),
+    ]
+      .map((match) => match[1])
+      .join("\n"),
+  );
+  const text = [...pages, told].join("\n");
+  return { number: /^Invoice No: (.+)$/m.exec(text)?.[1], total: /^Total: (.+)$/m.exec(text)?.[1] };
+}
+
+const toolUse = (name, input) => ({ type: "tool_use", id: `toolu_e2e_${Date.now()}`, name, input });
+
+/** One answer of a step: a call of a tool, or the step's result as `{ json }`. */
 function answerTo(body) {
   const said = body.messages
     .filter((message) => message.role === "user" && typeof message.content === "string")
@@ -22,6 +59,30 @@ function answerTo(body) {
     .join("\n");
   const shape = body.output_config?.format?.schema?.properties ?? {};
   const title = /^Title: (.*)$/m.exec(said)?.[1] ?? "the task";
+  const name = fileNames(/^Files attached to the task:\n((?:- .*\n?)+)/m.exec(said)?.[1] ?? "")[0];
+  const opened = given(body);
+  // The first step of a task with a file opens it. Later steps work from what that one found.
+  if (shape.fields && name && !opened.asked && !said.includes("Invoice number: ")) {
+    return { tool: toolUse("read_file", { name, part: 1 }) };
+  }
+  return { json: stepResult(said, shape, title, name, opened) };
+}
+
+function stepResult(said, shape, title, name, opened) {
+  if (opened.asked) {
+    const { number, total } = invoiceIn(opened);
+    if (!number) return { done: false, summary: `Could not find an invoice number in “${name}”.`, result: null, fields: [], check: null };
+    return {
+      done: true,
+      summary: `Opened “${name}” and read invoice ${number}.`,
+      result: `The stand-in model read invoice ${number} from “${name}”.`,
+      fields: [
+        { label: "Invoice number", value: number },
+        { label: "Total", value: total ?? "not stated" },
+      ],
+      check: null,
+    };
+  }
   // A condition: the first way out, which in the standard workflow leads to a person.
   if (shape.answer) return { answer: shape.answer.enum[0], reason: "The stand-in model sends every task to a person." };
   if (shape.body) {
@@ -52,24 +113,30 @@ const NUMBERS =
 
 /**
  * What an agent does in a chat:
- * - "Please …" is work: it creates a task with the message as its title, and then says so.
+ * - "Please …" is work: it creates a task with the message as its title and the message's files, and then says so.
+ * - any other message that came with a file: it opens the first file and says which invoice it is.
  * - "… slowly …" is answered a word at a time, slowly enough for a test to stop it.
  * - anything else is answered at once.
  */
 function chatAnswer(body) {
-  const last = body.messages.at(-1);
-  if (Array.isArray(last.content)) {
-    // Its tools have run. What they gave is the content of the results.
-    const told = last.content.map((block) => (typeof block.content === "string" ? block.content : "")).join("\n");
-    const ref = /Created task (\S+)/.exec(told)?.[1];
-    return { text: ref ? `I created task ${ref} for this. I am the **stand-in model** of the tests.` : "The task was not created." };
+  const opened = given(body);
+  if (opened.asked) {
+    // Its tools have run.
+    const ref = /Created task (\S+)/.exec(opened.told)?.[1];
+    if (ref) return { text: `I created task ${ref} for this. I am the **stand-in model** of the tests.` };
+    const { number, total } = invoiceIn(opened);
+    if (number) return { text: `I opened the file. It is invoice **${number}**, with a total of ${total ?? "nothing stated"}.` };
+    return { text: `The stand-in model's tool answered: ${opened.told.trim() || "nothing"}` };
   }
-  // What the person wrote is the last thing in <task> tags.
-  const asked = [...String(last.content).matchAll(/<task>\n([\s\S]*?)\n<\/task>/g)].at(-1)?.[1] ?? "";
+  // What the person wrote is the last thing in <task> tags, and the files it came with are named before it.
+  const last = String(body.messages.at(-1).content);
+  const asked = [...last.matchAll(/<task>\n([\s\S]*?)\n<\/task>/g)].at(-1)?.[1] ?? "";
+  const files = fileNames(/^Note from Opsdesk: the message came with these files: (.*)$/m.exec(last)?.[1] ?? "");
   if (/^please\b/i.test(asked)) {
     const title = asked.split("\n")[0].slice(0, 80);
-    return { tool: { name: "create_task", input: { title, description: asked, priority: "medium" } } };
+    return { tool: { name: "create_task", input: { title, description: asked, priority: "medium", files } } };
   }
+  if (files.length) return { tool: { name: "read_file", input: { name: files[0], part: 1 } } };
   if (/slowly/i.test(asked)) return { text: NUMBERS, gap: 150 };
   return { text: `This is the **stand-in model** of the tests. You wrote: “${asked}”` };
 }
@@ -122,13 +189,14 @@ createServer((request, response) => {
     }
     const body = JSON.parse(raw);
     if (body.stream) return void stream(response, body, chatAnswer(body));
+    const { tool, json } = answerTo(body);
     send(response, 200, {
       id: `msg_e2e_${Date.now()}`,
       type: "message",
       role: "assistant",
       model: body.model,
-      content: [{ type: "text", text: JSON.stringify(answerTo(body)) }],
-      stop_reason: "end_turn",
+      content: [tool ?? { type: "text", text: JSON.stringify(json) }],
+      stop_reason: tool ? "tool_use" : "end_turn",
       stop_sequence: null,
       usage: { input_tokens: 1200, output_tokens: 150 },
     });

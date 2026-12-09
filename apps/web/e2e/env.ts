@@ -1,3 +1,6 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 export const WEB_PORT = 4173;
 // Not 8000: a developer's own `just api` keeps running, on its own database.
 export const API_PORT = 8010;
@@ -6,6 +9,8 @@ export const API_URL = `http://localhost:${API_PORT}`;
 export const TEMPORAL_PORT = 7243;
 // A stand-in for the AI provider (e2e/model.mjs). No test reaches a real one.
 export const MODEL_PORT = 8012;
+// Where the API under test keeps uploaded files, and the worker reads them. Not a developer's own `.files`.
+export const FILES_DIR = join(tmpdir(), "opsdesk-e2e-files");
 
 /**
  * The tests run against the real API and a database of their own (`opsdesk_e2e`, made by `just db-create`).
@@ -28,6 +33,10 @@ export const apiEnv = {
   OPSDESK_GEMINI_API_KEY: "",
   OPSDESK_AI_BASE_URLS: JSON.stringify({ claude: `http://localhost:${MODEL_PORT}` }),
   OPSDESK_AI_MODELS: "{}",
+  // A folder, also when a developer's own apps/api/.env names a bucket. No virus scanner either.
+  OPSDESK_FILES_DIR: FILES_DIR,
+  OPSDESK_FILES_BUCKET: "",
+  OPSDESK_CLAMAV_ADDRESS: "",
 };
 
 /** The worker that runs the tasks: the same settings as the API, and where Temporal is. */

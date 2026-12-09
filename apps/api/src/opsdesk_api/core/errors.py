@@ -58,6 +58,12 @@ class ForbiddenError(AppError):
     status, code, title = 403, "forbidden", "Forbidden"
 
 
+class UnavailableError(AppError):
+    """Something this request needs is not answering right now. Trying again later can help."""
+
+    status, code, title = 503, "unavailable", "Unavailable"
+
+
 def problem(
     *,
     status: int,

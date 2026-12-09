@@ -344,6 +344,7 @@ def test_command_refuses_to_run_when_deployed(
         database_url="postgresql+asyncpg://db.internal/opsdesk",
         auth_issuer="https://clerk.example.com",
         secrets_key=Fernet.generate_key().decode(),
+        files_bucket="opsdesk-files",
         _env_file=None,
     )
     monkeypatch.setattr(cli, "get_settings", lambda: deployed)

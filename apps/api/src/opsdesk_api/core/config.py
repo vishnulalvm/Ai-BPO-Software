@@ -1,6 +1,7 @@
 """Typed settings read from environment variables (prefix ``OPSDESK_``) and an optional ``.env`` file."""
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal, Self
 
 from pydantic import Field, SecretStr, model_validator
@@ -100,6 +101,30 @@ class Settings(BaseSettings):
         description="Rupees per US dollar, to show what model usage cost. Providers price in dollars.",
     )
 
+    # Files people attach. They are kept in a bucket of an S3-compatible store, or, when none is named, in
+    # a folder on this machine (development and tests only).
+    files_dir: Path = Field(default=Path(".files"), description="The folder, when no bucket is named.")
+    files_bucket: str | None = Field(default=None, description="Required in staging and production.")
+    files_region: str | None = Field(default=None, description="For example ap-south-1.")
+    files_endpoint_url: str | None = Field(
+        default=None, description="For a store that is not AWS S3, such as Cloudflare R2 or MinIO."
+    )
+    # Both secrets. Leave them out where the machine has a role that may use the bucket.
+    files_access_key: SecretStr | None = None
+    files_secret_key: SecretStr | None = None
+    files_max_mb: int = Field(default=25, ge=1, le=100, description="The largest file a person may attach.")
+    files_check_seconds: float = Field(
+        default=60, gt=0, description="How long reading one uploaded file may take before it is refused."
+    )
+    files_tidy_seconds: float = Field(
+        default=900, gt=0, description="How often the worker removes files that are no longer kept."
+    )
+    clamav_address: str | None = Field(
+        default=None,
+        description="host:port of a ClamAV daemon (clamd). Every uploaded file is scanned there before it "
+        "is used. Without it files are not scanned.",
+    )
+
     # Sign-in (Clerk, or any OIDC provider that signs RS256 tokens and publishes a JWKS).
     auth_issuer: str | None = Field(
         default=None, description="The token issuer. For Clerk: the Frontend API URL, e.g. https://x.clerk.accounts.dev"
@@ -117,6 +142,10 @@ class Settings(BaseSettings):
         description="Local development without an identity provider: every request with no token acts as the "
         "person with this email. Refused outside the local and test environments.",
     )
+
+    @property
+    def files_max_bytes(self) -> int:
+        return self.files_max_mb * 1024 * 1024
 
     @property
     def docs_enabled(self) -> bool:
@@ -171,6 +200,10 @@ class Settings(BaseSettings):
             raise ValueError("OPSDESK_AUTH_ISSUER must be set in staging and production")
         if self.env in ("staging", "production") and self.secrets_key is None:
             raise ValueError("OPSDESK_SECRETS_KEY must be set in staging and production")
+        if self.env in ("staging", "production") and not self.files_bucket:
+            raise ValueError("OPSDESK_FILES_BUCKET must be set in staging and production")
+        if self.clamav_address and not self.clamav_address.rpartition(":")[2].isdigit():
+            raise ValueError("OPSDESK_CLAMAV_ADDRESS must be host:port, for example localhost:3310")
         for name in self.ai_base_urls:
             if name not in AI_PROVIDERS:
                 raise ValueError(f'OPSDESK_AI_BASE_URLS: "{name}" is not a provider. Use claude, openai or gemini.')

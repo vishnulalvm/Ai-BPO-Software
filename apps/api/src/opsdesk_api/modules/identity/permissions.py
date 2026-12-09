@@ -12,6 +12,7 @@ class Permission(StrEnum):
     TASKS_CREATE = "tasks.create"
     TASKS_MANAGE = "tasks.manage"  # pause, resume, retry, cancel, hand off
     CHAT_USE = "chat.use"
+    FILES_ADD = "files.add"  # upload a file, for a task or a chat message
     SCHEDULES_MANAGE = "schedules.manage"
     APPROVALS_DECIDE = "approvals.decide"
     AGENTS_EDIT = "agents.edit"
@@ -23,7 +24,13 @@ class Permission(StrEnum):
 
 
 _OPERATOR = frozenset(
-    {Permission.TASKS_CREATE, Permission.TASKS_MANAGE, Permission.CHAT_USE, Permission.SCHEDULES_MANAGE}
+    {
+        Permission.TASKS_CREATE,
+        Permission.TASKS_MANAGE,
+        Permission.CHAT_USE,
+        Permission.FILES_ADD,
+        Permission.SCHEDULES_MANAGE,
+    }
 )
 _MANAGER = _OPERATOR | {Permission.APPROVALS_DECIDE}
 _ADMIN = _MANAGER | {

@@ -19,6 +19,12 @@ dependencies = [
     "openai>=2.0",
     "google-genai>=1.0",
     "cryptography>=44",
+    "pypdf>=5",
+    "openpyxl>=3.1",
+    "python-docx>=1.1",
+    "pillow>=11",
+    "pillow-heif>=0.20",
+    "boto3>=1.35",
 ]
 
 [build-system]

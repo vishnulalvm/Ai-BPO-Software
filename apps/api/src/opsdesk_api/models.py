@@ -12,6 +12,7 @@ from .modules.ai.models import ModelCall, ProviderKey
 from .modules.approvals.models import Approval, ApprovalRule
 from .modules.chats.models import Chat, ChatMessage
 from .modules.companies.models import Company, CompanySettings, Department
+from .modules.files.models import Attachment, File
 from .modules.identity.models import Invitation, Membership, User
 from .modules.integrations.models import Integration
 from .modules.system.models import EngineStatus, IdempotencyKey, OutboxEvent
@@ -24,6 +25,7 @@ __all__ = [
     "AgentTool",
     "Approval",
     "ApprovalRule",
+    "Attachment",
     "Base",
     "Chat",
     "ChatMessage",
@@ -31,6 +33,7 @@ __all__ = [
     "CompanySettings",
     "Department",
     "EngineStatus",
+    "File",
     "IdempotencyKey",
     "Integration",
     "Invitation",

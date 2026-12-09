@@ -18,6 +18,7 @@ Revises: 0013
 Create Date: 2026-12-09 21:00:00
 """
 
+import json
 from collections.abc import Sequence
 
 import sqlalchemy as sa
@@ -32,6 +33,29 @@ depends_on: str | Sequence[str] | None = None
 APP_ROLE = "opsdesk_app"
 TABLES = ("devices", "pairing_codes", "device_commands")
 FUNCTIONS = ("device_of_token(text)", "take_pairing_code(text)", "device_companies()")
+# What reaches a company through its office computer, as the connectors describe it today.
+BY_COMPUTER = (
+    (
+        "tally",
+        "Tally",
+        "Look up ledgers, vouchers and stock in the company's books, and post vouchers after approval.",
+        [
+            "Read ledgers, vouchers and stock items of the company that is open in Tally",
+            "Post purchase, sales, payment, receipt and journal vouchers",
+            "Nothing in Tally is changed or deleted, and no other company's books are opened",
+        ],
+    ),
+    (
+        "folders",
+        "Local folders",
+        "Take in files that are put in the office's shared folders, and save files there.",
+        [
+            "Read the files in the folders that were shared at the office computer",
+            "Save new files in those folders",
+            "No other folder is opened, and no file is changed or deleted",
+        ],
+    ),
+)
 
 
 def upgrade() -> None:
@@ -155,8 +179,37 @@ def upgrade() -> None:
         op.execute(f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC")
         op.execute(f"GRANT EXECUTE ON FUNCTION {signature} TO {APP_ROLE}")
 
+    # Tally and the local folders were labels until now. From here on they are connected exactly while a
+    # paired computer says so, and no company has one yet.
+    for kind, name, description, permissions in BY_COMPUTER:
+        row = {"kind": kind, "name": name, "description": description, "permissions": json.dumps(permissions)}
+        op.execute(
+            sa.text(
+                """
+                UPDATE integrations
+                SET status = 'not_connected', account = NULL, last_sync_at = NULL, note = NULL,
+                    name = :name, description = :description, permissions = CAST(:permissions AS jsonb)
+                WHERE kind = :kind
+                """
+            ).bindparams(**row)
+        )
+        op.execute(
+            sa.text(
+                """
+                INSERT INTO integrations (id, company_id, kind, name, description, status, permissions)
+                SELECT gen_random_uuid(), company.id, :kind, :name, :description, 'not_connected',
+                       CAST(:permissions AS jsonb)
+                FROM companies AS company
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM integrations AS i WHERE i.company_id = company.id AND i.kind = :kind
+                )
+                """
+            ).bindparams(**row)
+        )
+
 
 def downgrade() -> None:
+    # The labels the upgrade cleared are not put back: they stood for nothing.
     for signature in FUNCTIONS:
         op.execute(f"DROP FUNCTION {signature}")
     op.drop_index("ix_device_commands_device_id_status", table_name="device_commands")

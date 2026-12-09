@@ -9,6 +9,9 @@ export const API_URL = `http://localhost:${API_PORT}`;
 export const TEMPORAL_PORT = 7243;
 // A stand-in for the AI provider (e2e/model.mjs). No test reaches a real one.
 export const MODEL_PORT = 8012;
+// A stand-in for Google (e2e/google.mjs): its sign-in and the Gmail API of one mailbox.
+export const GOOGLE_PORT = 8014;
+export const GOOGLE_URL = `http://localhost:${GOOGLE_PORT}`;
 // Where the API under test keeps uploaded files, and the worker reads them. Not a developer's own `.files`.
 export const FILES_DIR = join(tmpdir(), "opsdesk-e2e-files");
 
@@ -34,6 +37,12 @@ export const apiEnv = {
   OPSDESK_AI_BASE_URLS: JSON.stringify({ claude: `http://localhost:${MODEL_PORT}` }),
   OPSDESK_AI_MODELS: "{}",
   // A folder, also when a developer's own apps/api/.env names a bucket. No virus scanner either.
+  // Opsdesk's "registration with Google" is with the stand-in, where a person is sent to connect an account
+  // and from where they come back to the web app under test. Not real credentials.
+  OPSDESK_APP_URL: `http://localhost:${WEB_PORT}`,
+  OPSDESK_GOOGLE_CLIENT_ID: "e2e-google-client",
+  OPSDESK_GOOGLE_CLIENT_SECRET: "e2e-google-secret",
+  OPSDESK_INTEGRATION_BASE_URLS: JSON.stringify({ google: GOOGLE_URL }),
   OPSDESK_FILES_DIR: FILES_DIR,
   OPSDESK_FILES_BUCKET: "",
   OPSDESK_CLAMAV_ADDRESS: "",
@@ -47,4 +56,6 @@ export const workerEnv = {
   OPSDESK_TEMPORAL_ADDRESS: `localhost:${TEMPORAL_PORT}`,
   // Each working step takes this long, so a test can see a task under way and the run stays short.
   OPSDESK_ENGINE_STEP_SECONDS: "1",
+  // It looks into connected accounts this often, so a test sees an email become a task without a long wait.
+  OPSDESK_ENGINE_WATCH_SECONDS: "2",
 };

@@ -1,13 +1,14 @@
-import { CircleAlert, CircleCheck, Wrench, X } from "lucide-react";
+import { Check, CircleAlert, CircleCheck, Copy, MonitorCog, Wrench, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn, relative } from "../lib/format";
 import { navigate, useRoute } from "../lib/route";
 import { useCan } from "../store/useSession";
 import { useStore } from "../store/useStore";
-import type { Integration } from "../types";
+import type { Integration, OfficeComputer, PairingCode } from "../types";
 import { ConfirmDialog } from "./Common";
 import { TOOL_COLOR, TOOL_ICON } from "./Tools";
 import { Button } from "./ui/Button";
+import { Modal } from "./ui/Overlay";
 
 const STATUS: Record<Integration["status"], { label: string; className: string }> = {
   connected: { label: "Connected", className: "bg-ok-soft text-ok" },
@@ -41,6 +42,247 @@ function outcome(result: string, name: string): { good: boolean; text: string } 
   }
 }
 
+/** What a row that the office computer brings says in place of a button: what to do, and where. */
+function throughComputer(integration: Integration, office: OfficeComputer | null): string | null {
+  if (integration.status !== "not_connected") return null;
+  if (!office) return "Connects through the office computer. Pair one above.";
+  if (integration.kind === "tally") return `Tally is not set up on ${office.name} yet. Run “opsdesk-connector tally” there.`;
+  return `No folder is shared on ${office.name} yet. Run “opsdesk-connector folder add NAME PATH” there.`;
+}
+
+/** A command to type at the office computer, with a button that copies it. */
+function Command({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <div className="mt-2 flex items-start gap-2 rounded-md border border-line bg-paper px-3 py-2">
+      <code className="min-w-0 flex-1 font-mono text-caption break-all whitespace-pre-wrap text-ink">{text}</code>
+      <button
+        type="button"
+        aria-label={copied ? "Copied" : label}
+        title={copied ? "Copied" : label}
+        onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true))}
+        className="flex size-6 shrink-0 items-center justify-center rounded-md text-ink-2 hover:bg-surface hover:text-ink"
+      >
+        {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Pairing: a code from here is typed into Opsdesk Connector on the office computer. The dialog stays open
+ * and says so when the computer has paired, which this browser learns from the live updates.
+ */
+function PairDialog({ office, onClose }: { office: OfficeComputer | null; onClose: () => void }) {
+  const newCode = useStore((s) => s.newPairingCode);
+  // The computer that was paired when the dialog opened, if any: a different one means this pairing worked.
+  const [before] = useState(() => (office ? `${office.id} ${office.pairedAt}` : ""));
+  const [code, setCode] = useState<PairingCode | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [expired, setExpired] = useState(false);
+  const paired = office !== null && `${office.id} ${office.pairedAt}` !== before;
+
+  // Asked for when the dialog opens, and again when the person wants a new one. A code that arrives after
+  // a newer one was asked for is dropped: the server has ended it already.
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    let stale = false;
+    void newCode().then((saved) => {
+      if (stale) return;
+      if (saved.ok) setCode(saved.value);
+      else setProblem(saved.message);
+    });
+    return () => {
+      stale = true;
+    };
+  }, [newCode, round]);
+
+  const again = () => {
+    setProblem(null);
+    setExpired(false);
+    setCode(null);
+    setRound((n) => n + 1);
+  };
+
+  useEffect(() => {
+    if (!code) return;
+    const timer = setTimeout(() => setExpired(true), Math.max(new Date(code.expiresAt).getTime() - Date.now(), 0));
+    return () => clearTimeout(timer);
+  }, [code]);
+
+  const server = globalThis.location?.origin ?? "";
+
+  return (
+    <Modal
+      title="Pair the office computer"
+      description="Do this at the computer where Tally runs. It needs Opsdesk Connector installed."
+      onClose={onClose}
+      footer={<Button onClick={onClose}>{paired ? "Done" : "Close"}</Button>}
+    >
+      {paired ? (
+        <div role="status" className="flex items-start gap-2.5 rounded-lg bg-ok-soft px-3.5 py-3 text-label font-normal text-ink">
+          <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden="true" />
+          <div className="min-w-0">
+            <p>{office.name} is paired.</p>
+            <p className="mt-1 text-caption text-ink-2">
+              Next, at that computer: set up Tally, share the folders agents may use, then start the connector.
+            </p>
+            <Command
+              text={"opsdesk-connector tally\nopsdesk-connector folder add Invoices PATH\nopsdesk-connector run"}
+              label="Copy the commands"
+            />
+          </div>
+        </div>
+      ) : (
+        <>
+          {office && (
+            <p className="mb-4 flex items-start gap-2 rounded-md bg-warn-soft px-2.5 py-2 text-caption text-ink">
+              <CircleAlert className="mt-px size-3.5 shrink-0 text-warn" aria-hidden="true" />A company has one office computer. The one you
+              pair now takes the place of {office.name}.
+            </p>
+          )}
+          {problem && (
+            <div role="alert" className="rounded-lg bg-bad-soft px-3.5 py-3 text-label font-normal text-ink">
+              <p>{problem}</p>
+              <Button size="sm" className="mt-2" onClick={again}>
+                Try again
+              </Button>
+            </div>
+          )}
+          {!problem && !code && <p className="text-caption text-ink-2">Getting a code…</p>}
+          {code && expired && (
+            <div role="alert" className="rounded-lg bg-paper-2 px-3.5 py-3 text-label font-normal text-ink">
+              <p>This code has run out. A code works for 10 minutes.</p>
+              <Button size="sm" variant="primary" className="mt-2" onClick={again}>
+                Get a new code
+              </Button>
+            </div>
+          )}
+          {code && !expired && (
+            <>
+              <p className="text-caption text-ink-2">Pairing code</p>
+              <p className="mt-1 font-mono text-title tracking-widest text-ink" data-testid="pairing-code">
+                {code.code}
+              </p>
+              <p className="mt-1 text-caption text-ink-2">
+                Works once, for 10 minutes. Anyone who has it can pair a computer, so do not send it on.
+              </p>
+              <p className="mt-5 text-label text-ink">Run this at the office computer</p>
+              <Command text={`opsdesk-connector pair ${code.code} --server ${server}`} label="Copy the command" />
+              <p className="mt-4 text-caption text-ink-3" role="status">
+                Waiting for the computer. This dialog says so when it has paired.
+              </p>
+            </>
+          )}
+        </>
+      )}
+    </Modal>
+  );
+}
+
+/** The office computer: whether one is paired, how it is, and pairing or removing it. */
+function OfficeCard({ canManage }: { canManage: boolean }) {
+  const office = useStore((s) => s.office);
+  const remove = useStore((s) => s.removeOffice);
+  const [pairing, setPairing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const about = office ? [office.version && `Connector ${office.version}`, office.platform].filter(Boolean).join(" · ") : "";
+
+  const end = async () => {
+    setRemoving(true);
+    await remove();
+    setRemoving(false);
+  };
+
+  return (
+    <section aria-labelledby="office-computer" className="mb-6 rounded-lg border border-line bg-paper px-4 py-4">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-surface text-ink-2" aria-hidden="true">
+          <MonitorCog className="size-5" strokeWidth={2} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <h3 id="office-computer" className="text-label text-ink">
+              Office computer
+            </h3>
+            {office && (
+              <span
+                className={cn(
+                  "rounded-full px-2 py-0.5 text-caption font-medium",
+                  office.online ? "bg-ok-soft text-ok" : "bg-warn-soft text-warn",
+                )}
+              >
+                {office.online ? "Online" : "Offline"}
+              </span>
+            )}
+          </div>
+          {!office ? (
+            <p className="mt-1 max-w-[65ch] text-caption text-ink-2">
+              Tally and local folders are reached through a computer at your office that runs Opsdesk Connector. It only calls out to
+              Opsdesk, so nothing has to be opened in your network.
+            </p>
+          ) : (
+            <>
+              <p className="mt-1 text-caption break-words text-ink">
+                <span className="font-medium">{office.name}</span>
+                {about && <span className="text-ink-3"> · {about}</span>}
+              </p>
+              {!office.online && (
+                <p className="mt-2 flex max-w-[65ch] items-start gap-2 rounded-md bg-warn-soft px-2.5 py-2 text-caption text-ink">
+                  <CircleAlert className="mt-px size-3.5 shrink-0 text-warn" aria-hidden="true" />
+                  {office.lastSeenAt ? `Last heard from ${relative(office.lastSeenAt)}. ` : "It has not been heard from yet. "}
+                  Check that it is switched on and online, and that Opsdesk Connector is running on it.
+                </p>
+              )}
+              <dl className="mt-3 grid max-w-[65ch] grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-caption">
+                <dt className="text-ink-3">Tally</dt>
+                <dd className="min-w-0 break-words text-ink-2">
+                  {!office.tally ? "Not set up on this computer" : (office.tally.problem ?? office.tally.company ?? "Running")}
+                </dd>
+                <dt className="text-ink-3">Folders</dt>
+                <dd className="min-w-0 break-words text-ink-2">
+                  {office.folders.length === 0
+                    ? "None shared"
+                    : office.folders.map((folder) => (folder.problem ? `${folder.name} (not reachable)` : folder.name)).join(", ")}
+                </dd>
+              </dl>
+            </>
+          )}
+        </div>
+        {canManage && (
+          <div className="flex shrink-0 flex-wrap gap-2 sm:justify-end">
+            <Button variant={office ? "secondary" : "primary"} size="sm" onClick={() => setPairing(true)}>
+              {office ? "Pair another computer" : "Pair a computer"}
+            </Button>
+            {office && (
+              <Button size="sm" disabled={removing} onClick={() => setConfirming(true)}>
+                {removing ? "Removing…" : "Remove computer"}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+      {pairing && <PairDialog office={office} onClose={() => setPairing(false)} />}
+      {confirming && office && (
+        <ConfirmDialog
+          title={`Remove ${office.name}?`}
+          body="Opsdesk stops working with this computer at once. Tally and local folders read “Not connected”, and an agent that needs them says so at its next step. Nothing is deleted on the computer."
+          confirmLabel="Remove computer"
+          danger
+          onConfirm={() => void end()}
+          onClose={() => setConfirming(false)}
+        />
+      )}
+    </section>
+  );
+}
+
 function Row({ integration, canManage }: { integration: Integration; canManage: boolean }) {
   const connect = useStore((s) => s.connectIntegration);
   const disconnect = useStore((s) => s.disconnectIntegration);
@@ -51,6 +293,10 @@ function Row({ integration, canManage }: { integration: Integration; canManage: 
   const color = TOOL_COLOR[integration.kind] ?? "#5d6b7e";
   const status = STATUS[integration.status];
   const live = integration.status !== "not_connected";
+  const office = useStore((s) => s.office);
+  // Brought by the office computer: there is no sign-in to begin here, and nothing to disconnect by itself.
+  const byComputer = integration.way === "computer";
+  const how = byComputer ? throughComputer(integration, office) : null;
 
   const begin = async () => {
     setLeaving(true);
@@ -83,7 +329,13 @@ function Row({ integration, canManage }: { integration: Integration; canManage: 
         <p className="mt-1 max-w-[65ch] text-caption text-ink-2">{integration.description}</p>
         {integration.account && (
           <p className="mt-2 text-caption break-words text-ink">
-            {integration.status === "connected" ? "Connected as " : "Account: "}
+            {byComputer
+              ? integration.kind === "tally"
+                ? "Books: "
+                : "Folders: "
+              : integration.status === "connected"
+                ? "Connected as "
+                : "Account: "}
             <span className="font-medium">{integration.account}</span>
             {integration.lastSyncAt && <span className="text-ink-3"> · {relative(integration.lastSyncAt)}</span>}
           </p>
@@ -105,8 +357,9 @@ function Row({ integration, canManage }: { integration: Integration; canManage: 
           </div>
         )}
         {!integration.connectable && integration.setup && <p className="mt-3 max-w-[65ch] text-caption text-ink-3">{integration.setup}</p>}
+        {how && <p className="mt-3 max-w-[65ch] text-caption text-ink-3">{how}</p>}
       </div>
-      {canManage && (integration.connectable || live) && (
+      {canManage && !byComputer && (integration.connectable || live) && (
         <div className="flex shrink-0 flex-wrap gap-2 sm:justify-end">
           {integration.connectable && integration.status !== "connected" && (
             <Button variant="primary" size="sm" disabled={leaving} onClick={() => void begin()}>
@@ -182,6 +435,7 @@ export function IntegrationsPanel() {
           You can see what is connected. Only admins and owners can connect or disconnect.
         </p>
       )}
+      {integrations.some((one) => one.way === "computer") && <OfficeCard canManage={canManage} />}
       {integrations.length === 0 ? (
         <p className="text-caption text-ink-2">Nothing can be connected yet.</p>
       ) : (

@@ -208,6 +208,30 @@ export interface Integration {
   /** Whether it can be connected from here. When not, `setup` says why. */
   connectable: boolean;
   setup?: string;
+  /** How it is connected: by signing in to an account, or through the company's office computer. */
+  way?: "account" | "computer";
+}
+
+/** The computer at the company's office that runs Opsdesk Connector, next to Tally and the shared folders. */
+export interface OfficeComputer {
+  id: ID;
+  name: string;
+  /** Whether it asked for work in the last minute or so. */
+  online: boolean;
+  lastSeenAt?: string;
+  pairedAt: string;
+  version?: string;
+  platform?: string;
+  /** Undefined: Tally is not set up on the computer. */
+  tally?: { reachable: boolean; company?: string; problem?: string };
+  /** The folders that were shared at the computer, by the names they were shared under. */
+  folders: { name: string; problem?: string }[];
+}
+
+/** A code to type into Opsdesk Connector. It works once, until `expiresAt`. */
+export interface PairingCode {
+  code: string;
+  expiresAt: string;
 }
 
 export interface UsageRecord {

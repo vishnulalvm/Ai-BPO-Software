@@ -77,6 +77,8 @@ export const fetchEngine = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/
 export const fetchCompany = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/company", { signal }));
 export const fetchSettings = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/settings", { signal }));
 export const fetchIntegrations = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/integrations", { signal }));
+/** The company's office computer, in a list of one or none. */
+export const fetchDevices = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/devices", { signal }));
 /** The AI providers, and whether this company's agents can use each one now. */
 export const fetchProviders = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/providers", { signal }));
 export const fetchSchedules = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/schedules", { signal }));
@@ -104,6 +106,7 @@ export async function fetchWorkspace(signal?: AbortSignal): Promise<WorkspaceRep
     approvals,
     activity,
     integrations,
+    devices,
     providers,
     usage,
     chats,
@@ -118,6 +121,7 @@ export async function fetchWorkspace(signal?: AbortSignal): Promise<WorkspaceRep
     fetchPendingApprovals(signal),
     fetchActivity(signal),
     fetchIntegrations(signal),
+    fetchDevices(signal),
     fetchProviders(signal),
     unwrap(client.GET("/api/v1/usage", { signal })),
     unwrap(client.GET("/api/v1/chats", { signal })),
@@ -137,6 +141,7 @@ export async function fetchWorkspace(signal?: AbortSignal): Promise<WorkspaceRep
     approvals,
     activity,
     integrations,
+    devices,
     providers,
     usage,
     chats,

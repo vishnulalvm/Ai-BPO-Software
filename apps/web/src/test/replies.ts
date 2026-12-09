@@ -148,6 +148,39 @@ export const GMAIL: Schemas["IntegrationOut"] = {
   permissions: ["Read the messages and attachments of this mailbox", "Save drafts in this mailbox"],
   connectable: true,
   setup: null,
+  way: "account",
+};
+
+/** The company's office computer, with Tally open and one folder shared. */
+export const OFFICE: Schemas["DeviceOut"] = {
+  id: "device-1",
+  name: "OFFICE-PC",
+  online: true,
+  lastSeenAt: AT,
+  pairedAt: AT,
+  version: "0.1.0",
+  platform: "Windows 11",
+  tally: { reachable: true, company: "Northstar Distribution", companies: ["Northstar Distribution"], problem: null },
+  folders: [
+    { name: "Invoices", problem: null },
+    { name: "Statements", problem: null },
+  ],
+};
+
+/** Tally as it reads while no office computer is paired. */
+export const TALLY: Schemas["IntegrationOut"] = {
+  id: "int-tally",
+  kind: "tally",
+  name: "Tally",
+  description: "Books and ledgers.",
+  status: "not_connected",
+  account: null,
+  lastSyncAt: null,
+  note: null,
+  permissions: ["Read ledgers"],
+  connectable: true,
+  setup: null,
+  way: "computer",
 };
 
 export const APPROVAL: Schemas["ApprovalOut"] = {
@@ -237,22 +270,8 @@ export const replies = (): WorkspaceReplies =>
         outcome: "warning",
       },
     ],
-    integrations: [
-      {
-        id: "int-tally",
-        kind: "tally",
-        name: "Tally",
-        description: "Books and ledgers.",
-        status: "connected",
-        account: "Northstar FY26",
-        lastSyncAt: AT,
-        note: null,
-        permissions: ["Read ledgers"],
-        connectable: false,
-        setup: "Tally cannot be connected from Opsdesk yet.",
-      },
-      GMAIL,
-    ],
+    devices: [],
+    integrations: [TALLY, GMAIL],
     providers: PROVIDERS,
     usage: USAGE,
     chats: [CHAT],
@@ -286,6 +305,7 @@ export const emptyReplies = (): WorkspaceReplies => ({
   approvals: [],
   activity: [],
   integrations: [],
+  devices: [],
   providers: PROVIDERS,
   usage: { ...USAGE, actionsUsed: 0, actionsLimit: null, costMinor: 0, byAgent: [] },
   chats: [],
@@ -327,6 +347,7 @@ export function workspaceRoutes(data: WorkspaceReplies = replies()) {
     "GET /approvals": approvals,
     "GET /activity": { body: page(data.activity) },
     "GET /integrations": { body: data.integrations },
+    "GET /devices": { body: data.devices },
     "GET /providers": { body: data.providers },
     "GET /usage": { body: data.usage },
     "GET /chats": { body: data.chats },

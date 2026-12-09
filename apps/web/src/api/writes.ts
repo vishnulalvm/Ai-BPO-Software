@@ -57,6 +57,11 @@ export const connectIntegration = (id: string) =>
 export const disconnectIntegration = (id: string) =>
   unwrap(client.POST("/api/v1/integrations/{integration_id}/disconnect", { params: { path: { integration_id: id } } }));
 
+/** A new code to pair the office computer with. It ends the code that was given before. */
+export const newPairingCode = () => unwrap(client.POST("/api/v1/devices/pairing-code"));
+
+export const removeDevice = (id: string) => unwrap(client.DELETE("/api/v1/devices/{device_id}", { params: { path: { device_id: id } } }));
+
 /** Takes back a file that was uploaded and not attached. */
 export const discardFile = (fileId: string) => unwrap(client.DELETE("/api/v1/files/{file_id}", { params: { path: { file_id: fileId } } }));
 

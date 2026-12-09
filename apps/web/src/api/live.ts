@@ -16,6 +16,7 @@ import {
   toChatMessages,
   toCompany,
   toIntegration,
+  toOffice,
   toProvider,
   toSchedule,
   toSettings,
@@ -27,6 +28,7 @@ import {
   fetchApproval,
   fetchChat,
   fetchCompany,
+  fetchDevices,
   fetchIntegrations,
   fetchProviders,
   fetchSchedules,
@@ -113,6 +115,8 @@ const refreshProviders = () => fresh(["providers"], fetchProviders, (providers) 
 const refreshIntegrations = () =>
   fresh([], fetchIntegrations, (integrations) => store().receiveIntegrations(integrations.map(toIntegration)));
 
+const refreshOffice = () => fresh(["office"], fetchDevices, (devices) => store().receiveOffice(toOffice(devices)));
+
 const refreshCompany = () =>
   fresh(["company", "department:"], fetchCompany, (company) => {
     const { user, memberships, companyId } = useSession.getState();
@@ -185,6 +189,7 @@ export function followCompany(position: number): () => void {
       refresh("settings", refreshSettings);
       refresh("providers", refreshProviders);
     } else if (family === "integration") refresh("integrations", refreshIntegrations);
+    else if (family === "device") refresh("office", refreshOffice);
     else if (family === "member" || family === "invitation") refresh(`team:${id ?? ""}`, refreshTeam(id ?? undefined));
     else if (type === "chat.deleted" && id) store().forgetChat(id);
     else if (type === "chat.delta") {

@@ -1263,6 +1263,92 @@
         "title": "DepartmentOut",
         "type": "object"
       },
+      "DeviceOut": {
+        "properties": {
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/FolderOut"
+            },
+            "title": "Folders",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "lastSeenAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastseenat"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "online": {
+            "title": "Online",
+            "type": "boolean"
+          },
+          "pairedAt": {
+            "format": "date-time",
+            "title": "Pairedat",
+            "type": "string"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "tally": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TallyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "online",
+          "lastSeenAt",
+          "pairedAt",
+          "version",
+          "platform",
+          "tally",
+          "folders"
+        ],
+        "title": "DeviceOut",
+        "type": "object"
+      },
       "EngineOut": {
         "properties": {
           "running": {
@@ -1454,6 +1540,31 @@
         "title": "FileStatus",
         "type": "string"
       },
+      "FolderOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          }
+        },
+        "required": [
+          "name",
+          "problem"
+        ],
+        "title": "FolderOut",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1613,6 +1724,21 @@
           },
           "status": {
             "$ref": "#/components/schemas/IntegrationStatus"
+          },
+          "way": {
+            "anyOf": [
+              {
+                "enum": [
+                  "account",
+                  "computer"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Way"
           }
         },
         "required": [
@@ -2029,6 +2155,25 @@
           "nextCursor"
         ],
         "title": "Page[TaskOut]",
+        "type": "object"
+      },
+      "PairingCodeOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "expiresAt"
+        ],
+        "title": "PairingCodeOut",
         "type": "object"
       },
       "Permission": {
@@ -2658,6 +2803,51 @@
           "position"
         ],
         "title": "StreamPosition",
+        "type": "object"
+      },
+      "TallyOut": {
+        "properties": {
+          "companies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Companies",
+            "type": "array"
+          },
+          "company": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "reachable": {
+            "title": "Reachable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "reachable",
+          "company",
+          "companies",
+          "problem"
+        ],
+        "title": "TallyOut",
         "type": "object"
       },
       "TaskActionIn": {
@@ -5471,6 +5661,187 @@
         "summary": "Rename Department",
         "tags": [
           "companies"
+        ]
+      }
+    },
+    "/api/v1/devices": {
+      "get": {
+        "description": "The company's office computer: the one that runs Opsdesk Connector next to Tally and the shared\nfolders. Empty when none is connected. A company has one.",
+        "operationId": "list_devices_api_v1_devices_get",
+        "parameters": [
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceOut"
+                  },
+                  "title": "Response List Devices Api V1 Devices Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Devices",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/v1/devices/pairing-code": {
+      "post": {
+        "description": "A code to type into Opsdesk Connector on the office computer. It works once, for ten minutes, and a\nnew code ends the one before. A computer paired with it takes the place of the company's earlier one.",
+        "operationId": "new_pairing_code_api_v1_devices_pairing_code_post",
+        "parameters": [
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairingCodeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "New Pairing Code",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/v1/devices/{device_id}": {
+      "delete": {
+        "description": "Remove the office computer. Its token stops working at once; Tally and the local folders read \"not\nconnected\". Agents that use them say so in their next step that needs them.",
+        "operationId": "remove_device_api_v1_devices__device_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Device Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Device",
+        "tags": [
+          "devices"
         ]
       }
     },

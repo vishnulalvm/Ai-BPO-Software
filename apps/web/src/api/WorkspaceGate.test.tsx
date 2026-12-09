@@ -43,7 +43,7 @@ describe("WorkspaceGate", () => {
     await waitFor(() => expect(useStore.getState().live).toBe("live"));
     expect(calls.at(-1)).toMatchObject({ path: "/stream" });
     expect(calls.at(-1)?.headers.get("Last-Event-ID")).toBe("41");
-    expect(calls).toHaveLength(16);
+    expect(calls).toHaveLength(17);
     expect(calls.every((call) => call.method === "GET")).toBe(true);
   });
 

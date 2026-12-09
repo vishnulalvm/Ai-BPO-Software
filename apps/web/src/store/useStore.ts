@@ -29,6 +29,8 @@ import type {
   Department,
   EventTone,
   Integration,
+  OfficeComputer,
+  PairingCode,
   ModelProvider,
   Priority,
   ProviderStatus,
@@ -63,6 +65,8 @@ export interface Workspace {
   approvals: Approval[];
   activity: ActivityEvent[];
   integrations: Integration[];
+  /** The office computer that brings Tally and the local folders. Null: none is paired. */
+  office: OfficeComputer | null;
   /** Every AI provider, with whether agents can use it and whether the company saved a key for it. */
   providers: ProviderStatus[];
   settings: Settings;
@@ -172,6 +176,10 @@ interface Actions {
   /** Begins connecting an integration. Gives the provider's sign-in address to send the browser to. */
   connectIntegration: (id: string) => Promise<Saved<string>>;
   disconnectIntegration: (id: string) => Promise<Saved>;
+  /** Gets a code to type into Opsdesk Connector on the office computer. The form that asked shows the reason when it fails. */
+  newPairingCode: () => Promise<Saved<PairingCode>>;
+  /** Removes the office computer. Tally and the local folders read "Not connected" after it. */
+  removeOffice: () => Promise<Saved>;
 
   /*
    * What live updates bring in: fresh copies, from the server, of things that changed elsewhere (another
@@ -188,6 +196,7 @@ interface Actions {
   receiveCompany: (company: Company) => void;
   receiveSettings: (settings: Settings) => void;
   receiveIntegrations: (integrations: Integration[]) => void;
+  receiveOffice: (office: OfficeComputer | null) => void;
   receiveProviders: (providers: ProviderStatus[]) => void;
   receiveActivity: (event: ActivityEvent) => void;
   /** A chat with its messages. */
@@ -266,6 +275,7 @@ export const emptyWorkspace = (): Workspace => ({
   approvals: [],
   activity: [],
   integrations: [],
+  office: null,
   providers: [],
   settings: {
     statusLabels: DEFAULT_STATUS_LABELS,
@@ -893,6 +903,34 @@ export const useStore = create<State>()((set, get) => {
       }
     },
 
+    newPairingCode: async () => {
+      try {
+        const reply = await api.newPairingCode();
+        return ok({ code: reply.code, expiresAt: reply.expiresAt });
+      } catch (error) {
+        return failed(error, { quiet: true });
+      }
+    },
+
+    removeOffice: async () => {
+      const office = get().office;
+      if (!office) return ok(undefined);
+      try {
+        await inOrder("office", () => api.removeDevice(office.id));
+        // The integrations that came with it follow with their own event; shown at once here.
+        set((s) => ({
+          office: null,
+          integrations: s.integrations.map((one) =>
+            one.way === "computer" ? { ...one, status: "not_connected" as const, account: undefined, note: undefined } : one,
+          ),
+        }));
+        get().toast(`${office.name} removed`, "info");
+        return ok(undefined);
+      } catch (error) {
+        return failed(error);
+      }
+    },
+
     disconnectIntegration: async (id) => {
       try {
         const reply = toIntegration(await inOrder(`integration:${id}`, () => api.disconnectIntegration(id)));
@@ -987,6 +1025,7 @@ export const useStore = create<State>()((set, get) => {
     receiveCompany: (company) => set({ company }),
     receiveSettings: (settings) => set({ settings }),
     receiveIntegrations: (integrations) => set({ integrations }),
+    receiveOffice: (office) => set({ office }),
     receiveProviders: (providers) => set({ providers }),
 
     receiveActivity: (event) => set((s) => ({ activity: [event, ...s.activity.filter((e) => e.id !== event.id)].slice(0, ACTIVITY_KEPT) })),

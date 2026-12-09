@@ -21,6 +21,7 @@ import type {
   ChatMessage,
   Company,
   Integration,
+  OfficeComputer,
   ProviderStatus,
   Schedule,
   Settings,
@@ -176,6 +177,7 @@ export function toIntegration(integration: Schemas["IntegrationOut"]): Integrati
     permissions: integration.permissions,
     connectable: integration.connectable ?? false,
     setup: optional(integration.setup),
+    way: optional(integration.way) as Integration["way"],
   };
 }
 
@@ -287,6 +289,25 @@ export function toSchedule(schedule: Schemas["ScheduleOut"]): Schedule {
   };
 }
 
+/** The company's office computer. A company has one, or none. */
+export function toOffice(devices: Schemas["DeviceOut"][]): OfficeComputer | null {
+  const device = devices[0];
+  if (!device) return null;
+  return {
+    id: device.id,
+    name: device.name,
+    online: device.online,
+    lastSeenAt: optional(device.lastSeenAt),
+    pairedAt: device.pairedAt,
+    version: optional(device.version),
+    platform: optional(device.platform),
+    tally: device.tally
+      ? { reachable: device.tally.reachable, company: optional(device.tally.company), problem: optional(device.tally.problem) }
+      : undefined,
+    folders: device.folders.map((folder) => ({ name: folder.name, problem: optional(folder.problem) })),
+  };
+}
+
 /** Everything `fetchWorkspace` returns, as the API sent it. */
 export interface WorkspaceReplies {
   /** Where the event stream stood just before the rest was read. Live updates start from here. */
@@ -302,6 +323,7 @@ export interface WorkspaceReplies {
   approvals: Schemas["ApprovalOut"][];
   activity: Schemas["ActivityEventOut"][];
   integrations: Schemas["IntegrationOut"][];
+  devices: Schemas["DeviceOut"][];
   providers: Schemas["ProviderOut"][];
   usage: Schemas["UsageOut"];
   chats: Schemas["ChatOut"][];
@@ -325,6 +347,7 @@ export function toWorkspace(replies: WorkspaceReplies, user: SessionUser, member
     approvals: replies.approvals.map(toApproval),
     activity: replies.activity.map(toActivity),
     integrations: replies.integrations.map(toIntegration),
+    office: toOffice(replies.devices),
     providers: replies.providers.map(toProvider),
     usage: toUsage(replies.usage, replies.company.timezone),
     chats: replies.chats.map(toChat),

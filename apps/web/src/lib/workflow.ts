@@ -145,7 +145,11 @@ const TRIGGER_DETAIL: Record<string, FieldNote> = {
     placeholder: "https://docs.google.com/spreadsheets/d/…",
     hint: "Open the tab in Google Sheets and paste its address. The first row is read as headings. Needs Google Sheets connected and among this agent's tools.",
   },
-  "New file in folder": { hint: "Opsdesk cannot start a workflow from a folder yet. Add tasks by hand until it can." },
+  "New file in folder": {
+    label: "Folder name",
+    placeholder: "Invoices",
+    hint: "The name the folder was shared under on the office computer. Leave empty to start for a new file in any shared folder. Needs Local folders connected and among this agent's tools. Files that are in the folder already start nothing.",
+  },
   "On a schedule": { hint: "Opsdesk does not read a schedule from here yet. Add a repeating task for this agent instead." },
   "Started by hand": { hint: "Starts when someone adds a task for this agent, in the workspace or in chat." },
 };

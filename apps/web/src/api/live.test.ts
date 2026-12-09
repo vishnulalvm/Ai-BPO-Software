@@ -5,17 +5,18 @@ import { useStore } from "../store/useStore";
 import { ASHA, eventStream, membership, mockApi, problem, signInAs } from "../test/api";
 import {
   AGENT,
+  answered,
   APPROVAL,
   CHAT,
   CHAT_DETAIL,
   COMPANY,
+  OFFICE,
   PROVIDERS,
+  replies,
+  said,
   SETTINGS,
   TASK_DETAIL,
   WORKFLOW,
-  answered,
-  replies,
-  said,
 } from "../test/replies";
 import { toWorkspace } from "./adapt";
 import { followCompany } from "./live";
@@ -208,6 +209,7 @@ describe("live updates", () => {
       "GET /providers": { body: [{ ...PROVIDERS[0]!, hasKey: true, keyHint: "7Qx4", keySavedAt: "2026-12-08T06:30:00Z" }] },
       "GET /company": { body: { ...COMPANY, name: "Northstar Wholesale" } },
       "GET /integrations": { body: [] },
+      "GET /devices": { body: [OFFICE] },
     });
 
     stream.send("agent.updated", { id: AGENT.id });
@@ -216,6 +218,7 @@ describe("live updates", () => {
     stream.send("settings.updated", {});
     stream.send("department.created", { id: "dep-9" });
     stream.send("integration.connected", { id: "int-tally" });
+    stream.send("device.paired", { id: OFFICE.id });
 
     await waitFor(() => expect(state().agents[0]!.name).toBe("Books"));
     await waitFor(() => expect(state().schedules[0]!.paused).toBe(true));
@@ -225,6 +228,9 @@ describe("live updates", () => {
     );
     await waitFor(() => expect(state().company.name).toBe("Northstar Wholesale"));
     await waitFor(() => expect(state().integrations).toEqual([]));
+    await waitFor(() =>
+      expect(state().office).toMatchObject({ name: "OFFICE-PC", online: true, folders: [{ name: "Invoices" }, { name: "Statements" }] }),
+    );
     // The person's own name and role, which the company's reply does not carry, stay.
     expect(state().company.user).toMatchObject({ email: ASHA.email });
   });

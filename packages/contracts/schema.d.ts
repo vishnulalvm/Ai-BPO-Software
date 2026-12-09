@@ -364,6 +364,69 @@ export interface paths {
         patch: operations["rename_department_api_v1_departments__department_id__patch"];
         trace?: never;
     };
+    "/api/v1/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Devices
+         * @description The company's office computer: the one that runs Opsdesk Connector next to Tally and the shared
+         *     folders. Empty when none is connected. A company has one.
+         */
+        get: operations["list_devices_api_v1_devices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/{device_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Device
+         * @description Remove the office computer. Its token stops working at once; Tally and the local folders read "not
+         *     connected". Agents that use them say so in their next step that needs them.
+         */
+        delete: operations["remove_device_api_v1_devices__device_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/pairing-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * New Pairing Code
+         * @description A code to type into Opsdesk Connector on the office computer. It works once, for ten minutes, and a
+         *     new code ends the one before. A computer paired with it takes the place of the company's earlier one.
+         */
+        post: operations["new_pairing_code_api_v1_devices_pairing_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/engine": {
         parameters: {
             query?: never;
@@ -1499,6 +1562,32 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** DeviceOut */
+        DeviceOut: {
+            /** Folders */
+            folders: components["schemas"]["FolderOut"][];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Lastseenat */
+            lastSeenAt: string | null;
+            /** Name */
+            name: string;
+            /** Online */
+            online: boolean;
+            /**
+             * Pairedat
+             * Format: date-time
+             */
+            pairedAt: string;
+            /** Platform */
+            platform: string | null;
+            tally: components["schemas"]["TallyOut"] | null;
+            /** Version */
+            version: string | null;
+        };
         /** EngineOut */
         EngineOut: {
             /** Running */
@@ -1569,6 +1658,13 @@ export interface components {
          * @enum {string}
          */
         FileStatus: "uploading" | "checking" | "ready" | "rejected" | "removed";
+        /** FolderOut */
+        FolderOut: {
+            /** Name */
+            name: string;
+            /** Problem */
+            problem: string | null;
+        };
         /**
          * HandoffBy
          * @enum {string}
@@ -1638,6 +1734,8 @@ export interface components {
             /** Setup */
             setup?: string | null;
             status: components["schemas"]["IntegrationStatus"];
+            /** Way */
+            way?: ("account" | "computer") | null;
         };
         /**
          * IntegrationStatus
@@ -1808,6 +1906,16 @@ export interface components {
             items: components["schemas"]["TaskOut"][];
             /** Nextcursor */
             nextCursor: string | null;
+        };
+        /** PairingCodeOut */
+        PairingCodeOut: {
+            /** Code */
+            code: string;
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
         };
         /**
          * Permission
@@ -2010,6 +2118,17 @@ export interface components {
         StreamPosition: {
             /** Position */
             position: number;
+        };
+        /** TallyOut */
+        TallyOut: {
+            /** Companies */
+            companies: string[];
+            /** Company */
+            company: string | null;
+            /** Problem */
+            problem: string | null;
+            /** Reachable */
+            reachable: boolean;
         };
         /** TaskActionIn */
         TaskActionIn: {
@@ -3239,6 +3358,102 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DepartmentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_devices_api_v1_devices_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_device_api_v1_devices__device_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                device_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    new_pairing_code_api_v1_devices_pairing_code_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairingCodeOut"];
                 };
             };
             /** @description Validation Error */

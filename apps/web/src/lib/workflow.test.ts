@@ -53,7 +53,11 @@ describe("fieldNote", () => {
     }
     expect(fieldNote("trigger", "detail", { source: "New email arrives" }).label).toBe("Only email that matches");
     expect(fieldNote("trigger", "detail", { source: "New row in a sheet" }).label).toBe("Sheet link");
-    expect(fieldNote("trigger", "detail", { source: "New file in folder" }).hint).toMatch(/cannot start a workflow from a folder yet/);
+    expect(fieldNote("trigger", "detail", { source: "New file in folder" })).toMatchObject({
+      label: "Folder name",
+      hint: expect.stringMatching(/shared under on the office computer.*Needs Local folders connected/),
+    });
+    expect(fieldNote("trigger", "detail", { source: "On a schedule" }).hint).toMatch(/does not read a schedule from here yet/);
     expect(fieldNote("trigger", "source", { source: "New email arrives" })).toEqual({});
   });
 

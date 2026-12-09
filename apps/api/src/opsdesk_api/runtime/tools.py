@@ -74,6 +74,8 @@ class Reach:
     task_id: UUID | None = None
     # The chat an answer belongs to. Its files, or the task's, are the ones that can be opened.
     chat_id: UUID | None = None
+    # The step of the task's workflow that is being done (its node's id).
+    step: str | None = None
 
 
 @dataclass(frozen=True)

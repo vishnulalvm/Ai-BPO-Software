@@ -430,8 +430,8 @@ async def test_an_agent_with_a_connected_mailbox_works_in_it(
     ) in first.system
     assert "You have no tool that sends mail: a message is sent only by a message step of the workflow." in first.system
     assert (
-        "Named for you but not usable now: Google Sheets (agents cannot work in it from Opsdesk yet); Local "
-        "folders (agents cannot work in it from Opsdesk yet); Tally (agents cannot work in it from Opsdesk yet). "
+        "Named for you but not usable now: Google Sheets (it is not connected); Local folders (agents cannot "
+        "work in it from Opsdesk yet); Tally (agents cannot work in it from Opsdesk yet). "
         "A step that needs one of them cannot be done: say so, and say which."
     ) in first.system, first.system
     assert "Never say that you did something your tools did not do." in first.system

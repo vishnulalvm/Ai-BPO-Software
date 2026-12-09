@@ -63,6 +63,23 @@ class TriggerItem(IdMixin, TenantMixin, Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow, server_default=sa.func.now())
 
 
+class OutsideWrite(IdMixin, TenantMixin, Base):
+    """Something an agent added outside Opsdesk at a step of a task, where adding it twice would be wrong
+    (rows at the end of a sheet). A step that runs again, after a retry or a worker that stopped, finds
+    it here and does not add it a second time."""
+
+    __tablename__ = "outside_writes"
+    __table_args__ = (sa.UniqueConstraint("task_id", "node_id", "key"),)
+
+    task_id: Mapped[UUID] = mapped_column(sa.ForeignKey("tasks.id", ondelete="CASCADE"))
+    node_id: Mapped[str]
+    # A digest of what was added and where.
+    key: Mapped[str]
+    # Where it went, in words for the model and the log ("Orders!A14:C15").
+    summary: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(default=utcnow, server_default=sa.func.now())
+
+
 class IntegrationCredential(IdMixin, TenantMixin, TimestampMixin, Base):
     """What lets Opsdesk act in a company's connected account: the tokens the provider gave when a person
     of the company signed in there and agreed.

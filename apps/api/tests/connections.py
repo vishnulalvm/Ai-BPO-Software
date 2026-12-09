@@ -7,6 +7,7 @@ reaches the real one.
 import base64
 import hashlib
 import json
+import re
 import time
 from dataclasses import dataclass, field, replace
 from email import message_from_bytes, policy
@@ -24,6 +25,7 @@ from opsdesk_api.modules.integrations.connectors import CONNECTORS
 from opsdesk_api.modules.integrations.enums import IntegrationKind
 from opsdesk_api.modules.integrations.gmail import Gmail
 from opsdesk_api.modules.integrations.service import Connections
+from opsdesk_api.modules.integrations.sheets import Sheets
 from opsdesk_api.runtime.connectors import Hands
 
 from .ai import Naps
@@ -141,6 +143,71 @@ class Letter:
         }
 
 
+RANGE = re.compile(r"(?:'((?:[^']|'')+)'|([^'!]+))(?:!\$?([A-Z]+)?\$?(\d+)?(?::\$?([A-Z]+)?\$?(\d+)?)?)?")
+
+
+def column(letters: str) -> int:
+    """A column's number, from 1: A is 1, Z is 26, AA is 27."""
+    number = 0
+    for letter in letters:
+        number = number * 26 + ord(letter) - 64
+    return number
+
+
+def letters(number: int) -> str:
+    out = ""
+    while number:
+        number, rest = divmod(number - 1, 26)
+        out = chr(65 + rest) + out
+    return out
+
+
+@dataclass
+class Workbook:
+    """A spreadsheet in the pretend Google: its tabs by name, each a grid of values, in their order."""
+
+    title: str
+    tabs: dict[str, list[list[Any]]]
+
+    def cut(self, asked: str) -> tuple[str, int, int, int, int] | None:
+        """A range in A1 notation as (tab, first row, last row, first column, last column), from 1."""
+        found = RANGE.fullmatch(asked)
+        if not found:
+            return None
+        tab = (found.group(1) or found.group(2)).replace("''", "'")
+        if tab not in self.tabs:
+            return None
+        grid = self.tabs[tab]
+        first_column = column(found.group(3)) if found.group(3) else 1
+        first_row = int(found.group(4)) if found.group(4) else 1
+        whole = found.group(3) is None and found.group(4) is None
+        one_cell = not whole and found.group(5) is None and found.group(6) is None
+        last_column = column(found.group(5)) if found.group(5) else (first_column if one_cell else 26)
+        last_row = int(found.group(6)) if found.group(6) else (first_row if one_cell else max(len(grid), 1000))
+        return tab, first_row, last_row, first_column, last_column
+
+    def values(self, asked: str) -> dict[str, Any] | None:
+        cut = self.cut(asked)
+        if cut is None:
+            return None
+        tab, first_row, last_row, first_column, last_column = cut
+        rows = [
+            ["" if cell is None else str(cell) for cell in row[first_column - 1 : last_column]]
+            for row in self.tabs[tab][first_row - 1 : last_row]
+        ]
+        for row in rows:  # as Sheets answers: nothing empty at the end of a row, or of the range
+            while row and row[-1] == "":
+                row.pop()
+        while rows and not rows[-1]:
+            rows.pop()
+        name = tab if re.fullmatch(r"[A-Za-z0-9_]+", tab) else "'" + tab.replace("'", "''") + "'"
+        answer: dict[str, Any] = {
+            "range": f"{name}!{letters(first_column)}{first_row}:{letters(last_column)}{last_row}",
+            "majorDimension": "ROWS",
+        }
+        return answer | ({"values": rows} if rows else {})
+
+
 def api_error(status: int, message: str, word: str = "", reason: str = "") -> httpx.Response:
     """An error the way Google's APIs give one."""
     error: dict[str, Any] = {"code": status, "message": message, "status": word}
@@ -155,6 +222,8 @@ class FakeGoogle:
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
         self.letters: dict[str, Letter] = {}
+        # Spreadsheets by id. One that is not here is one the account cannot open.
+        self.books: dict[str, Workbook] = {}
         # Drafts by id: the message as Opsdesk wrote it, and the thread it was put in.
         self.drafts: dict[str, tuple[EmailMessage, str | None]] = {}
         self.sent: list[EmailMessage] = []
@@ -205,6 +274,68 @@ class FakeGoogle:
         letter = Letter(id=f"msg{number}", sender=sender, subject=subject, text=text, **values)
         self.letters[letter.id] = letter
         return letter
+
+    def book(self, book_id: str, title: str, **tabs: list[list[Any]]) -> Workbook:
+        """A spreadsheet the account can open."""
+        self.books[book_id] = Workbook(title, {name.replace("_", " "): rows for name, rows in tabs.items()})
+        return self.books[book_id]
+
+    def _sheets(self, request: httpx.Request, path: str) -> httpx.Response:
+        query = parse_qs(request.url.query.decode())
+        book_id, _, rest = path.strip("/").partition("/")
+        book = self.books.get(book_id)
+        if book is None:
+            return api_error(404, "Requested entity was not found.", "NOT_FOUND")
+        if not rest:
+            sheets = [
+                {
+                    "properties": {
+                        "sheetId": number * 111,
+                        "title": name,
+                        "gridProperties": {"rowCount": max(len(rows), 1000), "columnCount": 26},
+                    }
+                }
+                for number, (name, rows) in enumerate(book.tabs.items())
+            ]
+            return httpx.Response(200, json={"properties": {"title": book.title}, "sheets": sheets})
+        if rest == "values:batchGet":
+            found = [book.values(asked) for asked in query.get("ranges", [])]
+            for asked, one in zip(query.get("ranges", []), found, strict=True):
+                if one is None:
+                    return api_error(400, f"Unable to parse range: {asked}", "INVALID_ARGUMENT")
+            return httpx.Response(200, json={"spreadsheetId": book_id, "valueRanges": found})
+        asked, _, verb = rest.removeprefix("values/").partition(":append")
+        cut = book.cut(asked)
+        if cut is None or not rest.startswith("values/"):
+            return api_error(400, f"Unable to parse range: {asked}", "INVALID_ARGUMENT")
+        tab, first_row, _, first_column, _ = cut
+        if query.get("valueInputOption") != ["RAW"]:
+            return api_error(400, "'valueInputOption' is required but not specified", "INVALID_ARGUMENT")
+        rows = json.loads(request.content)["values"]
+        grid = book.tabs[tab]
+        name = tab if re.fullmatch(r"[A-Za-z0-9_]+", tab) else "'" + tab.replace("'", "''") + "'"
+        width = max(len(row) for row in rows)
+        if rest.endswith(":append") and request.method == "POST":
+            start = len(grid) + 1
+            grid += [list(row) for row in rows]
+            updated = f"{name}!A{start}:{letters(width)}{start + len(rows) - 1}"
+            updates = {"updatedRange": updated, "updatedRows": len(rows), "updatedCells": sum(map(len, rows))}
+            return httpx.Response(200, json={"spreadsheetId": book_id, "updates": updates})
+        if not verb and request.method == "PUT":
+            for down, row in enumerate(rows):
+                while len(grid) < first_row + down:
+                    grid.append([])
+                line = grid[first_row + down - 1]
+                line += [""] * (first_column - 1 + len(row) - len(line))
+                line[first_column - 1 : first_column - 1 + len(row)] = row
+            last = f"{letters(first_column + width - 1)}{first_row + len(rows) - 1}"
+            updated = f"{name}!{letters(first_column)}{first_row}" + (
+                "" if (len(rows), width) == (1, 1) else f":{last}"
+            )
+            return httpx.Response(
+                200, json={"spreadsheetId": book_id, "updatedRange": updated, "updatedRows": len(rows)}
+            )
+        return api_error(404, "Requested entity was not found.", "NOT_FOUND")
 
     def _gmail(self, request: httpx.Request, path: str) -> httpx.Response:
         query = parse_qs(request.url.query.decode())
@@ -306,6 +437,7 @@ class FakeGoogle:
                 return api_error(401, "Request had invalid authentication credentials.", "UNAUTHENTICATED")
             if path.startswith("/gmail/"):
                 return self._gmail(request, path.removeprefix("/gmail/v1/users/me"))
+            return self._sheets(request, path.removeprefix("/v4/spreadsheets"))
         return httpx.Response(404, json={"error": {"code": 404, "message": f"No stand-in for {path}"}})
 
 
@@ -321,7 +453,8 @@ def connected(app: FastAPI, settings: Settings, google: FakeGoogle | None = None
     hands = Hands.of(
         app.state.db, server, app.state.storage, connections=app.state.connections, intake=app.state.intake
     )
-    app.state.hands = replace(hands, gmail=Gmail(Outside(app.state.connections, sleep=app.state.naps), server))
+    outside = Outside(app.state.connections, sleep=app.state.naps)
+    app.state.hands = replace(hands, gmail=Gmail(outside, server), sheets=Sheets(outside, server))
     return google
 
 

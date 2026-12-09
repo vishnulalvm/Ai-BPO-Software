@@ -708,7 +708,7 @@ class AgentRuntime:
             [*file_tools(self.storage), *CHECKS, *LOOKUPS, *tools_for(self.hands, agent, in_task=True)]
             if tools
             else [],
-            Reach(self.db, task.company_id, task.id),
+            Reach(self.db, task.company_id, task.id, step=job.node.id),
             # An agent that works on its own, or a step a person has just said yes to.
             may_change_things=agent.approval_policy is ApprovalPolicy.AUTONOMOUS or job.approved,
         )

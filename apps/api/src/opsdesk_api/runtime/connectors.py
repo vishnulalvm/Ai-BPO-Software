@@ -23,8 +23,10 @@ from opsdesk_api.modules.integrations.enums import IntegrationKind, IntegrationS
 from opsdesk_api.modules.integrations.gmail import Gmail
 from opsdesk_api.modules.integrations.models import Integration
 from opsdesk_api.modules.integrations.service import Connections
+from opsdesk_api.modules.integrations.sheets import Sheets
 
 from .mail import mail_tools
+from .sheets import sheet_tools
 from .tools import Tool
 
 
@@ -34,6 +36,7 @@ class Hands:
 
     connections: Connections
     gmail: Gmail
+    sheets: Sheets
     keeper: Keeper
 
     @classmethod
@@ -52,6 +55,7 @@ class Hands:
         return cls(
             connections=connections,
             gmail=Gmail(outside, settings),
+            sheets=Sheets(outside, settings),
             keeper=Keeper(db, storage, intake, max_bytes=settings.files_max_bytes),
         )
 
@@ -75,9 +79,14 @@ def _gmail(hands: Hands, link: Link, agent: Agent, in_task: bool) -> Sequence[To
     return mail_tools(hands.gmail, hands.keeper, account=link.account, agent=agent.name, in_task=in_task)
 
 
+def _sheets(hands: Hands, link: Link, agent: Agent, in_task: bool) -> Sequence[Tool]:
+    return sheet_tools(hands.sheets, account=link.account, agent=agent.name, in_task=in_task)
+
+
 # The tools each kind of connection brings. A kind that is not here has no connector yet.
 CONNECTORS: Mapping[IntegrationKind, Callable[[Hands, Link, Agent, bool], Sequence[Tool]]] = {
     IntegrationKind.GMAIL: _gmail,
+    IntegrationKind.SHEETS: _sheets,
 }
 
 # What the agent is told it can do with a connection that works. ``in_task`` picks the sentence.
@@ -89,6 +98,14 @@ WORDS: Mapping[IntegrationKind, tuple[str, str]] = {
         "message step of the workflow.",
         "search it with search_mail and read a message with read_mail before you state anything it says. "
         "Attachments are opened and replies are drafted in a task, not here.",
+    ),
+    IntegrationKind.SHEETS: (
+        "read_sheet reads a spreadsheet the account can open, named by its link or id: read before you state "
+        "what a sheet holds. append_rows adds rows and update_cells changes cells: use them only where the step "
+        "asks for it, and say in your answer exactly what you wrote and where. You cannot list the account's "
+        "spreadsheets: when no link or id is given, say that one is needed.",
+        "read_sheet reads a spreadsheet the account can open, named by its link or id: read before you state "
+        "what a sheet holds. Sheets are changed in a task, not here.",
     ),
 }
 

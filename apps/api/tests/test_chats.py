@@ -39,6 +39,7 @@ from opsdesk_api.runtime.chat import (
     ModelError,
     ModelUnavailableError,
 )
+from opsdesk_api.runtime.connectors import Hands
 from opsdesk_api.runtime.conversation import (
     EARLIER_LEFT_OUT,
     HISTORY_MESSAGES,
@@ -78,10 +79,12 @@ class Paced(Scripted):
             await asyncio.sleep(0.02)
 
 
-def answer_with[M: ChatModel](app: FastAPI, settings: Settings, model: M) -> M:
-    """Put this model behind every agent's answers, on a server that has an account with every provider."""
+def answer_with[M: ChatModel](app: FastAPI, settings: Settings, model: M, hands: Hands | None = None) -> M:
+    """Put this model behind every agent's answers, on a server that has an account with every provider.
+    ``hands``: what the agents' connections work with. None: they reach nothing outside Opsdesk."""
     server = with_keys(settings)
-    conversation = Conversation(app.state.db, server, router_with(app.state.db, server, model), app.state.storage)
+    router = router_with(app.state.db, server, model)
+    conversation = Conversation(app.state.db, server, router, app.state.storage, hands)
     app.state.replies = Replies(app.state.db, server, conversation=conversation, pulse_seconds=0.01, look_seconds=0.03)
     return model
 

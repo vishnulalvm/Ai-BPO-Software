@@ -10,11 +10,11 @@ runtime decides whether a call is run. Three rules hold whatever the model asks 
   and the workflow's approval step decides.
 
 The tools here read this company's tasks in Opsdesk. ``files.py`` opens the files attached to a task or a
-chat, ``invoices.py`` checks an invoice's numbers. Connections to outside systems (Gmail, Tally, sheets)
-get their tools in Phases 12 and 13; ``CONNECTORS`` is where they will be listed.
+chat, ``invoices.py`` checks an invoice's numbers. The tools of a connection to an outside system (Gmail,
+sheets) are listed in ``connectors.CONNECTORS``.
 """
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -24,7 +24,6 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from opsdesk_api.core.db import Database
-from opsdesk_api.modules.integrations.enums import IntegrationKind
 from opsdesk_api.modules.tasks.models import Task
 from opsdesk_api.modules.tasks.repository import TaskRepository
 
@@ -231,12 +230,3 @@ LOOKUPS: Sequence[Tool] = (
         read_task,
     ),
 )
-
-# The tools each kind of connection brings. Empty until the connectors exist (Phases 12 and 13): an agent
-# is told which of its connections it cannot use yet, and a step that needs one says so.
-CONNECTORS: Mapping[IntegrationKind, Sequence[Tool]] = {}
-
-
-def tools_for(connections: Sequence[IntegrationKind]) -> list[Tool]:
-    """The tools of an agent with these connections."""
-    return [*LOOKUPS, *(tool for kind in dict.fromkeys(connections) for tool in CONNECTORS.get(kind, ()))]

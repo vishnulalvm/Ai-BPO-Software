@@ -24,6 +24,7 @@ from .modules.files.storage import storage_from
 from .modules.identity.invitation_email import invitation_mailer
 from .modules.integrations.service import Connections
 from .modules.system.live import Hub, Relay, closing_on_exit_signals
+from .runtime.connectors import Hands
 
 API_PREFIX = "/api"
 
@@ -83,7 +84,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.connections = Connections(app.state.db, settings, app.state.vault)
     # Writes the agents' answers in chats. The API calls the model itself here: an answer must begin within
     # a second or two, and what takes long becomes a task for the worker.
-    app.state.replies = Replies(app.state.db, settings, storage=app.state.storage)
+    # What agents reach outside Opsdesk when they answer in a chat: the same connections, the same file check.
+    app.state.hands = Hands.of(
+        app.state.db, settings, app.state.storage, connections=app.state.connections, intake=app.state.intake
+    )
+    app.state.replies = Replies(app.state.db, settings, storage=app.state.storage, hands=app.state.hands)
 
     # Starlette runs the last-added middleware first: request context wraps CORS and everything else.
     app.add_middleware(

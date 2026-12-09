@@ -32,8 +32,10 @@ from opsdesk_api.runtime.chat import (
     ModelUnavailableError,
     ToolCall,
 )
+from opsdesk_api.runtime.connectors import Hands
 from opsdesk_api.runtime.guard import MATERIAL, TASK, fenced
 from opsdesk_api.runtime.tools import (
+    LOOKUPS,
     NEEDS_APPROVAL,
     Args,
     FindTasks,
@@ -44,7 +46,6 @@ from opsdesk_api.runtime.tools import (
     find_tasks,
     read_task,
     strict_schema,
-    tools_for,
 )
 
 from .ai import Line, Scripted, asks, did, router_with, says
@@ -61,10 +62,12 @@ REPLY = Node("reply", "message", "Reply to the customer", {"channel": "Email"}, 
 class Desk:
     """One agent's step on one task, with a scripted model behind every provider."""
 
-    def __init__(self, db: Database, member: Member, settings: Settings, task_id: str, *script: Line) -> None:
+    def __init__(
+        self, db: Database, member: Member, settings: Settings, task_id: str, *script: Line, hands: Hands | None = None
+    ) -> None:
         self.db, self.member, self.task_id = db, member, task_id
         self.model = Scripted(*script)
-        self.runtime = AgentRuntime(db, settings, router_with(db, settings, self.model))
+        self.runtime = AgentRuntime(db, settings, router_with(db, settings, self.model), hands=hands)
 
     async def job(self, node: Node) -> Job:
         company_id = self.member.company_id
@@ -98,10 +101,16 @@ class Desk:
 async def desk(demo: Member, app_db: Database, settings: Settings) -> Any:
     """Make a desk for a new task of the named agent, on a server that has an account with every provider."""
 
-    async def make(*script: Line, agent: str = "Accounts Agent", server: Settings | None = None, **task: Any) -> Desk:
+    async def make(
+        *script: Line,
+        agent: str = "Accounts Agent",
+        server: Settings | None = None,
+        hands: Hands | None = None,
+        **task: Any,
+    ) -> Desk:
         values = {"title": "Post the invoice from Shree Packaging"} | task
         task_id = await new_task(demo, await agent_named(demo, agent), **values)
-        return Desk(app_db, demo, server or with_keys(settings), task_id, *script)
+        return Desk(app_db, demo, server or with_keys(settings), task_id, *script, hands=hands)
 
     return make
 
@@ -176,8 +185,10 @@ async def test_what_the_agent_is_told(desk: Any, demo: Member, admin_db: Databas
     system = asked.system
     assert system.startswith("You are Accounts Agent, an AI agent at Northstar Distribution (Wholesale distribution,")
     assert "Your job: Keeps payables moving." in system
-    assert "The company has connected " in system
-    assert "but agents cannot use these connections yet" in system
+    # Its connections are named, and none of them works here: this runtime was given no hands.
+    assert "Named for you but not usable now: " in system
+    assert "Tally (agents cannot work in it from Opsdesk yet)" in system
+    assert "You cannot open a mailbox, the books, or any document that is not attached to the task" in system
     assert "open one with read_file before you state anything it says" in system
     assert "Your other tools look up this company's tasks in Opsdesk." in system
     assert "do not guess and do not make anything up" in system
@@ -225,7 +236,10 @@ async def test_a_step_that_names_a_connection_is_told_it_cannot_use_it(desk: Any
 
     await at.act(Node("work", "action", "Post to the books", {"tool": tool}))
 
-    assert f"The workflow names {integrations[tool]} for this step. You cannot use it yet." in at.said
+    assert (
+        f"The workflow names {integrations[tool]} for this step. You cannot use it: agents cannot work in it "
+        "from Opsdesk yet. If the step cannot be done without it, say so."
+    ) in at.said
 
 
 async def test_an_agent_that_cannot_do_the_step_says_so(desk: Any) -> None:
@@ -674,7 +688,7 @@ async def test_looking_up_tasks(demo: Member, acme: Member, app_db: Database, ad
         )
         ref = await session.scalar(sa.select(Task.ref).where(Task.title == "Count cartons in bay 9"))
     reach = Reach(app_db, demo.company_id, UUID(mine))
-    assert [tool.name for tool in tools_for([])] == ["find_tasks", "read_task"]
+    assert [tool.name for tool in LOOKUPS] == ["find_tasks", "read_task"]
 
     many = await find_tasks(reach, FindTasks(words="CARTONS bay"))
     one = await find_tasks(reach, FindTasks(words="412 cartons"))

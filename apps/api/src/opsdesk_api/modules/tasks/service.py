@@ -246,6 +246,21 @@ class TaskService:
             await self._files_changed(task, f"File{'s' if len(new) > 1 else ''} attached to “{task.title}”: {names}")
         return await self.tasks.reload(task)
 
+    async def take(self, task_id: UUID, file: File, line: str) -> Task:
+        """Put a file on the task that Opsdesk brought in itself, such as the attachment of an email.
+        ``line`` is what the task's log says about it. Safe to call again with the same file."""
+        task = await self.locked(task_id)
+        if task.status in (TaskStatus.COMPLETED, TaskStatus.CANCELLED):
+            raise ConflictError(f"“{task.title}” is {task.status.value}. A task that is over takes no more files.")
+        if any(have.id == file.id for have in task.files):
+            return task
+        if len(task.files) >= TASK_FILES_MAX:
+            raise InvalidError(f"A task holds at most {TASK_FILES_MAX} files.", field="fileIds")
+        attach(self.session, [file], task_id=task.id)
+        self.log(task, line)
+        await self._files_changed(task, f"File attached to “{task.title}”: “{file.name}”")
+        return await self.tasks.reload(task)
+
     async def detach(self, task_id: UUID, file_id: UUID) -> Task:
         """Take a file off the task. A file that is on nothing else is no longer kept."""
         task = await self.locked(task_id)

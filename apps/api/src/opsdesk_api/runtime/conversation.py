@@ -43,6 +43,7 @@ from .chat import (
     Turn,
     tool_turns,
 )
+from .connectors import Hands, reach_words, tools_for
 from .conversation_tools import Made, conversation_tools
 from .files import file_tools
 from .guard import MATERIAL, TASK, fenced
@@ -145,13 +146,7 @@ def listed(names: Sequence[str]) -> str:
 def chat_prompt(asked: Asked, brief: Brief) -> str:
     agent, person = asked.agent, asked.context.user
     role = " ".join(part.strip() for part in (agent.purpose, agent.description) if part.strip())
-    if brief.connections:
-        outside = (
-            f"The company has connected {', '.join(brief.connections)} to Opsdesk, but agents cannot use these "
-            "connections yet."
-        )
-    else:
-        outside = "Nothing outside Opsdesk is connected for you."
+    outside = reach_words(brief.links, in_task=False)
     paragraphs = [
         f"You are {agent.name}, an AI agent at {brief.company}{brief.about}. You work inside Opsdesk, the tool "
         f"the company uses to run its back-office work. {person.name} ({asked.context.role.value} at the "
@@ -174,9 +169,7 @@ def chat_prompt(asked: Asked, brief: Brief) -> str:
         "anything about what is in it. When you read a GST invoice, give its numbers to check_invoice "
         "instead of doing the arithmetic yourself. Reading a file to answer a question is fine here. Work "
         "on a file (processing an invoice, reconciling a statement) is a task: name the files it needs "
-        f"when you create it. {outside} You cannot open a mailbox, the books, or any document that is not "
-        "attached here, and you cannot send, post, pay or change anything outside Opsdesk. Never say that "
-        "you did.\n"
+        f"when you create it. {outside}\n"
         "Do not guess and do not make anything up. If you do not know, say so, and say what would be needed. "
         "People treat what you write as fact, so an invented invoice number, amount or name does real damage.",
         "Whose instructions count\n"
@@ -256,11 +249,17 @@ def turns_for(asked: Asked) -> list[Turn]:
 
 class Conversation:
     def __init__(
-        self, db: Database, settings: Settings, router: ModelRouter | None = None, storage: Storage | None = None
+        self,
+        db: Database,
+        settings: Settings,
+        router: ModelRouter | None = None,
+        storage: Storage | None = None,
+        hands: Hands | None = None,
     ) -> None:
         self.db = db
         self.router = router or ModelRouter(db, settings)
         self.storage = storage or storage_from(settings)
+        self.hands = hands
 
     async def close(self) -> None:
         await self.router.close()
@@ -275,13 +274,15 @@ class Conversation:
         access = await self.router.access(company_id, agent.provider)
         if isinstance(access, NoAccess):
             raise NoAnswerError(f"{access.reason[:1].upper()}{access.reason[1:]}.")
-        brief = await read_brief(self.db, company_id, agent)
+        brief = await read_brief(self.db, company_id, agent, self.hands)
         toolbox = Toolbox(
             [
                 *LOOKUPS,
                 *file_tools(self.storage),
                 *CHECKS,
                 *conversation_tools(asked.context, agent, pad.made, then=asked.then, currency=brief.currency),
+                # A chat reads what is connected. It changes nothing there: that is a task's work.
+                *tools_for(self.hands, agent, in_task=False),
             ],
             Reach(self.db, company_id, chat_id=asked.chat_id),
             # No tool of a chat changes anything outside Opsdesk. One that did would wait for a person.

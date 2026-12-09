@@ -155,7 +155,17 @@ class RunService:
         if found is None:
             return None
         task, agent = found
-        return Job(db, task, agent, work.node)
+        return Job(db, task, agent, work.node, approved=await self._approved(task, work.node.id))
+
+    async def _approved(self, task: Task, node_id: str) -> bool:
+        """Whether a person said yes to this step: to the step itself (a message that is sent after
+        approval), or at the approval step that the run passed right before it."""
+        done = [step.key for step in task.steps if step.state is StepState.DONE]
+        for step in (node_id, *done[-1:]):
+            request = await self.approvals.latest_for_step(self.company_id, task.id, step)
+            if request is not None and request.status is ApprovalStatus.APPROVED:
+                return True
+        return False
 
     async def move(self, move: Move) -> View | None:
         """The current step is done: write it down and start the next, finish the task, or pass it on.

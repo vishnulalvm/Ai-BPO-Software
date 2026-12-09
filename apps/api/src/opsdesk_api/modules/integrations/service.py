@@ -15,6 +15,7 @@ The way there:
 """
 
 import json
+import time
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Literal
@@ -49,6 +50,8 @@ CALLBACK_PATH = "/api/v1/oauth/callback"
 STATE_SECONDS = 600
 # A token this close to its end is renewed before it is used.
 RENEW_BEFORE = timedelta(seconds=90)
+# How often the time a connection was last used is written down, in seconds.
+USED_EVERY = 300.0
 
 # How a try to connect ended, for the screen the person comes back to. Words for people are chosen there:
 # this travels in an address, where anybody could put any text.
@@ -80,6 +83,7 @@ class Connections:
         self.settings = settings
         self.vault = vault
         self.http = http or httpx.AsyncClient(timeout=settings.integration_timeout_seconds, follow_redirects=False)
+        self._used: dict[tuple[UUID, IntegrationKind], float] = {}
 
     async def close(self) -> None:
         await self.http.aclose()
@@ -243,8 +247,11 @@ class Connections:
 
     # Using a connection
 
-    async def token(self, company_id: UUID, kind: IntegrationKind) -> str:
+    async def token(self, company_id: UUID, kind: IntegrationKind, *, refused: str | None = None) -> str:
         """An access token for the company's connection of this kind, renewed when it is about to run out.
+
+        ``refused``: a token the provider just turned down. When it is still the one that is kept, it is
+        renewed now, whatever its time says.
 
         Raises ``NotConnectedError`` (connect it, or connect it again) or ``ConnectionBusyError`` (the
         provider could not be reached just now).
@@ -272,8 +279,10 @@ class Connections:
                 )
             credential, integration = row
             try:
-                if credential.expires_at is None or credential.expires_at - utcnow() > RENEW_BEFORE:
-                    return self.vault.open(credential.access)
+                access = self.vault.open(credential.access)
+                in_time = credential.expires_at is None or credential.expires_at - utcnow() > RENEW_BEFORE
+                if in_time and access != refused:
+                    return access
                 provider = provider_of(self.settings, credential.provider)
                 if credential.refresh is None or provider is None:
                     lost = "its sign-in has run out"
@@ -298,6 +307,38 @@ class Connections:
             f"{name} needs to be connected again: {lost}. Someone who manages integrations does that in "
             "Settings, under Integrations."
         )
+
+    async def turned_down(self, company_id: UUID, kind: IntegrationKind) -> NotConnectedError:
+        """The provider refuses a token it has only just given: the connection no longer works. Says so on
+        the integration and gives the error to raise."""
+        async with self.db.acting_for(company_id) as session:
+            integration = await session.scalar(
+                sa.select(Integration).where(Integration.company_id == company_id, Integration.kind == kind)
+            )
+        if integration is None:  # pragma: no cover  (a token was just read for it)
+            return NotConnectedError(f"{kind.value} is not connected.")
+        who = PROVIDER_NAMES.get(CONNECTORS[kind].provider, "The provider")
+        lost = f"{integration.name} needs to be connected again: {who} no longer accepts its sign-in."
+        await self.needs_attention(company_id, integration.id, lost)
+        return NotConnectedError(f"{lost} Someone who manages integrations does that in Settings, under Integrations.")
+
+    async def used(self, company_id: UUID, kind: IntegrationKind) -> None:
+        """The connection was just used and answered: keep the time, for the screen that lists it. Written at
+        most once in a few minutes for each connection."""
+        now = time.monotonic()
+        if now - self._used.get((company_id, kind), -USED_EVERY) < USED_EVERY:
+            return
+        self._used[company_id, kind] = now
+        async with self.db.acting_for(company_id) as session:
+            await session.execute(
+                sa.update(Integration)
+                .where(
+                    Integration.company_id == company_id,
+                    Integration.kind == kind,
+                    Integration.status == IntegrationStatus.CONNECTED,
+                )
+                .values(last_sync_at=utcnow())
+            )
 
     async def needs_attention(self, company_id: UUID, integration_id: UUID, note: str) -> None:
         """Say on the integration that it stopped working, once, where every member sees it."""

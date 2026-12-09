@@ -40,6 +40,9 @@ class Job:
     task: Task
     agent: Agent
     node: Node
+    # A person said yes to what this step does: an approval request at this step, or at the approval step
+    # right before it, was approved.
+    approved: bool = False
 
 
 Executor = Callable[[Job], Awaitable[Outcome]]

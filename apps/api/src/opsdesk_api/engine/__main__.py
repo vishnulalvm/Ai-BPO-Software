@@ -18,6 +18,7 @@ from opsdesk_api.core.logging import configure_logging
 from opsdesk_api.modules.files.janitor import FileJanitor
 from opsdesk_api.modules.files.storage import Storage, storage_from
 from opsdesk_api.runtime.agent import AgentRuntime
+from opsdesk_api.runtime.connectors import Hands
 
 from .activities import Activities
 from .dispatcher import Dispatcher
@@ -78,7 +79,8 @@ async def main() -> None:
             f"Cannot reach Temporal at {settings.temporal_address}. Start it with `just temporal`, then try again."
         ) from None
     storage = storage_from(settings)
-    runtime = AgentRuntime(db, settings, storage=storage)
+    hands = Hands.of(db, settings, storage)
+    runtime = AgentRuntime(db, settings, storage=storage, hands=hands)
     worker, dispatcher = build(settings, db, client, runtime, storage)
 
     stop = asyncio.Event()
@@ -97,6 +99,7 @@ async def main() -> None:
         for number in (signal.SIGINT, signal.SIGTERM):
             loop.remove_signal_handler(number)
         await runtime.close()
+        await hands.close()
         await db.dispose()
     log.info("engine_stopped")
 

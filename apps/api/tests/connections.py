@@ -1,4 +1,4 @@
-"""A pretend Google for the tests: its sign-in, its tokens and the account behind them.
+"""A pretend Google for the tests: its sign-in, its tokens, the account behind them and its mailbox.
 
 ``connected(app, settings)`` puts it behind the app, on a server that is registered with Google. No test
 reaches the real one.
@@ -6,6 +6,11 @@ reaches the real one.
 
 import base64
 import hashlib
+import json
+import time
+from dataclasses import dataclass, field, replace
+from email import message_from_bytes, policy
+from email.message import EmailMessage
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -14,10 +19,14 @@ from fastapi import FastAPI
 from pydantic import SecretStr
 
 from opsdesk_api.core.config import Settings
+from opsdesk_api.modules.integrations.calls import Outside
 from opsdesk_api.modules.integrations.connectors import CONNECTORS
 from opsdesk_api.modules.integrations.enums import IntegrationKind
+from opsdesk_api.modules.integrations.gmail import Gmail
 from opsdesk_api.modules.integrations.service import Connections
+from opsdesk_api.runtime.connectors import Hands
 
+from .ai import Naps
 from .conftest import Member
 
 GOOGLE = "https://google.test"
@@ -38,11 +47,120 @@ def registered(settings: Settings, **more: Any) -> Settings:
     )
 
 
+def b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+
+@dataclass
+class Letter:
+    """A message in the pretend mailbox."""
+
+    id: str
+    thread: str
+    sender: str
+    to: str
+    subject: str
+    text: str = ""
+    html: str = ""
+    # Name, bytes, media type.
+    attachments: list[tuple[str, bytes, str]] = field(default_factory=list)
+    at: float = 0.0
+    labels: list[str] = field(default_factory=lambda: ["INBOX", "UNREAD"])
+    headers: dict[str, str] = field(default_factory=dict)
+
+    def matches(self, query: str) -> bool:
+        """Gmail's search, as far as the tests use it."""
+        haystack = f"{self.sender} {self.to} {self.subject} {self.text}".casefold()
+        for word in query.split():
+            name, _, value = word.partition(":")
+            value = value.casefold()
+            if not value:
+                found = word.casefold() in haystack
+            elif name == "from":
+                found = value in self.sender.casefold()
+            elif name == "subject":
+                found = value in self.subject.casefold()
+            elif name == "has":
+                found = value == "attachment" and bool(self.attachments)
+            elif name == "after":
+                found = self.at > float(value)
+            elif name == "in":
+                found = value.upper() in self.labels
+            elif name == "-in":
+                found = value.upper() not in self.labels
+            else:
+                found = False
+            if not found:
+                return False
+        return True
+
+    def json(self, format_: str) -> dict[str, Any]:
+        headers = {
+            "From": self.sender,
+            "To": self.to,
+            "Subject": self.subject,
+            "Date": "Tue, 8 Dec 2026 14:03:00 +0530",
+            "Message-ID": f"<{self.id}@mail.example>",
+        } | self.headers
+        payload: dict[str, Any] = {"headers": [{"name": name, "value": value} for name, value in headers.items()]}
+        if format_ == "full":
+            bodies = []
+            if self.text:
+                data = self.text.encode()
+                bodies.append(
+                    {"mimeType": "text/plain", "filename": "", "body": {"size": len(data), "data": b64(data)}}
+                )
+            if self.html:
+                data = self.html.encode()
+                bodies.append({"mimeType": "text/html", "filename": "", "body": {"size": len(data), "data": b64(data)}})
+            files = [
+                {
+                    "mimeType": media,
+                    "filename": name,
+                    "body": {"size": len(data), "attachmentId": f"att-{self.id}-{at}"},
+                }
+                for at, (name, data, media) in enumerate(self.attachments)
+            ]
+            # The way Gmail nests them: the words as alternatives, inside a message with files.
+            payload |= {
+                "mimeType": "multipart/mixed",
+                "filename": "",
+                "body": {"size": 0},
+                "parts": [
+                    {"mimeType": "multipart/alternative", "filename": "", "body": {"size": 0}, "parts": bodies},
+                    *files,
+                ],
+            }
+        return {
+            "id": self.id,
+            "threadId": self.thread,
+            "labelIds": self.labels,
+            "snippet": " ".join(self.text.split())[:100],
+            "internalDate": str(int(self.at * 1000)),
+            "payload": payload,
+        }
+
+
+def api_error(status: int, message: str, word: str = "", reason: str = "") -> httpx.Response:
+    """An error the way Google's APIs give one."""
+    error: dict[str, Any] = {"code": status, "message": message, "status": word}
+    if reason:
+        error["errors"] = [{"reason": reason, "domain": "usageLimits", "message": message}]
+    return httpx.Response(status, json={"error": error})
+
+
 class FakeGoogle:
-    """Answers the way Google's token, revoke and userinfo addresses do."""
+    """Answers the way Google's token, revoke and userinfo addresses do, and as the Gmail API of one mailbox."""
 
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
+        self.letters: dict[str, Letter] = {}
+        # Drafts by id: the message as Opsdesk wrote it, and the thread it was put in.
+        self.drafts: dict[str, tuple[EmailMessage, str | None]] = {}
+        self.sent: list[EmailMessage] = []
+        self.searches: list[str] = []
+        # Answers to give to the next calls of an API instead of the real ones, first in first out.
+        self.instead: list[httpx.Response | Exception] = []
         self.email = "accounts@northstar.example"
         # What the person agrees to. None: everything that was asked for.
         self.grants: str | None = None
@@ -69,6 +187,66 @@ class FakeGoogle:
 
     def paths(self) -> list[str]:
         return [request.url.path for request in self.requests]
+
+    def calls(self, method: str = "") -> list[str]:
+        """The API calls that were made (not the sign-in's), as "GET /gmail/v1/…"."""
+        return [
+            f"{request.method} {request.url.path}"
+            for request in self.requests
+            if request.url.path.startswith(("/gmail/", "/v4/")) and method in ("", request.method)
+        ]
+
+    def mail(
+        self, subject: str, text: str = "", *, sender: str = "Mehta Traders <billing@mehta.example>", **more: Any
+    ) -> Letter:
+        """A message arrives in the mailbox."""
+        number = len(self.letters) + 1
+        values: dict[str, Any] = {"thread": f"thread{number}", "to": self.email, "at": time.time()} | more
+        letter = Letter(id=f"msg{number}", sender=sender, subject=subject, text=text, **values)
+        self.letters[letter.id] = letter
+        return letter
+
+    def _gmail(self, request: httpx.Request, path: str) -> httpx.Response:
+        query = parse_qs(request.url.query.decode())
+        parts = path.strip("/").split("/")
+        if parts == ["profile"]:
+            return httpx.Response(200, json={"emailAddress": self.email, "messagesTotal": len(self.letters)})
+        if parts == ["messages"]:
+            words = query.get("q", [""])[0]
+            self.searches.append(words)
+            found = sorted((one for one in self.letters.values() if one.matches(words)), key=lambda one: -one.at)
+            found = found[: int(query.get("maxResults", ["100"])[0])]
+            listed = [{"id": one.id, "threadId": one.thread} for one in found]
+            return httpx.Response(
+                200,
+                json={"messages": listed, "resultSizeEstimate": len(listed)} if listed else {"resultSizeEstimate": 0},
+            )
+        if parts[0] == "messages" and parts[1] in self.letters:
+            letter = self.letters[parts[1]]
+            if len(parts) == 2:
+                return httpx.Response(200, json=letter.json(query.get("format", ["full"])[0]))
+            if len(parts) == 4 and parts[2] == "attachments":
+                at = int(parts[3].rsplit("-", 1)[1])
+                data = letter.attachments[at][1]
+                return httpx.Response(200, json={"size": len(data), "data": b64(data)})
+        if parts == ["drafts"] and request.method == "POST":
+            sent = json.loads(request.content)["message"]
+            raw = sent["raw"]
+            message = message_from_bytes(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)), policy=policy.default)
+            draft_id = f"draft{len(self.drafts) + len(self.sent) + 1}"
+            self.drafts[draft_id] = (message, sent.get("threadId"))
+            made = {"id": f"m-{draft_id}", "threadId": sent.get("threadId") or f"t-{draft_id}", "labelIds": ["DRAFT"]}
+            return httpx.Response(200, json={"id": draft_id, "message": made})
+        if parts == ["drafts", "send"] and request.method == "POST":
+            draft_id = json.loads(request.content)["id"]
+            if draft_id not in self.drafts:
+                return api_error(404, "Requested entity was not found.", "NOT_FOUND")
+            message, thread = self.drafts.pop(draft_id)
+            self.sent.append(message)
+            return httpx.Response(200, json={"id": f"sent-{draft_id}", "threadId": thread or "t", "labelIds": ["SENT"]})
+        if parts[0] == "drafts" and len(parts) == 2 and parts[1] in self.drafts:
+            return httpx.Response(200, json={"id": parts[1], "message": {"id": f"m-{parts[1]}"}})
+        return api_error(404, "Requested entity was not found.", "NOT_FOUND")
 
     def _tokens(self, *, refresh: bool) -> dict[str, Any]:
         self.issued += 1
@@ -116,6 +294,16 @@ class FakeGoogle:
             if request.headers["Authorization"].removeprefix("Bearer ") not in self.access_tokens:
                 return httpx.Response(401, json={"error": "invalid_token"})
             return httpx.Response(200, json={"sub": "1077", "email": self.email, "email_verified": True})
+        if path.startswith(("/gmail/v1/users/me/", "/v4/spreadsheets")):
+            if self.instead:
+                instead = self.instead.pop(0)
+                if isinstance(instead, Exception):
+                    raise instead
+                return instead
+            if request.headers.get("Authorization", "").removeprefix("Bearer ") not in self.access_tokens:
+                return api_error(401, "Request had invalid authentication credentials.", "UNAUTHENTICATED")
+            if path.startswith("/gmail/"):
+                return self._gmail(request, path.removeprefix("/gmail/v1/users/me"))
         return httpx.Response(404, json={"error": {"code": 404, "message": f"No stand-in for {path}"}})
 
 
@@ -124,7 +312,14 @@ def connected(app: FastAPI, settings: Settings, google: FakeGoogle | None = None
     what Opsdesk sent."""
     google = google or FakeGoogle()
     http = httpx.AsyncClient(transport=httpx.MockTransport(google))
-    app.state.connections = Connections(app.state.db, registered(settings, **more), app.state.vault, http)
+    server = registered(settings, **more)
+    app.state.connections = Connections(app.state.db, server, app.state.vault, http)
+    # What agents reach through the connections: the same pretend Google, and nothing waits between tries.
+    app.state.naps = Naps()
+    hands = Hands.of(
+        app.state.db, server, app.state.storage, connections=app.state.connections, intake=app.state.intake
+    )
+    app.state.hands = replace(hands, gmail=Gmail(Outside(app.state.connections, sleep=app.state.naps), server))
     return google
 
 

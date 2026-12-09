@@ -17,7 +17,7 @@ Three things keep a step honest:
 import asyncio
 import dataclasses
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -54,12 +54,13 @@ from .chat import (
     Turn,
     tool_turns,
 )
+from .connectors import Hands, Link, links, reach_words, tools_for
 from .files import file_tools, listed
 from .guard import MATERIAL, TASK, fenced
 from .invoices import CHECKS
 from .registry import Tier
 from .router import ModelRouter, Trace
-from .tools import Reach, Toolbox, strict_schema, tools_for
+from .tools import LOOKUPS, Reach, Toolbox, strict_schema
 
 log = structlog.get_logger("opsdesk.ai")
 
@@ -71,6 +72,7 @@ LAST_ROUND = "You have used all the lookups this step allows. Give your final an
 
 MAX_FIELDS = 24
 TYPED = "Typed request"  # what a task's source says when no file came with it
+NO_TOOLS = "this step has no tools"
 DRAFT = {"Email": "email", "Chat": "chat message"}
 
 
@@ -147,7 +149,8 @@ class Brief:
     about: str
     currency: str
     today: str
-    connections: list[str]
+    # The agent's connections, each with whether it can be used right now.
+    links: list[Link]
     rules: list[str]
 
 
@@ -178,19 +181,9 @@ def one_line(text: str, limit: int = 240) -> str:
 def system_prompt(job: Job, brief: Brief, *, lookups: bool = True) -> str:
     agent = job.agent
     role = " ".join(part.strip() for part in (agent.purpose, agent.description) if part.strip())
-    if brief.connections:
-        outside = (
-            f"The company has connected {', '.join(brief.connections)} to Opsdesk, but agents cannot use "
-            "these connections yet. You cannot open a mailbox, the books, or any document that is not "
-            "attached to the task, and you cannot send, post, pay or change anything outside this task. "
-            "Never say that you did."
-        )
-    else:
-        outside = (
-            "Nothing outside Opsdesk is connected for you. You cannot open a mailbox, the books, or any "
-            "document that is not attached to the task, and you cannot send, post, pay or change anything "
-            "outside this task. Never say that you did."
-        )
+    outside = reach_words(
+        brief.links if lookups else [replace(link, idle=NO_TOOLS) for link in brief.links], in_task=True
+    )
     if lookups:
         reach = (
             "The files attached to the task are yours to read: open one with read_file before you state "
@@ -266,7 +259,7 @@ def opening(job: Job, brief: Brief) -> str:
     return f"Today is {brief.today}.\n\n{task_block(job.task)}\n\n{findings(job)}"
 
 
-def action_ask(job: Job, brief: Brief, connection: str | None) -> str:
+def action_ask(job: Job, brief: Brief, connection: Link | None) -> str:
     node = job.node
     instruction = "\n".join(
         part.strip() for part in (node.config.get("instruction", ""), node.description) if part.strip()
@@ -274,8 +267,13 @@ def action_ask(job: Job, brief: Brief, connection: str | None) -> str:
     lines = [opening(job, brief), "", f"The step to do now: “{node.label}”"]
     if instruction:
         lines.append(f"Instruction: {instruction}")
-    if connection:
-        lines.append(f"The workflow names {connection} for this step. You cannot use it yet.")
+    if connection and connection.idle:
+        lines.append(
+            f"The workflow names {connection.name} for this step. You cannot use it: {connection.idle}. If the "
+            "step cannot be done without it, say so."
+        )
+    elif connection:
+        lines.append(f"The workflow names {connection.name} for this step: use its tools.")
     return "\n".join([*lines, "", ACTION_ANSWER])
 
 
@@ -318,7 +316,7 @@ def unfenced(text: str) -> str:
     return text
 
 
-async def read_brief(db: Database, company_id: UUID, agent: Agent) -> Brief:
+async def read_brief(db: Database, company_id: UUID, agent: Agent, hands: Hands | None = None) -> Brief:
     """What an agent of this company is told about where it works."""
     async with db.acting_for(company_id) as session:
         company = await session.get(Company, company_id)
@@ -332,7 +330,7 @@ async def read_brief(db: Database, company_id: UUID, agent: Agent) -> Brief:
         about=f" ({about})" if about else "",
         currency=company.currency,
         today=f"{now:%A}, {now.day} {now:%B %Y}",
-        connections=[tool.name for tool in agent.tools],
+        links=links(agent, hands),
         rules=[
             (
                 f"{rule.label} (above {rupees(rule.threshold_minor, company.currency)})"
@@ -347,11 +345,18 @@ async def read_brief(db: Database, company_id: UUID, agent: Agent) -> Brief:
 
 class AgentRuntime:
     def __init__(
-        self, db: Database, settings: Settings, router: ModelRouter | None = None, storage: Storage | None = None
+        self,
+        db: Database,
+        settings: Settings,
+        router: ModelRouter | None = None,
+        storage: Storage | None = None,
+        hands: Hands | None = None,
     ) -> None:
         self.db = db
         self.router = router or ModelRouter(db, settings)
         self.storage = storage or storage_from(settings)
+        # What the agents' connections work with. None: no agent reaches anything outside Opsdesk.
+        self.hands = hands
 
     async def close(self) -> None:
         await self.router.close()
@@ -364,7 +369,7 @@ class AgentRuntime:
         if isinstance(access, NoAccess):
             return Outcome(detail=f"{NOT_RUN}: {access.reason}")
         brief = await self._brief(job)
-        named = self._connection(job)
+        named = self._connection(job, brief)
         answer = await self._ask(job, access, Tier.STANDARD, brief, action_ask(job, brief, named), ActionAnswer)
         if not answer.done:
             return Outcome(detail=f"{NOT_RUN}: {one_line(answer.summary)}")
@@ -431,13 +436,14 @@ class AgentRuntime:
     # How
 
     async def _brief(self, job: Job) -> Brief:
-        return await read_brief(self.db, job.task.company_id, job.agent)
+        return await read_brief(self.db, job.task.company_id, job.agent, self.hands)
 
     @staticmethod
-    def _connection(job: Job) -> str | None:
-        """The name of the connection the workflow names for this step. Its value is an integration's id."""
+    def _connection(job: Job, brief: Brief) -> Link | None:
+        """The connection the workflow names for this step. Its value is an integration's id."""
         chosen = job.node.config.get("tool", "")
-        return next((tool.name for tool in job.agent.tools if str(tool.id) == chosen), None)
+        kind = next((tool.kind for tool in job.agent.tools if str(tool.id) == chosen), None)
+        return next((link for link in brief.links if link.kind is kind), None)
 
     @staticmethod
     def _sorry(access: Access, what: str) -> str:
@@ -461,9 +467,12 @@ class AgentRuntime:
         task, agent = job.task, job.agent
         trace = Trace(task.company_id, task.id, agent.id, job.node.id, job.node.label, job.node.kind)
         toolbox = Toolbox(
-            [*file_tools(self.storage), *CHECKS, *tools_for([tool.kind for tool in agent.tools])] if tools else [],
+            [*file_tools(self.storage), *CHECKS, *LOOKUPS, *tools_for(self.hands, agent, in_task=True)]
+            if tools
+            else [],
             Reach(self.db, task.company_id, task.id),
-            may_change_things=agent.approval_policy is ApprovalPolicy.AUTONOMOUS,
+            # An agent that works on its own, or a step a person has just said yes to.
+            may_change_things=agent.approval_policy is ApprovalPolicy.AUTONOMOUS or job.approved,
         )
         request = ChatRequest(
             system=system_prompt(job, brief, lookups=tools),

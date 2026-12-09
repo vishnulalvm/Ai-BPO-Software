@@ -1,0 +1,158 @@
+"""What an agent reaches outside Opsdesk: the tools each of its connections brings.
+
+An agent is given connections in the builder ("Tools it can use"). A connection brings tools when three
+things hold: Opsdesk has a connector for its kind (``CONNECTORS``), the company has connected it, and it
+works. For every other connection the agent is told plainly that it cannot use it and why, so a step that
+needs it says so instead of pretending.
+"""
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+
+from opsdesk_api.core.config import Settings
+from opsdesk_api.core.db import Database
+from opsdesk_api.core.secrets import Vault
+from opsdesk_api.modules.agents.models import Agent
+from opsdesk_api.modules.files.keeper import Keeper
+from opsdesk_api.modules.files.scanner import scanner_from
+from opsdesk_api.modules.files.service import Intake
+from opsdesk_api.modules.files.storage import Storage
+from opsdesk_api.modules.integrations.calls import Outside
+from opsdesk_api.modules.integrations.enums import IntegrationKind, IntegrationStatus
+from opsdesk_api.modules.integrations.gmail import Gmail
+from opsdesk_api.modules.integrations.models import Integration
+from opsdesk_api.modules.integrations.service import Connections
+
+from .mail import mail_tools
+from .tools import Tool
+
+
+@dataclass(frozen=True)
+class Hands:
+    """What the connector tools work with. One per process."""
+
+    connections: Connections
+    gmail: Gmail
+    keeper: Keeper
+
+    @classmethod
+    def of(
+        cls,
+        db: Database,
+        settings: Settings,
+        storage: Storage,
+        *,
+        connections: Connections | None = None,
+        intake: Intake | None = None,
+    ) -> "Hands":
+        connections = connections or Connections(db, settings, Vault.from_settings(settings))
+        outside = Outside(connections)
+        intake = intake or Intake(db, storage, scanner_from(settings), check_seconds=settings.files_check_seconds)
+        return cls(
+            connections=connections,
+            gmail=Gmail(outside, settings),
+            keeper=Keeper(db, storage, intake, max_bytes=settings.files_max_bytes),
+        )
+
+    async def close(self) -> None:
+        await self.connections.close()
+
+
+@dataclass(frozen=True)
+class Link:
+    """One of an agent's connections, as the agent is told about it."""
+
+    kind: IntegrationKind
+    name: str
+    account: str | None
+    # Why its tools are not offered. Empty: they are.
+    idle: str = ""
+
+
+def _gmail(hands: Hands, link: Link, agent: Agent, in_task: bool) -> Sequence[Tool]:
+    return mail_tools(hands.gmail, hands.keeper, account=link.account, agent=agent.name, in_task=in_task)
+
+
+# The tools each kind of connection brings. A kind that is not here has no connector yet.
+CONNECTORS: Mapping[IntegrationKind, Callable[[Hands, Link, Agent, bool], Sequence[Tool]]] = {
+    IntegrationKind.GMAIL: _gmail,
+}
+
+# What the agent is told it can do with a connection that works. ``in_task`` picks the sentence.
+WORDS: Mapping[IntegrationKind, tuple[str, str]] = {
+    IntegrationKind.GMAIL: (
+        "search it with search_mail and read a message with read_mail before you state anything it says. "
+        "save_mail_attachment puts an attachment with the task's files, where read_file opens it. draft_mail "
+        "saves a draft for a person to send. You have no tool that sends mail: a message is sent only by a "
+        "message step of the workflow.",
+        "search it with search_mail and read a message with read_mail before you state anything it says. "
+        "Attachments are opened and replies are drafted in a task, not here.",
+    ),
+}
+
+
+def links(agent: Agent, hands: Hands | None) -> list[Link]:
+    """The agent's connections, each with whether it can be used right now."""
+    found: dict[IntegrationKind, Link] = {}
+    for integration in agent.tools:
+        found.setdefault(
+            integration.kind, Link(integration.kind, integration.name, integration.account, _idle(integration, hands))
+        )
+    # In one order every time: a prompt that begins the same way is cheaper to read again.
+    return sorted(found.values(), key=lambda link: link.name)
+
+
+def _idle(integration: Integration, hands: Hands | None) -> str:
+    if hands is None or integration.kind not in CONNECTORS:
+        return "agents cannot work in it from Opsdesk yet"
+    if integration.status is IntegrationStatus.NOT_CONNECTED:
+        return "it is not connected"
+    if integration.status is IntegrationStatus.ATTENTION:
+        return "it needs to be connected again"
+    return ""
+
+
+def tools_for(hands: Hands | None, agent: Agent, *, in_task: bool) -> list[Tool]:
+    """The tools of the agent's connections that work."""
+    if hands is None:
+        return []
+    return [
+        tool
+        for link in links(agent, hands)
+        if not link.idle
+        for tool in CONNECTORS[link.kind](hands, link, agent, in_task)
+    ]
+
+
+def reach_words(found: Sequence[Link], *, in_task: bool) -> str:
+    """The sentences of a prompt that say what the agent reaches outside Opsdesk, and what it does not."""
+    here = "attached to the task" if in_task else "attached here"
+    sentences: list[str] = []
+    for link in found:
+        if not link.idle:
+            account = f" ({link.account})" if link.account else ""
+            sentences.append(
+                f"The company's {link.name}{account} is connected for you: {WORDS[link.kind][0 if in_task else 1]}"
+            )
+    idle = [link for link in found if link.idle]
+    if idle:
+        sentences.append(
+            "Named for you but not usable now: "
+            + "; ".join(f"{link.name} ({link.idle})" for link in idle)
+            + ". A step that needs one of them cannot be done: say so, and say which."
+        )
+    if not found:
+        sentences.append("Nothing outside Opsdesk is connected for you.")
+    usable = [link.name for link in found if not link.idle]
+    if usable:
+        sentences.append(
+            f"Beyond what these tools do, you cannot open the books or any document that is not {here}, and you "
+            "cannot send, post, pay or change anything outside Opsdesk. Never say that you did something "
+            "your tools did not do."
+        )
+    else:
+        sentences.append(
+            f"You cannot open a mailbox, the books, or any document that is not {here}, and you cannot send, "
+            "post, pay or change anything outside Opsdesk. Never say that you did."
+        )
+    return " ".join(sentences)

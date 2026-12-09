@@ -1,0 +1,111 @@
+"""Files that Opsdesk brings in itself: the attachment of an email an agent read.
+
+Such a file gets no trust for coming from a connected account. It goes the way of an upload: a ``files``
+row, the bytes into storage, and the same check (size, virus scan, the reader in a child process) before
+anything opens it.
+"""
+
+from uuid import UUID
+
+import sqlalchemy as sa
+import structlog
+
+from opsdesk_api.core.db import Database, utcnow
+from opsdesk_api.core.errors import AppError
+from opsdesk_api.core.ids import uuid7
+from opsdesk_api.modules.identity.context import EngineContext
+from opsdesk_api.modules.tasks.service import TaskService
+
+from .enums import FileStatus
+from .kinds import ACCEPTED, clean_name, extension_of, format_of, size_words
+from .models import Attachment, File
+from .service import Intake
+from .storage import Storage, key_for
+
+log = structlog.get_logger("opsdesk.files")
+
+
+class NotKeptError(Exception):
+    """The file was not kept. ``str()`` is a sentence that begins with its name in quotes."""
+
+
+class Keeper:
+    def __init__(self, db: Database, storage: Storage, intake: Intake, *, max_bytes: int) -> None:
+        self.db = db
+        self.storage = storage
+        self.intake = intake
+        self.max_bytes = max_bytes
+
+    def refusal(self, name: str, size: int) -> str | None:
+        """Why a file of this name and size cannot be kept, before its bytes are fetched. None: it can."""
+        if format_of(name) is None:
+            extension = extension_of(name)
+            what = f"{extension} files" if extension else "files without an ending such as .pdf"
+            return f"“{name}” cannot be opened: Opsdesk does not read {what}, only {ACCEPTED}."
+        if size > self.max_bytes:
+            most = self.max_bytes // (1024 * 1024)
+            return f"“{name}” is {size_words(size)}. The largest file Opsdesk keeps is {most} MB."
+        return None
+
+    async def keep(self, company_id: UUID, task_id: UUID, name: str, data: bytes, *, who: str, source: str) -> File:
+        """Check the file and put it on the task. ``who`` brought it in (the agent's name) and from where
+        (``source``, such as "an email in Gmail"): the task's log says so.
+
+        A file of this name and size that is on the task already is that file: a step that runs twice
+        keeps it once. Raises ``NotKeptError``.
+        """
+        name = clean_name(name) or "attachment"
+        refusal = self.refusal(name, len(data))
+        if refusal is not None:
+            raise NotKeptError(refusal)
+        if not data:
+            raise NotKeptError(f"“{name}” is empty.")
+        format_ = format_of(name)
+        assert format_ is not None
+        now = utcnow()
+        async with self.db.acting_for(company_id) as session:
+            have = await session.scalar(
+                sa.select(File)
+                .join(Attachment, Attachment.file_id == File.id)
+                .where(
+                    File.company_id == company_id,
+                    Attachment.task_id == task_id,
+                    File.name == name,
+                    File.size == len(data),
+                    File.status == FileStatus.READY,
+                )
+                .limit(1)
+            )
+            if have is not None:
+                session.expunge(have)
+                return have
+            file = File(
+                id=uuid7(),
+                company_id=company_id,
+                name=name,
+                size=len(data),
+                status=FileStatus.UPLOADING,
+                uploaded_by=None,
+                created_at=now,
+            )
+            file.storage_key = key_for(company_id, file.id, name, now)
+            session.add(file)
+            file_id, key = file.id, file.storage_key
+        try:
+            await self.storage.put(key, data, format_.media_type)
+            file = await self.intake.complete(company_id, None, file_id)
+        except (AppError, OSError) as error:
+            log.warning("file_not_kept", file_id=str(file_id), error=str(error), kind=type(error).__name__)
+            raise NotKeptError(f"“{name}” could not be checked right now. Try again in a minute.") from error
+        if file.status is not FileStatus.READY:
+            raise NotKeptError(file.problem or f"“{name}” cannot be read.")
+        try:
+            async with self.db.acting_for(company_id) as session:
+                tasks = TaskService(session, EngineContext(company_id, who))
+                await tasks.take(task_id, file, f"{who} saved “{name}” from {source}")
+        except AppError as error:
+            # Not on the task, so nothing keeps it: the janitor takes it out of storage.
+            async with self.db.acting_for(company_id) as session:
+                await session.execute(sa.update(File).where(File.id == file_id).values(status=FileStatus.REMOVED))
+            raise NotKeptError(f"“{name}” was not saved: {error.detail}") from error
+        return file

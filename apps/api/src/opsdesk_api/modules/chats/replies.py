@@ -38,6 +38,7 @@ from opsdesk_api.modules.identity.models import User
 from opsdesk_api.modules.identity.repository import UserRepository
 from opsdesk_api.modules.system.outbox import emit
 from opsdesk_api.modules.tasks.models import Task
+from opsdesk_api.runtime.connectors import Hands
 from opsdesk_api.runtime.conversation import Asked, Conversation, Line, NoAnswerError, Pad
 from opsdesk_api.runtime.files import listed
 
@@ -87,11 +88,12 @@ class Replies:
         *,
         conversation: Conversation | None = None,
         storage: Storage | None = None,
+        hands: Hands | None = None,
         pulse_seconds: float = PULSE_SECONDS,
         look_seconds: float = LOOK_SECONDS,
     ) -> None:
         self.db = db
-        self.conversation = conversation or Conversation(db, settings, storage=storage)
+        self.conversation = conversation or Conversation(db, settings, storage=storage, hands=hands)
         self.pulse_seconds = pulse_seconds
         self.look_seconds = look_seconds
         self._running: dict[UUID, asyncio.Task[None]] = {}

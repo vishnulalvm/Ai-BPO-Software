@@ -65,8 +65,10 @@ async def test_a_new_company_reads_as_empty_not_as_an_error(acme: Member) -> Non
     assert settings["monthlyActionLimit"] is None
 
     assert (await acme.get("/company"))["departments"] == []
-    for path in ("/agents", "/workflows", "/integrations", "/schedules", "/chats"):
+    for path in ("/agents", "/workflows", "/schedules", "/chats"):
         assert await acme.get(path) == [], path
+    # What it can connect is listed, and nothing is connected.
+    assert {one["status"] for one in await acme.get("/integrations")} == {"not_connected"}
     for path in ("/tasks", "/approvals", "/activity"):
         assert await acme.get(path) == {"items": [], "nextCursor": None}, path
     usage = await acme.get("/usage")
@@ -316,7 +318,7 @@ async def test_integrations_never_include_a_credential(demo: Member) -> None:
 
     assert len(integrations) == 7
     expected = {"id", "kind", "name", "description", "status", "account", "lastSyncAt", "note", "permissions"}
-    assert set(integrations[0]) == expected
+    assert set(integrations[0]) == expected | {"connectable", "setup"}
 
 
 async def test_usage_covers_this_month_against_the_limit(demo: Member) -> None:

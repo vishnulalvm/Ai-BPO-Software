@@ -125,6 +125,21 @@ class Settings(BaseSettings):
         "is used. Without it files are not scanned.",
     )
 
+    # Connections to outside systems (Gmail, Google Sheets, ...). A person connects their company's account
+    # by signing in at the provider, which sends them back to ``<app_url>/api/v1/oauth/callback``: register
+    # that address with the provider.
+    # Opsdesk's own registration with Google (an OAuth client of type "Web application"). The secret is a secret.
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
+    # JSON object in the environment, e.g. OPSDESK_INTEGRATION_BASE_URLS='{"google": "http://localhost:8014"}'
+    integration_base_urls: dict[str, str] = Field(
+        default_factory=dict,
+        description="Where to reach a provider (google) in place of its own addresses: a stand-in, for tests.",
+    )
+    integration_timeout_seconds: float = Field(
+        default=30, gt=0, description="How long one call to a connected system may take."
+    )
+
     # Sign-in (Clerk, or any OIDC provider that signs RS256 tokens and publishes a JWKS).
     auth_issuer: str | None = Field(
         default=None, description="The token issuer. For Clerk: the Frontend API URL, e.g. https://x.clerk.accounts.dev"
@@ -136,7 +151,11 @@ class Settings(BaseSettings):
     clerk_secret_key: SecretStr | None = Field(
         default=None, description="Optional. When set, Clerk emails people who are invited to a company."
     )
-    app_url: str = Field(default="http://localhost:5173", description="Where the web app is served.")
+    app_url: str = Field(
+        default="http://localhost:5173",
+        description="Where people open Opsdesk. Invitations link there, and a provider sends people back there "
+        "after they connected an account.",
+    )
     dev_login_email: str | None = Field(
         default=None,
         description="Local development without an identity provider: every request with no token acts as the "
@@ -146,6 +165,11 @@ class Settings(BaseSettings):
     @property
     def files_max_bytes(self) -> int:
         return self.files_max_mb * 1024 * 1024
+
+    @property
+    def web_url(self) -> str:
+        """Where people open Opsdesk, without a slash at the end."""
+        return self.app_url.rstrip("/")
 
     @property
     def docs_enabled(self) -> bool:
@@ -204,6 +228,12 @@ class Settings(BaseSettings):
             raise ValueError("OPSDESK_FILES_BUCKET must be set in staging and production")
         if self.clamav_address and not self.clamav_address.rpartition(":")[2].isdigit():
             raise ValueError("OPSDESK_CLAMAV_ADDRESS must be host:port, for example localhost:3310")
+        if self.integration_base_urls and self.env in ("staging", "production"):
+            raise ValueError("OPSDESK_INTEGRATION_BASE_URLS is for tests: it must be empty in staging and production")
+        if bool(self.google_client_id) != bool(self.google_client_secret):
+            raise ValueError(
+                "OPSDESK_GOOGLE_CLIENT_ID and OPSDESK_GOOGLE_CLIENT_SECRET go together: set both or neither"
+            )
         for name in self.ai_base_urls:
             if name not in AI_PROVIDERS:
                 raise ValueError(f'OPSDESK_AI_BASE_URLS: "{name}" is not a provider. Use claude, openai or gemini.')

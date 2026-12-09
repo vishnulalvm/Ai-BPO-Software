@@ -520,6 +520,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/integrations/{integration_id}/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Connect Integration
+         * @description Begin connecting, or connecting again. The answer is the provider's sign-in address: send the
+         *     person's browser there. They come back to Settings, which then shows how it ended. 409 when this kind
+         *     cannot be connected on this server (``setup`` of the integration says why).
+         */
+        post: operations["connect_integration_api_v1_integrations__integration_id__connect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/{integration_id}/disconnect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Disconnect Integration
+         * @description End the connection. Its tokens are deleted and the provider is told to forget them. Agents that use
+         *     it say so in their next step that needs it.
+         */
+        post: operations["disconnect_integration_api_v1_integrations__integration_id__disconnect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/invitations": {
         parameters: {
             query?: never;
@@ -1426,6 +1469,11 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ConnectOut */
+        ConnectOut: {
+            /** Url */
+            url: string;
+        };
         /** DecisionIn */
         DecisionIn: {
             /** Comment */
@@ -1566,6 +1614,11 @@ export interface components {
         IntegrationOut: {
             /** Account */
             account: string | null;
+            /**
+             * Connectable
+             * @default false
+             */
+            connectable: boolean;
             /** Description */
             description: string;
             /**
@@ -1582,6 +1635,8 @@ export interface components {
             note: string | null;
             /** Permissions */
             permissions: string[];
+            /** Setup */
+            setup?: string | null;
             status: components["schemas"]["IntegrationStatus"];
         };
         /**
@@ -3436,6 +3491,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IntegrationOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connect_integration_api_v1_integrations__integration_id__connect_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                integration_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disconnect_integration_api_v1_integrations__integration_id__disconnect_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                integration_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationOut"];
                 };
             };
             /** @description Validation Error */

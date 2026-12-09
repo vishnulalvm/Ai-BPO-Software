@@ -21,6 +21,7 @@ from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.enums import Role
 from opsdesk_api.modules.identity.models import Membership, User
 from opsdesk_api.modules.identity.permissions import Permission
+from opsdesk_api.modules.integrations.connectors import unconnected
 from opsdesk_api.modules.tasks.models import Schedule
 from opsdesk_api.modules.tasks.schedule import next_run, zone_of
 
@@ -63,7 +64,8 @@ class CompanyService:
             settings = CompanySettings(
                 company_id=company.id, default_provider=ModelProvider.CLAUDE, billing_mode=BillingMode.MANAGED
             )
-            self.session.add_all([membership, settings])
+            # What the company can connect is listed from the start, not connected.
+            self.session.add_all([membership, settings, *unconnected(company.id)])
             await self.session.flush()
             log.info("company_created", company_id=str(company.id), user_id=str(user.id))
             return membership, company

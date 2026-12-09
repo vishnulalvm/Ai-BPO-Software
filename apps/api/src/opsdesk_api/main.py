@@ -22,6 +22,7 @@ from .modules.files.scanner import scanner_from
 from .modules.files.service import Intake
 from .modules.files.storage import storage_from
 from .modules.identity.invitation_email import invitation_mailer
+from .modules.integrations.service import Connections
 from .modules.system.live import Hub, Relay, closing_on_exit_signals
 
 API_PREFIX = "/api"
@@ -35,6 +36,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     # Before the database goes: answers that are being written end as failed and say so.
     await app.state.replies.close()
+    await app.state.connections.close()
     await relay.stop()
     await app.state.db.dispose()
 
@@ -77,6 +79,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.intake = Intake(
         app.state.db, app.state.storage, scanner_from(settings), check_seconds=settings.files_check_seconds
     )
+    # Connects companies' accounts at outside providers (Gmail, Google Sheets) and keeps the connections alive.
+    app.state.connections = Connections(app.state.db, settings, app.state.vault)
     # Writes the agents' answers in chats. The API calls the model itself here: an answer must begin within
     # a second or two, and what takes long becomes a task for the worker.
     app.state.replies = Replies(app.state.db, settings, storage=app.state.storage)

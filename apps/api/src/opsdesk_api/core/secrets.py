@@ -1,4 +1,5 @@
-"""Encryption for the secrets companies give us to keep: today, their API keys for AI providers.
+"""Encryption for the secrets companies give us to keep: their API keys for AI providers, and the tokens
+of the accounts they connect (Gmail, Google Sheets, ...).
 
 A stored value is a Fernet token (AES-128-CBC with an HMAC, and the time it was made). The key comes from
 ``OPSDESK_SECRETS_KEY``. To replace it, put the new key first and keep the old one after a comma: new values
@@ -42,8 +43,9 @@ class Vault:
     def seal(self, secret: str) -> str:
         return self._fernet.encrypt(secret.encode()).decode()
 
-    def open(self, sealed: str) -> str:
+    def open(self, sealed: str, *, seconds: int | None = None) -> str:
+        """The secret again. ``seconds``: refuse a value that was sealed longer ago than this."""
         try:
-            return self._fernet.decrypt(sealed.encode()).decode()
+            return self._fernet.decrypt(sealed.encode(), ttl=seconds).decode()
         except InvalidToken:
             raise UnreadableSecretError from None

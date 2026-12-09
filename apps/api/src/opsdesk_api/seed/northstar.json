@@ -135,27 +135,23 @@
       "id": "gmail",
       "kind": "gmail",
       "name": "Gmail",
-      "description": "Read invoices and tickets from shared mailboxes, and save reply drafts.",
-      "status": "connected",
-      "account": "accounts@northstar.example and 1 more",
-      "lastSyncAt": "2026-01-01T05:58:00.000Z",
+      "description": "Read invoices, orders and enquiries from a mailbox, and save reply drafts.",
+      "status": "not_connected",
       "permissions": [
-        "Read messages in selected mailboxes",
-        "Download attachments",
-        "Create drafts, never send"
+        "Read the messages and attachments of this mailbox",
+        "Save drafts in this mailbox",
+        "Send a message only after a person approved it"
       ]
     },
     {
       "id": "sheets",
       "kind": "sheets",
       "name": "Google Sheets",
-      "description": "Read order books, rosters and request forms. Write reports and summaries.",
-      "status": "connected",
-      "account": "Northstar shared drive, 14 sheets",
-      "lastSyncAt": "2026-01-01T05:54:00.000Z",
+      "description": "Read order books, rosters and request forms. Add rows and write reports.",
+      "status": "not_connected",
       "permissions": [
-        "Read selected sheets",
-        "Add rows and new tabs",
+        "Read the spreadsheets of this account",
+        "Add and change rows in them",
         "No access to other Drive files"
       ]
     },

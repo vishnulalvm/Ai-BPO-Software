@@ -18,3 +18,12 @@ class IntegrationOut(ApiModel):
     note: str | None
     # What the connection may do, in words.
     permissions: list[str]
+    # Whether it can be connected from here: Opsdesk has a connector for it, and this server is registered
+    # with its provider. When not, ``setup`` says why, in a sentence.
+    connectable: bool = False
+    setup: str | None = None
+
+
+class ConnectOut(ApiModel):
+    # Send the person's browser here: the provider's own sign-in. They come back to Settings.
+    url: str

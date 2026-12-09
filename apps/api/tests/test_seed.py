@@ -216,7 +216,9 @@ async def test_integrations_keep_status_and_sync_time(session: AsyncSession, see
     assert by_kind["crm"].status.value == "attention"
     assert by_kind["crm"].last_sync_at == NOW - timedelta(minutes=200)
     assert by_kind["excel"].last_sync_at is None
-    assert by_kind["gmail"].permissions[-1] == "Create drafts, never send"
+    # What Opsdesk can really connect starts out not connected: nobody has signed in at the provider.
+    assert (by_kind["gmail"].status.value, by_kind["gmail"].account) == ("not_connected", None)
+    assert by_kind["gmail"].permissions[-1] == "Send a message only after a person approved it"
 
 
 async def test_seeding_twice_changes_nothing(session: AsyncSession, seeded: SeedResult, seed: SeedFile) -> None:

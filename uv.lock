@@ -11,6 +11,7 @@ resolution-markers = [
 [manifest]
 members = [
     "opsdesk-api",
+    "opsdesk-connector",
 ]
 
 [manifest.dependency-groups]
@@ -1674,6 +1675,11 @@ requires-dist = [
     { name = "temporalio", specifier = ">=1.9" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34" },
 ]
+
+[[package]]
+name = "opsdesk-connector"
+version = "0.1.0"
+source = { editable = "apps/connector" }
 
 [[package]]
 name = "packaging"

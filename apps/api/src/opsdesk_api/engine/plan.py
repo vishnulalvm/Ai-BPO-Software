@@ -34,6 +34,9 @@ KIND_LABEL = {
 # (``Begun.pace``), so a run can be followed on screen even where no AI provider is set up.
 PACED = frozenset({ACTION, STEP, MESSAGE, NOTIFICATION, LOOP})
 
+# What a trigger's "Starts when" says, for the two that the engine watches for itself.
+WHEN_MAIL_ARRIVES = "New email arrives"
+WHEN_ROW_IS_ADDED = "New row in a sheet"
 SAVE_AS_DRAFT = "Save as draft"
 SEND_AFTER_APPROVAL = "Send after approval"
 SEND_RIGHT_AWAY = "Send right away"

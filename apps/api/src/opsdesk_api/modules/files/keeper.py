@@ -5,6 +5,7 @@ row, the bytes into storage, and the same check (size, virus scan, the reader in
 anything opens it.
 """
 
+from collections.abc import Sequence
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -47,13 +48,9 @@ class Keeper:
             return f"“{name}” is {size_words(size)}. The largest file Opsdesk keeps is {most} MB."
         return None
 
-    async def keep(self, company_id: UUID, task_id: UUID, name: str, data: bytes, *, who: str, source: str) -> File:
-        """Check the file and put it on the task. ``who`` brought it in (the agent's name) and from where
-        (``source``, such as "an email in Gmail"): the task's log says so.
-
-        A file of this name and size that is on the task already is that file: a step that runs twice
-        keeps it once. Raises ``NotKeptError``.
-        """
+    async def bring(self, company_id: UUID, name: str, data: bytes) -> File:
+        """Check the file and keep it, on nothing yet. The caller puts it on a task (``NewTask.found``) or
+        drops it (``drop``). Raises ``NotKeptError``."""
         name = clean_name(name) or "attachment"
         refusal = self.refusal(name, len(data))
         if refusal is not None:
@@ -64,21 +61,6 @@ class Keeper:
         assert format_ is not None
         now = utcnow()
         async with self.db.acting_for(company_id) as session:
-            have = await session.scalar(
-                sa.select(File)
-                .join(Attachment, Attachment.file_id == File.id)
-                .where(
-                    File.company_id == company_id,
-                    Attachment.task_id == task_id,
-                    File.name == name,
-                    File.size == len(data),
-                    File.status == FileStatus.READY,
-                )
-                .limit(1)
-            )
-            if have is not None:
-                session.expunge(have)
-                return have
             file = File(
                 id=uuid7(),
                 company_id=company_id,
@@ -96,16 +78,53 @@ class Keeper:
             file = await self.intake.complete(company_id, None, file_id)
         except (AppError, OSError) as error:
             log.warning("file_not_kept", file_id=str(file_id), error=str(error), kind=type(error).__name__)
+            await self.drop(company_id, [file_id])
             raise NotKeptError(f"“{name}” could not be checked right now. Try again in a minute.") from error
         if file.status is not FileStatus.READY:
             raise NotKeptError(file.problem or f"“{name}” cannot be read.")
+        return file
+
+    async def drop(self, company_id: UUID, file_ids: Sequence[UUID]) -> None:
+        """These files went on nothing after all: nothing keeps them, and the janitor takes them out of storage."""
+        if not file_ids:
+            return
+        async with self.db.acting_for(company_id) as session:
+            await session.execute(
+                sa.update(File)
+                .where(File.company_id == company_id, File.id.in_(file_ids), File.status != FileStatus.REJECTED)
+                .values(status=FileStatus.REMOVED)
+            )
+
+    async def keep(self, company_id: UUID, task_id: UUID, name: str, data: bytes, *, who: str, source: str) -> File:
+        """Check the file and put it on the task. ``who`` brought it in (the agent's name) and from where
+        (``source``, such as "an email in Gmail"): the task's log says so.
+
+        A file of this name and size that is on the task already is that file: a step that runs twice
+        keeps it once. Raises ``NotKeptError``.
+        """
+        name = clean_name(name) or "attachment"
+        async with self.db.acting_for(company_id) as session:
+            have = await session.scalar(
+                sa.select(File)
+                .join(Attachment, Attachment.file_id == File.id)
+                .where(
+                    File.company_id == company_id,
+                    Attachment.task_id == task_id,
+                    File.name == name,
+                    File.size == len(data),
+                    File.status == FileStatus.READY,
+                )
+                .limit(1)
+            )
+            if have is not None:
+                session.expunge(have)
+                return have
+        file = await self.bring(company_id, name, data)
         try:
             async with self.db.acting_for(company_id) as session:
                 tasks = TaskService(session, EngineContext(company_id, who))
                 await tasks.take(task_id, file, f"{who} saved “{name}” from {source}")
         except AppError as error:
-            # Not on the task, so nothing keeps it: the janitor takes it out of storage.
-            async with self.db.acting_for(company_id) as session:
-                await session.execute(sa.update(File).where(File.id == file_id).values(status=FileStatus.REMOVED))
+            await self.drop(company_id, [file.id])
             raise NotKeptError(f"“{name}” was not saved: {error.detail}") from error
         return file

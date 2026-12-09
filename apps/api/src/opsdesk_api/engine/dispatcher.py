@@ -11,8 +11,9 @@ are saved together or not at all, and a request neither waits for Temporal nor f
 notes wait in the table. A note is delivered at least once, and the workflow reads the task itself, so
 twice does no harm.
 
-The same loop is the engine's clock (repeating tasks that are due become tasks) and its heartbeat (the API
-tells people when no worker is running).
+The same loop is the engine's clock (repeating tasks that are due become tasks, and so does mail that
+arrived in a connected mailbox: ``watcher``) and its heartbeat (the API tells people when no worker is
+running).
 """
 
 import asyncio
@@ -33,6 +34,7 @@ from opsdesk_api.modules.tasks.enums import TERMINAL_STATUSES, TaskStatus
 from opsdesk_api.modules.tasks.service import ScheduleService
 
 from .messages import WAKE, WORKFLOW, Ref, workflow_id
+from .watcher import Watcher
 
 log = structlog.get_logger("opsdesk.engine")
 
@@ -54,6 +56,8 @@ class Dispatcher:
         clock_seconds: float = 20.0,
         janitor: FileJanitor | None = None,
         tidy_seconds: float = 900.0,
+        watcher: Watcher | None = None,
+        watch_seconds: float = 60.0,
     ) -> None:
         self.db = db
         self.dsn = dsn
@@ -63,6 +67,8 @@ class Dispatcher:
         self.clock_seconds = clock_seconds
         self.janitor = janitor
         self.tidy_seconds = tidy_seconds
+        self.watcher = watcher
+        self.watch_seconds = watch_seconds
         self._kick = asyncio.Event()
 
     def _on_notify(self, *_: object) -> None:
@@ -92,7 +98,7 @@ class Dispatcher:
                     await asyncio.shield(connection.close(timeout=2))
 
     async def _work(self, connection: asyncpg.Connection) -> None:
-        next_clock = next_tidy = time.monotonic()
+        next_clock = next_tidy = next_watch = time.monotonic()
         while True:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._kick.wait(), self.sweep_seconds)
@@ -105,6 +111,10 @@ class Dispatcher:
                     await self.run_due()
                     next_clock = time.monotonic() + self.clock_seconds
                 await self.beat()
+                if self.watcher is not None and time.monotonic() >= next_watch:
+                    # Counted from the start: a slow provider must not make the looks come one on another.
+                    next_watch = time.monotonic() + self.watch_seconds
+                    await self.watch()
                 if self.janitor is not None and time.monotonic() >= next_tidy:
                     next_tidy = time.monotonic() + self.tidy_seconds
                     await self.tidy()
@@ -156,6 +166,18 @@ class Dispatcher:
                 context = EngineContext(UUID(str(company_id)), "its schedule")
                 made += len((await ScheduleService(session, context).run_due()).tasks)
         return made
+
+    async def watch(self) -> int:
+        """Look into the connected accounts for what arrived: new mail becomes tasks. A provider that does
+        not answer is asked again at the next look."""
+        assert self.watcher is not None
+        try:
+            return await self.watcher.watch()
+        except sa.exc.DBAPIError:
+            raise
+        except Exception as error:
+            log.warning("engine_watch_failed", error=str(error), kind=type(error).__name__)
+            return 0
 
     async def tidy(self) -> int:
         """Take the files out of storage that are no longer kept. Storage that does not answer is tried

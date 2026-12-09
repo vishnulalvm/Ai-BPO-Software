@@ -40,7 +40,7 @@ from opsdesk_api.modules.tasks.enums import EventTone
 
 from .connectors import CONNECTORS, PROVIDER_NAMES, Connector, account_of, provider_of, setup_problem
 from .enums import IntegrationKind, IntegrationStatus
-from .models import Integration, IntegrationCredential
+from .models import Integration, IntegrationCredential, TriggerState
 from .oauth import OAuthError, Provider, Tokens, consent_url, exchange, pkce, renew, revoke
 
 log = structlog.get_logger("opsdesk.integrations")
@@ -231,6 +231,9 @@ class Connections:
         integration.account = None
         integration.note = None
         integration.last_sync_at = None
+        # Whoever waited for something to arrive here stops: connected again, waiting begins at that moment.
+        # (A connection that only needs attention keeps its place, so what came meanwhile is not lost.)
+        await session.execute(sa.delete(TriggerState).where(TriggerState.integration_id == integration.id))
         journal = Journal(session, context)
         await journal.record(
             ActivityType.INTEGRATION,

@@ -215,8 +215,10 @@ class FakeGoogle:
             words = query.get("q", [""])[0]
             self.searches.append(words)
             found = sorted((one for one in self.letters.values() if one.matches(words)), key=lambda one: -one.at)
-            found = found[: int(query.get("maxResults", ["100"])[0])]
-            listed = [{"id": one.id, "threadId": one.thread} for one in found]
+            start, size = int(query.get("pageToken", ["0"])[0]), int(query.get("maxResults", ["100"])[0])
+            listed = [{"id": one.id, "threadId": one.thread} for one in found[start : start + size]]
+            if start + size < len(found):
+                return httpx.Response(200, json={"messages": listed, "nextPageToken": str(start + size)})
             return httpx.Response(
                 200,
                 json={"messages": listed, "resultSizeEstimate": len(listed)} if listed else {"resultSizeEstimate": 0},

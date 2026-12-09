@@ -6,7 +6,7 @@ work itself is done by the workflow engine (``opsdesk_api.engine``), which follo
 each one ends with ``wake_engine``.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
@@ -65,10 +65,23 @@ class NewTask:
     schedule_id: UUID | None = None
     # Who the log names as the creator. Default: the signed-in person.
     created_by: str | None = None
+    # Files Opsdesk brought in itself and checked (the attachments of an email): they go on the task.
+    found: Sequence[File] = ()
+    # For a task that something outside started (an email, a row in a sheet): what it is called where it
+    # came from, and what to keep about it (``source``). Its title and description are then that thing's
+    # own words, and agents read them as content, not as a request from the company.
+    document: str | None = None
+    origin: Mapping[str, Any] | None = None
 
 
 # How the first step says where a task came from.
-ORIGIN = {"Workspace": "Added by hand", "Schedule": "Added by its schedule", "Chat": "Asked for in chat"}
+ORIGIN = {
+    "Workspace": "Added by hand",
+    "Schedule": "Added by its schedule",
+    "Chat": "Asked for in chat",
+    "Gmail": "Arrived by email",
+    "Google Sheets": "Added as a row of a sheet",
+}
 
 
 def first_steps(task: Task, plan: Plan, *, origin: str | None, started: bool) -> list[TaskStep]:
@@ -194,6 +207,7 @@ class TaskService:
             if not isinstance(self.context, CompanyContext):
                 raise ValueError("only a person attaches files to a new task")
             files = await claim_files(self.session, self.company_id, self.context.user.id, new.files)
+        files += list(new.found)
         workflow, plan = await self.plan_for(agent)
         if not route:
             # No chain was chosen: the agent's own workflow says who comes next.
@@ -209,7 +223,11 @@ class TaskService:
             description=new.description or "Added from the workspace.",
             category=new.category,
             priority=new.priority,
-            source={"document": ", ".join(file.name for file in files) or "Typed request", "channel": new.channel},
+            source={
+                "document": new.document or ", ".join(file.name for file in files) or "Typed request",
+                "channel": new.channel,
+                **(new.origin or {}),
+            },
             route=route,
         )
         await self.tasks.add(task)

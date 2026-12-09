@@ -23,7 +23,22 @@ from .connectors import GoogleAddresses
 from .enums import IntegrationKind
 
 GMAIL = IntegrationKind.GMAIL
-HEADERS = ("From", "To", "Cc", "Subject", "Date", "Message-ID", "References", "Reply-To")
+HEADERS = (
+    "From",
+    "To",
+    "Cc",
+    "Subject",
+    "Date",
+    "Message-ID",
+    "References",
+    "Reply-To",
+    "Auto-Submitted",
+    "Precedence",
+    "List-Id",
+)
+# What ``Precedence`` says on mail no person wrote: newsletters, mailing lists, automatic replies.
+MACHINE_PRECEDENCE = frozenset({"bulk", "junk", "list", "auto_reply"})
+PAGE = 100
 ADDRESS = re.compile(r"^[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;]+$")
 
 
@@ -52,6 +67,9 @@ class Mail:
     references: str = ""
     reply_to: str = ""
     labels: tuple[str, ...] = ()
+    # Sent by a machine: an automatic reply, a mailing list, a newsletter (RFC 3834). Answering such mail
+    # without a person looking is how two mailboxes write to each other for ever.
+    automatic: bool = False
     # Only on a message that was read in full.
     text: str = ""
     attachments: tuple[Attached, ...] = ()
@@ -147,6 +165,11 @@ def _mail(raw: Mapping[str, Any], *, full: bool) -> Mail:
         references=headers.get("references", ""),
         reply_to=headers.get("reply-to", ""),
         labels=tuple(str(label) for label in raw.get("labelIds") or []),
+        automatic=(
+            headers.get("auto-submitted", "no").lower() != "no"
+            or headers.get("precedence", "").lower() in MACHINE_PRECEDENCE
+            or bool(headers.get("list-id"))
+        ),
         text=_text(payload) if full else "",
         attachments=attachments if full else (),
     )
@@ -166,8 +189,16 @@ class Gmail:
 
     async def ids(self, company_id: UUID, query: str, *, limit: int) -> list[str]:
         """The ids of the messages Gmail's own search finds for these words, newest first."""
-        found = await self._call(company_id, "GET", "/messages", params={"q": query, "maxResults": limit})
-        return [str(message["id"]) for message in (found.get("messages") or [])[:limit] if message.get("id")]
+        ids: list[str] = []
+        page: str | None = None
+        while len(ids) < limit:
+            params = {"q": query, "maxResults": min(limit - len(ids), PAGE)} | ({"pageToken": page} if page else {})
+            found = await self._call(company_id, "GET", "/messages", params=params)
+            ids += [str(message["id"]) for message in found.get("messages") or [] if message.get("id")]
+            page = found.get("nextPageToken")
+            if not page:
+                break
+        return ids[:limit]
 
     async def search(self, company_id: UUID, query: str, *, limit: int = 10) -> list[Mail]:
         """The messages Gmail's own search finds, newest first: who, when, subject and first words."""

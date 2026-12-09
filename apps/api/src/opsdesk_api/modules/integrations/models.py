@@ -1,11 +1,12 @@
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column
+from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column, utcnow
 
 from .enums import IntegrationKind, IntegrationStatus
 
@@ -26,6 +27,40 @@ class Integration(IdMixin, TenantMixin, TimestampMixin, Base):
     last_sync_at: Mapped[datetime | None]
     note: Mapped[str | None]
     permissions: Mapped[list[str]] = mapped_column(JSONB, default=list)
+
+
+class TriggerState(IdMixin, TenantMixin, Base):
+    """How far the engine has looked for one agent's trigger: one row per agent whose workflow starts when
+    something arrives in a connected account. Gone when the agent stops watching, so watching again
+    begins from that moment and not from where it once stopped."""
+
+    __tablename__ = "trigger_states"
+    __table_args__ = (sa.UniqueConstraint("agent_id"),)
+
+    agent_id: Mapped[UUID] = mapped_column(sa.ForeignKey("agents.id", ondelete="CASCADE"))
+    integration_id: Mapped[UUID] = mapped_column(sa.ForeignKey("integrations.id", ondelete="CASCADE"))
+    # What the trigger says ("New email arrives"), and where the look stands: for mail the time it has
+    # looked up to, for a sheet the number of rows it has seen.
+    source: Mapped[str]
+    cursor: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    checked_at: Mapped[datetime | None]
+    # Why the last look did not work, when it is something a person must change (a filter Gmail refuses).
+    problem: Mapped[str | None]
+    created_at: Mapped[datetime] = mapped_column(default=utcnow, server_default=sa.func.now())
+
+
+class TriggerItem(IdMixin, TenantMixin, Base):
+    """Something that arrived and was looked at for an agent: an email, a row. It becomes a task once."""
+
+    __tablename__ = "trigger_items"
+    __table_args__ = (sa.UniqueConstraint("agent_id", "external_id"),)
+
+    agent_id: Mapped[UUID] = mapped_column(sa.ForeignKey("agents.id", ondelete="CASCADE"))
+    # What the provider calls it: a message id, or a sheet and row.
+    external_id: Mapped[str]
+    # None: it was looked at and started nothing (mail the mailbox sent itself).
+    task_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("tasks.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow, server_default=sa.func.now())
 
 
 class IntegrationCredential(IdMixin, TenantMixin, TimestampMixin, Base):

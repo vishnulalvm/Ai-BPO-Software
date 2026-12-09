@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     engine_clock_seconds: float = Field(
         default=20, gt=0, description="How often the engine hands out repeating tasks that are due."
     )
+    engine_watch_seconds: float = Field(
+        default=60, gt=0, description="How often the engine looks into connected accounts for new mail and rows."
+    )
     engine_step_seconds: float | None = Field(
         default=None,
         ge=0,

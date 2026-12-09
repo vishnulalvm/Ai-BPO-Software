@@ -23,6 +23,7 @@ from opsdesk_api.runtime.connectors import Hands
 from .activities import Activities
 from .dispatcher import Dispatcher
 from .executors import executors_with
+from .watcher import Watcher
 from .workflow import TaskRun
 
 log = structlog.get_logger("opsdesk.engine")
@@ -36,7 +37,7 @@ async def connect(settings: Settings) -> Client:
 
 
 def build(
-    settings: Settings, db: Database, client: Client, runtime: AgentRuntime, storage: Storage
+    settings: Settings, db: Database, client: Client, runtime: AgentRuntime, storage: Storage, hands: Hands
 ) -> tuple[Worker, Dispatcher]:
     activities = Activities(db, executors_with(runtime), pace=settings.step_seconds)
     worker = Worker(
@@ -59,6 +60,9 @@ def build(
         # The worker also takes files out of storage that are no longer kept.
         janitor=FileJanitor(db, storage),
         tidy_seconds=settings.files_tidy_seconds,
+        # And it looks into the connected accounts: mail that arrived starts the workflows that wait for it.
+        watcher=Watcher(db, hands),
+        watch_seconds=settings.engine_watch_seconds,
     )
     return worker, dispatcher
 
@@ -81,7 +85,7 @@ async def main() -> None:
     storage = storage_from(settings)
     hands = Hands.of(db, settings, storage)
     runtime = AgentRuntime(db, settings, storage=storage, hands=hands)
-    worker, dispatcher = build(settings, db, client, runtime, storage)
+    worker, dispatcher = build(settings, db, client, runtime, storage, hands)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

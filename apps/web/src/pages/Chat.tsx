@@ -4,7 +4,6 @@ import {
   Check,
   Sparkles,
   ChevronDown,
-  FileText,
   PanelLeft,
   Paperclip,
   Pencil,
@@ -24,20 +23,18 @@ import { Markdown } from "../components/Markdown";
 import { HUES, taskRef } from "../lib/selectors";
 import { Button, IconButton } from "../components/ui/Button";
 import { useDismiss } from "../components/ui/Menu";
-import { clock, cn, relative, uid } from "../lib/format";
+import { clock, cn, relative } from "../lib/format";
 import { href, navigate } from "../lib/route";
 import { useChatMessages, useTask } from "../api/details";
+import { FileCards, UploadTray } from "../components/Files";
+import { ACCEPT } from "../lib/files";
+import { useUploads } from "../lib/useUploads";
 import { useStore } from "../store/useStore";
-import type { Agent, Attachment, Chat, ChatMessage } from "../types";
+import { useCan } from "../store/useSession";
+import type { Agent, Chat, ChatMessage } from "../types";
 
 const MAX_FILES = 10;
 const TITLE_MAX = 80;
-
-function fileSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 /* ---------- Sidebar ---------- */
 
@@ -259,7 +256,8 @@ function Composer({
     setSeenLastUsed(lastUsed);
     if (selected.length === 0) setSelected(usable(initialAgents));
   }
-  const [files, setFiles] = useState<Attachment[]>([]);
+  const files = useUploads(MAX_FILES);
+  const canAttach = useCan("files.add");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [hint, setHint] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -276,28 +274,34 @@ function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [text]);
 
-  const addFiles = (list: FileList | null) => {
-    if (!list?.length) return;
-    const incoming = [...list].map((f) => ({ id: uid("file"), name: f.name, size: f.size, type: f.type }));
-    setFiles((current) => [...current, ...incoming].slice(0, MAX_FILES));
-    if (files.length + incoming.length > MAX_FILES) setHint(`You can attach up to ${MAX_FILES} files to one message.`);
-  };
+  // Each file starts uploading as it is added, so sending does not wait for it.
+  const addFiles = (list: FileList | null) => setHint(files.add(list) ?? "");
 
-  const canSend = (text.trim().length > 0 || files.length > 0) && selected.length > 0 && !sending;
+  const something = text.trim().length > 0 || files.ready.length > 0;
+  const canSend = something && selected.length > 0 && !sending && !files.busy && !files.failed;
 
   const submit = async () => {
-    if (sending || (!text.trim() && files.length === 0)) return;
+    if (sending || !something) return;
+    if (files.busy) {
+      setHint("Wait until your files are uploaded, then send.");
+      return;
+    }
+    if (files.failed) {
+      // Sent now, the message would go without a file the person meant to send.
+      setHint("One file was not attached. Dismiss it or attach it again, then send.");
+      return;
+    }
     if (selected.length === 0) {
       setHint("Choose at least one agent to send this to.");
       setPickerOpen(true);
       return;
     }
-    const draft = { text, files };
+    const draft = { text, uploads: files.uploads, files: files.ready };
     setText("");
-    setFiles([]);
+    files.forget();
     setHint("");
     setSending(true);
-    const sent = await sendChat(chatId, { text: draft.text, agentIds: selected, attachments: draft.files, mode });
+    const sent = await sendChat(chatId, { text: draft.text, agentIds: selected, files: draft.files, mode });
     setSending(false);
     if (sent.ok) {
       onSent(sent.value);
@@ -305,7 +309,7 @@ function Composer({
     }
     // Put the message back, unless the person has started another one in the meantime.
     setText((now) => now || draft.text);
-    setFiles((now) => (now.length ? now : draft.files));
+    files.restore(draft.uploads);
     setHint(`Your message was not sent. ${sent.message}`);
   };
 
@@ -319,7 +323,7 @@ function Composer({
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setDragging(false);
-    addFiles(e.dataTransfer.files);
+    if (canAttach) addFiles(e.dataTransfer.files);
   };
 
   return (
@@ -327,7 +331,7 @@ function Composer({
       <div
         onDragOver={(e) => {
           e.preventDefault();
-          setDragging(true);
+          if (canAttach) setDragging(true);
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
@@ -343,7 +347,7 @@ function Composer({
           </div>
         )}
 
-        {(selected.length > 0 || files.length > 0) && (
+        {selected.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-2 pt-1.5 pb-1">
             {selected.map((id) => {
               const agent = agents.find((a) => a.id === id);
@@ -363,26 +367,9 @@ function Composer({
                 </span>
               );
             })}
-            {files.map((file) => (
-              <span
-                key={file.id}
-                className="inline-flex h-7 max-w-64 items-center gap-1.5 rounded-lg border border-line ps-2 pe-1 text-caption text-ink"
-              >
-                <FileText className="size-3.5 shrink-0 text-accent" />
-                <span className="truncate">{file.name}</span>
-                <span className="shrink-0 text-ink-3">{fileSize(file.size)}</span>
-                <button
-                  type="button"
-                  aria-label={`Remove ${file.name}`}
-                  onClick={() => setFiles((f) => f.filter((x) => x.id !== file.id))}
-                  className="flex size-5 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-paper-2 hover:text-ink"
-                >
-                  <X className="size-3" />
-                </button>
-              </span>
-            ))}
           </div>
         )}
+        <UploadTray uploads={files.uploads} onRemove={files.remove} className="px-2 pt-1.5 pb-1" />
 
         <textarea
           ref={textarea}
@@ -404,15 +391,17 @@ function Composer({
             type="file"
             multiple
             hidden
-            accept=".pdf,.csv,.xls,.xlsx,.doc,.docx,.txt,.xml,.json,image/*"
+            accept={ACCEPT}
             onChange={(e: ChangeEvent<HTMLInputElement>) => {
               addFiles(e.target.files);
               e.target.value = "";
             }}
           />
-          <IconButton label="Attach files" className="rounded-lg" onClick={() => fileInput.current?.click()}>
-            <Paperclip className="size-4.5" />
-          </IconButton>
+          {canAttach && (
+            <IconButton label="Attach files" className="rounded-lg" onClick={() => fileInput.current?.click()}>
+              <Paperclip className="size-4.5" />
+            </IconButton>
+          )}
           <AgentPicker
             agents={agents}
             selected={selected}
@@ -461,7 +450,7 @@ function Composer({
             type="button"
             onClick={() => void submit()}
             aria-label="Send"
-            title={canSend ? "Send" : "Write a message and choose at least one agent"}
+            title={canSend ? "Send" : files.busy ? "Wait until your files are uploaded" : "Write a message and choose at least one agent"}
             className={cn(
               "ms-auto flex size-9 items-center justify-center rounded-lg transition-all duration-200",
               canSend
@@ -537,24 +526,6 @@ function Composer({
 
 /* ---------- Thread ---------- */
 
-function AttachmentList({ files, align }: { files: Attachment[]; align: "start" | "end" }) {
-  return (
-    <div className={cn("flex flex-wrap gap-1.5", align === "end" && "justify-end")}>
-      {files.map((file) => (
-        <span key={file.id} className="inline-flex h-12 max-w-64 items-center gap-2.5 rounded-xl border border-line bg-surface ps-2 pe-3">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
-            <FileText className="size-4" />
-          </span>
-          <span className="min-w-0">
-            <span className="block truncate text-label font-normal">{file.name}</span>
-            {file.size > 0 && <span className="block text-caption text-ink-3">{fileSize(file.size)}</span>}
-          </span>
-        </span>
-      ))}
-    </div>
-  );
-}
-
 function TaskLink({ taskId }: { taskId: string }) {
   const { task, loading, error } = useTask(taskId);
   const openTask = useStore((s) => s.openTask);
@@ -592,7 +563,7 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
     const to = (message.agentIds ?? []).map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => Boolean(a));
     return (
       <div className="flex flex-col items-end gap-2">
-        {message.attachments && message.attachments.length > 0 && <AttachmentList files={message.attachments} align="end" />}
+        {message.attachments && message.attachments.length > 0 && <FileCards files={message.attachments} align="end" />}
         {message.text && (
           <p className="max-w-[85%] rounded-3xl bg-paper-2 px-4 py-2.5 text-[0.9375rem] whitespace-pre-wrap text-ink">{message.text}</p>
         )}

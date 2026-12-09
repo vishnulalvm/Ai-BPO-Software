@@ -13,7 +13,7 @@ import { useCan, useSession } from "../store/useSession";
 import { useStore, type Saved } from "../store/useStore";
 import type { ModelProvider, ProviderStatus, Settings as SettingsData, TaskStatus } from "../types";
 
-type SectionId = "company" | "team" | "departments" | "agents" | "statuses" | "rules" | "notifications" | "providers" | "billing";
+type SectionId = "company" | "team" | "departments" | "agents" | "statuses" | "rules" | "notifications" | "files" | "providers" | "billing";
 
 const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "company", label: "Company profile" },
@@ -23,6 +23,7 @@ const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "statuses", label: "Task statuses" },
   { id: "rules", label: "Approval rules" },
   { id: "notifications", label: "Notifications" },
+  { id: "files", label: "Files" },
   { id: "providers", label: "AI providers" },
   { id: "billing", label: "Usage and billing" },
 ];
@@ -671,6 +672,52 @@ function BillingSection({ settings, update }: SectionProps) {
   );
 }
 
+const KEEP_FOREVER = "none";
+const KEEP_FOR: { days: number; label: string }[] = [
+  { days: 90, label: "90 days" },
+  { days: 365, label: "1 year" },
+  { days: 1095, label: "3 years" },
+  { days: 2920, label: "8 years" },
+];
+
+function FilesSection({ settings, update }: SectionProps) {
+  const days = settings.fileRetentionDays;
+  // A period that was set elsewhere and is not in the list is still shown as what it is.
+  const options =
+    days === null || KEEP_FOR.some((option) => option.days === days) ? KEEP_FOR : [...KEEP_FOR, { days, label: `${days} days` }];
+  return (
+    <SectionShell
+      title="Files"
+      summary="The files attached to tasks and sent in chats: invoices, statements, sheets. Agents read them, and people can open them."
+    >
+      <Field
+        label="Keep files for"
+        hint={
+          days === null
+            ? "Files stay until someone removes them from their task."
+            : "After this time a file is deleted. Its name stays on the task, and what the agent read from it stays in the task's results."
+        }
+        className="max-w-xs"
+      >
+        {(id) => (
+          <Select
+            id={id}
+            value={days === null ? KEEP_FOREVER : String(days)}
+            onChange={(e) => void update({ fileRetentionDays: e.target.value === KEEP_FOREVER ? null : Number(e.target.value) })}
+          >
+            <option value={KEEP_FOREVER}>Until someone removes them</option>
+            {options.map((option) => (
+              <option key={option.days} value={option.days}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
+    </SectionShell>
+  );
+}
+
 export function Settings({ section }: { section?: string | null }) {
   const settings = useStore((s) => s.settings);
   const update = useStore((s) => s.updateSettings);
@@ -725,6 +772,7 @@ export function Settings({ section }: { section?: string | null }) {
                 {active === "statuses" && <StatusesSection {...props} />}
                 {active === "rules" && <RulesSection {...props} />}
                 {active === "notifications" && <NotificationsSection {...props} />}
+                {active === "files" && <FilesSection {...props} />}
                 {active === "providers" && <ProvidersSection {...props} />}
                 {active === "billing" && <BillingSection {...props} />}
               </fieldset>

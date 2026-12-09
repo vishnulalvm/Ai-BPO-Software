@@ -47,6 +47,7 @@ export const SETTINGS: Schemas["SettingsOut"] = {
   enabledProviders: { claude: true, openai: false, gemini: false },
   billingMode: "managed",
   monthlyActionLimit: 5000,
+  fileRetentionDays: null,
   version: 1,
 };
 
@@ -109,6 +110,7 @@ export const TASK: Schemas["TaskOut"] = {
   validation: null,
   output: null,
   failure: null,
+  files: [],
   scheduleId: null,
 };
 
@@ -119,6 +121,19 @@ export const TASK_DETAIL: Schemas["TaskDetail"] = {
     { id: "ev2", at: AT, message: "Approval requested", tone: "warning" },
   ],
 };
+
+/** A file the server has checked and keeps, as the API sends it. */
+export const file = (id: string, name: string, more: Partial<Schemas["FileOut"]> = {}): Schemas["FileOut"] => ({
+  id,
+  name,
+  size: 184_320,
+  status: "ready",
+  kind: "pdf",
+  pages: 2,
+  problem: null,
+  createdAt: AT,
+  ...more,
+});
 
 export const APPROVAL: Schemas["ApprovalOut"] = {
   id: "approval-1",
@@ -147,7 +162,7 @@ export const said = (id: string, text: string, more: Partial<ChatMessageOut> = {
   text,
   state: "done",
   agentIds: [AGENT.id],
-  attachments: [],
+  files: [],
   agentId: null,
   replyTo: null,
   taskId: null,

@@ -37,6 +37,28 @@ export const decideApproval = (approvalId: string, body: Schemas["DecisionIn"]) 
     unwrap(client.POST("/api/v1/approvals/{approval_id}/decision", { params: { ...params, path: { approval_id: approvalId } }, body })),
   );
 
+// Files
+
+/** Reserves a place for a file. Its bytes then go to `upload.url` (see `lib/files.ts`). */
+export const startFile = (body: Schemas["FileStart"]) => unwrap(client.POST("/api/v1/files", { body }));
+
+/** Says that the bytes are sent. Answers when the file is checked: `ready`, or `rejected` with the reason. */
+export const completeFile = (fileId: string) =>
+  unwrap(client.POST("/api/v1/files/{file_id}/complete", { params: { path: { file_id: fileId } } }));
+
+/** An address the file can be fetched from for a few minutes: to look at in the browser, or as a download. */
+export const fileLink = (fileId: string, view: boolean) =>
+  unwrap(client.GET("/api/v1/files/{file_id}/link", { params: { path: { file_id: fileId }, query: { view } } }));
+
+/** Takes back a file that was uploaded and not attached. */
+export const discardFile = (fileId: string) => unwrap(client.DELETE("/api/v1/files/{file_id}", { params: { path: { file_id: fileId } } }));
+
+export const attachFiles = (taskId: string, fileIds: string[]) =>
+  unwrap(client.POST("/api/v1/tasks/{task_id}/files", { params: { path: { task_id: taskId } }, body: { fileIds } }));
+
+export const removeTaskFile = (taskId: string, fileId: string) =>
+  unwrap(client.DELETE("/api/v1/tasks/{task_id}/files/{file_id}", { params: { path: { task_id: taskId, file_id: fileId } } }));
+
 // Repeating tasks
 
 export const createSchedule = (body: Schemas["ScheduleCreate"]) =>

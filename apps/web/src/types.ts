@@ -231,6 +231,8 @@ export interface Settings {
   defaultProvider: ModelProvider;
   enabledProviders: Record<ModelProvider, boolean>;
   billingMode: "byok" | "managed";
+  /** Days an attached file is kept after it was uploaded. Null: until somebody removes it. */
+  fileRetentionDays: number | null;
   /** Goes up with every saved edit. Sent back when saving, so nobody's edit is overwritten unseen. */
   version: number;
 }
@@ -248,15 +250,23 @@ export interface ProviderStatus {
   problem?: string;
 }
 
-/**
- * File metadata only. The file itself is not uploaded yet: the server keeps its name. `size` is 0 when it is
- * not known (a file of a message that was loaded from the server).
- */
+/** Where a file is: `ready` to be opened and read by agents, `rejected` with a reason, or `removed` (no longer kept). */
+export type FileStatus = "uploading" | "checking" | "ready" | "rejected" | "removed";
+export type FileKind = "pdf" | "image" | "sheet" | "document" | "email";
+
+/** A file the server keeps: attached to a task, sent with a chat message, or uploaded and not attached yet. */
 export interface Attachment {
   id: ID;
   name: string;
+  /** In bytes. */
   size: number;
-  type: string;
+  status: FileStatus;
+  /** What the check found it to be. Not known before the check. */
+  kind?: FileKind;
+  /** Pages of a PDF, sheets of a workbook. */
+  pages?: number;
+  /** Why it was rejected: a sentence that begins with the file's name. */
+  problem?: string;
 }
 
 /** Where an agent's answer is. `stopped`: by the person, part way. `failed`: its text says why. */

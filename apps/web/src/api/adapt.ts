@@ -16,6 +16,7 @@ import type {
   AgentHue,
   AgentIconKey,
   Approval,
+  Attachment,
   Chat,
   ChatMessage,
   Company,
@@ -84,6 +85,16 @@ export function toAgent(agent: Schemas["AgentOut"], workflow?: Schemas["Workflow
 export const toTaskLog = (events: Schemas["TaskEventOut"][]): TaskEvent[] =>
   events.map((event) => ({ id: event.id, at: event.at, message: event.message, tone: event.tone }));
 
+export const toFile = (file: Schemas["FileOut"]): Attachment => ({
+  id: file.id,
+  name: file.name,
+  size: file.size,
+  status: file.status,
+  kind: optional(file.kind),
+  pages: optional(file.pages),
+  problem: optional(file.problem),
+});
+
 export function toTask(task: Schemas["TaskOut"]): Task {
   return {
     id: task.id,
@@ -111,6 +122,7 @@ export function toTask(task: Schemas["TaskOut"]): Task {
     source: optional(task.source),
     fields: task.fields.length ? task.fields : undefined,
     validation: optional(task.validation),
+    attachments: task.files.length ? task.files.map(toFile) : undefined,
     output: optional(task.output),
     failure: optional(task.failure),
     scheduleId: optional(task.scheduleId),
@@ -191,6 +203,7 @@ export function toSettings(settings: Schemas["SettingsOut"]): Settings {
     defaultProvider: settings.defaultProvider,
     enabledProviders: settings.enabledProviders as Settings["enabledProviders"],
     billingMode: settings.billingMode,
+    fileRetentionDays: settings.fileRetentionDays,
     version: settings.version,
   };
 }
@@ -248,10 +261,7 @@ export const toChatMessages = (messages: Schemas["ChatMessageOut"][]): ChatMessa
     agentIds: message.agentIds.length ? message.agentIds : undefined,
     agentId: optional(message.agentId),
     taskId: optional(message.taskId),
-    // The server keeps the names. A message sent from this browser also knows the sizes (see the store).
-    attachments: message.attachments.length
-      ? message.attachments.map((name, index) => ({ id: `${message.id}:${index}`, name, size: 0, type: "" }))
-      : undefined,
+    attachments: message.files.length ? message.files.map(toFile) : undefined,
   }));
 
 export function toSchedule(schedule: Schemas["ScheduleOut"]): Schedule {

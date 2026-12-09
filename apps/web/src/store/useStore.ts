@@ -103,10 +103,15 @@ interface Actions {
     description: string;
     agentId: string;
     priority: Priority;
-    attachments?: Attachment[];
+    /** Uploaded files the task starts with. */
+    files?: Attachment[];
     /** Agents to hand off to after the first one, in order. */
     route?: string[];
   }) => Promise<Saved<string>>;
+  /** Puts uploaded files on a task. The agent can read them from its next step on. */
+  attachFiles: (taskId: string, files: Attachment[]) => Promise<Saved>;
+  /** Takes a file off a task. Unless it is also somewhere else, it is deleted. */
+  removeTaskFile: (taskId: string, fileId: string) => Promise<Saved>;
 
   /** Opens the "Hand off" dialog for a task, or closes it with null. */
   startHandoff: (taskId: string | null) => void;
@@ -116,7 +121,7 @@ interface Actions {
   /** Sends a message to one or more agents. Starts a chat when chatId is null. Gives back the chat's id. */
   sendChat: (
     chatId: string | null,
-    input: { text: string; agentIds: string[]; attachments: Attachment[]; mode?: "each" | "relay" },
+    input: { text: string; agentIds: string[]; files: Attachment[]; mode?: "each" | "relay" },
   ) => Promise<Saved<string>>;
   deleteChat: (chatId: string) => Promise<void>;
   renameChat: (chatId: string, title: string) => Promise<void>;
@@ -255,6 +260,7 @@ export const emptyWorkspace = (): Workspace => ({
     defaultProvider: "claude",
     enabledProviders: { claude: true, openai: false, gemini: false },
     billingMode: "managed",
+    fileRetentionDays: null,
     version: 0,
   },
   usage: { periodLabel: "", actionsUsed: 0, actionsLimit: 0, cost: 0, byAgent: [] },
@@ -510,10 +516,10 @@ export const useStore = create<State>()((set, get) => {
       else putApprovals(closing);
     },
 
-    addTask: async ({ title, description, agentId, priority, attachments = [], route = [] }) => {
+    addTask: async ({ title, description, agentId, priority, files = [], route = [] }) => {
       try {
-        const documents = attachments.map((file) => file.name);
-        const task = toTaskDetail(await api.createTask({ title, description, agentId, priority, route, documents }));
+        const body = { title, description, agentId, priority, route, files: files.map((file) => file.id) };
+        const task = toTaskDetail(await api.createTask(body));
         putTasks([task]);
         get().toast(`Task added to the queue: ${task.title}`);
         return ok(task.id);
@@ -522,8 +528,34 @@ export const useStore = create<State>()((set, get) => {
       }
     },
 
-    sendChat: async (chatId, { text, agentIds, attachments, mode = "each" }) => {
-      const body: Schemas["ChatSend"] = { text: text.trim(), agentIds, attachments: attachments.map((file) => file.name), mode };
+    attachFiles: (taskId, files) =>
+      edit<Task>({
+        ...taskSpec(taskId),
+        change: (t) => {
+          const have = new Set((t.attachments ?? []).map((file) => file.id));
+          return { ...t, attachments: [...(t.attachments ?? []), ...files.filter((file) => !have.has(file.id))] };
+        },
+        send: async () =>
+          toTaskDetail(
+            await api.attachFiles(
+              taskId,
+              files.map((file) => file.id),
+            ),
+          ),
+      }),
+
+    removeTaskFile: (taskId, fileId) =>
+      edit<Task>({
+        ...taskSpec(taskId),
+        change: (t) => {
+          const left = (t.attachments ?? []).filter((file) => file.id !== fileId);
+          return { ...t, attachments: left.length ? left : undefined };
+        },
+        send: async () => toTaskDetail(await api.removeTaskFile(taskId, fileId)),
+      }),
+
+    sendChat: async (chatId, { text, agentIds, files, mode = "each" }) => {
+      const body: Schemas["ChatSend"] = { text: text.trim(), agentIds, files: files.map((file) => file.id), mode };
       const pendingId = uid("pending");
       if (chatId) {
         // In a chat that is open, the message shows at once.
@@ -534,7 +566,7 @@ export const useStore = create<State>()((set, get) => {
           text: body.text,
           state: "done",
           agentIds,
-          attachments,
+          attachments: files.length ? files : undefined,
           pending: true,
         };
         set((s) => ({ chats: s.chats.map((c) => (c.id === chatId ? { ...c, messages: [...c.messages, mine] } : c)) }));
@@ -543,8 +575,8 @@ export const useStore = create<State>()((set, get) => {
         // Messages to one chat go out in order. Live updates of the chat wait until they are through.
         const sent = await (chatId ? inOrder(`chat:${chatId}`, () => api.sendChatMessage(chatId, body)) : api.sendChatMessage(null, body));
         // The reply holds the message and an empty answer for each agent that will write one. The answers
-        // arrive piece by piece (receiveChatDelta). The server keeps the files' names; here their sizes are known too.
-        const messages = toChatMessages(sent.messages).map((m) => (m.role === "user" && attachments.length ? { ...m, attachments } : m));
+        // arrive piece by piece (receiveChatDelta).
+        const messages = toChatMessages(sent.messages);
         const added = new Set(messages.map((m) => m.id));
         set((s) => {
           const open = s.chats.find((c) => c.id === sent.chat.id);
@@ -871,6 +903,8 @@ export const useStore = create<State>()((set, get) => {
             defaultProvider: patch.defaultProvider ?? null,
             enabledProviders: patch.enabledProviders ?? null,
             billingMode: patch.billingMode ?? null,
+            // Null is a value here ("until somebody removes them"), so it is sent only when it was changed.
+            ...("fileRetentionDays" in patch ? { fileRetentionDays: patch.fileRetentionDays } : {}),
             approvalRules: rules.length
               ? rules.map((rule) => ({
                   id: rule.id,
@@ -935,8 +969,7 @@ export const useStore = create<State>()((set, get) => {
             if (!here) return m;
             // An answer that is being written: the pieces that arrived here can be ahead of what was read.
             const text = m.state === "writing" && here.state === "writing" && here.text.length > m.text.length ? here.text : m.text;
-            // A message sent from this browser knows its files' sizes. The server keeps their names.
-            return { ...m, text, attachments: here.attachments ?? m.attachments };
+            return { ...m, text };
           }),
           // A message that is being sent right now.
           ...shown.filter((m) => m.pending && !fetched.has(m.id)),

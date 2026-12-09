@@ -93,9 +93,65 @@ export function eventStream() {
  */
 const ENGINE_RUNNING: Answer = { body: { running: true } };
 
+/**
+ * Stands in for the request that sends a file's bytes (`sendBytes`): an upload is a call like any other, with
+ * `{ bytes }` as its body. It is half sent at once, and done when its reply comes: 204 for an address under
+ * `/storage/` unless the test gives another, or holds it back with a promise.
+ */
+function fakeUploads(calls: Call[], routes: Record<string, Reply>) {
+  return class {
+    upload: { onprogress: ((event: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = { onprogress: null };
+    status = 0;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    onabort: (() => void) | null = null;
+    private method = "";
+    private url = "";
+    private headers = new Headers();
+    private stopped = false;
+
+    open(method: string, url: string) {
+      this.method = method;
+      this.url = url;
+    }
+
+    setRequestHeader(name: string, value: string) {
+      this.headers.set(name, value);
+    }
+
+    abort() {
+      this.stopped = true;
+      this.onabort?.();
+    }
+
+    send(body: Blob) {
+      const url = new URL(this.url, "http://localhost");
+      const call: Call = {
+        method: this.method,
+        path: url.pathname.replace("/api/v1", ""),
+        query: url.searchParams,
+        headers: this.headers,
+        body: { bytes: body.size },
+        signal: undefined,
+      };
+      calls.push(call);
+      const route = routes[`${call.method} ${call.path}`] ?? (call.path.startsWith("/storage/") ? { status: 204 } : undefined);
+      this.upload.onprogress?.({ lengthComputable: true, loaded: body.size / 2, total: body.size });
+      void (async () => {
+        const reply = typeof route === "function" ? await route(call) : route;
+        if (this.stopped) return;
+        if (!reply || reply instanceof Response) return this.onerror?.();
+        this.status = reply.status ?? 204;
+        this.onload?.();
+      })();
+    }
+  };
+}
+
 export function mockApi(routes: Record<string, Reply>): Call[] {
   const calls: Call[] = [];
   const quiet = eventStream();
+  vi.stubGlobal("XMLHttpRequest", fakeUploads(calls, routes));
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: Request | string, init?: RequestInit) => {
@@ -132,12 +188,13 @@ export function problem(status: number, code: string, detail: string) {
 
 const PERMISSIONS: Record<Role, Permission[]> = {
   viewer: [],
-  operator: ["tasks.create", "tasks.manage", "chat.use", "schedules.manage"],
-  manager: ["tasks.create", "tasks.manage", "chat.use", "schedules.manage", "approvals.decide"],
+  operator: ["tasks.create", "tasks.manage", "chat.use", "files.add", "schedules.manage"],
+  manager: ["tasks.create", "tasks.manage", "chat.use", "files.add", "schedules.manage", "approvals.decide"],
   admin: [
     "tasks.create",
     "tasks.manage",
     "chat.use",
+    "files.add",
     "schedules.manage",
     "approvals.decide",
     "agents.edit",
@@ -149,6 +206,7 @@ const PERMISSIONS: Record<Role, Permission[]> = {
     "tasks.create",
     "tasks.manage",
     "chat.use",
+    "files.add",
     "schedules.manage",
     "approvals.decide",
     "agents.edit",

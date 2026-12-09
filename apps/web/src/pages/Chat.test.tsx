@@ -6,7 +6,7 @@ import type { Schemas } from "../lib/api";
 import { useStore } from "../store/useStore";
 import { ASHA, mockApi, problem, signInAs } from "../test/api";
 import { renderWithQueries } from "../test/render";
-import { AGENT, CHAT, TASK, answered, replies, said } from "../test/replies";
+import { AGENT, CHAT, TASK, answered, file, replies, said } from "../test/replies";
 import { ChatPage } from "./Chat";
 
 const state = () => useStore.getState();
@@ -15,7 +15,7 @@ const answer = () => state().chats[0]!.messages.find((m) => m.id === "m2")!;
 /** Opens the chat with one message and the agent's answer to it. Gives the requests that were made. */
 async function open(reply: Partial<Schemas["ChatMessageOut"]>, routes: Parameters<typeof mockApi>[0] = {}) {
   const messages = [
-    said("m1", "Is the rent paid?", { attachments: ["rent-receipt.pdf"] }),
+    said("m1", "Is the rent paid?", { files: [file("f1", "rent-receipt.pdf")] }),
     answered("m2", "", { replyTo: "m1", ...reply }),
   ];
   const calls = mockApi({ "GET /chats/chat-1": { body: { ...CHAT, messages } }, ...routes });
@@ -38,8 +38,8 @@ describe("an agent's answer", () => {
 
     expect(screen.getByRole("status", { name: `${AGENT.name} is replying` })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: `Stop ${AGENT.name}'s answer` })).toBeInTheDocument();
-    // The file's name is kept with the message. Its size is only known where it was picked.
-    expect(screen.getByText("rent-receipt.pdf")).toBeInTheDocument();
+    // The file is kept with the message, and opens from there.
+    expect(screen.getByRole("button", { name: /rent-receipt\.pdf.*2\spages, 184 KB/ })).toBeInTheDocument();
 
     const first = "The rent is **paid**:\n\n- ₹45,000 on 2 December\n- nothing";
     act(() => void state().receiveChatDelta("chat-1", "m2", 0, first));

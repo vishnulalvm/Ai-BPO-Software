@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ASHA, membership } from "../test/api";
-import { AGENT, CHAT_DETAIL, TASK_DETAIL, USAGE, answered, emptyReplies, replies, said } from "../test/replies";
+import { AGENT, CHAT_DETAIL, TASK_DETAIL, USAGE, answered, emptyReplies, file, replies, said } from "../test/replies";
 import { toAgent, toChatMessages, toTaskLog, toUsage, toWorkspace } from "./adapt";
 
 const workspace = () => toWorkspace(replies(), ASHA, membership("manager"));
@@ -124,15 +124,15 @@ describe("details", () => {
     expect(reply).not.toHaveProperty("agentIds", expect.anything());
   });
 
-  it("keeps where an answer is, and the names of a message's files", () => {
+  it("keeps where an answer is, and a message's files", () => {
     const [mine, reply] = toChatMessages([
-      said("m1", "", { attachments: ["invoice.pdf", "po.pdf"] }),
+      said("m1", "", { files: [file("f1", "invoice.pdf"), file("f2", "old.png", { status: "removed", kind: "image", pages: null })] }),
       answered("m2", "Claude is busy.", { state: "failed", replyTo: "m1" }),
     ]);
 
     expect(mine!.attachments).toEqual([
-      { id: "m1:0", name: "invoice.pdf", size: 0, type: "" },
-      { id: "m1:1", name: "po.pdf", size: 0, type: "" },
+      { id: "f1", name: "invoice.pdf", size: 184_320, status: "ready", kind: "pdf", pages: 2 },
+      { id: "f2", name: "old.png", size: 184_320, status: "removed", kind: "image" },
     ]);
     expect(reply).toMatchObject({ state: "failed", text: "Claude is busy." });
     expect(reply!.attachments).toBeUndefined();

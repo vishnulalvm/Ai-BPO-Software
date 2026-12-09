@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { toChatMessages, toWorkspace } from "../api/adapt";
+import { toChatMessages, toFile, toWorkspace } from "../api/adapt";
 import type { Schemas } from "../lib/api";
 import { ASHA, mockApi, problem, signInAs } from "../test/api";
-import { AGENT, APPROVAL, CHAT, COMPANY, SETTINGS, TASK_DETAIL, WORKFLOW, answered, replies, said } from "../test/replies";
+import { AGENT, APPROVAL, CHAT, COMPANY, SETTINGS, TASK_DETAIL, WORKFLOW, answered, file, replies, said } from "../test/replies";
 import { useSession } from "./useSession";
 import { saving, savesSettled, useStore } from "./useStore";
 
@@ -257,11 +257,11 @@ describe("addTask", () => {
     const saved = await state().addTask({
       ...input,
       route: ["agent-purchase"],
-      attachments: [{ id: "f1", name: "nov.xlsx", size: 1, type: "" }],
+      files: [toFile(file("f1", "nov.xlsx"))],
     });
 
     expect(saved).toEqual({ ok: true, value: "task-2" });
-    expect(calls[0]!.body).toEqual({ ...input, route: ["agent-purchase"], documents: ["nov.xlsx"] });
+    expect(calls[0]!.body).toEqual({ ...input, route: ["agent-purchase"], files: ["f1"] });
     expect(state().tasks.map((t) => t.id)).toEqual(["task-2", "task-1"]);
     expect(state().tasks[0]).toMatchObject({ ref: "ACC-7843", logLoaded: true });
     expect(lastToast()?.message).toBe("Task added to the queue: Reconcile November");
@@ -282,9 +282,9 @@ describe("sendChat", () => {
   const reply = (chat: Schemas["ChatOut"]): Schemas["ChatSentOut"] => ({
     chat: { ...chat, updatedAt: AT },
     // The answer is still to be written.
-    messages: [said("m10", "Pay rent", { attachments: ["rent.pdf"] }), answered("m11", "", { state: "writing", replyTo: "m10" })],
+    messages: [said("m10", "Pay rent", { files: [file("f1", "rent.pdf")] }), answered("m11", "", { state: "writing", replyTo: "m10" })],
   });
-  const message = { text: " Pay rent ", agentIds: [AGENT.id], attachments: [] };
+  const message = { text: " Pay rent ", agentIds: [AGENT.id], files: [] };
 
   it("starts a chat with the message and an answer that is still to be written", async () => {
     const calls = mockApi({
@@ -294,7 +294,7 @@ describe("sendChat", () => {
     const saved = await state().sendChat(null, message);
 
     expect(saved).toEqual({ ok: true, value: "chat-2" });
-    expect(calls[0]!.body).toEqual({ text: "Pay rent", agentIds: [AGENT.id], attachments: [], mode: "each" });
+    expect(calls[0]!.body).toEqual({ text: "Pay rent", agentIds: [AGENT.id], files: [], mode: "each" });
     expect(state().chats.map((c) => c.id)).toEqual(["chat-2", "chat-1"]);
     expect(state().chats[0]).toMatchObject({ messagesLoaded: true });
     expect(state().chats[0]!.messages.map((m) => [m.id, m.state, m.text])).toEqual([
@@ -308,17 +308,16 @@ describe("sendChat", () => {
   it("shows a message in an open chat at once, then replaces it with the stored one", async () => {
     useStore.setState({ chats: [{ ...state().chats[0]!, messages: [], messagesLoaded: true }] });
     const calls = mockApi({ "POST /chats/chat-1/messages": { status: 201, body: reply(CHAT) } });
-    const file = { id: "f1", name: "rent.pdf", size: 1, type: "application/pdf" };
+    const rent = toFile(file("f1", "rent.pdf"));
 
-    const saving = state().sendChat("chat-1", { ...message, attachments: [file] });
+    const saving = state().sendChat("chat-1", { ...message, files: [rent] });
 
-    expect(state().chats[0]!.messages).toMatchObject([{ text: "Pay rent", pending: true, state: "done" }]);
+    expect(state().chats[0]!.messages).toMatchObject([{ text: "Pay rent", pending: true, state: "done", attachments: [rent] }]);
     await saving;
 
-    expect(calls[0]!.body).toMatchObject({ attachments: ["rent.pdf"] });
+    expect(calls[0]!.body).toMatchObject({ files: ["f1"] });
     expect(state().chats[0]!.messages.map((m) => m.id)).toEqual(["m10", "m11"]);
-    // The file as it was picked here, with its size. The server keeps its name.
-    expect(state().chats[0]!.messages[0]).toMatchObject({ attachments: [file] });
+    expect(state().chats[0]!.messages[0]).toMatchObject({ attachments: [rent] });
     expect(state().chats[0]!.messages[0]!.pending).toBeUndefined();
   });
 
@@ -887,7 +886,7 @@ describe("what live updates bring in", () => {
   });
 
   it("keeps a message's files and a message that is being sent when the chat is read again", () => {
-    const file = { id: "f1", name: "rent.pdf", size: 1, type: "application/pdf" };
+    const rent = toFile(file("f1", "rent.pdf"));
     const other = { id: "chat-2", title: "Other", createdAt: AT, updatedAt: AT, messages: [], messagesLoaded: false };
     useStore.setState({
       chats: [
@@ -896,7 +895,7 @@ describe("what live updates bring in", () => {
           ...state().chats[0]!,
           messagesLoaded: true,
           messages: [
-            { id: "m1", at: AT, role: "user", text: "Pay rent", state: "done", attachments: [file] },
+            { id: "m1", at: AT, role: "user", text: "Pay rent", state: "done", attachments: [rent] },
             { id: "local-1", at: AT, role: "user", text: "And the deposit", state: "done", pending: true },
           ],
         },
@@ -905,13 +904,17 @@ describe("what live updates bring in", () => {
 
     state().receiveChat({
       ...state().chats[1]!,
-      messages: toChatMessages([said("m1", "Pay rent", { attachments: ["rent.pdf"] }), answered("m2", "Done.")]),
+      // Kept longer than the company keeps files: the server says so, and that is what is shown.
+      messages: toChatMessages([
+        said("m1", "Pay rent", { files: [file("f1", "rent.pdf", { status: "removed" })] }),
+        answered("m2", "Done."),
+      ]),
     });
 
     // The chat with the newest message is listed first.
     expect(state().chats.map((c) => c.id)).toEqual(["chat-1", "chat-2"]);
     expect(state().chats[0]!.messages.map((m) => m.id)).toEqual(["m1", "m2", "local-1"]);
-    expect(state().chats[0]!.messages[0]!.attachments).toEqual([file]);
+    expect(state().chats[0]!.messages[0]!.attachments).toEqual([{ ...rent, status: "removed" }]);
 
     state().forgetChat("chat-1");
     expect(state().chats.map((c) => c.id)).toEqual(["chat-2"]);
@@ -963,8 +966,8 @@ describe("what live updates bring in", () => {
       },
     });
 
-    const one = state().sendChat("chat-1", { text: "One", agentIds: [AGENT.id], attachments: [] });
-    const two = state().sendChat("chat-1", { text: "Two", agentIds: [AGENT.id], attachments: [] });
+    const one = state().sendChat("chat-1", { text: "One", agentIds: [AGENT.id], files: [] });
+    const two = state().sendChat("chat-1", { text: "Two", agentIds: [AGENT.id], files: [] });
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     await new Promise((resolve) => setTimeout(resolve, 20));
 

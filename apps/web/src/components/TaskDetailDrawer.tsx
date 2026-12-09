@@ -7,6 +7,7 @@ import {
   Copy,
   Eye,
   FileText,
+  Paperclip,
   Pause,
   Play,
   RotateCcw,
@@ -14,7 +15,10 @@ import {
   User,
   X,
 } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ACCEPT } from "../lib/files";
+import { useUploads } from "../lib/useUploads";
+import { useCan } from "../store/useSession";
 import { cn, fullTime, money, pluralize, relative } from "../lib/format";
 import { useTaskLog } from "../api/details";
 import { href } from "../lib/route";
@@ -24,6 +28,7 @@ import type { Approval, Task } from "../types";
 import { ApprovalActions } from "./ApprovalActions";
 import { AgentMark, PriorityBadge, StatusBadge } from "./Badges";
 import { FactRow } from "./Common";
+import { FileCard, UploadTray } from "./Files";
 import { ExecutionTimeline, TaskProgressStepper } from "./TaskTimeline";
 import { Button, IconButton } from "./ui/Button";
 import { Field, Progress, Textarea } from "./ui/Fields";
@@ -38,6 +43,95 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
       </div>
       {children}
     </section>
+  );
+}
+
+const MAX_FILES = 20;
+/** A task that is over takes no more files. */
+const CLOSED: Task["status"][] = ["completed", "cancelled"];
+
+/** The task's files: open one, attach more, take one off. */
+function TaskFiles({ task }: { task: Task }) {
+  const attachFiles = useStore((s) => s.attachFiles);
+  const removeTaskFile = useStore((s) => s.removeTaskFile);
+  const canManage = useCan("tasks.manage");
+  const canAdd = useCan("files.add") && canManage && !CLOSED.includes(task.status);
+  const attached = task.attachments ?? [];
+  const { uploads, add, remove: takeBack, forget, fail } = useUploads(Math.max(0, MAX_FILES - attached.length));
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [hint, setHint] = useState("");
+  const [removing, setRemoving] = useState<string | null>(null);
+  const attaching = useRef(new Set<string>());
+
+  // A file goes onto the task as soon as the server has checked it.
+  useEffect(() => {
+    for (const upload of uploads) {
+      if (upload.state !== "ready" || !upload.file || attaching.current.has(upload.key)) continue;
+      attaching.current.add(upload.key);
+      void attachFiles(task.id, [upload.file]).then((saved) => {
+        if (saved.ok) forget([upload.key]);
+        else fail(upload.key, `“${upload.name}” was not attached. ${saved.message}`);
+      });
+    }
+  }, [uploads, attachFiles, forget, fail, task.id]);
+
+  if (!attached.length && !canAdd) return null;
+
+  const remove = async (fileId: string) => {
+    setRemoving(fileId);
+    await removeTaskFile(task.id, fileId);
+    setRemoving(null);
+  };
+
+  return (
+    <Section
+      title="Files"
+      aside={
+        canAdd && (
+          <>
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              hidden
+              aria-label="Files for the task"
+              accept={ACCEPT}
+              onChange={(e) => {
+                setHint(add(e.target.files) ?? "");
+                e.target.value = "";
+              }}
+            />
+            <Button size="sm" icon={<Paperclip className="size-3.5" />} onClick={() => fileInput.current?.click()}>
+              Attach files
+            </Button>
+          </>
+        )
+      }
+    >
+      {attached.length > 0 ? (
+        <ul className="flex flex-wrap gap-1.5">
+          {attached.map((file) => (
+            <li key={file.id} className="max-w-full min-w-0">
+              <FileCard
+                file={file}
+                removing={removing === file.id}
+                onRemove={canManage && !CLOSED.includes(task.status) ? () => void remove(file.id) : undefined}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        !uploads.length && (
+          <p className="text-caption text-ink-2">No files yet. Attach an invoice, a statement or a sheet and the agent reads it.</p>
+        )
+      )}
+      <UploadTray uploads={uploads} onRemove={takeBack} className="mt-2" />
+      {hint && (
+        <p role="status" className="mt-2 text-caption text-ink-2">
+          {hint}
+        </p>
+      )}
+    </Section>
   );
 }
 
@@ -337,13 +431,16 @@ function DrawerBody({ task }: { task: Task }) {
 
           <HandoffHistory task={task} />
 
+          <TaskFiles task={task} />
+
           <div className="grid gap-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <Section title="Execution steps">
               <TaskProgressStepper steps={task.steps} />
             </Section>
 
             <Section title="Input and output">
-              {task.source && (
+              {/* A task with files shows them above. This line is for a source that is only described. */}
+              {task.source && !task.attachments?.length && (
                 <div className="mb-3 flex items-center gap-2.5 rounded-md border border-line px-3 py-2">
                   <FileText className="size-4 shrink-0 text-ink-2" aria-hidden="true" />
                   <div className="min-w-0">

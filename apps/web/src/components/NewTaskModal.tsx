@@ -1,16 +1,22 @@
-import { ArrowRightLeft, CalendarClock, ChevronRight, Repeat, X } from "lucide-react";
-import { useMemo, useState, type FormEvent } from "react";
+import { ArrowRightLeft, CalendarClock, ChevronRight, Paperclip, Repeat, X } from "lucide-react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
+import { ACCEPT, ACCEPTED, MAX_MB } from "../lib/files";
+import { useUploads } from "../lib/useUploads";
+import { useCan } from "../store/useSession";
 import { cn } from "../lib/format";
 import { describeRule, describeWhenInline, nextRun, WEEKDAYS } from "../lib/schedule";
 import { PRIORITY_LABEL } from "../lib/selectors";
 import { useStore } from "../store/useStore";
 import type { Priority, RepeatEvery, RepeatRule } from "../types";
 import { AgentMark } from "./Badges";
+import { UploadTray } from "./Files";
 import { Button } from "./ui/Button";
 import { Field, Select, Switch, Textarea, TextInput } from "./ui/Fields";
 import { Modal } from "./ui/Overlay";
 
 type RepeatChoice = "none" | RepeatEvery;
+
+const MAX_FILES = 10;
 
 const REPEAT_OPTIONS: { value: RepeatChoice; label: string }[] = [
   { value: "none", label: "Once" },
@@ -41,6 +47,10 @@ export function NewTaskModal({
   /** Why the server refused, in its words. The form stays as typed. */
   const [refusal, setRefusal] = useState("");
   const [route, setRoute] = useState<string[]>([]);
+  const files = useUploads(MAX_FILES);
+  const canAttach = useCan("files.add");
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [fileHint, setFileHint] = useState("");
   const allAgents = useStore((s) => s.agents);
   const chain = route.filter((id) => id !== agent);
   // What the chosen agent's own workflow would do if no chain is picked here.
@@ -65,11 +75,24 @@ export function NewTaskModal({
       setError("Say what the agent should do, for example “Reconcile petty cash for November”.");
       return;
     }
+    if (!rule && files.busy) {
+      setRefusal("Wait until your files are uploaded, then add the task.");
+      return;
+    }
+    if (!rule && files.failed) {
+      // Added now, the task would start without a file the person meant to give it.
+      setRefusal("One file was not attached. Dismiss it or attach it again, then add the task.");
+      return;
+    }
     setSaving(true);
     setRefusal("");
     const input = { title: title.trim(), description: description.trim(), agentId: agent, priority };
-    const saved = rule ? await addSchedule({ ...input, repeat: rule, runNow }) : await addTask({ ...input, route: chain });
+    const saved = rule
+      ? await addSchedule({ ...input, repeat: rule, runNow })
+      : await addTask({ ...input, route: chain, files: files.ready });
     if (saved.ok) {
+      // The files are the task's now. For a repeating task they are left behind and taken back.
+      if (!rule) files.forget();
       onClose();
       return;
     }
@@ -90,7 +113,7 @@ export function NewTaskModal({
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" type="submit" form="new-task-form" disabled={saving}>
-            {saving ? "Saving…" : rule ? "Schedule task" : "Add task"}
+            {saving ? "Saving…" : rule ? "Schedule task" : files.busy ? "Uploading…" : "Add task"}
           </Button>
         </>
       }
@@ -122,6 +145,33 @@ export function NewTaskModal({
         <Field label="Details" optional className="sm:col-span-2">
           {(id) => <Textarea id={id} value={description} onChange={(e) => setDescription(e.target.value)} />}
         </Field>
+        {!rule && canAttach && (
+          <div className="sm:col-span-2">
+            <p className="text-label text-ink">
+              Files <span className="font-normal text-ink-2">(optional)</span>
+            </p>
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              hidden
+              aria-label="Files for the task"
+              accept={ACCEPT}
+              onChange={(e) => {
+                setFileHint(files.add(e.target.files) ?? "");
+                setRefusal("");
+                e.target.value = "";
+              }}
+            />
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              <Button size="sm" icon={<Paperclip className="size-3.5" />} onClick={() => fileInput.current?.click()}>
+                Attach files
+              </Button>
+              <p className="text-caption text-ink-2">{fileHint || `${ACCEPTED}, up to ${MAX_MB} MB each. The agent reads them.`}</p>
+            </div>
+            <UploadTray uploads={files.uploads} onRemove={files.remove} className="mt-2" />
+          </div>
+        )}
         <Field label="Agent">
           {(id) => (
             <Select id={id} value={agent} onChange={(e) => setAgent(e.target.value)}>

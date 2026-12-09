@@ -86,7 +86,7 @@ Roles: **owner** (everything, including billing and deleting the company), **adm
 | `just build`     | Production build to `apps/web/dist`                          |
 | `just ci`        | Everything CI runs, in order                                 |
 
-The first `just e2e` needs the test browser: `pnpm --filter @opsdesk/web exec playwright install --only-shell chromium`. Playwright starts its own API on port 8010 with the development sign-in, its own Temporal server on port 7243 (so it needs the Temporal CLI), a worker, a stand-in for the AI provider on port 8012 and a stand-in for Google on port 8014 (no test calls a real one or uses a key from your `.env`), and loads the demo company into `opsdesk_e2e` each time, so it does not touch your `opsdesk` database or a running `just api`, `just temporal` or `just worker`.
+The first `just e2e` needs the test browser: `pnpm --filter @opsdesk/web exec playwright install --only-shell chromium`. Playwright starts its own API on port 8010 with the development sign-in, its own Temporal server on port 7243 (so it needs the Temporal CLI), a worker, a stand-in for the AI provider on port 8012, a stand-in for Google on port 8014 and a stand-in for Tally on port 8016 (no test calls a real one or uses a key from your `.env`), and loads the demo company into `opsdesk_e2e` each time, so it does not touch your `opsdesk` database or a running `just api`, `just temporal` or `just worker`.
 
 ## Repository layout
 
@@ -117,6 +117,15 @@ apps/
       seed/           Demo company: northstar.json and its loader
     migrations/       Alembic migrations
     tests/            pytest (needs the opsdesk_test database)
+  connector/          Opsdesk Connector: the program on a company's office computer (Python package opsdesk_connector)
+    src/opsdesk_connector/
+      cli.py          The commands: pair, tally, folder, status, run, unpair
+      runner.py       Asks Opsdesk for work, does it, looks into the watched folders
+      tally.py        Tally over its XML interface: reading the books, posting a voucher once
+      folders.py      The shared folders: listing, reading, saving
+      cloud.py        The calls to the API; store.py the record on the computer; config.py its settings
+    packaging/        Where the packaged program starts (PyInstaller)
+    tests/            pytest, with a stand-in for Opsdesk and one for Tally (no database)
 packages/
   contracts/          Generated: the API's OpenAPI document and the TypeScript types made from it
 docs/roadmap/         Architecture decisions and the phase-by-phase plan
@@ -125,7 +134,7 @@ lefthook.yml          Pre-commit hooks (Prettier, ESLint)
 .github/workflows/    CI
 ```
 
-`apps/connector` arrives in a later phase. API settings use the `OPSDESK_` prefix; see `apps/api/.env.example`.
+API settings use the `OPSDESK_` prefix; see `apps/api/.env.example`.
 
 ### Demo data
 
@@ -178,11 +187,28 @@ Settings → Integrations connects a company's Gmail, Google Sheets and Microsof
 
 The server needs its own registration with each provider: a Google OAuth client (`OPSDESK_GOOGLE_CLIENT_ID`, `OPSDESK_GOOGLE_CLIENT_SECRET`) and a Microsoft app registration (`OPSDESK_MICROSOFT_CLIENT_ID`, `OPSDESK_MICROSOFT_CLIENT_SECRET`), each with the redirect address `<OPSDESK_APP_URL>/api/v1/oauth/callback`, and `OPSDESK_SECRETS_KEY`. Without them the Integrations screen says what is missing. Google asks for its own review of an app that reads Gmail before people outside a test list can connect. Details: [`docs/roadmap/12-cloud-integrations.md`](docs/roadmap/12-cloud-integrations.md).
 
+## The office computer: Tally and shared folders
+
+Tally and a company's shared folders are in its office, not on the internet. A small program, Opsdesk Connector (`apps/connector`), runs on one computer there and asks Opsdesk for work over HTTPS. Nothing connects into the office, so no port is opened.
+
+1. In Settings → Integrations, under "Office computer", choose "Pair a computer". The screen shows a code that works once, for 10 minutes, and the command to type.
+2. On the office computer: `opsdesk-connector pair CODE --server <address of Opsdesk>`.
+3. `opsdesk-connector tally` finds Tally on that computer (its XML interface must be switched on, port 9000) and the company that is open. `opsdesk-connector folder add Invoices "D:\Scans\Invoices"` shares a folder under a name.
+4. `opsdesk-connector run` starts working. `opsdesk-connector status` says whether Tally, the folders and Opsdesk answer.
+
+From the repository the program is `uv run opsdesk-connector`; with `--server http://localhost:8000` it pairs with a local `just api`. What the computer may touch is decided there: Opsdesk learns a folder's name, never its path.
+
+- **Tally:** an agent with Tally among its tools looks up ledgers, stock items and vouchers, and posts Purchase, Sales, Payment, Receipt and Journal vouchers. Posting waits for approval unless the agent works on its own, and a voucher is posted once however often the step runs. Nothing in Tally is altered or deleted.
+- **Shared folders:** an agent lists a folder, brings a file from it to its task and saves a text file there. A saved workflow that begins with "New file in folder" makes each new file a task, with the file attached.
+- **When the computer is off:** Tally and Local folders read "Needs attention", and a step that needs them says that nothing was done and can be tried again.
+
+The Windows program is built by the "Connector for Windows" workflow in GitHub Actions. It is not signed and does not install itself as a service yet. It has not met a real Tally: everything is tested against a stand-in. Details: [`docs/roadmap/13-local-connector.md`](docs/roadmap/13-local-connector.md).
+
 ## What is mocked today
 
-- **Agents and tasks:** agents reach Gmail, Google Sheets and Excel when the company connected them, and nothing else outside Opsdesk: not the books (Phase 13), not a CRM. Notification and loop steps say "Not run".
-- **Approvals:** the decision is saved and the run goes on or ends. An approved email is sent; nothing is posted to the books or paid.
-- **Integrations:** Gmail, Google Sheets and Excel are real. In the demo company the others (Tally, shared folders, the CRM) are labels only.
+- **Agents and tasks:** agents reach Gmail, Google Sheets and Excel when the company connected them, and Tally and shared folders when its office computer is paired. Nothing else outside Opsdesk: no CRM, no other accounting program. Notification and loop steps say "Not run".
+- **Approvals:** the decision is saved and the run goes on or ends. An approved email is sent and an approved voucher is posted in Tally; nothing is paid.
+- **Integrations:** Gmail, Google Sheets, Excel, Tally and Local folders are real. In the demo company the others (the ERP and the CRM) are labels only.
 
 ## Roadmap
 

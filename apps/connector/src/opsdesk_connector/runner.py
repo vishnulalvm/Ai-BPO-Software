@@ -14,6 +14,7 @@ is sent then.
 """
 
 import logging
+import os
 import platform
 import threading
 import time
@@ -45,6 +46,15 @@ class Books(Protocol):
     def health(self) -> dict[str, Any]: ...
 
     def run(self, command: str, payload: dict[str, Any], key: str) -> dict[str, Any]: ...
+
+
+def scan_seconds() -> float:
+    """How often the watched folders are looked into. ``OPSDESK_CONNECTOR_SCAN_SECONDS`` changes it, for a
+    test that cannot wait or an office that wants its files taken sooner."""
+    try:
+        return min(max(float(os.environ.get("OPSDESK_CONNECTOR_SCAN_SECONDS") or SCAN_SECONDS), 0.2), 3600.0)
+    except ValueError:
+        return SCAN_SECONDS
 
 
 def system() -> str:
@@ -150,7 +160,9 @@ class Runner:
     def work_once(self, *, wait: float = WAIT_SECONDS) -> int:
         """Ask for work once and do what comes. Returns how many commands were done."""
         self._deliver()
-        work = self.cloud.poll(self.health(), wait=wait)
+        # The first time it does not wait for work: the answer says which folders to look into, and files
+        # must not go unnoticed for as long as a quiet request stays open.
+        work = self.cloud.poll(self.health(), wait=0 if self._watch is None else wait)
         watch = work.get("watch")
         self._watch = [str(name) for name in watch] if isinstance(watch, list) else []
         commands = work.get("commands") or []
@@ -184,6 +196,7 @@ class Runner:
                 for file in found:
                     self.store.mark_sent(key, file.name, file.size, file.modified, "was there before")
                 self.store.watch(key)
+                log.info("Looking into “%s” for new files. The %d in it now start nothing.", name, len(found))
                 continue
             self.store.forget_missing(key, {file.name for file in found})
             for file in found:
@@ -270,7 +283,7 @@ class Runner:
         watcher = threading.Thread(
             target=self._loop,
             args=(self.scan_once,),
-            kwargs={"every": SCAN_SECONDS, "what": "looking into the folders"},
+            kwargs={"every": scan_seconds(), "what": "looking into the folders"},
         )
         watcher.daemon = True
         watcher.start()

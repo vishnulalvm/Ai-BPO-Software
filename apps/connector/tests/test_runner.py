@@ -1,6 +1,8 @@
 """The connector at work against a pretend Opsdesk: commands, answers, and files from watched folders."""
 
 import os
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +13,7 @@ from opsdesk_connector import __version__
 from opsdesk_connector.cloud import Cloud, OfflineError, UnpairedError
 from opsdesk_connector.config import Config
 from opsdesk_connector.folders import RefusedError
-from opsdesk_connector.runner import Runner
+from opsdesk_connector.runner import SCAN_SECONDS, Runner, scan_seconds
 from opsdesk_connector.store import Store
 
 
@@ -244,3 +246,46 @@ def test_the_loop_waits_longer_each_time_and_stops_when_unpaired(
     assert "This computer must be paired again" in caplog.text
     with pytest.raises(UnpairedError):
         Cloud(opsdesk.address, "wrong").poll({}, wait=0)
+
+
+def test_the_first_request_for_work_does_not_wait(runner: Runner, opsdesk: FakeOpsdesk) -> None:
+    # Its answer says which folders to look into, and a quiet request stays open for a long time.
+    runner.work_once(wait=20)
+    runner.work_once(wait=20)
+
+    assert [poll["wait"] for poll in opsdesk.polls] == [0, 20]
+
+
+def test_how_often_the_folders_are_looked_into_can_be_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert scan_seconds() == SCAN_SECONDS
+    for given, expected in (("2", 2.0), ("0", 0.2), ("soon", SCAN_SECONDS), ("", SCAN_SECONDS), ("86400", 3600.0)):
+        monkeypatch.setenv("OPSDESK_CONNECTOR_SCAN_SECONDS", given)
+        assert scan_seconds() == expected
+
+
+def test_running_asks_for_work_and_looks_into_the_folders_until_it_is_stopped(
+    runner: Runner, opsdesk: FakeOpsdesk, shared: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPSDESK_CONNECTOR_SCAN_SECONDS", "0.2")
+    opsdesk.watch = ["Invoices"]
+    opsdesk.commands = [command("c1", "folders", "list", folder="Invoices")]
+
+    def until(done: Any) -> None:
+        end = time.monotonic() + 10
+        while not done():
+            assert time.monotonic() < end, "the connector did not get there in 10 seconds"
+            time.sleep(0.02)
+
+    working = threading.Thread(target=runner.run)
+    working.start()
+    try:
+        until(lambda: "invoices" in runner.store.watching())
+        (shared / "march.pdf").write_bytes(b"%PDF-1 march")
+        until(lambda: opsdesk.files)
+    finally:
+        runner.stop.set()
+        working.join(timeout=10)
+
+    assert not working.is_alive()
+    assert [file["name"] for file in opsdesk.files] == ["march.pdf"]
+    assert opsdesk.answers[0][0] == "c1"

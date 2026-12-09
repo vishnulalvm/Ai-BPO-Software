@@ -22,9 +22,9 @@ FAILED = "<ENVELOPE><HEADER><VERSION>1</VERSION><STATUS>0</STATUS></HEADER><BODY
 COMPANY_GUID = "61c6de69-1748-461c-ad3f-162cb949df9f"
 
 
-def serve(answer: Any) -> tuple[ThreadingHTTPServer, str]:
+def serve(answer: Any, *, port: int = 0, get: Any = None) -> tuple[ThreadingHTTPServer, str]:
     """A real HTTP server on this computer that answers every POST with ``answer(path, query, headers, body)``:
-    a status and a JSON body, or bytes as they are."""
+    a status and a JSON body, or bytes as they are. ``get(path)`` answers a GET the same way."""
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
@@ -39,10 +39,19 @@ def serve(answer: Any) -> tuple[ThreadingHTTPServer, str]:
             self.end_headers()
             self.wfile.write(data)
 
+        def do_GET(self) -> None:
+            status, said = get(urlsplit(self.path).path) if get is not None else (404, b"")
+            data = said if isinstance(said, bytes) else json.dumps(said).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "text/xml" if isinstance(said, bytes) else "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
         def log_message(self, *_: object) -> None:
             pass
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}"
 
@@ -287,3 +296,35 @@ class FakeTally:
             "<IGNORED>0</IGNORED><ERRORS>0</ERRORS><CANCELLED>0</CANCELLED><EXCEPTIONS>0</EXCEPTIONS>"
             "</IMPORTRESULT></DATA></BODY></ENVELOPE>"
         )
+
+
+def main(port: int) -> None:
+    """The pretend Tally as a program, for the end-to-end tests: a distributor's books on a port of this
+    computer. ``GET /e2e/vouchers`` says what was posted, which a test asks in place of looking at Tally."""
+    tally = FakeTally()
+    tally.ledger("Sharma Traders", "Sundry Creditors", "27AAACS1234A1Z5")
+    tally.ledger("Purchase Account", "Purchase Accounts")
+    tally.ledger("Input IGST", "Duties & Taxes")
+    tally.ledger("HDFC Bank", "Bank Accounts", opening="-250000.00")
+
+    def get(path: str) -> tuple[int, Any]:
+        if path == "/e2e/vouchers":
+            kept = ("type", "date", "number", "party", "reference", "narration")
+            return 200, [
+                {key: one[key] for key in kept} | {"lines": [[ledger, two(amount)] for ledger, amount in one["lines"]]}
+                for one in tally.vouchers
+            ]
+        return 200, b"<RESPONSE>TallyPrime Server is Running</RESPONSE>"
+
+    server, address = serve(lambda *request: tally.handle(*request), port=port, get=get)
+    print(f"The pretend Tally answers at {address}", flush=True)
+    try:
+        threading.Event().wait()
+    finally:
+        server.shutdown()
+
+
+if __name__ == "__main__":
+    import sys
+
+    main(int(sys.argv[1]) if len(sys.argv) > 1 else 9000)

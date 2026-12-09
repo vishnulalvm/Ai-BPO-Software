@@ -384,6 +384,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start File
+         * @description Reserve a place for a file you are about to upload. Send its bytes to ``upload.url`` with PUT and
+         *     ``upload.headers``, then call ``POST /files/{id}/complete``. 422 when Opsdesk does not take this kind of
+         *     file or it is too large.
+         */
+        post: operations["start_file_api_v1_files_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/{file_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Discard File
+         * @description Take back a file you uploaded and did not attach. 409 when it is attached: remove it from the task.
+         */
+        delete: operations["discard_file_api_v1_files__file_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/{file_id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete File
+         * @description Say that the upload is done. The file is checked while you wait (usually a second or two) and comes
+         *     back ``ready``, or ``rejected`` with the reason in ``problem``. 409 when nothing arrived; 503 when the
+         *     check could not run, in which case call again.
+         */
+        post: operations["complete_file_api_v1_files__file_id__complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/{file_id}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * File Link
+         * @description An address the file can be fetched from for the next few minutes, without a sign-in. You may open a
+         *     file you uploaded, a file on a task, and a file in a chat of yours.
+         */
+        get: operations["file_link_api_v1_files__file_id__link_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health/live": {
         parameters: {
             query?: never;
@@ -796,6 +881,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{task_id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Attach Files
+         * @description Attach files you uploaded (``POST /files``) to the task. The agent can read them from its next step
+         *     on. A file that is already on the task is left as it is.
+         */
+        post: operations["attach_files_api_v1_tasks__task_id__files_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}/files/{file_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove File
+         * @description Take a file off the task. Unless it is also on another task or in a chat, it is deleted.
+         */
+        delete: operations["remove_file_api_v1_tasks__task_id__files__file_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks/{task_id}/handoff": {
         parameters: {
             query?: never;
@@ -1155,8 +1281,8 @@ export interface components {
              * Format: date-time
              */
             at: string;
-            /** Attachments */
-            attachments: string[];
+            /** Files */
+            files: components["schemas"]["FileOut"][];
             /**
              * Id
              * Format: uuid
@@ -1205,8 +1331,8 @@ export interface components {
         ChatSend: {
             /** Agentids */
             agentIds: string[];
-            /** Attachments */
-            attachments?: string[];
+            /** Files */
+            files?: string[];
             /**
              * Mode
              * @default each
@@ -1335,6 +1461,66 @@ export interface components {
          * @enum {string}
          */
         EventTone: "info" | "success" | "warning" | "failure";
+        /** FileIds */
+        FileIds: {
+            /** Fileids */
+            fileIds: string[];
+        };
+        /**
+         * FileKind
+         * @enum {string}
+         */
+        FileKind: "pdf" | "image" | "sheet" | "document" | "email";
+        /** FileLink */
+        FileLink: {
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+            /** Url */
+            url: string;
+        };
+        /** FileOut */
+        FileOut: {
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            kind: components["schemas"]["FileKind"] | null;
+            /** Name */
+            name: string;
+            /** Pages */
+            pages: number | null;
+            /** Problem */
+            problem: string | null;
+            /** Size */
+            size: number;
+            status: components["schemas"]["FileStatus"];
+        };
+        /** FileStart */
+        FileStart: {
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+        };
+        /** FileStarted */
+        FileStarted: {
+            file: components["schemas"]["FileOut"];
+            upload: components["schemas"]["UploadOut"];
+        };
+        /**
+         * FileStatus
+         * @enum {string}
+         */
+        FileStatus: "uploading" | "checking" | "ready" | "rejected" | "removed";
         /**
          * HandoffBy
          * @enum {string}
@@ -1572,7 +1758,7 @@ export interface components {
          * Permission
          * @enum {string}
          */
-        Permission: "tasks.create" | "tasks.manage" | "chat.use" | "schedules.manage" | "approvals.decide" | "agents.edit" | "integrations.manage" | "settings.edit" | "members.manage" | "billing.manage" | "company.delete";
+        Permission: "tasks.create" | "tasks.manage" | "chat.use" | "files.add" | "schedules.manage" | "approvals.decide" | "agents.edit" | "integrations.manage" | "settings.edit" | "members.manage" | "billing.manage" | "company.delete";
         /**
          * Priority
          * @enum {string}
@@ -1725,6 +1911,8 @@ export interface components {
             enabledProviders: {
                 [key: string]: boolean;
             };
+            /** Fileretentiondays */
+            fileRetentionDays: number | null;
             /** Monthlyactionlimit */
             monthlyActionLimit: number | null;
             notifications: components["schemas"]["NotificationSettings"];
@@ -1748,6 +1936,8 @@ export interface components {
             enabledProviders?: {
                 [key: string]: boolean;
             } | null;
+            /** Fileretentiondays */
+            fileRetentionDays?: number | null;
             notifications?: components["schemas"]["NotificationUpdate"] | null;
             /** Statuslabels */
             statusLabels?: {
@@ -1803,8 +1993,8 @@ export interface components {
              * @default
              */
             description: string;
-            /** Documents */
-            documents?: string[];
+            /** Files */
+            files?: string[];
             /** @default medium */
             priority: components["schemas"]["Priority"];
             /** Route */
@@ -1836,6 +2026,8 @@ export interface components {
             failure: string | null;
             /** Fields */
             fields: components["schemas"]["TaskFieldOut"][];
+            /** Files */
+            files: components["schemas"]["FileOut"][];
             /** Finishedat */
             finishedAt: string | null;
             /** Handoffs */
@@ -1934,6 +2126,8 @@ export interface components {
             failure: string | null;
             /** Fields */
             fields: components["schemas"]["TaskFieldOut"][];
+            /** Files */
+            files: components["schemas"]["FileOut"][];
             /** Finishedat */
             finishedAt: string | null;
             /** Handoffs */
@@ -2012,6 +2206,15 @@ export interface components {
             ok: boolean;
             /** Text */
             text: string;
+        };
+        /** UploadOut */
+        UploadOut: {
+            /** Headers */
+            headers: {
+                [key: string]: string;
+            };
+            /** Url */
+            url: string;
         };
         /**
          * UsageOut
@@ -3026,6 +3229,145 @@ export interface operations {
             };
         };
     };
+    start_file_api_v1_files_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_file_api_v1_files__file_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    complete_file_api_v1_files__file_id__complete_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    file_link_api_v1_files__file_id__link_get: {
+        parameters: {
+            query?: {
+                /** @description true: to look at in the browser (PDFs and images). false: a download. */
+                view?: boolean;
+            };
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileLink"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     live_api_v1_health_live_get: {
         parameters: {
             query?: never;
@@ -3923,6 +4265,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskChangeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attach_files_api_v1_tasks__task_id__files_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileIds"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_file_api_v1_tasks__task_id__files__file_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                file_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDetail"];
                 };
             };
             /** @description Validation Error */

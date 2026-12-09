@@ -802,11 +802,11 @@
             "title": "At",
             "type": "string"
           },
-          "attachments": {
+          "files": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/FileOut"
             },
-            "title": "Attachments",
+            "title": "Files",
             "type": "array"
           },
           "id": {
@@ -856,7 +856,7 @@
           "text",
           "state",
           "agentIds",
-          "attachments",
+          "files",
           "agentId",
           "replyTo",
           "taskId"
@@ -932,14 +932,13 @@
             "title": "Agentids",
             "type": "array"
           },
-          "attachments": {
+          "files": {
             "items": {
-              "maxLength": 255,
-              "minLength": 1,
+              "format": "uuid",
               "type": "string"
             },
             "maxItems": 10,
-            "title": "Attachments",
+            "title": "Files",
             "type": "array"
           },
           "mode": {
@@ -1272,6 +1271,174 @@
           "failure"
         ],
         "title": "EventTone",
+        "type": "string"
+      },
+      "FileIds": {
+        "additionalProperties": false,
+        "properties": {
+          "fileIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Fileids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fileIds"
+        ],
+        "title": "FileIds",
+        "type": "object"
+      },
+      "FileKind": {
+        "enum": [
+          "pdf",
+          "image",
+          "sheet",
+          "document",
+          "email"
+        ],
+        "title": "FileKind",
+        "type": "string"
+      },
+      "FileLink": {
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "expiresAt"
+        ],
+        "title": "FileLink",
+        "type": "object"
+      },
+      "FileOut": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pages"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FileStatus"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "size",
+          "status",
+          "kind",
+          "pages",
+          "problem",
+          "createdAt"
+        ],
+        "title": "FileOut",
+        "type": "object"
+      },
+      "FileStart": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "exclusiveMinimum": 0.0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "size"
+        ],
+        "title": "FileStart",
+        "type": "object"
+      },
+      "FileStarted": {
+        "properties": {
+          "file": {
+            "$ref": "#/components/schemas/FileOut"
+          },
+          "upload": {
+            "$ref": "#/components/schemas/UploadOut"
+          }
+        },
+        "required": [
+          "file",
+          "upload"
+        ],
+        "title": "FileStarted",
+        "type": "object"
+      },
+      "FileStatus": {
+        "enum": [
+          "uploading",
+          "checking",
+          "ready",
+          "rejected",
+          "removed"
+        ],
+        "title": "FileStatus",
         "type": "string"
       },
       "HTTPValidationError": {
@@ -1840,6 +2007,7 @@
           "tasks.create",
           "tasks.manage",
           "chat.use",
+          "files.add",
           "schedules.manage",
           "approvals.decide",
           "agents.edit",
@@ -2277,6 +2445,17 @@
             "title": "Enabledproviders",
             "type": "object"
           },
+          "fileRetentionDays": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fileretentiondays"
+          },
           "monthlyActionLimit": {
             "anyOf": [
               {
@@ -2314,6 +2493,7 @@
           "enabledProviders",
           "billingMode",
           "monthlyActionLimit",
+          "fileRetentionDays",
           "version"
         ],
         "title": "SettingsOut",
@@ -2374,6 +2554,19 @@
               }
             ],
             "title": "Enabledproviders"
+          },
+          "fileRetentionDays": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 30.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fileretentiondays"
           },
           "notifications": {
             "anyOf": [
@@ -2515,14 +2708,13 @@
             "title": "Description",
             "type": "string"
           },
-          "documents": {
+          "files": {
             "items": {
-              "maxLength": 255,
-              "minLength": 1,
+              "format": "uuid",
               "type": "string"
             },
             "maxItems": 10,
-            "title": "Documents",
+            "title": "Files",
             "type": "array"
           },
           "priority": {
@@ -2606,6 +2798,13 @@
               "$ref": "#/components/schemas/TaskFieldOut"
             },
             "title": "Fields",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileOut"
+            },
+            "title": "Files",
             "type": "array"
           },
           "finishedAt": {
@@ -2735,6 +2934,7 @@
           "failure",
           "scheduleId",
           "route",
+          "files",
           "steps",
           "handoffs",
           "events"
@@ -2875,6 +3075,13 @@
             "title": "Fields",
             "type": "array"
           },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileOut"
+            },
+            "title": "Files",
+            "type": "array"
+          },
           "finishedAt": {
             "anyOf": [
               {
@@ -3002,6 +3209,7 @@
           "failure",
           "scheduleId",
           "route",
+          "files",
           "steps",
           "handoffs"
         ],
@@ -3134,6 +3342,27 @@
           "text"
         ],
         "title": "TaskValidation",
+        "type": "object"
+      },
+      "UploadOut": {
+        "properties": {
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Headers",
+            "type": "object"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "headers"
+        ],
+        "title": "UploadOut",
         "type": "object"
       },
       "UsageOut": {
@@ -5275,6 +5504,283 @@
         ]
       }
     },
+    "/api/v1/files": {
+      "post": {
+        "description": "Reserve a place for a file you are about to upload. Send its bytes to ``upload.url`` with PUT and\n``upload.headers``, then call ``POST /files/{id}/complete``. 422 when Opsdesk does not take this kind of\nfile or it is too large.",
+        "operationId": "start_file_api_v1_files_post",
+        "parameters": [
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start File",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/files/{file_id}": {
+      "delete": {
+        "description": "Take back a file you uploaded and did not attach. 409 when it is attached: remove it from the task.",
+        "operationId": "discard_file_api_v1_files__file_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "File Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Discard File",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/files/{file_id}/complete": {
+      "post": {
+        "description": "Say that the upload is done. The file is checked while you wait (usually a second or two) and comes\nback ``ready``, or ``rejected`` with the reason in ``problem``. 409 when nothing arrived; 503 when the\ncheck could not run, in which case call again.",
+        "operationId": "complete_file_api_v1_files__file_id__complete_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "File Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Complete File",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/files/{file_id}/link": {
+      "get": {
+        "description": "An address the file can be fetched from for the next few minutes, without a sign-in. You may open a\nfile you uploaded, a file on a task, and a file in a chat of yours.",
+        "operationId": "file_link_api_v1_files__file_id__link_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "File Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: to look at in the browser (PDFs and images). false: a download.",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "true: to look at in the browser (PDFs and images). false: a download.",
+              "title": "View",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileLink"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "File Link",
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/api/v1/health/live": {
       "get": {
         "operationId": "live_api_v1_health_live_get",
@@ -7180,6 +7686,162 @@
           }
         ],
         "summary": "Act On Task",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/files": {
+      "post": {
+        "description": "Attach files you uploaded (``POST /files``) to the task. The agent can read them from its next step\non. A file that is already on the task is left as it is.",
+        "operationId": "attach_files_api_v1_tasks__task_id__files_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Attach Files",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/files/{file_id}": {
+      "delete": {
+        "description": "Take a file off the task. Unless it is also on another task or in a chat, it is deleted.",
+        "operationId": "remove_file_api_v1_tasks__task_id__files__file_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "File Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove File",
         "tags": [
           "tasks"
         ]

@@ -1,0 +1,180 @@
+import { spawn, execFile, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import { API_URL, TALLY_URL } from "./env";
+import { invoice } from "./files";
+
+/** How long the connector and the worker may take: the folder is looked into every second, a step takes one. */
+const RUN = { timeout: 45_000 };
+const api = (path: string) => `${API_URL}/api/v1${path}`;
+const CONNECTOR = fileURLToPath(new URL("../../connector", import.meta.url));
+
+// The office computer of the test: the real Opsdesk Connector, with a folder of its own for its settings
+// and a folder that it shares.
+const home = mkdtempSync(join(tmpdir(), "opsdesk-e2e-office-"));
+const shared = join(home, "Invoices");
+const env = { ...process.env, OPSDESK_CONNECTOR_HOME: join(home, "connector"), OPSDESK_CONNECTOR_SCAN_SECONDS: "1" };
+const run = promisify(execFile);
+/** Types a command of the connector, as the person at the office computer would. Gives what it said. */
+const connector = async (...words: string[]) =>
+  (await run("uv", ["run", "python", "-m", "opsdesk_connector", ...words], { cwd: CONNECTOR, env })).stdout.trim();
+
+async function asCompany(request: APIRequestContext) {
+  const me = await (await request.get(api("/me"))).json();
+  return { "X-Company-ID": me.memberships[0].company.id as string };
+}
+
+interface Voucher {
+  type: string;
+  number: string;
+  party: string;
+  reference: string;
+  narration: string;
+  lines: [string, string][];
+}
+const vouchers = async (request: APIRequestContext, reference: string) =>
+  ((await (await request.get(`${TALLY_URL}/e2e/vouchers`)).json()) as Voucher[]).filter((one) => one.reference === reference);
+
+let agent: { id: string; version: number } | undefined;
+let working: ChildProcess | undefined;
+
+// The demo company has no office computer and no agent that waits for files. Put that back whatever the
+// test did, and stop the connector.
+test.afterAll(async ({ request }) => {
+  working?.kill();
+  const headers = await asCompany(request);
+  if (agent) await request.patch(api(`/agents/${agent.id}`), { headers, data: { version: agent.version, enabled: false } });
+  for (const device of (await (await request.get(api("/devices"), { headers })).json()) as { id: string }[]) {
+    await request.delete(api(`/devices/${device.id}`), { headers });
+  }
+  rmSync(home, { recursive: true, force: true });
+});
+
+test("a company pairs its office computer, and an invoice put in a folder is posted in Tally once, after approval", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(180_000);
+  const stamp = Date.now();
+  const bill = invoice(stamp);
+  mkdirSync(shared, { recursive: true });
+  const headers = await asCompany(request);
+  const kinds = (await (await request.get(api("/integrations"), { headers })).json()) as { id: string; kind: string; status: string }[];
+  const tally = kinds.find((one) => one.kind === "tally")!;
+  const folders = kinds.find((one) => one.kind === "folders")!;
+  expect([tally.status, folders.status]).toEqual(["not_connected", "not_connected"]);
+
+  // An agent that waits for files in the folder, reads each one and posts it in Tally after a person said yes.
+  const company = await (await request.get(api("/company"), { headers })).json();
+  const node = (id: string, kind: string, title: string, x: number, config: Record<string, string>) => ({
+    id,
+    kind,
+    title,
+    description: "",
+    x,
+    y: 120,
+    config,
+  });
+  const created = await request.post(api("/agents"), {
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    data: {
+      name: `Invoice Desk ${stamp}`,
+      description: "Posts supplier invoices that are scanned into the office's folder.",
+      departmentId: company.departments[0].id,
+      provider: "claude",
+      approvalPolicy: "selected",
+      icon: "receipt",
+      hue: "amber",
+      tools: [folders.id, tally.id],
+      workflow: {
+        nodes: [
+          node("start", "trigger", "New file in folder", 0, { source: "New file in folder", detail: "Invoices" }),
+          node("read", "action", "Read the invoice", 320, { tool: folders.id, instruction: "" }),
+          node("ask", "approval", "Approve the posting", 640, { approver: "Finance head", timeout: "Keep waiting" }),
+          node("post", "action", "Post the voucher in Tally", 960, { tool: tally.id, instruction: "" }),
+        ],
+        edges: [
+          { id: "e1", source: "start", target: "read", sourceHandle: null },
+          { id: "e2", source: "read", target: "ask", sourceHandle: null },
+          { id: "e3", source: "ask", target: "post", sourceHandle: null },
+        ],
+      },
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  agent = (await created.json()).agent;
+
+  // The person asks for a code on the Integrations screen and types it into the connector at the office.
+  await page.goto("/#/settings?section=integrations");
+  const office = page.getByRole("region", { name: "Office computer" });
+  await office.getByRole("button", { name: "Pair a computer" }).click();
+  const dialog = page.getByRole("dialog", { name: "Pair the office computer" });
+  const code = (await dialog.getByTestId("pairing-code").innerText()).trim();
+  expect(code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  expect(await connector("pair", code, "--server", API_URL, "--name", "OFFICE-PC")).toContain("This computer (OFFICE-PC) now works for");
+
+  // The screen says so by itself.
+  await expect(dialog.getByText("OFFICE-PC is paired.")).toBeVisible(RUN);
+  await dialog.getByRole("button", { name: "Done" }).click();
+
+  // At the computer: Tally, the folder to share, and the connector is started.
+  expect(await connector("tally", "--url", TALLY_URL)).toContain("Opsdesk works in “Northstar Distribution”");
+  expect(await connector("folder", "add", "Invoices", shared)).toContain("“Invoices” is shared");
+  working = spawn("uv", ["run", "python", "-m", "opsdesk_connector", "run"], { cwd: CONNECTOR, env, stdio: ["ignore", "ignore", "pipe"] });
+  let said = "";
+  working.stderr!.on("data", (chunk: Buffer) => (said += chunk.toString()));
+
+  await expect(office.getByText("Online")).toBeVisible(RUN);
+  await expect(office.getByText("Northstar Distribution", { exact: true })).toBeVisible(RUN);
+  const row = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) });
+  await expect(row("Tally").getByText("Connected", { exact: true })).toBeVisible(RUN);
+  await expect(row("Tally").getByText("Northstar Distribution on OFFICE-PC")).toBeVisible();
+  await expect(row("Local folders").getByText("Invoices on OFFICE-PC")).toBeVisible(RUN);
+
+  // The connector has looked into the folder once: what was there is not new. Then someone scans an invoice into it.
+  await expect.poll(() => said, RUN).toContain("Looking into “Invoices” for new files.");
+  writeFileSync(join(shared, bill.file.name), bill.file.buffer);
+
+  // The file is a task of the agent, without anybody adding it.
+  await page.goto("/#/board");
+  const card = page.getByRole("button", { name: bill.file.name, exact: true }).first();
+  await expect(card).toBeVisible(RUN);
+  await card.click();
+  const drawer = page.getByRole("dialog", { name: new RegExp(bill.file.name) });
+  await expect(drawer.getByText("Task created by a file in the folder “Invoices” on OFFICE-PC")).toBeVisible();
+
+  // The agent read the invoice and asks before it posts. Nothing is in Tally yet.
+  const approval = drawer.getByRole("region", { name: "Approval request" });
+  await expect(approval).toBeVisible(RUN);
+  await expect(drawer.getByText(`Opened “${bill.file.name}” and read invoice ${bill.number}.`).first()).toBeVisible();
+  expect(await vouchers(request, bill.number)).toEqual([]);
+
+  await approval.getByRole("button", { name: "Approve" }).click();
+
+  // Approved: one purchase voucher, for the invoice's total, and the task says which.
+  await expect(drawer.getByText("Task completed")).toBeVisible(RUN);
+  await expect(
+    drawer.getByText(/posted Purchase voucher \d+ of .* for ₹11800\.00 in Tally \(Northstar Distribution\)/).first(),
+  ).toBeVisible();
+  const posted = await vouchers(request, bill.number);
+  expect(posted).toHaveLength(1);
+  expect(posted[0]).toMatchObject({ type: "Purchase", party: "Sharma Traders" });
+  expect(posted[0]!.lines).toEqual([
+    ["Sharma Traders", "11800.00"],
+    ["Purchase Account", "-11800.00"],
+  ]);
+  expect(posted[0]!.narration).toContain(`Invoice ${bill.number} from Sharma Traders [Opsdesk `);
+
+  // The person removes the computer: Tally reads not connected again.
+  await drawer.getByRole("button", { name: "Close task details" }).click();
+  await page.goto("/#/settings?section=integrations");
+  await office.getByRole("button", { name: "Remove computer" }).click();
+  await page.getByRole("dialog", { name: "Remove OFFICE-PC?" }).getByRole("button", { name: "Remove computer" }).click();
+  await expect(office.getByRole("button", { name: "Pair a computer" })).toBeVisible();
+  await expect(row("Tally").getByText("Not connected")).toBeVisible();
+});

@@ -12,6 +12,10 @@ export const MODEL_PORT = 8012;
 // A stand-in for Google (e2e/google.mjs): its sign-in and the Gmail API of one mailbox.
 export const GOOGLE_PORT = 8014;
 export const GOOGLE_URL = `http://localhost:${GOOGLE_PORT}`;
+// A stand-in for Tally on the office computer (apps/connector/tests/fake_tally.py): the same one the
+// connector's own tests use. Not 9000, where a real Tally answers.
+export const TALLY_PORT = 8016;
+export const TALLY_URL = `http://localhost:${TALLY_PORT}`;
 // Where the API under test keeps uploaded files, and the worker reads them. Not a developer's own `.files`.
 export const FILES_DIR = join(tmpdir(), "opsdesk-e2e-files");
 

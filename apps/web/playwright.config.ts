@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { API_PORT, API_URL, GOOGLE_PORT, MODEL_PORT, TEMPORAL_PORT, WEB_PORT, apiEnv, workerEnv } from "./e2e/env";
+import { API_PORT, API_URL, GOOGLE_PORT, MODEL_PORT, TALLY_PORT, TEMPORAL_PORT, WEB_PORT, apiEnv, workerEnv } from "./e2e/env";
 
 const CHROMIUM = { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } };
 
@@ -16,7 +16,7 @@ export default defineConfig({
   },
   // Chromium only: keeps local disk and RAM use low on the 8 GB dev machine.
   projects: [
-    { name: "chromium", use: CHROMIUM, testIgnore: /(engine|providers|connections)\.spec\.ts/ },
+    { name: "chromium", use: CHROMIUM, testIgnore: /(engine|providers|connections|office)\.spec\.ts/ },
     // Tasks that agents run make and close approval requests by themselves. They run after the tests that
     // count requests on screen, not next to them.
     { name: "engine", use: CHROMIUM, testMatch: /engine\.spec\.ts/, dependencies: ["chromium"] },
@@ -24,6 +24,8 @@ export default defineConfig({
     { name: "providers", use: CHROMIUM, testMatch: /providers\.spec\.ts/, dependencies: ["engine"] },
     // Connects the company's Gmail, after which mail starts work by itself: after everything else.
     { name: "connections", use: CHROMIUM, testMatch: /connections\.spec\.ts/, dependencies: ["providers"] },
+    // Pairs an office computer, after which Tally and the local folders read connected: last of all.
+    { name: "office", use: CHROMIUM, testMatch: /office\.spec\.ts/, dependencies: ["connections"] },
   ],
   // Started in this order, each when the one before it is ready.
   webServer: [
@@ -46,6 +48,14 @@ export default defineConfig({
       // Stands in for Google: the consent page a person is sent to, its tokens and a mailbox.
       command: `node e2e/google.mjs ${GOOGLE_PORT}`,
       port: GOOGLE_PORT,
+      reuseExistingServer: !process.env.CI,
+      timeout: 30_000,
+    },
+    {
+      // Stands in for Tally on the office computer. The connector that a test starts talks to it in Tally's XML.
+      command: `uv run python tests/fake_tally.py ${TALLY_PORT}`,
+      cwd: "../connector",
+      port: TALLY_PORT,
       reuseExistingServer: !process.env.CI,
       timeout: 30_000,
     },

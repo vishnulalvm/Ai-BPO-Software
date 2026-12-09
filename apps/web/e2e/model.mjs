@@ -12,6 +12,9 @@
  * Files: the stand-in opens an attached file with `read_file`, as a model would, and reads what Opsdesk then
  * hands it. From a PDF it takes the lines "Invoice No: …" and "Total: …" (the tests' own PDFs, e2e/files.ts,
  * keep their text unpacked, so no PDF reader is needed here).
+ *
+ * Tally: at a step with "Tally" in its name and `post_voucher` among its tools, the stand-in posts the invoice
+ * that an earlier step read as a purchase from Sharma Traders, and reports what the tool answered.
  */
 import { createServer } from "node:http";
 
@@ -59,13 +62,41 @@ function answerTo(body) {
     .join("\n");
   const shape = body.output_config?.format?.schema?.properties ?? {};
   const title = /^Title: (.*)$/m.exec(said)?.[1] ?? "the task";
-  const name = fileNames(/^Files attached to the task:\n((?:- .*\n?)+)/m.exec(said)?.[1] ?? "")[0];
+  // "Files attached to the task:", or "Files that came with it, attached to the task:" when it came from outside.
+  const name = fileNames(/^Files .*attached to the task:\n((?:- .*\n?)+)/m.exec(said)?.[1] ?? "")[0];
   const opened = given(body);
+  const books = (body.tools ?? []).some((tool) => tool.name === "post_voucher") && /The step to do now: “[^”]*Tally[^”]*”/.test(said);
+  if (books && !opened.asked) return { tool: toolUse("post_voucher", purchaseFrom(said)) };
+  if (books) {
+    const posted = /Posted: [^\n]*/.exec(opened.told)?.[0];
+    const told = opened.told.replace(/<\/?material>/g, "").trim();
+    return { json: { done: Boolean(posted), summary: posted ?? told, result: posted ?? null, fields: [], check: null } };
+  }
   // The first step of a task with a file opens it. Later steps work from what that one found.
   if (shape.fields && name && !opened.asked && !said.includes("Invoice number: ")) {
     return { tool: toolUse("read_file", { name, part: 1 }) };
   }
   return { json: stepResult(said, shape, title, name, opened) };
+}
+
+/** The purchase voucher for the invoice an earlier step read: what is owed to the supplier, and what was bought. */
+function purchaseFrom(said) {
+  const number = /Invoice number: (\S+)/.exec(said)?.[1] ?? "";
+  const total = (/Total: Rs ([\d,.]+)/.exec(said)?.[1] ?? "0").replaceAll(",", "");
+  return {
+    type: "Purchase",
+    date: new Date().toISOString().slice(0, 10),
+    party: "Sharma Traders",
+    reference: number,
+    reference_date: "",
+    bill: "",
+    number: "",
+    narration: `Invoice ${number} from Sharma Traders`,
+    lines: [
+      { ledger: "Sharma Traders", debit: "", credit: total },
+      { ledger: "Purchase Account", debit: total, credit: "" },
+    ],
+  };
 }
 
 function stepResult(said, shape, title, name, opened) {

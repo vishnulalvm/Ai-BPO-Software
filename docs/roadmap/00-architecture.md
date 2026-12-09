@@ -109,7 +109,7 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 | 09 | [Agent runtime](09-agent-runtime.md) | 08 | LLM-powered steps | Done |
 | 10 | [Chat](10-chat.md) | 09 | Real agent conversations | Done |
 | 11 | [Files and documents](11-files-documents.md) | 06 | Uploads, extraction | Done |
-| 12 | [Cloud integrations](12-cloud-integrations.md) | 08 | Gmail, Sheets, Excel, CRM | Proposed |
+| 12 | [Cloud integrations](12-cloud-integrations.md) | 08 | Gmail, Sheets, Excel (the CRM is left for later) | Done |
 | 13 | [Local connector](13-local-connector.md) | 08 | Tally, local folders | Proposed |
 | 14 | [Approvals and audit](14-approvals-audit.md) | 08 | Rule engine, audit log | Proposed |
 | 15 | [Usage and billing](15-usage-billing.md) | 09 | Metering, Stripe | Proposed |
@@ -129,7 +129,9 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | What | Why it is blocked | Where |
 | --- | --- | --- |
 | Create the Clerk application, add its keys, add the three session-token claims | Needs a Clerk account. Until then sign-in has never run against Clerk, and Phase 04 stays In progress | [04](04-auth-tenancy.md), section 9 |
-| Push the branches and open pull requests | Nothing is on GitHub. Eleven phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
+| Push the branches and open pull requests | Nothing is on GitHub. Twelve phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
+| Choose the CRM (Zoho or HubSpot) when it is known which one the customers use | The CRM connector was left out of Phase 12 on the owner's decision; it is built once the CRM is named | [12](12-cloud-integrations.md), section 10 |
+| Create a Google Cloud OAuth client and a Microsoft app registration, add their ids and secrets to `apps/api/.env`, then connect a real mailbox, a spreadsheet and a workbook | Without them the Integrations screen says the server is not registered. Start Google's review for the Gmail scopes as soon as the project exists: it takes weeks | [12](12-cloud-integrations.md), Not verified; `apps/api/.env.example` |
 | Run a task and a chat with the real model: restart the worker and the API, then try both, with and without a file | A key for Claude is in `apps/api/.env` since Phase 11 and the evals pass with it, but nobody has used the app itself with a real model yet | [09](09-agent-runtime.md), [10](10-chat.md) and [11](11-files-documents.md), Not verified |
 | Name a bucket for files (`OPSDESK_FILES_BUCKET`) with a CORS rule for the web app's origin, before staging | Files are kept in a folder on the development machine; staging and production refuse to start without a bucket | [11](11-files-documents.md), Not verified |
 | Decide who may create a company | Today anyone who can sign in can. Needed before a public launch | Phase 15 |
@@ -143,6 +145,7 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | A real AI provider in the app: Claude through the worker and the API; OpenAI and Gemini at all (Phase 09) | `just evals` ran against Claude on 9 December 2026 and all 18 cases pass, three of them with a file (Phase 11). OpenAI and Gemini: each adapter against the provider's documented wire format only. The whole path, worker included, against a local stand-in for the Messages API | A task is run in the app with the real model; keys for the other two providers exist |
 | Files in a real bucket, a real ClamAV daemon, a HEIC photo from a phone (Phase 11) | `S3Storage` against `moto`; the scanner client against a stand-in that speaks clamd's protocol; a generated HEIC file | A staging bucket exists (Phase 18): upload from the browser, which also proves the bucket's CORS rule |
 | A real model in chat: how soon its first words arrive (the target is 2 seconds), and whether it keeps to the chat's rules, such as creating a task only for work (Phase 10) | The adapters' streaming against the documented wire formats; browser, API and SDK against the stand-in, which streams the way the Messages API does | The owner's provider key exists: chat with an agent, then write evals for chat |
+| Google's and Microsoft's real services: the consent pages, Gmail, Sheets, Graph's Excel calls (Phase 12) | Stand-ins written from the providers' documentation, in pytest and as a process behind the real API and worker in Playwright | The owner's registrations exist: connect each, let an email start a task, approve and send the reply, add and change rows |
 | Temporal Cloud, and a worker restarted by hand in the middle of a run (Phase 08) | Tests against Temporal's test server and the local dev server; a terminated execution is picked up again | A staging environment exists (Phase 18) |
 | Live updates behind a corporate proxy and in the Tauri webview (Phase 07) | The stream is plain HTTP with a ping every 15 seconds; tested in Chromium against the real API | A customer network or the desktop shell (Phase 19) exists to try it in |
 
@@ -150,22 +153,22 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 
 | What | Phase |
 | --- | --- |
-| Agents reach nothing outside Opsdesk: they read the task and other tasks, draft messages into the task's result, and send, post or save nothing. The standard workflow's "Save the result" step can only say what is missing | 12 and 13 (connections) |
+| Agents reach Gmail, Google Sheets and Excel, and nothing else outside Opsdesk: not the books, not a CRM. The standard workflow's "Save the result" step can only say what is missing | 13 (the books); the CRM when it is chosen |
+| New email and rows are seen by asking once a minute, not pushed; Excel has no trigger; a company created before Phase 12 has no Excel entry; no eval uses a connection | Open (push: when a minute is too slow) |
+| Nobody is told when a connection needs attention, beyond the Integrations screen and the activity feed | 16 |
 | Notification and loop steps say "Not run" | 16 (notifications); loops are open |
-| A message set to "Send after approval" asks before the draft is written | 12 |
 | The record of model calls (`model_calls`) has no screen and no retention rule | 17 |
 | A worker makes four model calls at a time; no limit per agent or per company, and the monthly action limit in Settings is not enforced | 15 |
 | The key that encrypts companies' provider keys is an environment variable, not in a KMS | 18 |
 | A provider key is not tried when it is saved; a wrong one shows on the first task | Open |
 | The approver named on an approval step is not used: any member who may decide can | 14 |
-| Webhook and event triggers (a new email, a file, a sheet row) | 12, 13 |
+| Triggers for a file in a folder and for a schedule's own sources; the builder says under each that it does nothing yet | 13 |
 | Long-waiting runs need continue-as-new, and changes to the workflow code need replay tests, before real customers have runs that last months | 18 |
 | Finished tasks load a page at a time and long lists are not virtualised | When lists grow |
-| Files only arrive when a person attaches them: no email attachments, no watched folders | 12, 13 |
+| Files arrive when a person attaches them or an agent saves an email's attachment: no watched folders | 13 |
 | Files cannot be searched; a scan longer than 10 pages with no text in it cannot be read; `.xls`, `.doc` and `.msg` are refused; no preview inside the app; no storage quota per company | Open (quota: 15) |
 | Chat has no evals, no `search_activity` tool and no summary of a chat that outgrows what the agent is shown (the newest 40 messages) | Open |
 | An API process that stops loses the chat answers it was writing (they say so and can be asked for again), and nothing limits how many answers are asked for at once | 15 (limits); a queue for answers if deploys make it hurt |
-| Integrations cannot be connected or changed from the app | 12 |
 | Agents cannot be deleted, only switched off. Sign-ins are not written to the activity feed (role changes, removals and invitations are) | 14 |
 | Invitation emails come from Clerk and do not name the company or the inviter | 16 |
 | A hidden tab holds no live connection, so notifications need their own delivery | 16 |

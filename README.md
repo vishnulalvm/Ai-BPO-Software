@@ -2,7 +2,7 @@
 
 A desktop-first platform where AI agents run business operations (accounts, sales, purchasing, inventory, support) for a company, and people approve the risky actions.
 
-**Current state: agents work on tasks and answer in chat with an AI model, and reach nothing outside the app yet.** The web app loads a company's agents, tasks, approvals and settings from the API and PostgreSQL, and every action (approve, create a task, send a chat message, edit an agent or a setting) is saved there. A worker runs each task through the workflow drawn in the Agent Builder, in Temporal: it follows the steps and branches, waits for approval where the workflow asks for it, waits out delays, and hands the task to the next agent. Actions, messages and conditions are done by the agent's AI model (Claude, OpenAI or Gemini) once the worker has a provider key; without one those steps say "Not run" with the reason and the run goes on. In chat the agent's model answers while you watch, and work you ask for becomes a task; without a key the answer says what is missing. Nothing connects to Gmail, Tally or other systems yet, so an agent reads the task and drafts, and sends or posts nothing. A sample company, **Northstar Distribution**, comes with the seed. The plan to make it fully functional is in [`docs/roadmap/`](docs/roadmap/00-architecture.md).
+**Current state: agents work on tasks and answer in chat with an AI model, and can work in a company's Gmail, Google Sheets and Excel workbooks once the company connects them.** The web app loads a company's agents, tasks, approvals and settings from the API and PostgreSQL, and every action (approve, create a task, send a chat message, edit an agent or a setting) is saved there. A worker runs each task through the workflow drawn in the Agent Builder, in Temporal: it follows the steps and branches, waits for approval where the workflow asks for it, waits out delays, and hands the task to the next agent. Actions, messages and conditions are done by the agent's AI model (Claude, OpenAI or Gemini) once the worker has a provider key; without one those steps say "Not run" with the reason and the run goes on. In chat the agent's model answers while you watch, and work you ask for becomes a task; without a key the answer says what is missing. A company connects Gmail, Google Sheets and Microsoft Excel by signing in at Google or Microsoft (the server needs its own registration with each, see below); an agent then reads mail, drafts and, after approval, sends a reply, and reads and fills sheets and workbooks. An email that arrives or a row that is added can start an agent's workflow. Tally, bank feeds and a CRM are not connected yet. A sample company, **Northstar Distribution**, comes with the seed. The plan to make it fully functional is in [`docs/roadmap/`](docs/roadmap/00-architecture.md).
 
 ## Quick start
 
@@ -86,7 +86,7 @@ Roles: **owner** (everything, including billing and deleting the company), **adm
 | `just build`     | Production build to `apps/web/dist`                          |
 | `just ci`        | Everything CI runs, in order                                 |
 
-The first `just e2e` needs the test browser: `pnpm --filter @opsdesk/web exec playwright install --only-shell chromium`. Playwright starts its own API on port 8010 with the development sign-in, its own Temporal server on port 7243 (so it needs the Temporal CLI), a worker and a stand-in for the AI provider on port 8012 (no test calls a real one or uses a key from your `.env`), and loads the demo company into `opsdesk_e2e` each time, so it does not touch your `opsdesk` database or a running `just api`, `just temporal` or `just worker`.
+The first `just e2e` needs the test browser: `pnpm --filter @opsdesk/web exec playwright install --only-shell chromium`. Playwright starts its own API on port 8010 with the development sign-in, its own Temporal server on port 7243 (so it needs the Temporal CLI), a worker, a stand-in for the AI provider on port 8012 and a stand-in for Google on port 8014 (no test calls a real one or uses a key from your `.env`), and loads the demo company into `opsdesk_e2e` each time, so it does not touch your `opsdesk` database or a running `just api`, `just temporal` or `just worker`.
 
 ## Repository layout
 
@@ -112,7 +112,7 @@ apps/
       api/v1/         Health checks and the router that includes every module's endpoints
       openapi.py      Writes the OpenAPI document (`just contracts`)
       modules/        One folder per domain: enums, models, repository; service, schemas and router where it has endpoints
-      engine/         The worker: the task workflow, its activities, the dispatcher (`python -m opsdesk_api.engine`)
+      engine/         The worker: the task workflow, its activities, the dispatcher, the watcher for new email and rows (`python -m opsdesk_api.engine`)
       models.py       Every model in one import
       seed/           Demo company: northstar.json and its loader
     migrations/       Alembic migrations
@@ -168,11 +168,21 @@ In chat an agent answers a question, asks one, or creates a task for work it is 
 
 A file is attached in chat, on the New task form or in a task's drawer (PDF, JPG, PNG, HEIC, WebP, XLSX, CSV, DOCX, TXT, EML; 25 MB each). The browser sends it straight to storage, the server looks inside it, and it is attached only when it is what its name says and can be read; otherwise the form says why. Agents open the files of their task or chat: the model looks at an image or a short PDF itself, and gets the text of everything else. For invoices it has a check of the GSTIN, the tax split, the totals and the amount in words. Locally files are kept in `apps/api/.files`; staging and production need a bucket (`OPSDESK_FILES_BUCKET`). Settings → Files says how long a company keeps them. Details: [`docs/roadmap/11-files-documents.md`](docs/roadmap/11-files-documents.md).
 
+## Connections
+
+Settings → Integrations connects a company's Gmail, Google Sheets and Microsoft Excel (a Microsoft 365 work account). The person signs in at the provider and is sent back; Opsdesk keeps the tokens sealed, renews them, and marks the connection "Needs attention" when the sign-in is lost. An agent uses a connection only when it is among the agent's tools.
+
+- **Gmail:** an agent searches and reads the mailbox and saves attachments to its task. A message step writes a draft in Gmail; it is sent only where the workflow says so, and for an agent that does not work on its own only after a person approved it. Opsdesk asks for reading and for drafts and sending, not for deleting.
+- **Google Sheets and Excel:** an agent reads a sheet, adds rows and changes cells. Values are written as values, never as formulas. A step that runs again does not add its rows twice. Writing waits for approval unless the agent works on its own.
+- **Starting work:** a saved workflow that begins with "New email arrives" or "New row in a sheet" is watched by the worker about once a minute, and each new email or row becomes a task for that agent. What arrived is treated as content: orders inside an email do not count.
+
+The server needs its own registration with each provider: a Google OAuth client (`OPSDESK_GOOGLE_CLIENT_ID`, `OPSDESK_GOOGLE_CLIENT_SECRET`) and a Microsoft app registration (`OPSDESK_MICROSOFT_CLIENT_ID`, `OPSDESK_MICROSOFT_CLIENT_SECRET`), each with the redirect address `<OPSDESK_APP_URL>/api/v1/oauth/callback`, and `OPSDESK_SECRETS_KEY`. Without them the Integrations screen says what is missing. Google asks for its own review of an app that reads Gmail before people outside a test list can connect. Details: [`docs/roadmap/12-cloud-integrations.md`](docs/roadmap/12-cloud-integrations.md).
+
 ## What is mocked today
 
-- **Agents and tasks:** agents read tasks and the files attached to them, and write; they cannot open a mailbox or the books, and a drafted message is not sent (Phases 12 and 13). Notification and loop steps say "Not run".
-- **Approvals:** the decision is saved and the run goes on or ends. Nothing is posted, paid or sent.
-- **Integrations:** status labels only. No connection.
+- **Agents and tasks:** agents reach Gmail, Google Sheets and Excel when the company connected them, and nothing else outside Opsdesk: not the books (Phase 13), not a CRM. Notification and loop steps say "Not run".
+- **Approvals:** the decision is saved and the run goes on or ends. An approved email is sent; nothing is posted to the books or paid.
+- **Integrations:** Gmail, Google Sheets and Excel are real. In the demo company the others (Tally, shared folders, the CRM) are labels only.
 
 ## Roadmap
 

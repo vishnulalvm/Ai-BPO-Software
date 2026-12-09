@@ -397,6 +397,20 @@ async def test_files_are_put_on_a_task_and_taken_off(demo: Member, admin_db: Dat
     await demo.send("DELETE", f"/tasks/{task['id']}/files/{second['id']}", 404)
 
 
+async def test_a_task_that_is_over_takes_no_more_files_but_lets_one_go(demo: Member) -> None:
+    file = await upload(demo, "invoice.pdf")
+    task = await new_task(demo, files=[file["id"]])
+    await demo.post(f"/tasks/{task['id']}/actions", {"action": "cancel"})
+    late = await upload(demo, "late.pdf")
+
+    refused = await demo.post(f"/tasks/{task['id']}/files", {"fileIds": [late["id"]]}, expect=409)
+
+    assert refused["detail"] == f"“{task['title']}” is cancelled. A task that is over takes no more files."
+    # One that was attached by mistake can still be taken off.
+    left = await demo.send("DELETE", f"/tasks/{task['id']}/files/{file['id']}", 200)
+    assert left["files"] == []
+
+
 async def test_a_file_that_is_also_elsewhere_stays_when_it_leaves_a_task(demo: Member, admin_db: Database) -> None:
     file = await upload(demo, "invoice.pdf")
     one, two = await new_task(demo, files=[file["id"]]), await new_task(demo, files=[file["id"]])

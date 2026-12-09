@@ -47,7 +47,7 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
 }
 
 const MAX_FILES = 20;
-/** A task that is over takes no more files. */
+/** A task that is over takes no more files. One attached by mistake can still be taken off. */
 const CLOSED: Task["status"][] = ["completed", "cancelled"];
 
 /** The task's files: open one, attach more, take one off. */
@@ -112,11 +112,7 @@ function TaskFiles({ task }: { task: Task }) {
         <ul className="flex flex-wrap gap-1.5">
           {attached.map((file) => (
             <li key={file.id} className="max-w-full min-w-0">
-              <FileCard
-                file={file}
-                removing={removing === file.id}
-                onRemove={canManage && !CLOSED.includes(task.status) ? () => void remove(file.id) : undefined}
-              />
+              <FileCard file={file} removing={removing === file.id} onRemove={canManage ? () => void remove(file.id) : undefined} />
             </li>
           ))}
         </ul>

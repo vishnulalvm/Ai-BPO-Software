@@ -345,7 +345,7 @@ describe("a task's files", () => {
     expect(state().tasks[0]!.attachments).toBeUndefined();
   });
 
-  it("takes no more files once the task is over", () => {
+  it("takes no more files once the task is over, but lets one go", () => {
     load("owner", (data) => {
       data.tasks = [{ ...TASK, status: "completed", files: [INVOICE] }];
     });
@@ -355,7 +355,7 @@ describe("a task's files", () => {
 
     expect(screen.getByRole("button", { name: /^invoice\.pdf/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Attach files" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Remove invoice.pdf" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove invoice.pdf" })).toBeInTheDocument();
   });
 });
 

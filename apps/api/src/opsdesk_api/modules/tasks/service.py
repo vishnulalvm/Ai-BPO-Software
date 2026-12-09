@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from opsdesk_api.core.db import utcnow
-from opsdesk_api.core.errors import InvalidError, NotFoundError
+from opsdesk_api.core.errors import ConflictError, InvalidError, NotFoundError
 from opsdesk_api.engine.plan import TRIGGER, Plan, Walk, compile_plan, standard_graph
 from opsdesk_api.modules.activity.enums import ActivityType
 from opsdesk_api.modules.activity.service import Journal
@@ -231,6 +231,9 @@ class TaskService:
         if not isinstance(self.context, CompanyContext):
             raise ValueError("only a person attaches files")
         task = await self.locked(task_id)
+        if task.status in (TaskStatus.COMPLETED, TaskStatus.CANCELLED):
+            # No step will read it. A failed task can be tried again, so it still takes one.
+            raise ConflictError(f"“{task.title}” is {task.status.value}. A task that is over takes no more files.")
         files = await claim_files(self.session, self.company_id, self.context.user.id, file_ids)
         have = {file.id for file in task.files}
         new = [file for file in files if file.id not in have]

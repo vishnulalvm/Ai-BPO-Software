@@ -60,6 +60,7 @@ def settings_out(settings: CompanySettings, rules: Sequence[ApprovalRule]) -> Se
         },
         billing_mode=settings.billing_mode,
         monthly_action_limit=settings.monthly_action_limit,
+        file_retention_days=settings.file_retention_days,
         version=settings.version,
     )
 

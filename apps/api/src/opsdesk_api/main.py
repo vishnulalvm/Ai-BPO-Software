@@ -18,6 +18,9 @@ from .core.logging import configure_logging
 from .core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
 from .core.secrets import Vault
 from .modules.chats.replies import Replies
+from .modules.files.scanner import scanner_from
+from .modules.files.service import Intake
+from .modules.files.storage import storage_from
 from .modules.identity.invitation_email import invitation_mailer
 from .modules.system.live import Hub, Relay, closing_on_exit_signals
 
@@ -69,9 +72,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.invitation_mailer = invitation_mailer(settings)
     # Encrypts the API keys companies save for AI providers.
     app.state.vault = Vault.from_settings(settings)
+    # Where attached files are kept, and what checks each one when it has arrived.
+    app.state.storage = storage_from(settings)
+    app.state.intake = Intake(
+        app.state.db, app.state.storage, scanner_from(settings), check_seconds=settings.files_check_seconds
+    )
     # Writes the agents' answers in chats. The API calls the model itself here: an answer must begin within
     # a second or two, and what takes long becomes a task for the worker.
-    app.state.replies = Replies(app.state.db, settings)
+    app.state.replies = Replies(app.state.db, settings, storage=app.state.storage)
 
     # Starlette runs the last-added middleware first: request context wraps CORS and everything else.
     app.add_middleware(

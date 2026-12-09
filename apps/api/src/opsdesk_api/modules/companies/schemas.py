@@ -60,6 +60,8 @@ class SettingsOut(ApiModel):
     billing_mode: BillingMode
     # Agent actions included per month. Null: no limit.
     monthly_action_limit: int | None
+    # Days an attached file is kept after it was uploaded. Null: until somebody removes it.
+    file_retention_days: int | None
     # Goes up with every saved edit, approval rules included. Send it back with PATCH /settings.
     version: int
 
@@ -118,3 +120,5 @@ class SettingsUpdate(ApiInput):
     # Changing this needs the `billing.manage` permission.
     billing_mode: BillingMode | None = None
     approval_rules: list[ApprovalRuleUpdate] | None = Field(default=None, max_length=50)
+    # 30 to 3650 days, or null to keep files until somebody removes them. Left out: no change.
+    file_retention_days: int | None = Field(default=None, ge=30, le=3650)

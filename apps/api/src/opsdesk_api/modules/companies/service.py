@@ -197,6 +197,9 @@ class WorkspaceService:
         if data.notifications is not None:
             settings.notifications = settings.notifications | data.notifications.model_dump(exclude_none=True)
 
+        if "file_retention_days" in data.model_fields_set:
+            settings.file_retention_days = data.file_retention_days
+
         default = data.default_provider or settings.default_provider
         enabled = {
             provider: bool(settings.enabled_providers.get(provider, provider is settings.default_provider))

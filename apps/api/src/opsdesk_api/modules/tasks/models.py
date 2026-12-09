@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column, utcnow
+from opsdesk_api.modules.files.models import Attachment, File
 
 from .enums import EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
 
@@ -82,6 +83,10 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
     temporal_run_id: Mapped[str | None]
     finished_at: Mapped[datetime | None]  # when the task reached a terminal status; agent statistics count on it
 
+    # The files attached to it, in the order they were attached.
+    files: Mapped[list[File]] = relationship(
+        secondary=Attachment.__table__, viewonly=True, lazy="raise", order_by=(Attachment.at, Attachment.id)
+    )
     steps: Mapped[list["TaskStep"]] = relationship(lazy="raise", order_by="TaskStep.position")
     events: Mapped[list["TaskEvent"]] = relationship(lazy="raise", order_by="TaskEvent.at")
     handoffs: Mapped[list["TaskHandoff"]] = relationship(lazy="raise", order_by="TaskHandoff.at")

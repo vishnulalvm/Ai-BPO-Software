@@ -40,6 +40,7 @@ class CompanySettings(TimestampMixin, VersionMixin, Base):
     """One row per company. JSONB values are replaced whole: in-place edits are not tracked."""
 
     __tablename__ = "company_settings"
+    __table_args__ = (sa.CheckConstraint("file_retention_days BETWEEN 30 AND 3650", name="file_retention_range"),)
 
     company_id: Mapped[UUID] = mapped_column(sa.ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True)
     status_labels: Mapped[dict[str, str]] = mapped_column(JSONB, default=dict)
@@ -49,3 +50,5 @@ class CompanySettings(TimestampMixin, VersionMixin, Base):
     billing_mode: Mapped[BillingMode] = mapped_column(enum_column(BillingMode, "billing_mode"))
     # Actions included in the plan per month. NULL: no limit. Phase 15 moves this to the subscription.
     monthly_action_limit: Mapped[int | None]
+    # Days an attached file is kept after it was uploaded. NULL: until somebody removes it.
+    file_retention_days: Mapped[int | None]

@@ -6,6 +6,7 @@ from pydantic import Field, StringConstraints
 
 from opsdesk_api.core.schemas import ApiInput, ApiModel
 from opsdesk_api.modules.approvals.schemas import ApprovalOut
+from opsdesk_api.modules.files.schemas import FileOut
 
 from .enums import EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
 
@@ -81,6 +82,8 @@ class TaskOut(ApiModel):
     schedule_id: UUID | None
     # Agents still to work on this task, in order.
     route: list[UUID]
+    # The files attached to the task, in the order they were attached. Agents can read the ready ones.
+    files: list[FileOut]
     steps: list[TaskStepOut]
     # Every pass from one agent to another, oldest first.
     handoffs: list[HandoffOut]
@@ -131,7 +134,6 @@ class ScheduleOut(ApiModel):
 
 Title = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 LongText = Annotated[str, StringConstraints(max_length=4000)]
-FileName = Annotated[str, StringConstraints(min_length=1, max_length=255)]
 ClockTime = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
 
 
@@ -142,8 +144,8 @@ class TaskCreate(ApiInput):
     priority: Priority = Priority.MEDIUM
     # Agents to hand off to after the first one, in order. Empty: follow the agent's workflow.
     route: list[UUID] = Field(default_factory=list, max_length=10)
-    # Names of the files the request came with. The files themselves are not stored yet.
-    documents: list[FileName] = Field(default_factory=list, max_length=10)
+    # Files the request comes with: ids from POST /files, uploaded by you and ready.
+    files: list[UUID] = Field(default_factory=list, max_length=10)
 
 
 class TaskActionIn(ApiInput):

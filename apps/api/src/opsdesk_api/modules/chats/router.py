@@ -42,7 +42,7 @@ async def _send(
             chat_id,
             text=body.text,
             agent_ids=body.agent_ids,
-            attachments=body.attachments,
+            files=body.files,
             relay=body.mode == "relay",
         )
         answers.extend(answer.id for answer in sent.answers)

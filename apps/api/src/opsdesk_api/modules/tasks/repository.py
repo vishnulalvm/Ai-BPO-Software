@@ -108,7 +108,7 @@ class TaskRepository(Repository):
         return await self.add(event)
 
 
-_SUMMARY = (selectinload(Task.steps), selectinload(Task.handoffs))
+_SUMMARY = (selectinload(Task.steps), selectinload(Task.handoffs), selectinload(Task.files))
 _DETAIL = (*_SUMMARY, selectinload(Task.events))
 
 

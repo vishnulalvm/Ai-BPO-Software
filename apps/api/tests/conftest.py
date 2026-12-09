@@ -27,6 +27,8 @@ from opsdesk_api.engine.dispatcher import Dispatcher
 from opsdesk_api.engine.messages import TASK_QUEUE
 from opsdesk_api.main import create_app
 from opsdesk_api.models import Membership, User
+from opsdesk_api.modules.files import service as files_service
+from opsdesk_api.modules.files.reader import Found, read
 from opsdesk_api.modules.identity.enums import Role
 from opsdesk_api.seed.loader import grant_demo_access, seed_demo_company
 
@@ -98,9 +100,10 @@ def with_keys(settings: Settings, **more: Any) -> Settings:
 
 
 @pytest.fixture
-def settings(database_url: str, app_database_url: str) -> Settings:
+def settings(database_url: str, app_database_url: str, tmp_path: Path) -> Settings:
     return Settings(
         env="test",
+        files_dir=tmp_path / "files",
         log_json=True,
         database_url=app_database_url,
         database_admin_url=database_url,
@@ -149,6 +152,19 @@ class TokenSigner:
         if company_id is not None:
             headers["X-Company-ID"] = str(company_id)
         return headers
+
+
+@pytest.fixture(autouse=True)
+def reader_in_this_process(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An uploaded file is read in a process of its own, which takes a moment to start. Tests read it in
+    a thread instead, with the same code. Mark a test ``real_reader`` to have the process."""
+    if request.node.get_closest_marker("real_reader"):
+        return
+
+    async def read_here(path: Path, name: str, view: Path, *, seconds: float) -> Found:
+        return await asyncio.to_thread(read, path, name, view)
+
+    monkeypatch.setattr(files_service, "read_apart", read_here)
 
 
 @pytest.fixture(scope="session")

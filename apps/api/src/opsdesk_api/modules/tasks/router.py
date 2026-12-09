@@ -8,6 +8,7 @@ from opsdesk_api.core.errors import NotFoundError
 from opsdesk_api.core.pagination import DEFAULT_LIMIT, Cursor, Limit, Page
 from opsdesk_api.deps import CompanyContextDep, SessionDep, require
 from opsdesk_api.modules.approvals.schemas import ApprovalOut
+from opsdesk_api.modules.files.schemas import FileIds
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.permissions import Permission
 from opsdesk_api.modules.system.idempotency import IdempotencyDep, Reply
@@ -149,7 +150,7 @@ async def create_task(
                 agent_id=body.agent_id,
                 priority=body.priority,
                 route=body.route,
-                documents=body.documents,
+                files=body.files,
             )
         )
         return TaskDetail.model_validate(task)
@@ -178,6 +179,19 @@ async def hand_off_task(task_id: UUID, body: TaskHandoffIn, context: ManagesTask
     """Move the task to another agent, who starts it from the top. Not while it waits for approval."""
     task = await TaskService(session, context).hand_off(task_id, body.to_agent_id, body.note)
     return TaskDetail.model_validate(task)
+
+
+@router.post("/tasks/{task_id}/files")
+async def attach_files(task_id: UUID, body: FileIds, context: ManagesTasks, session: SessionDep) -> TaskDetail:
+    """Attach files you uploaded (``POST /files``) to the task. The agent can read them from its next step
+    on. A file that is already on the task is left as it is."""
+    return TaskDetail.model_validate(await TaskService(session, context).attach(task_id, body.file_ids))
+
+
+@router.delete("/tasks/{task_id}/files/{file_id}")
+async def remove_file(task_id: UUID, file_id: UUID, context: ManagesTasks, session: SessionDep) -> TaskDetail:
+    """Take a file off the task. Unless it is also on another task or in a chat, it is deleted."""
+    return TaskDetail.model_validate(await TaskService(session, context).detach(task_id, file_id))
 
 
 @router.post("/schedules", status_code=status.HTTP_201_CREATED, response_model=ScheduleRunOut)

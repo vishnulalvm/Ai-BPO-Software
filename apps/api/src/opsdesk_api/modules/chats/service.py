@@ -12,11 +12,14 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
 from opsdesk_api.core.db import utcnow
 from opsdesk_api.core.errors import ConflictError, InvalidError, NotFoundError
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.agents.repository import AgentRepository
+from opsdesk_api.modules.files.service import attach, claim_files
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.system.outbox import emit
 
@@ -32,10 +35,10 @@ def shorten(text: str, limit: int) -> str:
     return text if len(text) <= limit else f"{text[: limit - 3]}…"
 
 
-def title_of(text: str, attachments: Sequence[str]) -> str:
+def title_of(text: str, files: Sequence[str]) -> str:
     """The first line of the message, or the first file's name when there are no words."""
     lines = text.strip().splitlines()
-    return shorten(lines[0].strip() if lines else "", TASK_TITLE_MAX) or (attachments[0] if attachments else "New chat")
+    return shorten(lines[0].strip() if lines else "", TASK_TITLE_MAX) or (files[0] if files else "New chat")
 
 
 @dataclass
@@ -71,7 +74,7 @@ class ChatService:
         *,
         text: str,
         agent_ids: Sequence[UUID],
-        attachments: Sequence[str] = (),
+        files: Sequence[UUID] = (),
         relay: bool = False,
     ) -> ChatSent:
         """Add the message to the chat (a new one when ``chat_id`` is None), with an empty answer for every
@@ -88,9 +91,10 @@ class ChatService:
                 raise InvalidError("Every agent you message must exist and be switched on.", field="agentIds")
             agents.append(enabled[agent_id])
         relay = relay and len(agents) > 1
+        attached = await claim_files(self.session, company_id, user_id, files)
 
         if chat_id is None:
-            title = shorten(title_of(text, attachments), CHAT_TITLE_MAX)
+            title = shorten(title_of(text, [file.name for file in attached]), CHAT_TITLE_MAX)
             chat = await self.chats.add(Chat(company_id=company_id, user_id=user_id, title=title))
         else:
             chat = await self._locked(chat_id)
@@ -103,11 +107,12 @@ class ChatService:
             role=ChatRole.USER,
             text=text.strip(),
             agent_ids=[agent.id for agent in agents],
-            documents=list(attachments),
             relay=relay,
         )
         self.session.add(asked)
         await self.session.flush()
+        attach(self.session, attached, message_id=asked.id)
+        set_committed_value(asked, "files", attached)
         sent = ChatSent(chat, [asked])
         for place, agent in enumerate(agents[:1] if relay else agents, start=1):
             answer = ChatMessage(
@@ -123,6 +128,7 @@ class ChatService:
                 writing_since=now,
             )
             self.session.add(answer)
+            set_committed_value(answer, "files", [])
             sent.messages.append(answer)
 
         chat.updated_at = now
@@ -132,12 +138,14 @@ class ChatService:
 
     async def _answer(self, chat: Chat, message_id: UUID) -> ChatMessage:
         message = await self.session.scalar(
-            sa.select(ChatMessage).where(
+            sa.select(ChatMessage)
+            .where(
                 ChatMessage.company_id == chat.company_id,
                 ChatMessage.chat_id == chat.id,
                 ChatMessage.id == message_id,
                 ChatMessage.role == ChatRole.AGENT,
             )
+            .options(selectinload(ChatMessage.files))
         )
         if message is None:
             raise NotFoundError("This answer does not exist.")

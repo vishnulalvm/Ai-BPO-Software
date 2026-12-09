@@ -6,7 +6,7 @@ from sqlalchemy.orm import selectinload
 
 from opsdesk_api.core.repository import Repository
 
-from .models import Chat
+from .models import Chat, ChatMessage
 
 
 class ChatRepository(Repository):
@@ -18,7 +18,7 @@ class ChatRepository(Repository):
     async def get(self, company_id: UUID, user_id: UUID, chat_id: UUID) -> Chat | None:
         """One chat with its messages. A chat is private to its user."""
         query = select(Chat).where(Chat.company_id == company_id, Chat.user_id == user_id, Chat.id == chat_id)
-        return await self.session.scalar(query.options(selectinload(Chat.messages)))
+        return await self.session.scalar(query.options(selectinload(Chat.messages).selectinload(ChatMessage.files)))
 
     async def lock(self, company_id: UUID, user_id: UUID, chat_id: UUID) -> Chat | None:
         """The chat without its messages, locked: two messages sent at once land one after the other."""

@@ -12,6 +12,7 @@ from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from opsdesk_api.core.db import utcnow
@@ -25,7 +26,9 @@ from opsdesk_api.modules.approvals.enums import ApprovalStatus
 from opsdesk_api.modules.approvals.models import Approval
 from opsdesk_api.modules.approvals.repository import ApprovalRepository
 from opsdesk_api.modules.companies.repository import CompanyRepository
-from opsdesk_api.modules.identity.context import Acting
+from opsdesk_api.modules.files.models import Attachment, File
+from opsdesk_api.modules.files.service import attach, claim_files, drop_if_unattached
+from opsdesk_api.modules.identity.context import Acting, CompanyContext
 
 from .enums import TERMINAL_STATUSES, EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
 from .models import Schedule, Task, TaskEvent, TaskHandoff, TaskStep
@@ -34,6 +37,7 @@ from .schedule import next_run, zone_of
 from .signals import wake_engine
 from .state import Command, transition
 
+TASK_FILES_MAX = 20
 PRIORITY_LABEL = {Priority.LOW: "Low", Priority.MEDIUM: "Medium", Priority.HIGH: "High", Priority.URGENT: "Urgent"}
 
 
@@ -53,8 +57,8 @@ class NewTask:
     priority: Priority = Priority.MEDIUM
     # Agents to hand off to after the first one, in order. Empty: follow the agent's workflow.
     route: Sequence[UUID] = ()
-    # Names of the files the request came with. The files themselves arrive with Phase 11.
-    documents: Sequence[str] = ()
+    # The files the request came with: uploaded and checked, by the person who creates the task.
+    files: Sequence[UUID] = ()
     channel: str = "Workspace"
     category: str = "Manual task"
     schedule_id: UUID | None = None
@@ -184,6 +188,11 @@ class TaskService:
         for agent_id in route:
             if agent_id not in enabled:
                 raise InvalidError("Every agent in the chain must exist and be switched on.", field="route")
+        files: list[File] = []
+        if new.files:
+            if not isinstance(self.context, CompanyContext):
+                raise ValueError("only a person attaches files to a new task")
+            files = await claim_files(self.session, self.company_id, self.context.user.id, new.files)
         workflow, plan = await self.plan_for(agent)
         if not route:
             # No chain was chosen: the agent's own workflow says who comes next.
@@ -199,10 +208,11 @@ class TaskService:
             description=new.description or "Added from the workspace.",
             category=new.category,
             priority=new.priority,
-            source={"document": ", ".join(new.documents) or "Typed request", "channel": new.channel},
+            source={"document": ", ".join(file.name for file in files) or "Typed request", "channel": new.channel},
             route=route,
         )
         await self.tasks.add(task)
+        attach(self.session, files, task_id=task.id)
         self.session.add_all(first_steps(task, plan, origin=ORIGIN.get(new.channel), started=False))
         self.log(task, f"Task created by {new.created_by or self.journal.who}")
         wake_engine(self.session, task)
@@ -215,6 +225,48 @@ class TaskService:
             task_id=task.id,
         )
         return await self.tasks.reload(task)
+
+    async def attach(self, task_id: UUID, file_ids: Sequence[UUID]) -> Task:
+        """Put files on the task. The agent sees them from its next step on."""
+        if not isinstance(self.context, CompanyContext):
+            raise ValueError("only a person attaches files")
+        task = await self.locked(task_id)
+        files = await claim_files(self.session, self.company_id, self.context.user.id, file_ids)
+        have = {file.id for file in task.files}
+        new = [file for file in files if file.id not in have]
+        if len(have) + len(new) > TASK_FILES_MAX:
+            raise InvalidError(f"A task holds at most {TASK_FILES_MAX} files.", field="fileIds")
+        if new:
+            attach(self.session, new, task_id=task.id)
+            names = ", ".join(f"“{file.name}”" for file in new)
+            self.log(task, f"{self.journal.who} attached {names}")
+            await self._files_changed(task, f"File{'s' if len(new) > 1 else ''} attached to “{task.title}”: {names}")
+        return await self.tasks.reload(task)
+
+    async def detach(self, task_id: UUID, file_id: UUID) -> Task:
+        """Take a file off the task. A file that is on nothing else is no longer kept."""
+        task = await self.locked(task_id)
+        file = next((file for file in task.files if file.id == file_id), None)
+        if file is None:
+            raise NotFoundError("This file is not attached to the task.")
+        await self.session.execute(
+            sa.delete(Attachment).where(Attachment.task_id == task.id, Attachment.file_id == file.id)
+        )
+        await drop_if_unattached(self.session, file)
+        self.log(task, f"{self.journal.who} removed “{file.name}”")
+        await self._files_changed(task, f"File removed from “{task.title}”: “{file.name}”")
+        return await self.tasks.reload(task)
+
+    async def _files_changed(self, task: Task, message: str) -> None:
+        task.updated_at = self.now()
+        await self.journal.record(
+            ActivityType.TASK,
+            message,
+            topic="task.updated",
+            entity_id=task.id,
+            agent_id=task.agent_id,
+            task_id=task.id,
+        )
 
     async def act(self, task_id: UUID, command: Command) -> TaskChange:
         """Pause, resume, retry or cancel."""

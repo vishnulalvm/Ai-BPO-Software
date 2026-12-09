@@ -19,6 +19,7 @@ from opsdesk_api.modules.tasks.service import workflow_note, workflow_route
 
 from .conftest import Member, add_member
 from .factories import make_agent, make_approval, make_task
+from .files import upload
 
 pytestmark = pytest.mark.usefixtures("clean_database")
 
@@ -96,23 +97,25 @@ async def test_tasks_created_at_the_same_moment_get_different_references(demo: M
     assert sorted(task["ref"] for task in tasks) == [f"ACC-{number}" for number in range(7843, 7849)]
 
 
-async def test_a_task_keeps_the_names_of_its_files_and_its_chain(demo: Member) -> None:
+async def test_a_task_keeps_its_files_and_its_chain(demo: Member) -> None:
     accounts, purchase, sales = [
         await agent_named(demo, name) for name in ("Accounts Agent", "Purchase Agent", "Sales Operations Agent")
     ]
+    files = [await upload(demo, name) for name in ("invoice-204.pdf", "po-88.pdf")]
     body = {
         "title": "Pay the vendor",
         "description": "Invoice attached.",
         "agentId": accounts["id"],
         # The first agent and a repeat are dropped from the chain.
         "route": [purchase["id"], accounts["id"], sales["id"], purchase["id"]],
-        "documents": ["invoice-204.pdf", "po-88.pdf"],
+        "files": [file["id"] for file in files],
     }
 
     task = await demo.post("/tasks", body, expect=201)
 
     assert task["route"] == [purchase["id"], sales["id"]]
     assert task["source"]["document"] == "invoice-204.pdf, po-88.pdf"
+    assert task["files"] == files
     assert task["description"] == "Invoice attached."
 
 

@@ -6,6 +6,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column, utcnow
+from opsdesk_api.modules.files.models import Attachment, File
 
 from .enums import ChatRole, ChatState
 
@@ -40,9 +41,7 @@ class ChatMessage(IdMixin, TenantMixin, Base):
     task_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("tasks.id", ondelete="SET NULL"))
     # User messages: the agents it was sent to.
     agent_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), default=list)
-    # User messages: the names of the files it came with (the files themselves arrive with Phase 11), and
-    # whether the agents were asked to work one after another on one task.
-    documents: Mapped[list[str]] = mapped_column(ARRAY(sa.Text), default=list, server_default="{}")
+    # User messages: whether the agents were asked to work one after another on one task.
     relay: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
     # Agent replies: the message it answers, where the answer is, since when it has been asked for, and
     # whether a process has taken it on (only one writes it). An answer that is still "writing" long after
@@ -53,6 +52,11 @@ class ChatMessage(IdMixin, TenantMixin, Base):
     )
     writing_since: Mapped[datetime | None]
     claimed: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
+
+    # User messages: the files it came with, in the order they were attached.
+    files: Mapped[list[File]] = relationship(
+        secondary=Attachment.__table__, viewonly=True, lazy="raise", order_by=(Attachment.at, Attachment.id)
+    )
 
     @property
     def lost(self) -> bool:

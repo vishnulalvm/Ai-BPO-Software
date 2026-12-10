@@ -6,26 +6,12 @@ import { exportUsage, usageQuery } from "../api/usage";
 import { errorMessage } from "../lib/api";
 import { cn, count, money, pluralize } from "../lib/format";
 import { PROVIDER_LABEL } from "../lib/selectors";
+import { planWords, usedPercent } from "../lib/usage";
 import { useCan, useSession } from "../store/useSession";
 import { useStore } from "../store/useStore";
-import type { ModelProvider, Plan, Usage } from "../types";
+import type { ModelProvider } from "../types";
 import { Button } from "./ui/Button";
 import { Field, Progress, Select, Tip } from "./ui/Fields";
-
-/** What a plan includes, as a sentence. */
-export function planWords(plan: Plan): string {
-  if (plan.actionsIncluded === null) return "No limit on agent actions.";
-  const included = `${count(plan.actionsIncluded)} agent actions a month.`;
-  return plan.atLimit === "stop"
-    ? `${included} When they are used up, agents stop until the next month.`
-    : `${included} When they are used up, agents go on working.`;
-}
-
-/** How much of the month's actions is used, rounded down like the server's own count. Null: no limit. */
-export function usedPercent(usage: Pick<Usage, "actionsUsed" | "actionsLimit">): number | null {
-  if (usage.actionsLimit === null) return null;
-  return usage.actionsLimit === 0 ? 100 : Math.floor((usage.actionsUsed * 100) / usage.actionsLimit);
-}
 
 const compact = new Intl.NumberFormat("en-IN", { notation: "compact", maximumFractionDigits: 1 });
 

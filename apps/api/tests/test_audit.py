@@ -149,6 +149,8 @@ async def test_the_log_is_filtered_and_read_in_pages(demo: Member, admin_db: Dat
 
     pages = await demo.all_pages("/audit", 2)
     assert [[entry["seq"] for entry in page] for page in pages] == [[3, 2], [1]]
+    refused = await demo.get("/audit", cursor="older", expect=400)
+    assert refused["type"] == "/problems/invalid-cursor"
     # An admin reads the log too.
     assert len(await entries(ravi)) == 3
 

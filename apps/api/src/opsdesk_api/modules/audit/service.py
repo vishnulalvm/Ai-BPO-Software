@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from opsdesk_api.core.db import utcnow
 from opsdesk_api.core.ids import uuid7
 from opsdesk_api.core.middleware import ORIGIN
-from opsdesk_api.core.pagination import paginate
+from opsdesk_api.core.pagination import InvalidCursorError
 from opsdesk_api.modules.identity.context import Acting, CompanyContext
 
 from .models import AuditEntry
@@ -133,15 +133,21 @@ class AuditLog:
     async def page(
         self, only: Filter, *, cursor: str | None = None, limit: int = 50
     ) -> tuple[Sequence[AuditEntry], str | None]:
-        """One page, newest first, and the cursor for the next."""
-        return await paginate(
-            self.session,
-            self._query(only),
-            newest_first=AuditEntry.at,
-            row_id=AuditEntry.id,
-            cursor=cursor,
-            limit=limit,
-        )
+        """One page, newest first, and the cursor for the next.
+
+        In the order of the chain (``seq``), not of the clock: an action that took long is numbered when it
+        is saved, after ones that began later. A reader who sees 12, 11, 10 can see that nothing is missing.
+        """
+        query = self._query(only)
+        if cursor is not None:
+            if not cursor.isascii() or not cursor.isdigit():
+                raise InvalidCursorError("This cursor is not valid. Start again from the first page.")
+            query = query.where(AuditEntry.seq < int(cursor))
+        # One row more than asked for tells whether another page exists.
+        rows = list((await self.session.scalars(query.order_by(AuditEntry.seq.desc()).limit(limit + 1))).all())
+        if len(rows) <= limit:
+            return rows, None
+        return rows[:limit], str(rows[limit - 1].seq)
 
     async def actors(self) -> Sequence[tuple[UUID, str]]:
         """The people who appear in the log, for the screen's filter: id and the name they last had."""

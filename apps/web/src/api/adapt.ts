@@ -28,7 +28,7 @@ import type {
   Settings,
   Task,
   TaskEvent,
-  UsageRecord,
+  Usage,
   Workflow,
 } from "../types";
 
@@ -232,22 +232,54 @@ export function toSettings(settings: Schemas["SettingsOut"]): Settings {
   };
 }
 
-const monthFormat = new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric" });
+const monthFormat = new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+const dayFormat = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "long", timeZone: "UTC" });
 
-export function toUsage(usage: Schemas["UsageOut"], timezone: string): UsageRecord {
-  let period: string;
-  try {
-    period = new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric", timeZone: timezone }).format(new Date(usage.periodStart));
-  } catch {
-    // A time zone name this browser does not know.
-    period = monthFormat.format(new Date(usage.periodStart));
-  }
+/** "2026-12" as "December 2026". */
+export const monthLabel = (month: string) => monthFormat.format(new Date(`${month}-01T00:00:00Z`));
+
+/** "2026-12-09" as "9 December". */
+export const dayLabel = (day: string) => dayFormat.format(new Date(`${day.slice(0, 10)}T00:00:00Z`));
+
+/**
+ * The server gives the period's two ends as moments in the company's time zone ("2026-12-01T00:00:00+05:30"),
+ * so the month and the day are read from the text. The browser's own time zone must not move them.
+ */
+export function toUsage(usage: Schemas["UsageOut"]): Usage {
+  const month = usage.periodStart.slice(0, 7);
   return {
-    periodLabel: period,
+    month,
+    periodLabel: monthLabel(month),
+    nextPeriod: dayLabel(usage.periodEnd),
+    current: usage.current,
+    months: usage.months,
+    plan: usage.plan,
     actionsUsed: usage.actionsUsed,
     actionsLimit: usage.actionsLimit,
+    stopped: usage.stopped,
+    tokensIn: usage.tokensIn,
+    tokensOut: usage.tokensOut,
     cost: rupees(usage.costMinor),
-    byAgent: usage.byAgent.flatMap((row) => (row.agentId ? [{ agentId: row.agentId, actions: row.actions }] : [])),
+    ownKeyCost: rupees(usage.ownKeyCostMinor),
+    byAgent: usage.byAgent.map((row) => ({
+      agentId: row.agentId,
+      actions: row.actions,
+      tokensIn: row.tokensIn,
+      tokensOut: row.tokensOut,
+      cost: rupees(row.costMinor),
+    })),
+    byDay: usage.byDay.map((row) => ({ day: row.day, actions: row.actions, cost: rupees(row.costMinor) })),
+    byModel: usage.byModel.map((row) => ({
+      provider: row.provider,
+      model: row.model,
+      ownKey: row.keySource === "company",
+      calls: row.calls,
+      failed: row.failed,
+      tokensIn: row.tokensIn,
+      tokensOut: row.tokensOut,
+      cost: rupees(row.costMinor),
+    })),
+    byConnection: usage.byConnection,
   };
 }
 
@@ -369,7 +401,7 @@ export function toWorkspace(replies: WorkspaceReplies, user: SessionUser, member
     integrations: replies.integrations.map(toIntegration),
     office: toOffice(replies.devices),
     providers: replies.providers.map(toProvider),
-    usage: toUsage(replies.usage, replies.company.timezone),
+    usage: toUsage(replies.usage),
     chats: replies.chats.map(toChat),
     schedules: replies.schedules.map(toSchedule),
   };

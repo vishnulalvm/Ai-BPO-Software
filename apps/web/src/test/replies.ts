@@ -262,13 +262,38 @@ export const PROVIDERS: Schemas["ProviderOut"][] = [
   { provider: "gemini", hasKey: false, keyHint: null, keySavedAt: null, ready: false, problem: null },
 ];
 
+/** December 2026 in India, a quarter of the plan used, on Opsdesk's account and through Gmail. */
 export const USAGE: Schemas["UsageOut"] = {
-  periodStart: "2026-11-30T18:30:00Z",
-  periodEnd: "2026-12-31T18:30:00Z",
+  periodStart: "2026-12-01T00:00:00+05:30",
+  periodEnd: "2027-01-01T00:00:00+05:30",
+  current: true,
+  months: ["2026-12", "2026-11"],
+  plan: { name: "Starter", actionsIncluded: 5000, atLimit: "stop" },
   actionsUsed: 1240,
   actionsLimit: 5000,
+  stopped: false,
+  tokensIn: 2_400_000,
+  tokensOut: 310_000,
   costMinor: 318_000,
-  byAgent: [{ agentId: AGENT.id, actions: 1240, costMinor: 318_000 }],
+  ownKeyCostMinor: 0,
+  byAgent: [{ agentId: AGENT.id, actions: 1240, tokensIn: 2_400_000, tokensOut: 310_000, costMinor: 318_000 }],
+  byDay: [
+    { day: "2026-12-01", actions: 400, costMinor: 100_000 },
+    { day: "2026-12-03", actions: 840, costMinor: 218_000 },
+  ],
+  byModel: [
+    {
+      provider: "claude",
+      model: "claude-sonnet-5-5",
+      keySource: "platform",
+      calls: 1890,
+      failed: 4,
+      tokensIn: 2_400_000,
+      tokensOut: 310_000,
+      costMinor: 318_000,
+    },
+  ],
+  byConnection: [{ kind: "gmail", calls: 86 }],
 };
 
 /** A company with one of everything. */
@@ -331,7 +356,20 @@ export const emptyReplies = (): WorkspaceReplies => ({
   integrations: [],
   devices: [],
   providers: PROVIDERS,
-  usage: { ...USAGE, actionsUsed: 0, actionsLimit: null, costMinor: 0, byAgent: [] },
+  usage: {
+    ...USAGE,
+    months: ["2026-12"],
+    plan: { name: "Pilot", actionsIncluded: null, atLimit: "continue" },
+    actionsUsed: 0,
+    actionsLimit: null,
+    tokensIn: 0,
+    tokensOut: 0,
+    costMinor: 0,
+    byAgent: [],
+    byDay: [],
+    byModel: [],
+    byConnection: [],
+  },
   chats: [],
   schedules: [],
 });

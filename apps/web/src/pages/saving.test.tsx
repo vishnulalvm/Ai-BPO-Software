@@ -7,7 +7,7 @@ import type { Role } from "../lib/permissions";
 import { useStore } from "../store/useStore";
 import { ASHA, mockApi, problem, signInAs } from "../test/api";
 import { renderWithQueries } from "../test/render";
-import { AGENT, CHAT_DETAIL, COMPANY, PROVIDERS, SETTINGS, TASK_DETAIL, WORKFLOW, replies } from "../test/replies";
+import { AGENT, CHAT_DETAIL, COMPANY, PROVIDERS, SETTINGS, TASK_DETAIL, USAGE, WORKFLOW, replies } from "../test/replies";
 import { AgentBuilder } from "./AgentBuilder";
 import { ChatPage } from "./Chat";
 import { Settings } from "./Settings";
@@ -187,7 +187,10 @@ describe("settings", () => {
 
   it("lets only someone who manages billing change the billing mode", async () => {
     const user = userEvent.setup();
-    const calls = mockApi({ "PATCH /settings": { body: { ...SETTINGS, billingMode: "byok", version: 2 } } });
+    const calls = mockApi({
+      "GET /usage": { body: USAGE },
+      "PATCH /settings": { body: { ...SETTINGS, billingMode: "byok", version: 2 } },
+    });
 
     load("admin");
     const { unmount } = renderWithQueries(<Settings section="billing" />);
@@ -200,7 +203,7 @@ describe("settings", () => {
     await user.click(screen.getByRole("radio", { name: /Bring your own key/ }));
 
     await waitFor(() => expect(state().settings.version).toBe(2));
-    expect(calls[0]!.body).toMatchObject({ billingMode: "byok", version: 1 });
+    expect(calls.find((call) => call.method === "PATCH")!.body).toMatchObject({ billingMode: "byok", version: 1 });
     expect(screen.queryByText("Only an owner can change the billing mode.")).not.toBeInTheDocument();
   });
 });

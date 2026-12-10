@@ -5,7 +5,7 @@ import { company, settings, usage } from "../data/company";
 import { integrations } from "../data/integrations";
 import { tasks } from "../data/tasks";
 import { useStore, type Workspace } from "../store/useStore";
-import type { Task, TaskCount } from "../types";
+import type { Task, TaskCount, Usage } from "../types";
 
 /** What the server's task summary says for these tasks. */
 export function countTasks(tasks: Pick<Task, "agentId" | "status">[]): TaskCount[] {
@@ -16,6 +16,27 @@ export function countTasks(tasks: Pick<Task, "agentId" | "status">[]): TaskCount
   }
   return [...counts.values()];
 }
+
+/** The demo company's month as the server would give it: the seed's totals, on the Growth plan. */
+export const demoUsage = (): Usage => ({
+  month: "2026-12",
+  periodLabel: usage.periodLabel,
+  nextPeriod: "1 January",
+  current: true,
+  months: ["2026-12"],
+  plan: { name: "Growth", actionsIncluded: usage.actionsLimit, atLimit: "continue" },
+  actionsUsed: usage.actionsUsed,
+  actionsLimit: usage.actionsLimit,
+  stopped: false,
+  tokensIn: 0,
+  tokensOut: 0,
+  cost: usage.cost,
+  ownKeyCost: 0,
+  byAgent: usage.byAgent.map((row) => ({ ...row, tokensIn: 0, tokensOut: 0, cost: 0 })),
+  byDay: [{ day: "2026-12-07", actions: usage.actionsUsed, cost: usage.cost }],
+  byModel: [],
+  byConnection: [],
+});
 
 /** The demo company (the same data the API is seeded with), in the shape the screens use. */
 export const demoWorkspace = (): Workspace =>
@@ -44,7 +65,7 @@ export const demoWorkspace = (): Workspace =>
       ready: settings.enabledProviders[provider],
     })),
     settings: { ...settings, fileRetentionDays: null, version: 1 },
-    usage,
+    usage: demoUsage(),
     chats: [],
     schedules: [],
   });

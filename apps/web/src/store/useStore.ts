@@ -41,7 +41,7 @@ import type {
   Task,
   TaskCount,
   TaskEvent,
-  UsageRecord,
+  Usage,
   Workflow,
 } from "../types";
 import { useSession } from "./useSession";
@@ -71,7 +71,8 @@ export interface Workspace {
   /** Every AI provider, with whether agents can use it and whether the company saved a key for it. */
   providers: ProviderStatus[];
   settings: Settings;
-  usage: UsageRecord;
+  /** The month that is running, as it was when the company was loaded or last said something about it. */
+  usage: Usage;
   chats: Chat[];
   schedules: Schedule[];
 }
@@ -202,6 +203,7 @@ interface Actions {
   receiveIntegrations: (integrations: Integration[]) => void;
   receiveOffice: (office: OfficeComputer | null) => void;
   receiveProviders: (providers: ProviderStatus[]) => void;
+  receiveUsage: (usage: Usage) => void;
   receiveActivity: (event: ActivityEvent) => void;
   /** A chat with its messages. */
   receiveChat: (chat: Chat) => void;
@@ -291,7 +293,25 @@ export const emptyWorkspace = (): Workspace => ({
     fileRetentionDays: null,
     version: 0,
   },
-  usage: { periodLabel: "", actionsUsed: 0, actionsLimit: 0, cost: 0, byAgent: [] },
+  usage: {
+    month: "",
+    periodLabel: "",
+    nextPeriod: "",
+    current: true,
+    months: [],
+    plan: { name: "", actionsIncluded: null, atLimit: "continue" },
+    actionsUsed: 0,
+    actionsLimit: null,
+    stopped: false,
+    tokensIn: 0,
+    tokensOut: 0,
+    cost: 0,
+    ownKeyCost: 0,
+    byAgent: [],
+    byDay: [],
+    byModel: [],
+    byConnection: [],
+  },
   chats: [],
   schedules: [],
 });
@@ -1085,6 +1105,7 @@ export const useStore = create<State>()((set, get) => {
     receiveIntegrations: (integrations) => set({ integrations }),
     receiveOffice: (office) => set({ office }),
     receiveProviders: (providers) => set({ providers }),
+    receiveUsage: (usage) => set({ usage }),
 
     receiveActivity: (event) => set((s) => ({ activity: [event, ...s.activity.filter((e) => e.id !== event.id)].slice(0, ACTIVITY_KEPT) })),
 

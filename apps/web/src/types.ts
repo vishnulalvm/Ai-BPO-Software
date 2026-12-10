@@ -283,6 +283,7 @@ export interface PairingCode {
   expiresAt: string;
 }
 
+/** The demo company's month as the seed file holds it. The app shows `Usage`, which the server works out. */
 export interface UsageRecord {
   periodLabel: string;
   actionsUsed: number;
@@ -290,6 +291,57 @@ export interface UsageRecord {
   actionsLimit: number | null;
   cost: number;
   byAgent: { agentId: ID; actions: number }[];
+}
+
+/** What Opsdesk agreed with the company. Only Opsdesk changes it. */
+export interface Plan {
+  name: string;
+  /** Actions included per month. Null: no limit. */
+  actionsIncluded: number | null;
+  /** When they are used up, agents stop until the next month or go on working. */
+  atLimit: "stop" | "continue";
+}
+
+/** What the agents did in one calendar month and what it cost. Money is in rupees. */
+export interface Usage {
+  /** The month as the server names it: "2026-12". */
+  month: string;
+  /** "December 2026". */
+  periodLabel: string;
+  /** The day the next month begins, as a sentence names it: "1 January". */
+  nextPeriod: string;
+  /** Whether this is the month that is running now. */
+  current: boolean;
+  /** The months that have usage, newest first. */
+  months: string[];
+  plan: Plan;
+  actionsUsed: number;
+  actionsLimit: number | null;
+  /** The plan stops agents at its limit and the limit is reached. */
+  stopped: boolean;
+  tokensIn: number;
+  tokensOut: number;
+  /** What the model calls cost at the providers' list prices. */
+  cost: number;
+  /** The part of it made on the company's own keys, which the company pays its providers itself. */
+  ownKeyCost: number;
+  /** Busiest first. `agentId` null: usage that belongs to no agent. */
+  byAgent: { agentId: ID | null; actions: number; tokensIn: number; tokensOut: number; cost: number }[];
+  /** Oldest first. Days without usage are left out. `day` is "2026-12-09". */
+  byDay: { day: string; actions: number; cost: number }[];
+  /** Costliest first. Empty for sample data, which has no model calls behind it. */
+  byModel: {
+    provider: string;
+    model: string;
+    ownKey: boolean;
+    calls: number;
+    failed: number;
+    tokensIn: number;
+    tokensOut: number;
+    cost: number;
+  }[];
+  /** Most used first. `kind` is an integration's kind. */
+  byConnection: { kind: string; calls: number }[];
 }
 
 /** What an agent's action is, as the approval rules tell actions apart. */

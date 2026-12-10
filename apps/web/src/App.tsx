@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { WorkspaceGate } from "./api/WorkspaceGate";
 import { EngineNotice } from "./components/EngineNotice";
+import { UsageNotice } from "./components/UsageNotice";
 import { HandoffModal } from "./components/HandoffModal";
 import { Header } from "./components/Header";
 import { TaskDetailDrawer } from "./components/TaskDetailDrawer";
@@ -56,6 +57,7 @@ export default function App() {
 
       <Header page={route.page} />
       <EngineNotice />
+      <UsageNotice />
       <main
         id="main"
         tabIndex={-1}

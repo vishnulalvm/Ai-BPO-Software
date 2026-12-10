@@ -81,6 +81,9 @@ export const fetchIntegrations = (signal?: AbortSignal) => unwrap(client.GET("/a
 export const fetchDevices = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/devices", { signal }));
 /** The AI providers, and whether this company's agents can use each one now. */
 export const fetchProviders = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/providers", { signal }));
+/** A month's usage. `month` as "2026-12"; without one, the month that is running. */
+export const fetchUsage = (month?: string, signal?: AbortSignal) =>
+  unwrap(client.GET("/api/v1/usage", { params: { query: { month } }, signal }));
 export const fetchSchedules = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/schedules", { signal }));
 
 /** Agents in the company's order, and the workflow of each agent that has one. */
@@ -123,7 +126,7 @@ export async function fetchWorkspace(signal?: AbortSignal): Promise<WorkspaceRep
     fetchIntegrations(signal),
     fetchDevices(signal),
     fetchProviders(signal),
-    unwrap(client.GET("/api/v1/usage", { signal })),
+    fetchUsage(undefined, signal),
     unwrap(client.GET("/api/v1/chats", { signal })),
     fetchSchedules(signal),
   ]);

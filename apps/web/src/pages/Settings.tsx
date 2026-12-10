@@ -7,9 +7,10 @@ import { ConfirmDialog, PageHeader } from "../components/Common";
 import { IntegrationsPanel } from "../components/IntegrationsPanel";
 import { RuleDialog } from "../components/RuleDialog";
 import { TeamPanel } from "../components/TeamPanel";
+import { UsagePanel } from "../components/UsagePanel";
 import { Button, IconButton } from "../components/ui/Button";
-import { Field, Progress, Select, Switch, TextInput, Tip } from "../components/ui/Fields";
-import { cn, count, money, shortDate } from "../lib/format";
+import { Field, Select, Switch, TextInput, Tip } from "../components/ui/Fields";
+import { cn, money, shortDate } from "../lib/format";
 import { navigate } from "../lib/route";
 import { ruleSummary } from "../lib/approvals";
 import { POLICY_LABEL, PROVIDER_LABEL } from "../lib/selectors";
@@ -662,14 +663,12 @@ function ProvidersSection({ settings, update }: SectionProps) {
 }
 
 function BillingSection({ settings, update }: SectionProps) {
-  const usage = useStore((s) => s.usage);
   const canBill = useCan("billing.manage");
-  const pct = usage.actionsLimit ? Math.min(100, Math.round((usage.actionsUsed / usage.actionsLimit) * 100)) : 0;
   const modes = [
     {
       id: "managed" as const,
       label: "Platform-managed",
-      detail: "AI usage is included in your plan and billed per action. Nothing to set up.",
+      detail: "Your agents use Opsdesk's accounts with the AI providers. Nothing to set up.",
     },
     {
       id: "byok" as const,
@@ -678,23 +677,10 @@ function BillingSection({ settings, update }: SectionProps) {
     },
   ];
   return (
-    <SectionShell title="Usage and billing" summary={`Agent actions and their cost in ${usage.periodLabel}.`}>
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <p className="tnum text-label font-normal">
-          <span className="font-semibold">{count(usage.actionsUsed)}</span>
-          {usage.actionsLimit === null ? " actions used, no monthly limit" : ` of ${count(usage.actionsLimit)} actions used`}
-        </p>
-        <p className="text-label font-normal text-ink-2">
-          Estimated cost <span className="num font-semibold text-ink">{money(usage.cost)}</span>
-        </p>
-      </div>
-      {usage.actionsLimit !== null && (
-        <div className="mt-2">
-          <Progress value={pct} label="Actions used this period" />
-        </div>
-      )}
+    <SectionShell title="Usage and billing" summary="What your agents did in a month, against your plan, and what the AI models cost.">
+      <UsagePanel />
 
-      <fieldset className="mt-6">
+      <fieldset className="mt-8 border-t border-line pt-5">
         <legend className="mb-2 flex items-center gap-1.5 text-label">
           Billing mode
           <Tip text="BYOK means “bring your own key”: you use your own account with the AI provider instead of the platform's." />

@@ -21,6 +21,7 @@ import {
   toSchedule,
   toSettings,
   toTaskDetail,
+  toUsage,
 } from "./adapt";
 import { followStream, type StreamStatus } from "./stream";
 import {
@@ -35,6 +36,7 @@ import {
   fetchSettings,
   fetchTask,
   fetchTaskCounts,
+  fetchUsage,
 } from "./workspace";
 
 /**
@@ -111,6 +113,14 @@ const refreshSettings = () => fresh(["settings"], fetchSettings, (settings) => s
 
 /** Whether a provider can be used follows from the settings and from the saved keys: both tell with a settings event. */
 const refreshProviders = () => fresh(["providers"], fetchProviders, (providers) => store().receiveProviders(providers.map(toProvider)));
+
+/** The company passed a mark of its month, or Opsdesk changed its plan: both decide whether agents work. */
+const refreshUsage = () =>
+  fresh(
+    [],
+    () => fetchUsage(),
+    (usage) => store().receiveUsage(toUsage(usage)),
+  );
 
 const refreshIntegrations = () =>
   fresh([], fetchIntegrations, (integrations) => store().receiveIntegrations(integrations.map(toIntegration)));
@@ -190,6 +200,7 @@ export function followCompany(position: number): () => void {
       refresh("providers", refreshProviders);
     } else if (family === "integration") refresh("integrations", refreshIntegrations);
     else if (family === "device") refresh("office", refreshOffice);
+    else if (family === "usage") refresh("usage", refreshUsage);
     else if (family === "member" || family === "invitation") refresh(`team:${id ?? ""}`, refreshTeam(id ?? undefined));
     else if (type === "chat.deleted" && id) store().forgetChat(id);
     else if (type === "chat.delta") {

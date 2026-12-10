@@ -88,19 +88,36 @@ describe("toAgent", () => {
 });
 
 describe("toUsage", () => {
-  it("names the month in the company's time zone", () => {
-    // 30 November 18:30 UTC is the first minute of December in India.
-    expect(toUsage(USAGE, "Asia/Kolkata").periodLabel).toBe("December 2026");
+  it("names the month and the day agents work again as the company's time zone has them", () => {
+    // Midnight on 1 December in India is still 30 November in UTC, and in every browser west of India.
+    const usage = toUsage(USAGE);
+
+    expect([usage.month, usage.periodLabel, usage.nextPeriod]).toEqual(["2026-12", "December 2026", "1 January"]);
   });
 
-  it("still names a month when the time zone is not a real one", () => {
-    expect(toUsage(USAGE, "Mars/Olympus").periodLabel).toMatch(/2026$/);
+  it("turns paise into rupees and says whose account a model was called on", () => {
+    const own = USAGE.byModel.map((row) => ({ ...row, keySource: "company", costMinor: 4_250 }));
+    const usage = toUsage({ ...USAGE, ownKeyCostMinor: 4_250, byModel: [...USAGE.byModel, ...own] });
+
+    expect([usage.cost, usage.ownKeyCost]).toEqual([3180, 42.5]);
+    expect(usage.byModel.map((row) => [row.ownKey, row.cost])).toEqual([
+      [false, 3180],
+      [true, 42.5],
+    ]);
+    expect(usage.byDay).toEqual([
+      { day: "2026-12-01", actions: 400, cost: 1000 },
+      { day: "2026-12-03", actions: 840, cost: 2180 },
+    ]);
   });
 
-  it("leaves out actions that belong to no agent", () => {
-    const usage = toUsage({ ...USAGE, byAgent: [...USAGE.byAgent, { agentId: null, actions: 5, costMinor: 100 }] }, "Asia/Kolkata");
+  it("keeps actions that belong to no agent", () => {
+    const nobody = { agentId: null, actions: 5, tokensIn: 0, tokensOut: 0, costMinor: 100 };
+    const usage = toUsage({ ...USAGE, byAgent: [...USAGE.byAgent, nobody] });
 
-    expect(usage.byAgent).toEqual([{ agentId: "agent-accounts", actions: 1240 }]);
+    expect(usage.byAgent.map((row) => [row.agentId, row.actions, row.cost])).toEqual([
+      ["agent-accounts", 1240, 3180],
+      [null, 5, 1],
+    ]);
   });
 });
 

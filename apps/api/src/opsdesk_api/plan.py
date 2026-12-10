@@ -16,6 +16,8 @@ from dataclasses import dataclass
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+# Every table, not only the ones named below: a row that is written points at tables this file never names.
+import opsdesk_api.models  # noqa: F401
 from opsdesk_api.core.config import Settings, get_settings
 from opsdesk_api.core.db import Database
 from opsdesk_api.modules.activity.enums import ActivityType

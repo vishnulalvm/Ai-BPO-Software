@@ -1,15 +1,18 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useId, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { AgentRoster } from "../components/AgentRoster";
+import { AuditPanel } from "../components/AuditPanel";
 import { StatusBadge } from "../components/Badges";
 import { ConfirmDialog, PageHeader } from "../components/Common";
 import { IntegrationsPanel } from "../components/IntegrationsPanel";
+import { RuleDialog } from "../components/RuleDialog";
 import { TeamPanel } from "../components/TeamPanel";
 import { Button, IconButton } from "../components/ui/Button";
 import { Field, Progress, Select, Switch, TextInput, Tip } from "../components/ui/Fields";
 import { cn, count, money, shortDate } from "../lib/format";
 import { navigate } from "../lib/route";
-import { PROVIDER_LABEL } from "../lib/selectors";
+import { ruleSummary } from "../lib/approvals";
+import { POLICY_LABEL, PROVIDER_LABEL } from "../lib/selectors";
 import { useCan, useSession } from "../store/useSession";
 import { useStore, type Saved } from "../store/useStore";
 import type { ModelProvider, ProviderStatus, Settings as SettingsData, TaskStatus } from "../types";
@@ -25,7 +28,8 @@ type SectionId =
   | "integrations"
   | "files"
   | "providers"
-  | "billing";
+  | "billing"
+  | "audit";
 
 const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "company", label: "Company profile" },
@@ -39,6 +43,7 @@ const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "files", label: "Files" },
   { id: "providers", label: "AI providers" },
   { id: "billing", label: "Usage and billing" },
+  { id: "audit", label: "Audit log" },
 ];
 
 function SectionShell({ title, summary, children, aside }: { title: string; summary: string; children: ReactNode; aside?: ReactNode }) {
@@ -349,11 +354,35 @@ interface SectionProps {
 }
 
 function RulesSection({ settings, update }: SectionProps) {
+  const addRule = useStore((s) => s.addApprovalRule);
+  const removeRule = useStore((s) => s.removeApprovalRule);
+  // People who may only look get no way into the dialog. The switches are off for them like every other control here.
+  const canEdit = useCan("settings.edit");
+  // The id of the rule being edited, "new" for one being added, or nothing.
+  const [open, setOpen] = useState<string | null>(null);
+  const editing = settings.approvalRules.find((rule) => rule.id === open);
   const setRule = (id: string, patch: Partial<SettingsData["approvalRules"][number]>, options?: { quiet?: boolean }) =>
     update({ approvalRules: settings.approvalRules.map((r) => (r.id === id ? { ...r, ...patch } : r)) }, options);
 
   return (
-    <SectionShell title="Approval rules" summary="When a rule matches, the agent stops and sends the task to the Approvals inbox.">
+    <SectionShell
+      title="Approval rules"
+      summary="Before an agent posts, pays, sends or writes outside Opsdesk, these rules are checked. When one matches, the agent stops and a person decides."
+      aside={
+        canEdit && (
+          <Button icon={<Plus className="size-4" />} onClick={() => setOpen("new")}>
+            Add rule
+          </Button>
+        )
+      }
+    >
+      <p className="mb-4 max-w-[70ch] rounded-md bg-paper px-3 py-2.5 text-caption text-ink-2">
+        The rules apply to agents set to “{POLICY_LABEL.selected}”. An agent set to “{POLICY_LABEL.always}” stops for every change, and one
+        set to “{POLICY_LABEL.autonomous}” is not stopped by these rules. Each agent’s setting is in its builder.
+      </p>
+      {settings.approvalRules.length === 0 && (
+        <p className="text-body text-ink-2">No rules yet. Add one to have agents ask before they act.</p>
+      )}
       <ul className="divide-y divide-line">
         {settings.approvalRules.map((rule) => (
           <ToggleRow
@@ -363,6 +392,17 @@ function RulesSection({ settings, update }: SectionProps) {
             checked={rule.enabled}
             onChange={(enabled) => setRule(rule.id, { enabled })}
           >
+            <p className="mt-1 text-caption text-ink-2">{ruleSummary(rule)}</p>
+            {canEdit && (
+              <button
+                type="button"
+                className="mt-1.5 rounded-sm text-caption font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+                aria-label={`Edit the rule “${rule.label}”`}
+                onClick={() => setOpen(rule.id)}
+              >
+                Edit rule
+              </button>
+            )}
             {rule.threshold !== undefined && (
               <label className="mt-2 flex items-start gap-2 text-caption text-ink-2">
                 <span className="flex h-8 items-center">Amount in rupees</span>
@@ -384,6 +424,15 @@ function RulesSection({ settings, update }: SectionProps) {
           </ToggleRow>
         ))}
       </ul>
+      {open === "new" && <RuleDialog onSave={addRule} onClose={() => setOpen(null)} />}
+      {editing && (
+        <RuleDialog
+          rule={editing}
+          onSave={(rule) => setRule(editing.id, rule, QUIET)}
+          onRemove={() => removeRule(editing.id)}
+          onClose={() => setOpen(null)}
+        />
+      )}
     </SectionShell>
   );
 }
@@ -736,7 +785,10 @@ export function Settings({ section }: { section?: string | null }) {
   const update = useStore((s) => s.updateSettings);
   const companyId = useSession((s) => s.companyId);
   const canEdit = useCan("settings.edit");
-  const active: SectionId = SECTIONS.some((s) => s.id === section) ? (section as SectionId) : "company";
+  const canAudit = useCan("audit.read");
+  // The audit log is listed only for people who may read it. The API refuses the others as well.
+  const sections = SECTIONS.filter((s) => s.id !== "audit" || canAudit);
+  const active: SectionId = sections.some((s) => s.id === section) ? (section as SectionId) : "company";
   const props = { settings, update };
 
   return (
@@ -747,7 +799,7 @@ export function Settings({ section }: { section?: string | null }) {
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]">
         <nav aria-label="Settings sections" className="lg:sticky lg:top-6 lg:self-start">
           <ul className="quiet-scroll flex gap-0.5 overflow-x-auto max-lg:pb-1 lg:flex-col">
-            {SECTIONS.map((s) => (
+            {sections.map((s) => (
               <li key={s.id} className="shrink-0">
                 <button
                   type="button"
@@ -769,6 +821,13 @@ export function Settings({ section }: { section?: string | null }) {
           {active === "team" ? (
             <SectionShell title="Team" summary="The people who can sign in to this company, and what each of them may do.">
               <TeamPanel key={companyId} />
+            </SectionShell>
+          ) : active === "audit" ? (
+            <SectionShell
+              title="Audit log"
+              summary="Every saved action in this company: who did it, when, from where, and what they were shown or changed."
+            >
+              <AuditPanel key={companyId} />
             </SectionShell>
           ) : active === "integrations" ? (
             <SectionShell

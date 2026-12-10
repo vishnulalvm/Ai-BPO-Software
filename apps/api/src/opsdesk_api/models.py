@@ -9,7 +9,8 @@ from .core.db import Base
 from .modules.activity.models import ActivityEvent
 from .modules.agents.models import Agent, AgentTool
 from .modules.ai.models import ModelCall, ProviderKey
-from .modules.approvals.models import Approval, ApprovalRule
+from .modules.approvals.models import Approval, ApprovalDecision, ApprovalRule, Counterparty
+from .modules.audit.models import AuditEntry
 from .modules.chats.models import Chat, ChatMessage
 from .modules.companies.models import Company, CompanySettings, Department
 from .modules.devices.models import Device, DeviceCommand, PairingCode
@@ -25,13 +26,16 @@ __all__ = [
     "Agent",
     "AgentTool",
     "Approval",
+    "ApprovalDecision",
     "ApprovalRule",
     "Attachment",
+    "AuditEntry",
     "Base",
     "Chat",
     "ChatMessage",
     "Company",
     "CompanySettings",
+    "Counterparty",
     "Department",
     "Device",
     "DeviceCommand",

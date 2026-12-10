@@ -1,19 +1,36 @@
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from uuid import UUID
 
 from sqlalchemy import Integer, cast, func, select
 from sqlalchemy.dialects.postgresql import insert
 
+from opsdesk_api.core.db import utcnow
+from opsdesk_api.core.ids import uuid7
 from opsdesk_api.core.pagination import paginate
 from opsdesk_api.core.repository import Repository
 from opsdesk_api.modules.tasks.models import TaskRefCounter
 
 from .enums import ApprovalStatus
-from .models import Approval, ApprovalRule
+from .models import Approval, ApprovalRule, Counterparty
+from .rules import Rule, party_key
 
 REF_PREFIX = "APR"
 # The counter's name. Lower case, so it can never be an agent's task prefix.
 REF_COUNTER = "approval"
+
+
+def request_facts(approval: Approval) -> dict[str, object]:
+    """What an approval request says, for the audit log: the same that the person deciding is shown."""
+    return {
+        "ref": approval.ref,
+        "action": approval.action,
+        "reasons": list(approval.reasons),
+        "amountMinor": approval.amount_minor,
+        "kind": approval.kind.value if approval.kind else None,
+        "counterparty": approval.counterparty,
+        "approver": approval.approver.value,
+        "needed": approval.needed,
+    }
 
 
 class ApprovalRepository(Repository):
@@ -64,6 +81,16 @@ class ApprovalRepository(Repository):
         )
         return await self.session.scalar(query.order_by(Approval.requested_at.desc(), Approval.id.desc()).limit(1))
 
+    async def approved_at_step(self, company_id: UUID, task_id: UUID, node_id: str) -> Sequence[Approval]:
+        """Every request made at one step of a task that people said yes to."""
+        query = select(Approval).where(
+            Approval.company_id == company_id,
+            Approval.task_id == task_id,
+            Approval.node_id == node_id,
+            Approval.status == ApprovalStatus.APPROVED,
+        )
+        return (await self.session.scalars(query.order_by(Approval.requested_at))).all()
+
     async def asked_steps(self, company_id: UUID, task_id: UUID) -> set[str]:
         """The steps of a task at which a request was made."""
         query = select(Approval.node_id).where(
@@ -91,3 +118,32 @@ class ApprovalRepository(Repository):
     async def list_rules(self, company_id: UUID) -> Sequence[ApprovalRule]:
         query = select(ApprovalRule).where(ApprovalRule.company_id == company_id)
         return (await self.session.scalars(query.order_by(ApprovalRule.sort_order, ApprovalRule.key))).all()
+
+    async def rules(self, company_id: UUID) -> Sequence[Rule]:
+        """The company's rules as the rule engine reads them."""
+        return [Rule.of(row) for row in await self.list_rules(company_id)]
+
+    async def new_parties(self, company_id: UUID, names: Collection[str]) -> set[str]:
+        """The keys of those among ``names`` that no agent of this company has done anything with."""
+        keys = {party_key(name) for name in names if name.strip()}
+        if not keys:
+            return set()
+        query = select(Counterparty.key).where(Counterparty.company_id == company_id, Counterparty.key.in_(keys))
+        return keys - set(await self.session.scalars(query))
+
+    async def remember_parties(self, company_id: UUID, names: Collection[str]) -> None:
+        """Something was done with these parties: from now on they are not new."""
+        rows = {party_key(name): " ".join(name.split()) for name in names if name.strip()}
+        if not rows:
+            return
+        now = utcnow()
+        await self.session.execute(
+            insert(Counterparty)
+            .values(
+                [
+                    {"id": uuid7(), "company_id": company_id, "key": key, "name": name, "first_seen_at": now}
+                    for key, name in sorted(rows.items())
+                ]
+            )
+            .on_conflict_do_nothing(index_elements=["company_id", "key"])
+        )

@@ -19,6 +19,7 @@ class Permission(StrEnum):
     INTEGRATIONS_MANAGE = "integrations.manage"
     SETTINGS_EDIT = "settings.edit"
     MEMBERS_MANAGE = "members.manage"
+    AUDIT_READ = "audit.read"  # read, check and export the audit log
     BILLING_MANAGE = "billing.manage"
     COMPANY_DELETE = "company.delete"
 
@@ -38,6 +39,7 @@ _ADMIN = _MANAGER | {
     Permission.INTEGRATIONS_MANAGE,
     Permission.SETTINGS_EDIT,
     Permission.MEMBERS_MANAGE,
+    Permission.AUDIT_READ,
 }
 _OWNER = _ADMIN | {Permission.BILLING_MANAGE, Permission.COMPANY_DELETE}
 

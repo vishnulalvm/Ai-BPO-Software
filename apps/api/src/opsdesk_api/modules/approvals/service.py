@@ -2,16 +2,22 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from opsdesk_api.core.errors import ConflictError, NotFoundError
+from opsdesk_api.core.errors import ConflictError, ForbiddenError, NotFoundError
 from opsdesk_api.modules.activity.enums import ActivityType
 from opsdesk_api.modules.identity.context import CompanyContext
+from opsdesk_api.modules.identity.permissions import ROLE_RANK
 from opsdesk_api.modules.tasks.enums import EventTone, StepState, TaskStatus
 from opsdesk_api.modules.tasks.service import TaskChange, TaskService
 from opsdesk_api.modules.tasks.signals import wake_engine
 from opsdesk_api.modules.tasks.state import Command, transition
 
 from .enums import ApprovalStatus
-from .repository import ApprovalRepository
+from .models import ApprovalDecision
+from .repository import ApprovalRepository, request_facts
+from .rules import ROLE_OF, WHO
+
+# How much of the task's result an audit entry keeps: what the person deciding could read.
+SHOWN_CHARS = 4000
 
 
 class AlreadyDecidedError(ConflictError):
@@ -19,6 +25,10 @@ class AlreadyDecidedError(ConflictError):
 
     def __init__(self, status: ApprovalStatus) -> None:
         super().__init__(f"This request was already {status.value}. Nothing was changed.", approvalStatus=status.value)
+
+
+class NotYoursToDecideError(ForbiddenError):
+    code = "approver-required"
 
 
 class ApprovalService:
@@ -30,8 +40,9 @@ class ApprovalService:
     async def decide(self, approval_id: UUID, *, approve: bool, comment: str | None = None) -> TaskChange:
         """Approve or reject. The decision and the task's new status are one transaction.
 
-        An approved task is running again, and the workflow engine takes it from the step that waited. A
-        rejected task is finished.
+        A request names the least role that may decide it and how many people must approve. One rejection
+        rejects. With the last approval the task is running again, and the workflow engine takes it from the
+        step that waited; until then it waits. A rejected task is finished.
         """
         company_id = self.context.company_id
         found = await self.approvals.get(company_id, approval_id)
@@ -44,23 +55,74 @@ class ApprovalService:
             raise NotFoundError("This approval request does not exist.")
         if approval.status is not ApprovalStatus.PENDING:
             raise AlreadyDecidedError(approval.status)
+        if ROLE_RANK[self.context.role] < ROLE_RANK[ROLE_OF[approval.approver]]:
+            raise NotYoursToDecideError(
+                f"This request needs {WHO[approval.approver]} to decide. Your role is {self.context.role.value}.",
+                approver=approval.approver.value,
+            )
+        me = self.context.user.id
+        mine = next((decision for decision in approval.decisions if decision.user_id == me), None)
+        if mine is not None and approve:
+            raise ConflictError(
+                "You have approved this request already. It needs a second person.", approvalStatus="pending"
+            )
 
         who = self.tasks.journal.who
         comment = (comment or "").strip() or None
         note = f": “{comment}”" if comment else ""
-        status = transition(task.status, Command.APPROVE if approve else Command.REJECT)
+        now = self.tasks.now()
+        shown = {
+            "request": request_facts(approval),
+            "task": {"ref": task.ref, "title": task.title, "result": (task.output or "")[:SHOWN_CHARS] or None},
+            "decision": "approved" if approve else "rejected",
+            "comment": comment,
+        }
+        if mine is not None:
+            # Someone who approved and now rejects: their one answer changes.
+            mine.approved, mine.comment, mine.decided_at = False, comment, now
+        else:
+            approval.decisions.append(
+                ApprovalDecision(
+                    company_id=company_id, user_id=me, name=who, approved=approve, comment=comment, decided_at=now
+                )
+            )
+        said_yes = sum(1 for decision in approval.decisions if decision.approved)
+        if approve and said_yes < approval.needed:
+            # The first of two. The task waits on.
+            left = approval.needed - said_yes
+            self.tasks.log(
+                task,
+                f"Approved by {who}{note}. {left} more approval{'' if left == 1 else 's'} needed",
+                EventTone.INFO,
+            )
+            task.updated_at = now
+            await self.tasks.journal.record(
+                ActivityType.APPROVAL,
+                f"{who} approved “{task.title}”. It needs a second person",
+                topic="approval.updated",
+                entity_id=approval.id,
+                agent_id=approval.agent_id,
+                task_id=task.id,
+                data=shown,
+            )
+            self.tasks.journal.also("task.updated", task.id)
+            await self.tasks.session.flush()
+            return TaskChange(await self.tasks.tasks.reload(task), [approval])
 
+        status = transition(task.status, Command.APPROVE if approve else Command.REJECT)
         approval.status = ApprovalStatus.APPROVED if approve else ApprovalStatus.REJECTED
-        approval.decided_at = self.tasks.now()
-        approval.decided_by = self.context.user.id
+        approval.decided_at = now
+        approval.decided_by = me
         approval.comment = comment
 
         task.eta_minutes = None
         waiting = next((step for step in task.steps if step.state is StepState.CURRENT), None)
+        people = " and ".join(decision.name for decision in approval.decisions if decision.approved)
+        by = people if approve else who
         if waiting is not None:
             # Requests from before the engine name no step: this one is about the step that waited.
             approval.node_id = approval.node_id or waiting.key
-            waiting.detail = f"{'Approved' if approve else 'Rejected'} by {who}"
+            waiting.detail = f"{'Approved' if approve else 'Rejected'} by {by}"
             if not approve:
                 waiting.state = StepState.FAILED
         tone = EventTone.SUCCESS if approve else EventTone.FAILURE
@@ -76,6 +138,7 @@ class ApprovalService:
             outcome=tone,
             agent_id=approval.agent_id,
             task_id=task.id,
+            data=shown,
         )
         self.tasks.journal.also("task.updated", task.id)
         assert task.status is not TaskStatus.WAITING_APPROVAL

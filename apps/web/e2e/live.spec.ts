@@ -87,7 +87,7 @@ test("an approval given in one window closes the request in another", async ({ b
   await expect(mine.getByText(`Approved: ${title}`)).toBeVisible();
 
   await expect(theirRequest).toBeHidden(SOON);
-  await expect(theirDrawer.getByText(/Approved by Meera Kulkarni.*Checked against the order/)).toBeVisible(SOON);
+  await expect(theirDrawer.getByText("Approved by Meera Kulkarni: “Checked against the order”")).toBeVisible(SOON);
   // The header counts one request fewer. With one left it would still say so; with none the link is gone.
   const waitingLink = theirs.getByRole("link", { name: /waiting for you/ });
   if (waitingBefore > 1) await expect(waitingLink).toHaveText(new RegExp(`^${waitingBefore - 1} waiting for you$`), SOON);

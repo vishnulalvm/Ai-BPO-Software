@@ -43,6 +43,10 @@ const vouchers = async (request: APIRequestContext, reference: string) =>
 let agent: { id: string; version: number } | undefined;
 let working: ChildProcess | undefined;
 
+/** The demo company's rule about amounts, and the amount it starts with (in paise). */
+const AMOUNT_RULE = "Entries and payments above an amount";
+const AMOUNT_AT_START = 10_000_000;
+
 // The demo company has no office computer and no agent that waits for files. Put that back whatever the
 // test did, and stop the connector.
 test.afterAll(async ({ request }) => {
@@ -51,6 +55,12 @@ test.afterAll(async ({ request }) => {
   if (agent) await request.patch(api(`/agents/${agent.id}`), { headers, data: { version: agent.version, enabled: false } });
   for (const device of (await (await request.get(api("/devices"), { headers })).json()) as { id: string }[]) {
     await request.delete(api(`/devices/${device.id}`), { headers });
+  }
+  const settings = await (await request.get(api("/settings"), { headers })).json();
+  const rule = (settings.approvalRules as { id: string; label: string }[]).find((one) => one.label === AMOUNT_RULE);
+  if (rule) {
+    const data = { version: settings.version, approvalRules: [{ id: rule.id, thresholdMinor: AMOUNT_AT_START }] };
+    await request.patch(api("/settings"), { headers, data });
   }
   rmSync(home, { recursive: true, force: true });
 });
@@ -69,7 +79,17 @@ test("a company pairs its office computer, and an invoice put in a folder is pos
   const folders = kinds.find((one) => one.kind === "folders")!;
   expect([tally.status, folders.status]).toEqual(["not_connected", "not_connected"]);
 
-  // An agent that waits for files in the folder, reads each one and posts it in Tally after a person said yes.
+  // The company's rule: an entry in the books above ₹10,000 waits for a person. An admin sets the amount.
+  await page.goto("/#/settings?section=rules");
+  await page.getByRole("button", { name: `Edit the rule “${AMOUNT_RULE}”` }).click();
+  const editor = page.getByRole("dialog", { name: "Edit approval rule" });
+  await editor.getByLabel(/^Only above this amount, in rupees/).fill("10000");
+  await editor.getByRole("button", { name: "Save rule" }).click();
+  await expect(editor).toBeHidden();
+  await expect(page.getByText("Entries in the books, Payments above ₹10,000")).toBeVisible();
+
+  // An agent that waits for files in the folder, reads each one and posts it in Tally. Nothing in its workflow
+  // asks for a person: the rule does, when the agent is about to post.
   const company = await (await request.get(api("/company"), { headers })).json();
   const node = (id: string, kind: string, title: string, x: number, config: Record<string, string>) => ({
     id,
@@ -95,13 +115,11 @@ test("a company pairs its office computer, and an invoice put in a folder is pos
         nodes: [
           node("start", "trigger", "New file in folder", 0, { source: "New file in folder", detail: "Invoices" }),
           node("read", "action", "Read the invoice", 320, { tool: folders.id, instruction: "" }),
-          node("ask", "approval", "Approve the posting", 640, { approver: "Finance head", timeout: "Keep waiting" }),
-          node("post", "action", "Post the voucher in Tally", 960, { tool: tally.id, instruction: "" }),
+          node("post", "action", "Post the voucher in Tally", 640, { tool: tally.id, instruction: "" }),
         ],
         edges: [
           { id: "e1", source: "start", target: "read", sourceHandle: null },
-          { id: "e2", source: "read", target: "ask", sourceHandle: null },
-          { id: "e3", source: "ask", target: "post", sourceHandle: null },
+          { id: "e2", source: "read", target: "post", sourceHandle: null },
         ],
       },
     },
@@ -148,12 +166,17 @@ test("a company pairs its office computer, and an invoice put in a folder is pos
   const drawer = page.getByRole("dialog", { name: new RegExp(bill.file.name) });
   await expect(drawer.getByText("Task created by a file in the folder “Invoices” on OFFICE-PC")).toBeVisible();
 
-  // The agent read the invoice and asks before it posts. Nothing is in Tally yet.
+  // The agent read the invoice and was stopped when it went to post: the request says what it wants to do
+  // and which rule stopped it. Nothing is in Tally yet.
   const approval = drawer.getByRole("region", { name: "Approval request" });
   await expect(approval).toBeVisible(RUN);
+  await expect(approval.getByText("Post a Purchase voucher of ₹11,800 for Sharma Traders in Tally")).toBeVisible();
+  await expect(approval.getByText(`Rule “${AMOUNT_RULE}”: the amount, ₹11,800, is above ₹10,000.`)).toBeVisible();
+  await expect(approval.getByText("A manager, admin or owner decides.")).toBeVisible();
   await expect(drawer.getByText(`Opened “${bill.file.name}” and read invoice ${bill.number}.`).first()).toBeVisible();
   expect(await vouchers(request, bill.number)).toEqual([]);
 
+  await approval.getByRole("textbox").fill("Matches the purchase order");
   await approval.getByRole("button", { name: "Approve" }).click();
 
   // Approved: one purchase voucher, for the invoice's total, and the task says which.
@@ -170,8 +193,24 @@ test("a company pairs its office computer, and an invoice put in a folder is pos
   ]);
   expect(posted[0]!.narration).toContain(`Invoice ${bill.number} from Sharma Traders [Opsdesk `);
 
-  // The person removes the computer: Tally reads not connected again.
+  // The decision is in the audit log with what the person was shown, and the log is as it was written.
   await drawer.getByRole("button", { name: "Close task details" }).click();
+  await page.goto("/#/settings?section=audit");
+  await page.getByLabel("Kind of action").selectOption({ label: "Approvals" });
+  await page.getByLabel("Search the audit log").fill(bill.file.name);
+  const decided = page
+    .getByRole("row")
+    .filter({ hasText: "Meera Kulkarni" })
+    .filter({ hasText: /approved/i })
+    .first();
+  await expect(decided).toBeVisible(RUN);
+  await decided.getByRole("button", { name: /^Details of entry/ }).click();
+  await expect(page.getByText(/"comment": "Matches the purchase order"/)).toBeVisible();
+  await expect(page.getByText(/Post a Purchase voucher of ₹11,800 for Sharma Traders in Tally/).first()).toBeVisible();
+  await page.getByRole("button", { name: "Check the log" }).click();
+  await expect(page.getByText(/^All \d+\sentries are as they were written\.$/)).toBeVisible(RUN);
+
+  // The person removes the computer: Tally reads not connected again.
   await page.goto("/#/settings?section=integrations");
   await office.getByRole("button", { name: "Remove computer" }).click();
   await page.getByRole("dialog", { name: "Remove OFFICE-PC?" }).getByRole("button", { name: "Remove computer" }).click();

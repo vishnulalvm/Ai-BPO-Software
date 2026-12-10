@@ -76,6 +76,7 @@ Roles: **owner** (everything, including billing and deleting the company), **adm
 | `just migration "<what changed>"` | Write a migration from model changes. Review it before committing |
 | `just seed`      | Load the demo company. `--reset` deletes it first; `--owner <email>` gives that sign-in access |
 | `just seed-export` | Rewrite the API's seed file from `apps/web/src/data`       |
+| `just plan`      | Show every company's plan and what it used this month. `just plan northstar --actions 2000 --at-limit stop --name Starter` sets one |
 | `just contracts` | Regenerate the web app's API types (`packages/contracts`) after changing an endpoint or schema |
 | `just lint`      | ESLint, Prettier and Ruff checks                             |
 | `just fmt`       | Format every file                                            |
@@ -198,6 +199,17 @@ Before an agent changes anything outside Opsdesk (posts a voucher, sends an emai
 
 Every saved action is written to an audit log in the same transaction: who did it, when, from which address, and for decisions and changes to rules, roles and agents what was shown or what was before and after. Entries cannot be changed or deleted by the application, and each is sealed together with the one before it. Admins and owners read it under Settings → Audit log, check that nothing was altered, and export it as CSV or JSON. Details and limits: [`docs/roadmap/14-approvals-audit.md`](docs/roadmap/14-approvals-audit.md).
 
+## Usage and plans
+
+Every step an agent does with an AI model, and every answer in a chat, is one **action**. Opsdesk records it with the model, whose account it was called on, the tokens, what it cost at the provider's list price, and which connections the step used. A step that the engine has to begin again is still one action.
+
+- **Settings → Usage and billing** shows a month against the company's plan: the total, each day, and where it went by agent, by model and by connection. An owner downloads the month's model calls as CSV, per day and model, to lay beside the provider's own bill.
+- **A plan** is a name, the actions a month includes, and what happens when they are used up: agents stop until the next month, or go on. Only Opsdesk sets it, with `just plan`; the company reads the change in its activity feed and its audit log. A new company has no limit.
+- **Near the limit** the company is told once at 80% and once at 100%, in the activity feed. Where the plan stops, a task fails at its next step with the reason, a chat answer says it, and every page shows a notice until the month ends or the plan is raised.
+- **Fairness:** one company gets at most two of a worker's four model calls at a time, and eight chat answers at once.
+
+Nothing is charged yet: there is no payment provider, no prices for plans, no invoices. The cost shown is what the AI providers charge, in rupees at a fixed rate, an estimate and not a bill. Details and limits: [`docs/roadmap/15-usage-billing.md`](docs/roadmap/15-usage-billing.md).
+
 ## The office computer: Tally and shared folders
 
 Tally and a company's shared folders are in its office, not on the internet. A small program, Opsdesk Connector (`apps/connector`), runs on one computer there and asks Opsdesk for work over HTTPS. Nothing connects into the office, so no port is opened.
@@ -220,6 +232,7 @@ The Windows program is built by the "Connector for Windows" workflow in GitHub A
 - **Agents and tasks:** agents reach Gmail, Google Sheets and Excel when the company connected them, and Tally and shared folders when its office computer is paired. Nothing else outside Opsdesk: no CRM, no other accounting program. Notification and loop steps say "Not run".
 - **Approvals:** the rules are checked on the server and the decision is saved; the run goes on or ends. An approved email is sent and an approved voucher is posted in Tally; nothing is paid. Nobody is told by email or WhatsApp that a request waits.
 - **Integrations:** Gmail, Google Sheets, Excel, Tally and Local folders are real. In the demo company the others (the ERP and the CRM) are labels only.
+- **Usage and billing:** what agents do is counted and a plan's limit is enforced, but nobody is charged. In the demo company the month's usage up to the day it was loaded is sample data: it has no model calls behind it.
 
 ## Roadmap
 

@@ -16,7 +16,7 @@ export default defineConfig({
   },
   // Chromium only: keeps local disk and RAM use low on the 8 GB dev machine.
   projects: [
-    { name: "chromium", use: CHROMIUM, testIgnore: /(engine|providers|connections|office)\.spec\.ts/ },
+    { name: "chromium", use: CHROMIUM, testIgnore: /(engine|providers|connections|office|usage)\.spec\.ts/ },
     // Tasks that agents run make and close approval requests by themselves. They run after the tests that
     // count requests on screen, not next to them.
     { name: "engine", use: CHROMIUM, testMatch: /engine\.spec\.ts/, dependencies: ["chromium"] },
@@ -26,6 +26,8 @@ export default defineConfig({
     { name: "connections", use: CHROMIUM, testMatch: /connections\.spec\.ts/, dependencies: ["providers"] },
     // Pairs an office computer, after which Tally and the local folders read connected: last of all.
     { name: "office", use: CHROMIUM, testMatch: /office\.spec\.ts/, dependencies: ["connections"] },
+    // Puts the company on a plan that stops its agents, which would fail every other test's tasks: after them all.
+    { name: "usage", use: CHROMIUM, testMatch: /usage\.spec\.ts/, dependencies: ["office"] },
   ],
   // Started in this order, each when the one before it is ready.
   webServer: [

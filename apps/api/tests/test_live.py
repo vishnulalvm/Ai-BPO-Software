@@ -338,7 +338,10 @@ async def test_the_relay_comes_back_after_losing_its_connection(
         wake.clear()
         async with admin_db.session() as session:
             killed = await session.scalars(
-                sa.text("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = :name"),
+                sa.text(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                    "WHERE application_name = :name AND datname = current_database()"
+                ),
                 {"name": RELAY_NAME},
             )
             assert list(killed) == [True]

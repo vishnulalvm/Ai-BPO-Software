@@ -2,6 +2,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
+from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -119,6 +120,17 @@ class AgentChange:
     workflow: Workflow | None
 
 
+def agent_facts(agent: Agent) -> dict[str, Any]:
+    """The settings of an agent that decide what it may do, as the audit log compares them."""
+    return {
+        "name": agent.name,
+        "provider": agent.provider.value,
+        "approvalPolicy": agent.approval_policy.value,
+        "enabled": agent.enabled,
+        "paused": agent.paused,
+    }
+
+
 class AgentService:
     """Adding and editing agents. Callers have checked ``agents.edit``."""
 
@@ -206,6 +218,7 @@ class AgentService:
         sent, who = data.model_fields_set, self.journal.who
         messages: list[str] = []
         could_work = agent.enabled and not agent.paused
+        before = agent_facts(agent)
 
         if data.name is not None and data.name != agent.name:
             await self._check_name(data.name, except_id=agent.id)
@@ -234,12 +247,23 @@ class AgentService:
         if data.workflow is not None:
             workflow = await self._save_workflow(agent, data.workflow)
             messages.append(f"{who} saved version {workflow.version} of {agent.name}'s workflow")
-        if not messages and sent - {"version", "enabled", "paused", "workflow"}:
+        after = agent_facts(agent)
+        changes = {
+            name: {"before": before[name], "after": value} for name, value in after.items() if before[name] != value
+        }
+        # A change of how much the agent may do by itself is always said in words, whatever else was saved.
+        if (not messages or "approvalPolicy" in changes) and sent - {"version", "enabled", "paused", "workflow"}:
             messages.append(f"{who} changed {agent.name}'s settings")
 
-        for message in messages:
+        for number, message in enumerate(messages):
             await self.journal.record(
-                ActivityType.AGENT, message, topic="agent.updated", entity_id=agent.id, agent_id=agent.id
+                ActivityType.AGENT,
+                message,
+                topic="agent.updated",
+                entity_id=agent.id,
+                agent_id=agent.id,
+                # For the audit log: what the agent's settings were and are. With the last line of this save.
+                data=(changes or None) if number == len(messages) - 1 else None,
             )
         if agent.enabled and not agent.paused and not could_work:
             # Tasks that were queued while the agent could not work start now.

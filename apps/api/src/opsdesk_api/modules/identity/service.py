@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import Any
 from uuid import UUID
 
 import structlog
@@ -152,8 +153,11 @@ class MemberService:
         if membership.role is Role.OWNER and role is not Role.OWNER:
             await self._keep_an_owner(context.company_id, user_id)
         if membership.role is not role:
+            change = {"member": user.email, "before": membership.role.value, "after": role.value}
             membership.role = role
-            await self._note(context, f"made {user.name or user.email} {a_role(role)}", "member.updated", user.id)
+            await self._note(
+                context, f"made {user.name or user.email} {a_role(role)}", "member.updated", user.id, change
+            )
         await self.session.flush()
         return membership, user
 
@@ -164,7 +168,9 @@ class MemberService:
             await self._keep_an_owner(context.company_id, user_id)
         left = user_id == context.user.id
         message = "left the company" if left else f"removed {user.name or user.email} from the company"
-        await self._note(context, message, "member.removed", user.id)
+        await self._note(
+            context, message, "member.removed", user.id, {"member": user.email, "role": membership.role.value}
+        )
         await self.session.delete(membership)
         await self.session.flush()
 
@@ -183,8 +189,14 @@ class MemberService:
             invitation.invited_by = context.user.id
             await self.session.flush()
             return invitation
-        # The address stays out of the feed, which every member reads. The invitation itself records it.
-        await self._note(context, f"invited someone as {a_role(role)}", "invitation.created")
+        # The address stays out of the feed, which every member reads. The invitation itself records it, and
+        # so does the audit log, which admins and owners read.
+        await self._note(
+            context,
+            f"invited someone as {a_role(role)}",
+            "invitation.created",
+            data={"email": email, "role": role.value},
+        )
         return await self.members.add(
             Invitation(
                 company_id=context.company_id,
@@ -203,10 +215,19 @@ class MemberService:
         emit(self.session, context.company_id, "invitation.revoked", id=str(invitation.id), actor=str(context.user.id))
         await self.members.delete(invitation)
 
-    async def _note(self, context: CompanyContext, message: str, topic: str, entity_id: UUID | None = None) -> None:
+    async def _note(
+        self,
+        context: CompanyContext,
+        message: str,
+        topic: str,
+        entity_id: UUID | None = None,
+        data: dict[str, Any] | None = None,
+    ) -> None:
         """A line in the company's activity feed: who changed the team, and how."""
         journal = Journal(self.session, context)
-        await journal.record(ActivityType.SYSTEM, f"{journal.who} {message}", topic=topic, entity_id=entity_id)
+        await journal.record(
+            ActivityType.SYSTEM, f"{journal.who} {message}", topic=topic, entity_id=entity_id, data=data
+        )
 
     async def _editable(
         self, context: CompanyContext, user_id: UUID, *, allow_self: bool = False

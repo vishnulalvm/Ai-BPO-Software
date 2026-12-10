@@ -4,6 +4,7 @@ from opsdesk_api.modules.activity.router import router as activity_router
 from opsdesk_api.modules.agents.router import router as agents_router
 from opsdesk_api.modules.ai.router import router as ai_router
 from opsdesk_api.modules.approvals.router import router as approvals_router
+from opsdesk_api.modules.audit.router import router as audit_router
 from opsdesk_api.modules.chats.router import router as chats_router
 from opsdesk_api.modules.companies.router import router as companies_router
 from opsdesk_api.modules.devices.connector_router import router as connector_router
@@ -26,6 +27,7 @@ router.include_router(agents_router)
 router.include_router(tasks_router)
 router.include_router(approvals_router)
 router.include_router(activity_router)
+router.include_router(audit_router)
 router.include_router(integrations_router)
 router.include_router(devices_router)
 router.include_router(connector_router)

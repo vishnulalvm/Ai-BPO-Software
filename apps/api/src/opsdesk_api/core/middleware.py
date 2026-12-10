@@ -6,6 +6,8 @@ Written as pure ASGI middleware (not BaseHTTPMiddleware) so streaming responses 
 import re
 import time
 import uuid
+from contextvars import ContextVar
+from dataclasses import dataclass
 
 import structlog
 from starlette.datastructures import MutableHeaders
@@ -27,6 +29,27 @@ def _incoming_id(scope: Scope) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class Origin:
+    """Where a request came from, for the audit log. Both are what the caller says about itself."""
+
+    ip: str | None = None
+    user_agent: str | None = None
+
+
+# The request that is being answered. Outside a request (the worker, the seed) there is none.
+ORIGIN: ContextVar[Origin] = ContextVar("origin", default=Origin())  # noqa: B039 (frozen: safe to share)
+
+
+def _origin(scope: Scope) -> Origin:
+    headers = dict(scope.get("headers") or [])
+    # Behind the load balancer the connection comes from the balancer. The first address it names is the caller's.
+    forwarded = headers.get(b"x-forwarded-for", b"").decode("latin-1").split(",")[0].strip()
+    client = scope.get("client")
+    agent = headers.get(b"user-agent", b"").decode("latin-1").strip()
+    return Origin((forwarded or (client[0] if client else ""))[:64] or None, agent[:300] or None)
+
+
 class RequestContextMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -40,6 +63,7 @@ class RequestContextMiddleware:
         scope.setdefault("state", {})["request_id"] = request_id
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(request_id=request_id)
+        ORIGIN.set(_origin(scope))
 
         started = time.perf_counter()
         status = 500

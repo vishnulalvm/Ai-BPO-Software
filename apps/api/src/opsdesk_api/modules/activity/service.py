@@ -1,3 +1,4 @@
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -6,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from opsdesk_api.core.db import utcnow
 from opsdesk_api.core.ids import uuid7
 from opsdesk_api.modules.agents.models import Agent
+from opsdesk_api.modules.audit import service as audit
 from opsdesk_api.modules.identity.context import Acting, CompanyContext
 from opsdesk_api.modules.system.outbox import emit
 from opsdesk_api.modules.tasks.enums import EventTone
@@ -18,10 +20,11 @@ from .schemas import ActivityEventOut
 class Journal:
     """What every saved action leaves behind, in the action's own transaction.
 
-    A line in the company's activity feed (for people) and outbox events (for live updates and the
-    workflow engine): one that names what changed (``topic``, ``entity_id``) and one with the line itself.
-    Services call ``record`` once per action, so neither can be forgotten or disagree. An action that
-    changes a second thing (a decision also moves the task on) names it with ``also``.
+    A line in the company's activity feed (for people), an entry in its audit log (for whoever must answer
+    later for what was done) and outbox events (for live updates and the workflow engine): one that names
+    what changed (``topic``, ``entity_id``) and one with the line itself. Services call ``record`` once per
+    action, so none of them can be forgotten or disagree. An action that changes a second thing (a decision
+    also moves the task on) names it with ``also``.
     """
 
     def __init__(self, session: AsyncSession, context: Acting) -> None:
@@ -62,9 +65,24 @@ class Journal:
         outcome: EventTone = EventTone.INFO,
         agent_id: UUID | None = None,
         task_id: UUID | None = None,
+        data: dict[str, Any] | None = None,
     ) -> None:
+        """``data``: for the audit log only. What the person was shown when they decided, or what a
+        setting was before and is now. Never a secret: the log is read and exported."""
         company_id = self.context.company_id
         now = utcnow()
+        audit.write(
+            self.session,
+            self.context,
+            topic,
+            message,
+            outcome=outcome.value,
+            entity_id=entity_id,
+            task_id=task_id,
+            agent_id=agent_id,
+            data=data,
+            at=now,
+        )
         line = ActivityEvent(
             id=uuid7(),
             company_id=company_id,

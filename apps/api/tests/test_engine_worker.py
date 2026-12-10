@@ -181,8 +181,9 @@ async def test_a_dispatcher_that_loses_its_connection_listens_again(
     working = asyncio.create_task(dispatcher_for(temporal, app_db, dsn).run())
 
     async def listeners(end: bool = False) -> int:
-        ended = "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = :name"
-        there = "SELECT pid FROM pg_stat_activity WHERE application_name = :name"
+        # This database only: a dev server on the same machine has listeners of the same name.
+        mine = "FROM pg_stat_activity WHERE application_name = :name AND datname = current_database()"
+        ended, there = f"SELECT pg_terminate_backend(pid) {mine}", f"SELECT pid {mine}"
         async with admin_db.session() as session:
             return len((await session.execute(sa.text(ended if end else there), {"name": LISTENER_NAME})).all())
 

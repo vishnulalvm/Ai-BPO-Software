@@ -11,7 +11,7 @@ from pydantic.alias_generators import to_camel
 
 from opsdesk_api.modules.activity.enums import ActivityType
 from opsdesk_api.modules.agents.enums import ApprovalPolicy, ModelProvider
-from opsdesk_api.modules.approvals.enums import ApprovalStatus
+from opsdesk_api.modules.approvals.enums import ActionKind, ApprovalStatus, Approver, PartyMatch
 from opsdesk_api.modules.companies.enums import BillingMode
 from opsdesk_api.modules.integrations.enums import IntegrationKind, IntegrationStatus
 from opsdesk_api.modules.tasks.enums import EventTone, Priority, StepState, TaskStatus
@@ -49,6 +49,11 @@ class SeedApprovalRule(SeedModel):
     detail: str
     enabled: bool
     threshold: int | None = None  # rupees
+    actions: list[ActionKind] = []
+    parties: PartyMatch = PartyMatch.ANY
+    party_names: list[str] = []
+    approver: Approver = Approver.MANAGER
+    approvals_needed: int = 1
 
 
 class SeedSettings(SeedModel):

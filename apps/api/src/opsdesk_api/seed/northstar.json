@@ -57,28 +57,58 @@
     "approvalRules": [
       {
         "id": "rule-amount",
-        "label": "Payments and postings above a set amount",
-        "detail": "Any accounting entry, payment or purchase order above this value waits for a person.",
+        "label": "Entries and payments above an amount",
+        "detail": "An entry in the books or a payment above this amount waits for a person.",
         "enabled": true,
-        "threshold": 100000
+        "actions": [
+          "posting",
+          "payment"
+        ],
+        "threshold": 100000,
+        "parties": "any",
+        "partyNames": [],
+        "approver": "manager",
+        "approvalsNeeded": 1
       },
       {
         "id": "rule-new-vendor",
-        "label": "First transaction with a new vendor",
-        "detail": "The first invoice or purchase order for a vendor that is not in the vendor master.",
-        "enabled": true
+        "label": "First time with a vendor or customer",
+        "detail": "An entry or payment for a party that Opsdesk has done nothing with before.",
+        "enabled": true,
+        "actions": [
+          "posting",
+          "payment"
+        ],
+        "parties": "new",
+        "partyNames": [],
+        "approver": "manager",
+        "approvalsNeeded": 1
       },
       {
         "id": "rule-external-email",
-        "label": "Emails sent to customers",
-        "detail": "Agents draft replies. A person reviews them before they are sent.",
-        "enabled": false
+        "label": "Emails that are sent",
+        "detail": "The agent writes the email. A person reads it before it goes out.",
+        "enabled": true,
+        "actions": [
+          "email"
+        ],
+        "parties": "any",
+        "partyNames": [],
+        "approver": "manager",
+        "approvalsNeeded": 1
       },
       {
-        "id": "rule-hr",
-        "label": "Leave and attendance changes",
-        "detail": "Leave approvals and manual attendance corrections.",
-        "enabled": true
+        "id": "rule-sheet",
+        "label": "Changes to a spreadsheet",
+        "detail": "Rows an agent adds and cells it changes in Google Sheets or Excel.",
+        "enabled": false,
+        "actions": [
+          "sheet"
+        ],
+        "parties": "any",
+        "partyNames": [],
+        "approver": "manager",
+        "approvalsNeeded": 1
       }
     ],
     "notifications": {

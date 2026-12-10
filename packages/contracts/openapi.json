@@ -1,6 +1,19 @@
 {
   "components": {
     "schemas": {
+      "ActionKind": {
+        "description": "What an agent is about to do outside Opsdesk. The approval rules are written in these.",
+        "enum": [
+          "posting",
+          "payment",
+          "email",
+          "sheet",
+          "file",
+          "other"
+        ],
+        "title": "ActionKind",
+        "type": "string"
+      },
       "ActivityEventOut": {
         "properties": {
           "agentId": {
@@ -546,6 +559,9 @@
             ],
             "title": "Amountminor"
           },
+          "approver": {
+            "$ref": "#/components/schemas/Approver"
+          },
           "comment": {
             "anyOf": [
               {
@@ -556,6 +572,17 @@
               }
             ],
             "title": "Comment"
+          },
+          "counterparty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counterparty"
           },
           "decidedAt": {
             "anyOf": [
@@ -581,14 +608,54 @@
             ],
             "title": "Decidedby"
           },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionOut"
+            },
+            "title": "Decisions",
+            "type": "array"
+          },
+          "escalatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escalatedat"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActionKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "needed": {
+            "title": "Needed",
+            "type": "integer"
+          },
           "reason": {
             "title": "Reason",
             "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
           },
           "ref": {
             "title": "Ref",
@@ -615,6 +682,13 @@
           "agentId",
           "action",
           "reason",
+          "reasons",
+          "kind",
+          "counterparty",
+          "approver",
+          "needed",
+          "decisions",
+          "escalatedAt",
           "amountMinor",
           "requestedAt",
           "status",
@@ -634,8 +708,102 @@
         "title": "ApprovalPolicy",
         "type": "string"
       },
+      "ApprovalRuleCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ActionKind"
+            },
+            "maxItems": 10,
+            "title": "Actions",
+            "type": "array"
+          },
+          "approvalsNeeded": {
+            "default": 1,
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Approvalsneeded",
+            "type": "integer"
+          },
+          "approver": {
+            "$ref": "#/components/schemas/Approver",
+            "default": "manager"
+          },
+          "detail": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Detail",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 2,
+            "title": "Label",
+            "type": "string"
+          },
+          "parties": {
+            "$ref": "#/components/schemas/PartyMatch",
+            "default": "any"
+          },
+          "partyNames": {
+            "items": {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Partynames",
+            "type": "array"
+          },
+          "thresholdMinor": {
+            "anyOf": [
+              {
+                "maximum": 1000000000000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thresholdminor"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "label"
+        ],
+        "title": "ApprovalRuleCreate",
+        "type": "object"
+      },
       "ApprovalRuleOut": {
         "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ActionKind"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "approvalsNeeded": {
+            "title": "Approvalsneeded",
+            "type": "integer"
+          },
+          "approver": {
+            "$ref": "#/components/schemas/Approver"
+          },
           "detail": {
             "title": "Detail",
             "type": "string"
@@ -657,6 +825,16 @@
             "title": "Label",
             "type": "string"
           },
+          "parties": {
+            "$ref": "#/components/schemas/PartyMatch"
+          },
+          "partyNames": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Partynames",
+            "type": "array"
+          },
           "thresholdMinor": {
             "anyOf": [
               {
@@ -675,14 +853,72 @@
           "label",
           "detail",
           "enabled",
-          "thresholdMinor"
+          "actions",
+          "thresholdMinor",
+          "parties",
+          "partyNames",
+          "approver",
+          "approvalsNeeded"
         ],
         "title": "ApprovalRuleOut",
         "type": "object"
       },
       "ApprovalRuleUpdate": {
         "additionalProperties": false,
+        "description": "Only the fields sent are changed. ``thresholdMinor: null`` takes the amount out of the rule.",
         "properties": {
+          "actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ActionKind"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions"
+          },
+          "approvalsNeeded": {
+            "anyOf": [
+              {
+                "enum": [
+                  1,
+                  2
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approvalsneeded"
+          },
+          "approver": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Approver"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
           "enabled": {
             "anyOf": [
               {
@@ -698,6 +934,46 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 2,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "parties": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PartyMatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "partyNames": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partynames"
           },
           "thresholdMinor": {
             "anyOf": [
@@ -727,6 +1003,230 @@
         ],
         "title": "ApprovalStatus",
         "type": "string"
+      },
+      "Approver": {
+        "description": "The least role that may decide a request. Whoever is above it may too.",
+        "enum": [
+          "manager",
+          "admin",
+          "owner"
+        ],
+        "title": "Approver",
+        "type": "string"
+      },
+      "AuditActorOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "AuditActorOut",
+        "type": "object"
+      },
+      "AuditCheckOut": {
+        "properties": {
+          "brokenAt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brokenat"
+          },
+          "entries": {
+            "title": "Entries",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "brokenAt"
+        ],
+        "title": "AuditCheckOut",
+        "type": "object"
+      },
+      "AuditEntryOut": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "actorEmail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actoremail"
+          },
+          "actorId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actorid"
+          },
+          "actorKind": {
+            "title": "Actorkind",
+            "type": "string"
+          },
+          "actorName": {
+            "title": "Actorname",
+            "type": "string"
+          },
+          "agentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agentid"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data"
+          },
+          "entityId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entityid"
+          },
+          "hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ip"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seq"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "taskId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taskid"
+          },
+          "userAgent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Useragent"
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "at",
+          "actorKind",
+          "actorId",
+          "actorName",
+          "actorEmail",
+          "action",
+          "summary",
+          "outcome",
+          "entityId",
+          "taskId",
+          "agentId",
+          "data",
+          "ip",
+          "userAgent",
+          "hash"
+        ],
+        "title": "AuditEntryOut",
+        "type": "object"
       },
       "BillingMode": {
         "enum": [
@@ -1226,6 +1726,56 @@
           "decision"
         ],
         "title": "DecisionIn",
+        "type": "object"
+      },
+      "DecisionOut": {
+        "description": "One person's answer to a request.",
+        "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "title": "Decidedat",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "userId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Userid"
+          }
+        },
+        "required": [
+          "userId",
+          "name",
+          "approved",
+          "comment",
+          "decidedAt"
+        ],
+        "title": "DecisionOut",
         "type": "object"
       },
       "DepartmentIn": {
@@ -2129,6 +2679,34 @@
         "title": "Page[ApprovalOut]",
         "type": "object"
       },
+      "Page_AuditEntryOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEntryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "title": "Page[AuditEntryOut]",
+        "type": "object"
+      },
       "Page_TaskOut_": {
         "properties": {
           "items": {
@@ -2176,6 +2754,17 @@
         "title": "PairingCodeOut",
         "type": "object"
       },
+      "PartyMatch": {
+        "description": "Which other side a rule is about: the vendor or customer of an entry, the receiver of an email.",
+        "enum": [
+          "any",
+          "new",
+          "listed",
+          "unlisted"
+        ],
+        "title": "PartyMatch",
+        "type": "string"
+      },
       "Permission": {
         "enum": [
           "tasks.create",
@@ -2188,6 +2777,7 @@
           "integrations.manage",
           "settings.edit",
           "members.manage",
+          "audit.read",
           "billing.manage",
           "company.delete"
         ],
@@ -4683,6 +5273,512 @@
         "summary": "Decide Approval",
         "tags": [
           "approvals"
+        ]
+      }
+    },
+    "/api/v1/audit": {
+      "get": {
+        "description": "The audit log, newest first: who did what, when, and what they saw or changed. Needs `audit.read`.",
+        "operationId": "list_audit_api_v1_audit_get",
+        "parameters": [
+          {
+            "description": "`nextCursor` from the previous page. Omit for the first page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`nextCursor` from the previous page. Omit for the first page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "How many items to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "How many items to return.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only what this person did.",
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only what this person did.",
+              "title": "Actor"
+            }
+          },
+          {
+            "description": "A family of actions (`approval`) or one action (`approval.decided`).",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A family of actions (`approval`) or one action (`approval.decided`).",
+              "title": "Action"
+            }
+          },
+          {
+            "description": "Only what was done to this task.",
+            "in": "query",
+            "name": "taskId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only what was done to this task.",
+              "title": "Taskid"
+            }
+          },
+          {
+            "description": "From this moment on.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "From this moment on.",
+              "title": "From"
+            }
+          },
+          {
+            "description": "Before this moment.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Before this moment.",
+              "title": "To"
+            }
+          },
+          {
+            "description": "Words of the summary or of the person.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Words of the summary or of the person.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AuditEntryOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Audit",
+        "tags": [
+          "audit"
+        ]
+      }
+    },
+    "/api/v1/audit/actors": {
+      "get": {
+        "description": "The people who appear in the log, for a filter.",
+        "operationId": "list_audit_actors_api_v1_audit_actors_get",
+        "parameters": [
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AuditActorOut"
+                  },
+                  "title": "Response List Audit Actors Api V1 Audit Actors Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Audit Actors",
+        "tags": [
+          "audit"
+        ]
+      }
+    },
+    "/api/v1/audit/check": {
+      "get": {
+        "description": "Go through the whole log and say whether every entry is as it was written.\n\nEach entry carries a hash of itself and of the entry before it. An entry that was changed, or taken\nout, breaks the chain from there on.",
+        "operationId": "check_audit_api_v1_audit_check_get",
+        "parameters": [
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditCheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Check Audit",
+        "tags": [
+          "audit"
+        ]
+      }
+    },
+    "/api/v1/audit/export": {
+      "get": {
+        "description": "The chosen entries as a file, newest first, 50,000 at most. Exporting is itself written to the log.",
+        "operationId": "export_audit_api_v1_audit_export_get",
+        "parameters": [
+          {
+            "description": "`csv` for a spreadsheet, `json` (one entry per line) for a program.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "csv",
+              "description": "`csv` for a spreadsheet, `json` (one entry per line) for a program.",
+              "enum": [
+                "csv",
+                "json"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only what this person did.",
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only what this person did.",
+              "title": "Actor"
+            }
+          },
+          {
+            "description": "A family of actions (`approval`) or one action (`approval.decided`).",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A family of actions (`approval`) or one action (`approval.decided`).",
+              "title": "Action"
+            }
+          },
+          {
+            "description": "Only what was done to this task.",
+            "in": "query",
+            "name": "taskId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only what was done to this task.",
+              "title": "Taskid"
+            }
+          },
+          {
+            "description": "From this moment on.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "From this moment on.",
+              "title": "From"
+            }
+          },
+          {
+            "description": "Before this moment.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Before this moment.",
+              "title": "To"
+            }
+          },
+          {
+            "description": "Words of the summary or of the person.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Words of the summary or of the person.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export Audit",
+        "tags": [
+          "audit"
         ]
       }
     },
@@ -7543,6 +8639,173 @@
           }
         ],
         "summary": "Update Settings",
+        "tags": [
+          "companies"
+        ]
+      }
+    },
+    "/api/v1/settings/approval-rules": {
+      "post": {
+        "description": "Add an approval rule of the company's own. Answers with the settings as they now are.\n\n409 `stale-version` when someone saved an edit of the settings after `version` was read.",
+        "operationId": "add_approval_rule_api_v1_settings_approval_rules_post",
+        "parameters": [
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          },
+          {
+            "description": "A value you make up, unique to this action (a UUID). Send the same one when you retry.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "minLength": 8,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A value you make up, unique to this action (a UUID). Send the same one when you retry.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalRuleCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add Approval Rule",
+        "tags": [
+          "companies"
+        ]
+      }
+    },
+    "/api/v1/settings/approval-rules/{rule_id}": {
+      "delete": {
+        "description": "Remove an approval rule. Requests it made stay as they are. Answers with the settings as they now are.",
+        "operationId": "remove_approval_rule_api_v1_settings_approval_rules__rule_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Rule Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The settings' version, as for every edit of them.",
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "description": "The settings' version, as for every edit of them.",
+              "title": "Version",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Approval Rule",
         "tags": [
           "companies"
         ]

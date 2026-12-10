@@ -26,6 +26,7 @@ from opsdesk_api.models import (
     Agent,
     AgentTool,
     Approval,
+    ApprovalDecision,
     ApprovalRule,
     Company,
     CompanySettings,
@@ -41,6 +42,7 @@ from opsdesk_api.models import (
 )
 from opsdesk_api.modules.approvals.enums import ApprovalStatus
 from opsdesk_api.modules.companies.repository import CompanyRepository
+from opsdesk_api.modules.companies.schemas import NotificationSettings
 from opsdesk_api.modules.identity.enums import Role
 from opsdesk_api.modules.identity.repository import UserRepository
 from opsdesk_api.modules.tasks.enums import TERMINAL_STATUSES, TaskStatus
@@ -209,7 +211,7 @@ class _Loader:
         settings = CompanySettings(
             company_id=cid,
             status_labels={status.value: label for status, label in seed.settings.status_labels.items()},
-            notifications=seed.settings.notifications,
+            notifications=NotificationSettings.model_validate(seed.settings.notifications).model_dump(),
             default_provider=seed.settings.default_provider,
             enabled_providers={provider.value: on for provider, on in seed.settings.enabled_providers.items()},
             billing_mode=seed.settings.billing_mode,
@@ -223,6 +225,11 @@ class _Loader:
                 detail=rule.detail,
                 enabled=rule.enabled,
                 threshold_minor=None if rule.threshold is None else rule.threshold * PAISE_PER_RUPEE,
+                actions=[kind.value for kind in rule.actions],
+                parties=rule.parties,
+                party_names=rule.party_names,
+                approver=rule.approver,
+                approvals_needed=rule.approvals_needed,
                 sort_order=i,
             )
             for i, rule in enumerate(seed.settings.approval_rules)
@@ -294,12 +301,25 @@ class _Loader:
                 agent_id=agents[a.agent_id].id,
                 action=a.action,
                 reason=a.reason,
+                reasons=[a.reason],
                 amount_minor=None if a.amount is None else a.amount * PAISE_PER_RUPEE,
                 status=a.status,
                 requested_at=self.at(a.requested_at),
                 decided_at=self.maybe_at(a.decided_at),
                 decided_by=None if a.decided_at is None else user.id,
                 comment=a.comment,
+                decisions=[]
+                if a.decided_at is None
+                else [
+                    ApprovalDecision(
+                        company_id=cid,
+                        user_id=user.id,
+                        name=user.name or user.email,
+                        approved=a.status is ApprovalStatus.APPROVED,
+                        comment=a.comment,
+                        decided_at=self.at(a.decided_at),
+                    )
+                ],
             )
             for a in seed.approvals
         ]

@@ -54,14 +54,34 @@ async def test_settings_carry_labels_rules_and_limits(demo: Member) -> None:
     rules = {rule["key"]: rule for rule in settings["approvalRules"]}
     assert len(rules) == 4
     assert rules["amount"]["thresholdMinor"] == 1_00_00_000  # ₹1,00,000 in paise
-    assert rules["hr"]["thresholdMinor"] is None
+    assert rules["sheet"]["thresholdMinor"] is None
+    assert rules["amount"] | {"id": ""} == {
+        "id": "",
+        "key": "amount",
+        "label": "Entries and payments above an amount",
+        "detail": "An entry in the books or a payment above this amount waits for a person.",
+        "enabled": True,
+        "actions": ["posting", "payment"],
+        "thresholdMinor": 1_00_00_000,
+        "parties": "any",
+        "partyNames": [],
+        "approver": "manager",
+        "approvalsNeeded": 1,
+    }
+    assert (rules["new-vendor"]["parties"], rules["sheet"]["enabled"]) == ("new", False)
 
 
 async def test_a_new_company_reads_as_empty_not_as_an_error(acme: Member) -> None:
     settings = await acme.get("/settings")
     assert settings["statusLabels"]["queued"] == "Queued"
     assert settings["enabledProviders"] == {"claude": True, "openai": False, "gemini": False}
-    assert settings["approvalRules"] == []
+    # A company starts with the rules most companies want.
+    assert [(rule["key"], rule["enabled"]) for rule in settings["approvalRules"]] == [
+        ("amount", True),
+        ("new-vendor", True),
+        ("external-email", True),
+        ("sheet", False),
+    ]
     assert settings["monthlyActionLimit"] is None
 
     assert (await acme.get("/company"))["departments"] == []

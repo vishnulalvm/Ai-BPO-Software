@@ -120,7 +120,7 @@ async def test_company_user_and_settings(session: AsyncSession, seeded: SeedResu
     assert settings.monthly_action_limit == 10_000
 
     rules = (await session.scalars(sa.select(ApprovalRule).order_by(ApprovalRule.sort_order))).all()
-    assert [rule.key for rule in rules] == ["amount", "new-vendor", "external-email", "hr"]
+    assert [rule.key for rule in rules] == ["amount", "new-vendor", "external-email", "sheet"]
     assert rules[0].threshold_minor == 10_000_000  # ₹1,00,000 in paise
     assert rules[1].threshold_minor is None
 

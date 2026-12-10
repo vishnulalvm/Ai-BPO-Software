@@ -170,6 +170,89 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Audit
+         * @description The audit log, newest first: who did what, when, and what they saw or changed. Needs `audit.read`.
+         */
+        get: operations["list_audit_api_v1_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit/actors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Audit Actors
+         * @description The people who appear in the log, for a filter.
+         */
+        get: operations["list_audit_actors_api_v1_audit_actors_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check Audit
+         * @description Go through the whole log and say whether every entry is as it was written.
+         *
+         *     Each entry carries a hash of itself and of the entry before it. An entry that was changed, or taken
+         *     out, breaks the chain from there on.
+         */
+        get: operations["check_audit_api_v1_audit_check_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Audit
+         * @description The chosen entries as a file, newest first, 50,000 at most. Exporting is itself written to the log.
+         */
+        get: operations["export_audit_api_v1_audit_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chats": {
         parameters: {
             query?: never;
@@ -867,6 +950,48 @@ export interface paths {
         patch: operations["update_settings_api_v1_settings_patch"];
         trace?: never;
     };
+    "/api/v1/settings/approval-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Approval Rule
+         * @description Add an approval rule of the company's own. Answers with the settings as they now are.
+         *
+         *     409 `stale-version` when someone saved an edit of the settings after `version` was read.
+         */
+        post: operations["add_approval_rule_api_v1_settings_approval_rules_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/approval-rules/{rule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Approval Rule
+         * @description Remove an approval rule. Requests it made stay as they are. Answers with the settings as they now are.
+         */
+        delete: operations["remove_approval_rule_api_v1_settings_approval_rules__rule_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stream": {
         parameters: {
             query?: never;
@@ -1112,6 +1237,12 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * ActionKind
+         * @description What an agent is about to do outside Opsdesk. The approval rules are written in these.
+         * @enum {string}
+         */
+        ActionKind: "posting" | "payment" | "email" | "sheet" | "file" | "other";
         /** ActivityEventOut */
         ActivityEventOut: {
             /** Agentid */
@@ -1282,19 +1413,31 @@ export interface components {
             agentId: string;
             /** Amountminor */
             amountMinor: number | null;
+            approver: components["schemas"]["Approver"];
             /** Comment */
             comment: string | null;
+            /** Counterparty */
+            counterparty: string | null;
             /** Decidedat */
             decidedAt: string | null;
             /** Decidedby */
             decidedBy: string | null;
+            /** Decisions */
+            decisions: components["schemas"]["DecisionOut"][];
+            /** Escalatedat */
+            escalatedAt: string | null;
             /**
              * Id
              * Format: uuid
              */
             id: string;
+            kind: components["schemas"]["ActionKind"] | null;
+            /** Needed */
+            needed: number;
             /** Reason */
             reason: string;
+            /** Reasons */
+            reasons: string[];
             /** Ref */
             ref: string;
             /**
@@ -1314,8 +1457,46 @@ export interface components {
          * @enum {string}
          */
         ApprovalPolicy: "always" | "selected" | "autonomous";
+        /** ApprovalRuleCreate */
+        ApprovalRuleCreate: {
+            /** Actions */
+            actions?: components["schemas"]["ActionKind"][];
+            /**
+             * Approvalsneeded
+             * @default 1
+             * @enum {integer}
+             */
+            approvalsNeeded: 1 | 2;
+            /** @default manager */
+            approver: components["schemas"]["Approver"];
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Label */
+            label: string;
+            /** @default any */
+            parties: components["schemas"]["PartyMatch"];
+            /** Partynames */
+            partyNames?: string[];
+            /** Thresholdminor */
+            thresholdMinor?: number | null;
+            /** Version */
+            version: number;
+        };
         /** ApprovalRuleOut */
         ApprovalRuleOut: {
+            /** Actions */
+            actions: components["schemas"]["ActionKind"][];
+            /** Approvalsneeded */
+            approvalsNeeded: number;
+            approver: components["schemas"]["Approver"];
             /** Detail */
             detail: string;
             /** Enabled */
@@ -1329,11 +1510,24 @@ export interface components {
             key: string;
             /** Label */
             label: string;
+            parties: components["schemas"]["PartyMatch"];
+            /** Partynames */
+            partyNames: string[];
             /** Thresholdminor */
             thresholdMinor: number | null;
         };
-        /** ApprovalRuleUpdate */
+        /**
+         * ApprovalRuleUpdate
+         * @description Only the fields sent are changed. ``thresholdMinor: null`` takes the amount out of the rule.
+         */
         ApprovalRuleUpdate: {
+            /** Actions */
+            actions?: components["schemas"]["ActionKind"][] | null;
+            /** Approvalsneeded */
+            approvalsNeeded?: (1 | 2) | null;
+            approver?: components["schemas"]["Approver"] | null;
+            /** Detail */
+            detail?: string | null;
             /** Enabled */
             enabled?: boolean | null;
             /**
@@ -1341,6 +1535,11 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Label */
+            label?: string | null;
+            parties?: components["schemas"]["PartyMatch"] | null;
+            /** Partynames */
+            partyNames?: string[] | null;
             /** Thresholdminor */
             thresholdMinor?: number | null;
         };
@@ -1349,6 +1548,74 @@ export interface components {
          * @enum {string}
          */
         ApprovalStatus: "pending" | "approved" | "rejected";
+        /**
+         * Approver
+         * @description The least role that may decide a request. Whoever is above it may too.
+         * @enum {string}
+         */
+        Approver: "manager" | "admin" | "owner";
+        /** AuditActorOut */
+        AuditActorOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** AuditCheckOut */
+        AuditCheckOut: {
+            /** Brokenat */
+            brokenAt: number | null;
+            /** Entries */
+            entries: number;
+        };
+        /** AuditEntryOut */
+        AuditEntryOut: {
+            /** Action */
+            action: string;
+            /** Actoremail */
+            actorEmail: string | null;
+            /** Actorid */
+            actorId: string | null;
+            /** Actorkind */
+            actorKind: string;
+            /** Actorname */
+            actorName: string;
+            /** Agentid */
+            agentId: string | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            } | null;
+            /** Entityid */
+            entityId: string | null;
+            /** Hash */
+            hash: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Ip */
+            ip: string | null;
+            /** Outcome */
+            outcome: string;
+            /** Seq */
+            seq: number | null;
+            /** Summary */
+            summary: string;
+            /** Taskid */
+            taskId: string | null;
+            /** Useragent */
+            userAgent: string | null;
+        };
         /**
          * BillingMode
          * @enum {string}
@@ -1546,6 +1813,25 @@ export interface components {
              * @enum {string}
              */
             decision: "approved" | "rejected";
+        };
+        /**
+         * DecisionOut
+         * @description One person's answer to a request.
+         */
+        DecisionOut: {
+            /** Approved */
+            approved: boolean;
+            /** Comment */
+            comment: string | null;
+            /**
+             * Decidedat
+             * Format: date-time
+             */
+            decidedAt: string;
+            /** Name */
+            name: string;
+            /** Userid */
+            userId: string | null;
         };
         /** DepartmentIn */
         DepartmentIn: {
@@ -1900,6 +2186,13 @@ export interface components {
             /** Nextcursor */
             nextCursor: string | null;
         };
+        /** Page[AuditEntryOut] */
+        Page_AuditEntryOut_: {
+            /** Items */
+            items: components["schemas"]["AuditEntryOut"][];
+            /** Nextcursor */
+            nextCursor: string | null;
+        };
         /** Page[TaskOut] */
         Page_TaskOut_: {
             /** Items */
@@ -1918,10 +2211,16 @@ export interface components {
             expiresAt: string;
         };
         /**
+         * PartyMatch
+         * @description Which other side a rule is about: the vendor or customer of an entry, the receiver of an email.
+         * @enum {string}
+         */
+        PartyMatch: "any" | "new" | "listed" | "unlisted";
+        /**
          * Permission
          * @enum {string}
          */
-        Permission: "tasks.create" | "tasks.manage" | "chat.use" | "files.add" | "schedules.manage" | "approvals.decide" | "agents.edit" | "integrations.manage" | "settings.edit" | "members.manage" | "billing.manage" | "company.delete";
+        Permission: "tasks.create" | "tasks.manage" | "chat.use" | "files.add" | "schedules.manage" | "approvals.decide" | "agents.edit" | "integrations.manage" | "settings.edit" | "members.manage" | "audit.read" | "billing.manage" | "company.delete";
         /**
          * Priority
          * @enum {string}
@@ -2868,6 +3167,164 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TaskChangeOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_audit_api_v1_audit_get: {
+        parameters: {
+            query?: {
+                /** @description A family of actions (`approval`) or one action (`approval.decided`). */
+                action?: string | null;
+                /** @description Only what this person did. */
+                actor?: string | null;
+                /** @description `nextCursor` from the previous page. Omit for the first page. */
+                cursor?: string | null;
+                /** @description From this moment on. */
+                from?: string | null;
+                /** @description How many items to return. */
+                limit?: number;
+                /** @description Words of the summary or of the person. */
+                q?: string | null;
+                /** @description Only what was done to this task. */
+                taskId?: string | null;
+                /** @description Before this moment. */
+                to?: string | null;
+            };
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AuditEntryOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_audit_actors_api_v1_audit_actors_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditActorOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_audit_api_v1_audit_check_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditCheckOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_audit_api_v1_audit_export_get: {
+        parameters: {
+            query?: {
+                /** @description A family of actions (`approval`) or one action (`approval.decided`). */
+                action?: string | null;
+                /** @description Only what this person did. */
+                actor?: string | null;
+                /** @description `csv` for a spreadsheet, `json` (one entry per line) for a program. */
+                format?: "csv" | "json";
+                /** @description From this moment on. */
+                from?: string | null;
+                /** @description Words of the summary or of the person. */
+                q?: string | null;
+                /** @description Only what was done to this task. */
+                taskId?: string | null;
+                /** @description Before this moment. */
+                to?: string | null;
+            };
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -4336,6 +4793,81 @@ export interface operations {
                 "application/json": components["schemas"]["SettingsUpdate"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_approval_rule_api_v1_settings_approval_rules_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A value you make up, unique to this action (a UUID). Send the same one when you retry. */
+                "Idempotency-Key"?: string | null;
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalRuleCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_approval_rule_api_v1_settings_approval_rules__rule_id__delete: {
+        parameters: {
+            query: {
+                /** @description The settings' version, as for every edit of them. */
+                version: number;
+            };
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

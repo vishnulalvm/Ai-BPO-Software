@@ -1,8 +1,12 @@
 import type { Approval } from "../types";
 import { ago, daysAgo } from "./clock";
 
+/** A request as the seed file holds it. What the server adds when it loads one (its reference, who decides) is not here. */
+export type SeedApproval = Pick<Approval, "id" | "taskId" | "agentId" | "action" | "reason" | "requestedAt" | "status"> &
+  Partial<Pick<Approval, "amount" | "decidedAt" | "comment">>;
+
 /** Every pending approval points at a task whose status is "waiting_approval". */
-export const approvals: Approval[] = [
+export const approvals: SeedApproval[] = [
   {
     id: "APR-311",
     taskId: "ACC-7836",

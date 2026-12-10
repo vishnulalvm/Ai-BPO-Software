@@ -78,7 +78,10 @@ class Outcome:
     output: str | None = None
     # A message that is sent after approval, written and not yet sent: what the approval request says is
     # waiting. None: there is nothing to approve (no message could be written), and the run goes on.
+    # Also what an action step says when the rules stop something it was about to do.
     ask: str | None = None
+    # With ``ask``: what the request is about and who decides it (``Hold.as_dict`` in ``runtime/gate.py``).
+    gate: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -97,10 +100,13 @@ class Move:
 
 @dataclass(frozen=True)
 class At:
-    """Something to do at one step: ask for approval, remind, give up waiting, record a failure."""
+    """Something to do at one step: ask for approval, remind, pass the request up, give up waiting,
+    record a failure."""
 
     ref: Ref
     node: str
     text: str = ""
+    # Asking at an approval step: who the step says may decide ("manager", "admin", "owner").
+    approver: str = ""
     # Asking for approval: what the step has done so far, to show while the request waits.
     outcome: Outcome | None = None

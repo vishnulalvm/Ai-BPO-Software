@@ -17,7 +17,7 @@ from opsdesk_api.runtime.chat import ChatReply, ChatRequest, Hear, KeyRejectedEr
 from .ai import Mine, assistant, did, says
 from .conftest import Member
 from .engine import running_engine
-from .test_engine_runs import act, agent_named, approvals_of, at, log, new_task, steps
+from .test_engine_runs import act, agent_named, approvals_of, at, careful_agent, log, new_task, steps
 
 pytestmark = pytest.mark.usefixtures("clean_database")
 
@@ -91,7 +91,7 @@ async def test_the_agent_decides_whether_a_person_is_asked(
         return assistant(request)
 
     async with running_engine(app_db, dsn, model=Mine("Post the invoice", careful)) as engine:
-        task_id = await new_task(demo, await agent_named(demo, "Accounts Agent"))
+        task_id = await new_task(demo, await careful_agent(demo))
         if answer == "No":
             task = await engine.until(demo, task_id, "completed")
         else:

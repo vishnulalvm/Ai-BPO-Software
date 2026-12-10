@@ -15,6 +15,7 @@ import sqlalchemy as sa
 from pydantic import Field
 
 from opsdesk_api.core.errors import AppError
+from opsdesk_api.core.money import rupees
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.approvals.enums import ApprovalStatus
 from opsdesk_api.modules.approvals.models import Approval
@@ -25,7 +26,6 @@ from opsdesk_api.modules.tasks.enums import TERMINAL_STATUSES, Priority, TaskSta
 from opsdesk_api.modules.tasks.models import Task
 from opsdesk_api.modules.tasks.service import NewTask, TaskService
 
-from .agent import rupees
 from .files import files_in_reach, listed, named
 from .tools import Args, Reach, Tool
 

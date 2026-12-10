@@ -14,10 +14,12 @@ from typing import Any
 
 from pydantic import Field
 
+from opsdesk_api.modules.approvals.enums import ActionKind
+from opsdesk_api.modules.approvals.rules import Risk
 from opsdesk_api.modules.integrations.calls import ApiError
 from opsdesk_api.modules.integrations.sheets import Book, NotASheetError, Sheets, a1, book_id
 
-from .grids import READ_ROWS, ROWS, added_before, cells, count, digest_of, note, numbered, problem_with
+from .grids import READ_ROWS, ROWS, added_before, cells, count, did_it, digest_of, note, numbered, problem_with
 from .mail import careful
 from .tools import Args, Reach, Tool
 
@@ -156,9 +158,17 @@ def sheet_tools(sheets: Sheets, *, account: str | None, agent: str, in_task: boo
         args: type[Args],
         run: Callable[[Reach, Any, str], Awaitable[str]],
         *,
-        changes_things: bool = False,
+        risk: Callable[[Any], Risk] | None = None,
     ) -> Tool:
-        return Tool(name, description, args, careful("Google Sheets", guarded(run)), changes_things=changes_things)
+        return Tool(
+            name,
+            description,
+            args,
+            careful("Google Sheets", guarded(run)),
+            changes_things=risk is not None,
+            risk=risk,
+            did=did_it,
+        )
 
     tools = [
         tool(
@@ -178,7 +188,9 @@ def sheet_tools(sheets: Sheets, *, account: str | None, agent: str, in_task: boo
                 "first, so every cell goes under the right heading. This changes the company's sheet.",
                 AppendRows,
                 append_rows,
-                changes_things=True,
+                risk=lambda args: Risk(
+                    ActionKind.SHEET, f"Add {count(len(args.rows))} to the tab “{args.tab}” in Google Sheets"
+                ),
             ),
             tool(
                 "update_cells",
@@ -186,7 +198,7 @@ def sheet_tools(sheets: Sheets, *, account: str | None, agent: str, in_task: boo
                 "cells first and change only what the step asks for. This changes the company's sheet.",
                 UpdateCells,
                 update_cells,
-                changes_things=True,
+                risk=lambda args: Risk(ActionKind.SHEET, f"Change the cells {args.range} in Google Sheets"),
             ),
         ]
     return tools

@@ -44,7 +44,13 @@ SEND_RIGHT_AWAY = "Send right away"
 UNIT_SECONDS = {"minutes": 60.0, "hours": 3600.0, "days": 86400.0}
 MAX_DELAY_SECONDS = 365 * 86400.0
 # The builder's choices for an approval nobody answers: what happens, and after how long.
-PATIENCE = {"Remind after 4 hours": ("remind", 4 * 3600.0), "Reject after 1 day": ("reject", 86400.0)}
+PATIENCE = {
+    "Remind after 4 hours": ("remind", 4 * 3600.0),
+    "Pass it up after 1 day": ("escalate", 86400.0),
+    "Reject after 1 day": ("reject", 86400.0),
+}
+# Who an approval step says may decide, as the request stores it. Anything else: whoever may approve.
+APPROVERS = {"An admin or the owner": "admin", "The owner": "owner"}
 
 
 @dataclass(frozen=True)
@@ -69,8 +75,13 @@ class Node:
 
     @property
     def gated(self) -> bool:
-        """Whether a person must say yes before this step is done."""
+        """Whether the workflow itself says that a person must say yes before this step is done. The
+        company's approval rules may ask for one at other steps too: that is decided when the step runs."""
         return self.kind == APPROVAL or (self.kind == MESSAGE and self.config.get("send") == SEND_AFTER_APPROVAL)
+
+    @property
+    def approver(self) -> str:
+        return APPROVERS.get(self.config.get("approver", "").strip(), "manager")
 
 
 @dataclass(frozen=True)
@@ -97,17 +108,13 @@ def wait_of(node: Node) -> float:
 
 
 def patience_of(node: Node) -> tuple[str, float]:
-    """What an approval step does when nobody answers: ("wait", 0), ("remind", seconds) or ("reject", seconds)."""
+    """What an approval step does when nobody answers: ("wait", 0), ("remind", seconds), ("escalate",
+    seconds) or ("reject", seconds)."""
     return PATIENCE.get(node.config.get("timeout", ""), ("wait", 0.0))
 
 
-def compile_plan(graph: Mapping[str, Any] | None, *, supervised: bool = False) -> Plan:
-    """The plan for a graph as the builder stores it: ``{"nodes": [...], "edges": [...]}``.
-
-    ``supervised``: the agent does not work on its own. A message its workflow would send right away then
-    waits for a person like one that is sent after approval: what leaves the company in its name is the
-    agent's approval policy to decide, not one setting of one step.
-    """
+def compile_plan(graph: Mapping[str, Any] | None) -> Plan:
+    """The plan for a graph as the builder stores it: ``{"nodes": [...], "edges": [...]}``."""
     raw = [node for node in (graph or {}).get("nodes", []) if isinstance(node.get("id"), str)]
     # Top to bottom, then left to right, then the order they were drawn in.
     place = {
@@ -134,8 +141,6 @@ def compile_plan(graph: Mapping[str, Any] | None, *, supervised: bool = False) -
         else:
             exits = [sorted({target for targets in ways.values() for target in targets}, key=place.__getitem__)]
         config = {str(key): str(value) for key, value in (node.get("config") or {}).items()}
-        if supervised and kind == MESSAGE and config.get("send") == SEND_RIGHT_AWAY:
-            config["send"] = SEND_AFTER_APPROVAL
         nodes[node_id] = Node(
             node_id, kind, str(node.get("title") or ""), config, branches, exits, str(node.get("description") or "")
         )
@@ -157,43 +162,30 @@ def linear_plan(steps: Sequence[tuple[str, str, bool]]) -> Plan:
     return Plan(steps[0][0] if steps else None, nodes)
 
 
-def standard_graph(description: str, approval_policy: str) -> dict[str, Any]:
+def standard_graph(description: str) -> dict[str, Any]:
     """The workflow of an agent that has none saved.
 
     The same flow as the builder draws for such an agent (``defaultWorkflow`` in ``apps/web/src/lib/workflow.ts``):
     keep the two in step. The ids are fixed, so a task's steps still match after a restart.
+
+    It has no approval step. Whether something waits for a person is decided where it is about to happen:
+    by the agent's approval setting and the company's rules, when a step is about to change something outside.
     """
 
-    def node(node_id: str, kind: str, title: str, x: int, y: int = 120, **config: str) -> dict[str, Any]:
-        return {"id": node_id, "kind": kind, "x": x, "y": y, "title": title, "description": "", "config": config}
+    def node(node_id: str, kind: str, title: str, x: int, **config: str) -> dict[str, Any]:
+        return {"id": node_id, "kind": kind, "x": x, "y": 120, "title": title, "description": "", "config": config}
 
-    def edge(source: str, target: str, handle: str | None = None) -> dict[str, Any]:
-        return {"id": f"{source}-{target}", "source": source, "target": target, "sourceHandle": handle}
+    def edge(source: str, target: str) -> dict[str, Any]:
+        return {"id": f"{source}-{target}", "source": source, "target": target, "sourceHandle": None}
 
-    start = node("start", TRIGGER, "Started by hand", 0, source="Started by hand", detail="")
-    work = node("work", ACTION, "Do the work", 320, tool="", instruction=description)
-    report = node("report", NOTIFICATION, "Report back", 1600, to="Operations manager", via="In-app")
-    save = node("save", ACTION, "Save the result", 1280, tool="", instruction="")
-    if approval_policy == "autonomous":
-        return {
-            "nodes": [start, work, save, report],
-            "edges": [edge("start", "work"), edge("work", "save"), edge("save", "report")],
-        }
-    question = "Changes outside data?" if approval_policy == "always" else "Matches an approval rule?"
-    check = node("check", CONDITION, question, 680, 100, rule="") | {"branches": ["Yes", "No"]}
-    approval = node(
-        "approval", APPROVAL, "Approval", 980, 300, approver="Operations manager", timeout="Remind after 4 hours"
-    )
     return {
-        "nodes": [start, work, check, approval, save, report],
-        "edges": [
-            edge("start", "work"),
-            edge("work", "check"),
-            edge("check", "approval", "b0"),
-            edge("check", "save", "b1"),
-            edge("approval", "save"),
-            edge("save", "report"),
+        "nodes": [
+            node("start", TRIGGER, "Started by hand", 0, source="Started by hand", detail=""),
+            node("work", ACTION, "Do the work", 320, tool="", instruction=description),
+            node("save", ACTION, "Save the result", 640, tool="", instruction=""),
+            node("report", NOTIFICATION, "Report back", 960, to="Operations manager", via="In-app"),
         ],
+        "edges": [edge("start", "work"), edge("work", "save"), edge("save", "report")],
     }
 
 

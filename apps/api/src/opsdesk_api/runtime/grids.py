@@ -62,6 +62,11 @@ def numbered(rows: Sequence[Sequence[str]], first: int) -> list[str]:
     return lines
 
 
+def did_it(said: str) -> bool:
+    """Whether a tool that changes something says that it did. Its refusals begin with "Not done"."""
+    return not said.lstrip().startswith(("Not done", "Not known"))
+
+
 def count(rows: int) -> str:
     return f"{rows} row{'' if rows == 1 else 's'}"
 

@@ -12,12 +12,14 @@ from typing import Any
 
 from pydantic import Field
 
+from opsdesk_api.modules.approvals.enums import ActionKind
+from opsdesk_api.modules.approvals.rules import Risk
 from opsdesk_api.modules.integrations.a1 import Block, column_name
 from opsdesk_api.modules.integrations.calls import ApiError
 from opsdesk_api.modules.integrations.excel import Excel, NotAWorkbookError, Workbook
 from opsdesk_api.modules.integrations.sheets import Values
 
-from .grids import READ_ROWS, ROWS, added_before, cells, count, digest_of, note, numbered, problem_with
+from .grids import READ_ROWS, ROWS, added_before, cells, count, did_it, digest_of, note, numbered, problem_with
 from .mail import careful
 from .tools import Args, Reach, Tool
 
@@ -182,9 +184,17 @@ def workbook_tools(excel: Excel, *, account: str | None, agent: str, in_task: bo
         args: type[Args],
         run: Callable[[Reach, Any, Workbook], Awaitable[str]],
         *,
-        changes_things: bool = False,
+        risk: Callable[[Any], Risk] | None = None,
     ) -> Tool:
-        return Tool(name, description, args, careful("Excel", guarded(run)), changes_things=changes_things)
+        return Tool(
+            name,
+            description,
+            args,
+            careful("Excel", guarded(run)),
+            changes_things=risk is not None,
+            risk=risk,
+            did=did_it,
+        )
 
     tools = [
         Tool(
@@ -212,7 +222,9 @@ def workbook_tools(excel: Excel, *, account: str | None, agent: str, in_task: bo
                 "This changes the company's workbook.",
                 AppendWorkbookRows,
                 append_workbook_rows,
-                changes_things=True,
+                risk=lambda args: Risk(
+                    ActionKind.SHEET, f"Add {count(len(args.rows))} to the sheet “{args.sheet}” in Excel"
+                ),
             ),
             tool(
                 "update_workbook_cells",
@@ -220,7 +232,9 @@ def workbook_tools(excel: Excel, *, account: str | None, agent: str, in_task: bo
                 "and change only what the step asks for. This changes the company's workbook.",
                 UpdateWorkbookCells,
                 update_workbook_cells,
-                changes_things=True,
+                risk=lambda args: Risk(
+                    ActionKind.SHEET, f"Change cells from {args.cell} on in the sheet “{args.sheet}” in Excel"
+                ),
             ),
         ]
     return tools

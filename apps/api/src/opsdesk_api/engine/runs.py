@@ -13,12 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from opsdesk_api.core.db import Database, utcnow
 from opsdesk_api.modules.activity.enums import ActivityType
-from opsdesk_api.modules.agents.enums import ApprovalPolicy
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.agents.repository import AgentRepository
-from opsdesk_api.modules.approvals.enums import ApprovalStatus
+from opsdesk_api.modules.approvals.enums import ActionKind, ApprovalStatus, Approver
 from opsdesk_api.modules.approvals.models import Approval
-from opsdesk_api.modules.approvals.repository import ApprovalRepository
+from opsdesk_api.modules.approvals.repository import ApprovalRepository, request_facts
+from opsdesk_api.modules.approvals.rules import WHO, Covered, above
 from opsdesk_api.modules.identity.context import EngineContext
 from opsdesk_api.modules.tasks.enums import TERMINAL_STATUSES, EventTone, HandoffBy, StepState, TaskStatus
 from opsdesk_api.modules.tasks.models import Task, TaskStep
@@ -96,8 +96,8 @@ class RunService:
             workflow = await self.agents.get_workflow(self.company_id, task.workflow_id)
             graph = workflow.graph if workflow else None
         else:
-            graph = standard_graph(agent.description, agent.approval_policy.value)
-        plan = compile_plan(graph, supervised=agent.approval_policy is not ApprovalPolicy.AUTONOMOUS)
+            graph = standard_graph(agent.description)
+        plan = compile_plan(graph)
         if task.steps and all(step.node_id in plan.nodes for step in task.steps):
             return plan
         # Listed before the engine existed (or its plan is gone): go down the list as it stands. A step is
@@ -156,17 +156,25 @@ class RunService:
         if found is None:
             return None
         task, agent = found
-        return Job(db, task, agent, work.node, approved=await self._approved(task, work.node.id))
+        covered = await self._covered(task, work.node.id)
+        return Job(db, task, agent, work.node, approved=bool(covered), covered=covered)
 
-    async def _approved(self, task: Task, node_id: str) -> bool:
-        """Whether a person said yes to this step: to the step itself (a message that is sent after
-        approval), or at the approval step that the run passed right before it."""
+    async def _covered(self, task: Task, node_id: str) -> tuple[Covered, ...]:
+        """What people said yes to for this step: every approved request made at the step itself (a message
+        that waits to be sent, an action the rules held back), and a yes at the approval step that the run
+        passed right before it, which is a yes to the step as a whole."""
+        here = await self.approvals.approved_at_step(self.company_id, task.id, node_id)
+        covered = [
+            Covered(request.kind, request.amount_minor, request.counterparty, request.action) for request in here
+        ]
         done = [step.key for step in task.steps if step.state is StepState.DONE]
-        for step in (node_id, *done[-1:]):
+        for step in done[-1:]:
             request = await self.approvals.latest_for_step(self.company_id, task.id, step)
-            if request is not None and request.status is ApprovalStatus.APPROVED:
-                return True
-        return False
+            # Only a request an approval step made, which names no action. A yes to one email or one entry
+            # at the step before is not a yes to what this step does.
+            if request is not None and request.status is ApprovalStatus.APPROVED and request.kind is None:
+                covered.append(Covered(None, None, None))
+        return tuple(covered)
 
     async def move(self, move: Move) -> View | None:
         """The current step is done: write it down and start the next, finish the task, or pass it on.
@@ -268,7 +276,11 @@ class RunService:
         )
 
     async def ask(self, at: At) -> View | None:
-        """The current step needs a person's yes: make the request and wait. ``at.text``: what is asked."""
+        """The current step needs a person's yes: make the request and wait. ``at.text``: what is asked.
+
+        A step that was approved and now wants to do something the yes did not cover (``at.outcome.gate``)
+        asks again: one request per thing that is approved.
+        """
         found = await self._task()
         if found is None:
             return None
@@ -276,8 +288,13 @@ class RunService:
         cursor = self._cursor(task)
         if task.status is TaskStatus.RUNNING and cursor is not None and cursor.key == at.node:
             request = await self.approvals.latest_for_step(self.company_id, task.id, at.node)
-            if request is None:
+            gate = (at.outcome.gate if at.outcome is not None else None) or {}
+            again = request is not None and request.status is ApprovalStatus.APPROVED and bool(gate)
+            if request is None or again:
                 action = at.text or cursor.label
+                reasons = [str(reason) for reason in gate.get("reasons") or []] or [
+                    f"{agent.name}'s workflow asks for a person here."
+                ]
                 self.tasks.set_status(task, transition(task.status, Command.REQUEST_APPROVAL))
                 task.eta_minutes = None
                 approval = Approval(
@@ -287,13 +304,19 @@ class RunService:
                     agent_id=agent.id,
                     node_id=at.node,
                     action=action,
-                    reason=f"{agent.name}'s workflow asks for a person here.",
+                    reason=reasons[0],
+                    reasons=reasons,
+                    amount_minor=gate.get("amount_minor"),
+                    kind=ActionKind(gate["kind"]) if gate.get("kind") else None,
+                    counterparty=gate.get("counterparty"),
+                    approver=Approver(gate.get("approver") or at.approver or Approver.MANAGER),
+                    needed=2 if gate.get("needed") == 2 else 1,
                     requested_at=self.tasks.now(),
                 )
                 await self.approvals.add(approval)
                 cursor.detail = "Waiting for a decision"
                 if at.outcome is not None:
-                    # A message that was written before it is asked about: the person reads it on the task.
+                    # What the step has so far (a message that was written): the person reads it on the task.
                     cursor.detail = at.outcome.detail or cursor.detail
                     self._keep(task, at.outcome)
                 self.tasks.log(task, f"Waiting for approval: {action}", EventTone.WARNING)
@@ -305,8 +328,39 @@ class RunService:
                     outcome=EventTone.WARNING,
                     agent_id=agent.id,
                     task_id=task.id,
+                    data={"request": request_facts(approval), "task": {"ref": task.ref, "title": task.title}},
                 )
                 self.tasks.journal.also("task.updated", task.id)
+        return await self._view(task, agent)
+
+    async def escalate(self, at: At) -> View | None:
+        """Nobody answered the request at this step in the time the step gives: it goes one level up, once."""
+        found = await self._task()
+        if found is None:
+            return None
+        task, agent = found
+        request = await self.approvals.latest_for_step(self.company_id, task.id, at.node)
+        waits = task.status is TaskStatus.WAITING_APPROVAL and request and request.status is ApprovalStatus.PENDING
+        if waits and request is not None and request.escalated_at is None:
+            request.escalated_at = self.tasks.now()
+            before, request.approver = request.approver, above(request.approver)
+            said = (
+                f"Nobody answered in 1 day: the request now needs {WHO[request.approver]}"
+                if request.approver is not before
+                else "Nobody answered in 1 day, and nobody is above the owner: the request still waits"
+            )
+            self.tasks.log(task, said, EventTone.WARNING)
+            await self.tasks.journal.record(
+                ActivityType.APPROVAL,
+                f"“{task.title}” waited 1 day for approval: {said[said.index(':') + 2 :]}",
+                topic="approval.escalated",
+                entity_id=request.id,
+                outcome=EventTone.WARNING,
+                agent_id=agent.id,
+                task_id=task.id,
+                data={"request": request_facts(request), "before": before.value, "after": request.approver.value},
+            )
+            self.tasks.journal.also("task.updated", task.id)
         return await self._view(task, agent)
 
     async def remind(self, at: At) -> View | None:

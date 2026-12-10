@@ -23,7 +23,7 @@ from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from .messages import WAKE, WORKFLOW, At, Begun, Move, Outcome, Ref, View, Work
-    from .plan import APPROVAL, DELAY, MESSAGE, PACED, TRIGGER, Node, Walk, patience_of, wait_of
+    from .plan import APPROVAL, DELAY, PACED, TRIGGER, Node, Walk, patience_of, wait_of
 
 # Nothing is left for this execution to do. A failed task is retried by a person, and the retry starts a
 # new execution that goes on from the task's list of steps.
@@ -131,22 +131,10 @@ class TaskRun:
                 view = await self._do("fail", At(me, view.cursor, LOST))
             elif node is None:
                 view = await self._do("move", me, Move(None, Outcome(), None, [], 100))
-            elif node.gated and view.approval != "approved" and node.kind == MESSAGE:
-                # Written first, so the person approves words they can read. Sent by the same step after.
-                view = await self._write_then_ask(me, walk, node, begun.pace)
-            elif node.gated and view.approval != "approved":
-                view = await self._do("ask", At(me, node.id, self._asking(walk)))
+            elif node.kind == APPROVAL and view.approval != "approved":
+                view = await self._do("ask", At(me, node.id, self._asking(walk), approver=node.approver))
             else:
                 view = await self._step(me, walk, node, begun.pace)
-
-    async def _write_then_ask(self, me: Ref, walk: Walk, node: Node, pace: float) -> View | None:
-        done = await self._work(me, node, pace)
-        if isinstance(done, View) or done is None:
-            return done
-        if done.ask is None:
-            # No message came of it, and the step says why. There is nothing to approve.
-            return await self._onward(me, walk, node, done)
-        return await self._do("ask", At(me, node.id, done.ask, done))
 
     @staticmethod
     def _asking(walk: Walk) -> str:
@@ -170,11 +158,18 @@ class TaskRun:
             # waited already: count that time in.
             waited = view.waited % period if what == "remind" else view.waited
             due = self._patience[node.id] = now + period - waited
+        if due == math.inf:
+            await self._woken()
+            return await self._do("look", me)
         if due > now and await self._woken(due - now):
             return await self._do("look", me)
         if what == "remind":
             self._patience[node.id] = workflow.time() + period
             return await self._do("remind", At(me, node.id))
+        if what == "escalate":
+            # Once. From then on the request waits for the people above, for as long as it takes.
+            self._patience[node.id] = math.inf
+            return await self._do("escalate", At(me, node.id))
         return await self._do("expire", At(me, node.id, "Nobody answered in 1 day."))
 
     async def _step(self, me: Ref, walk: Walk, node: Node, pace: float) -> View | None:
@@ -195,6 +190,11 @@ class TaskRun:
             done = await self._work(me, node, pace)
             if isinstance(done, View) or done is None:
                 return done
+            if done.ask is not None:
+                # The step stopped before something that needs a person's yes: a message that is written
+                # and not sent, or an action the company's rules hold back. The request shows what the
+                # step has so far, and the same step runs again when it is approved.
+                return await self._do("ask", At(me, node.id, done.ask, outcome=done))
             outcome = done
         return await self._onward(me, walk, node, outcome)
 

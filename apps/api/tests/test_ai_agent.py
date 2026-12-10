@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from opsdesk_api.core.config import Settings
 from opsdesk_api.core.db import Database
+from opsdesk_api.core.money import rupees
 from opsdesk_api.engine.executors import Job, StepFailedError
 from opsdesk_api.engine.messages import Outcome
 from opsdesk_api.engine.plan import Node
@@ -20,7 +21,7 @@ from opsdesk_api.modules.agents.enums import ModelProvider
 from opsdesk_api.modules.agents.repository import AgentRepository
 from opsdesk_api.modules.tasks.repository import TaskRepository
 from opsdesk_api.runtime import agent as steps
-from opsdesk_api.runtime.agent import LAST_ROUND, AgentRuntime, rupees, unfenced
+from opsdesk_api.runtime.agent import LAST_ROUND, AgentRuntime, unfenced
 from opsdesk_api.runtime.chat import (
     BadRequestError,
     BusyError,
@@ -561,11 +562,11 @@ async def test_a_condition_takes_the_branch_the_agent_names(desk: Any) -> None:
     assert asked.answer["properties"]["answer"] == {"type": "string", "enum": ["Yes", "No"]}
     said = at.said
     assert (
-        "The company's approval rules:\n- Payments and postings above a set amount (above ₹1,00,000): Any accounting"
+        "The company's approval rules:\n- Entries and payments above an amount (above ₹1,00,000): An entry in the"
         in said
     )
-    assert "- First transaction with a new vendor: The first invoice" in said
-    assert "Emails sent to customers" not in said  # a rule that is switched off is not a rule
+    assert "- First time with a vendor or customer: An entry or payment" in said
+    assert "Changes to a spreadsheet" not in said  # a rule that is switched off is not a rule
     assert "The question to decide now: “Above the limit?”" in said
     assert "How to decide: Yes when the amount is above the limit.\nCount tax in." in said
     assert "The possible answers: “Yes”, “No”." in said

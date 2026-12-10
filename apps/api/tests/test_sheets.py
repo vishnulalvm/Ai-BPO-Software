@@ -299,9 +299,25 @@ async def test_an_agent_with_sheets_is_told_what_it_can_do_and_does_it(
     assert "Gmail (it is not connected)" in system
     assert [spec.name for spec in alone.model.asked[0].tools][-3:] == ["read_sheet", "append_rows", "update_cells"]
 
-    # The Accounts Agent asks a person for selected actions: without a yes it reads, and its write is refused.
+    # The Accounts Agent asks a person when a rule matches, and the company has one about spreadsheets:
+    # it reads, its write is held, and the step asks for approval of exactly that.
+    settings = await demo.get("/settings")
+    sheets = next(rule for rule in settings["approvalRules"] if rule["key"] == "sheet")
+    switched = {"version": settings["version"], "approvalRules": [{"id": sheets["id"], "enabled": True}]}
+    await demo.patch("/settings", switched)
     held: Desk = await desk(*model, hands=app.state.hands)
-    await held.act(Node("a", "action", "Add the order to the order book"))
+    waits = await held.act(Node("a", "action", "Add the order to the order book"))
     assert len(google.books[BOOK].tabs["Orders"]) == 4
     refused = held.model.asked[-1].turns[-1]
-    assert NEEDS_APPROVAL in str(refused)
+    why = "Rule “Changes to a spreadsheet”: it applies to every change to a spreadsheet."
+    assert f"Not done yet. A person must approve this first: {why}" in str(refused)
+    assert waits.ask == "Add 1 row to the tab “Orders” in Google Sheets"
+    assert waits.detail == f"Waiting for approval: {waits.ask}"
+    assert waits.gate == {
+        "kind": "sheet",
+        "amount_minor": None,
+        "counterparty": None,
+        "reasons": [why],
+        "approver": "manager",
+        "needed": 1,
+    }

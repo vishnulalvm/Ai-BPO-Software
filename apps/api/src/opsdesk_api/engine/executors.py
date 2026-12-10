@@ -16,6 +16,7 @@ from uuid import UUID
 from opsdesk_api.core.db import Database
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.agents.repository import AgentRepository
+from opsdesk_api.modules.approvals.rules import Covered
 from opsdesk_api.modules.tasks.models import Task
 
 from .messages import Outcome
@@ -43,6 +44,9 @@ class Job:
     # A person said yes to what this step does: an approval request at this step, or at the approval step
     # right before it, was approved.
     approved: bool = False
+    # What exactly people said yes to at this step, one entry per approved request. A yes at the approval
+    # step right before covers everything the step does (``Covered.kind`` is None).
+    covered: tuple[Covered, ...] = ()
 
 
 Executor = Callable[[Job], Awaitable[Outcome]]

@@ -87,6 +87,27 @@ async def new_task(member: Member, agent: dict[str, Any], title: str = "Post the
     return str(task["id"])
 
 
+async def careful_agent(member: Member) -> dict[str, Any]:
+    """An agent whose workflow checks a rule and asks a person before it saves."""
+    drawn = graph(
+        TRIGGER | {"id": "start"},
+        ACTION | {"id": "work", "title": "Do the work"},
+        {"id": "check", "kind": "condition", "title": "Matches an approval rule?", "branches": ["Yes", "No"]},
+        {"id": "approval", "kind": "approval", "title": "Approval", "config": {"timeout": "Remind after 4 hours"}},
+        ACTION | {"id": "save", "title": "Save the result"},
+        {"id": "report", "kind": "notification", "title": "Report back"},
+        edges=[
+            ("start", "work"),
+            ("work", "check"),
+            ("check", "approval", "b0"),
+            ("check", "save", "b1"),
+            ("approval", "save"),
+            ("save", "report"),
+        ],
+    )
+    return await new_agent(member, "Careful Agent", drawn)
+
+
 def log(task: dict[str, Any]) -> list[str]:
     return [event["message"] for event in task["events"]]
 
@@ -113,8 +134,7 @@ async def act(member: Member, task_id: str, action: str) -> dict[str, Any]:
 
 
 async def test_a_task_waits_for_a_person_where_its_workflow_says_so(demo: Member, engine: Engine) -> None:
-    accounts = await agent_named(demo, "Accounts Agent")
-    task_id = await new_task(demo, accounts)
+    task_id = await new_task(demo, await careful_agent(demo))
 
     waiting = await engine.until(demo, task_id, "waiting_approval")
 
@@ -132,8 +152,9 @@ async def test_a_task_waits_for_a_person_where_its_workflow_says_so(demo: Member
     [request] = await approvals_of(demo, task_id)
     assert (request["status"], request["action"]) == ("pending", "Save the result")
     assert int(request["ref"].removeprefix("APR-")) > 311  # the demo data ends at APR-311
-    assert request["reason"] == "Accounts Agent's workflow asks for a person here."
-    assert "Accounts Agent asks for approval: “Post the invoice”" in await messages(demo)
+    assert request["reason"] == "Careful Agent's workflow asks for a person here."
+    assert (request["reasons"], request["kind"], request["approver"]) == ([request["reason"]], None, "manager")
+    assert "Careful Agent asks for approval: “Post the invoice”" in await messages(demo)
 
     await demo.post(f"/approvals/{request['id']}/decision", {"decision": "approved", "comment": "Go ahead"})
     done = await engine.until(demo, task_id, "completed")
@@ -141,12 +162,12 @@ async def test_a_task_waits_for_a_person_where_its_workflow_says_so(demo: Member
     assert [state for _, state in steps(done)] == ["done"] * 6
     assert done["steps"][3]["detail"] == "Approved by Asha"
     assert log(done)[-3:] == ["Waiting for approval: Save the result", "Approved by Asha: “Go ahead”", "Task completed"]
-    assert "Accounts Agent completed “Post the invoice”" in await messages(demo)
+    assert "Careful Agent completed “Post the invoice”" in await messages(demo)
     assert not await engine.running(task_id)
 
 
 async def test_a_rejected_task_is_over(demo: Member, engine: Engine) -> None:
-    task_id = await new_task(demo, await agent_named(demo, "Accounts Agent"))
+    task_id = await new_task(demo, await careful_agent(demo))
     await engine.until(demo, task_id, "waiting_approval")
     [request] = await approvals_of(demo, task_id)
 
@@ -158,7 +179,7 @@ async def test_a_rejected_task_is_over(demo: Member, engine: Engine) -> None:
 
 
 async def test_a_request_nobody_answers_is_brought_up_again(demo: Member, engine: Engine) -> None:
-    task_id = await new_task(demo, await agent_named(demo, "Accounts Agent"))  # "Remind after 4 hours"
+    task_id = await new_task(demo, await careful_agent(demo))  # "Remind after 4 hours"
     await engine.until(demo, task_id, "waiting_approval")
 
     await engine.skip(hours=3)
@@ -559,7 +580,7 @@ async def test_a_failed_task_from_before_the_engine_can_be_retried(demo: Member,
 
 
 async def test_a_task_whose_execution_is_lost_goes_on_when_it_is_woken(demo: Member, slow: Engine) -> None:
-    task_id = await new_task(demo, await agent_named(demo, "Accounts Agent"))
+    task_id = await new_task(demo, await careful_agent(demo))
     await slow.until(demo, task_id, "waiting_approval", hours=1)
     lost = slow.env.client.get_workflow_handle(workflow_id(task_id))
     await lost.terminate()  # as if Temporal had forgotten the run
@@ -569,7 +590,7 @@ async def test_a_task_whose_execution_is_lost_goes_on_when_it_is_woken(demo: Mem
     done = await slow.until(demo, task_id, "completed", hours=1)
 
     assert [state for _, state in steps(done)] == ["done"] * 6
-    assert log(done).count("Started by Accounts Agent") == 1  # it went on, it did not start over
+    assert log(done).count("Started by Careful Agent") == 1  # it went on, it did not start over
     assert len(await approvals_of(demo, task_id)) == 1
 
 

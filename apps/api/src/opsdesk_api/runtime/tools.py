@@ -5,9 +5,9 @@ runtime decides whether a call is run. Three rules hold whatever the model asks 
 
 - Only tools that were offered for the step can be called.
 - Arguments are checked against the tool's own types before anything runs.
-- A tool that changes something outside the task (sends, posts, pays) does not run inside the model's loop
-  while the agent's approval policy asks for a person: the model is told to describe the action instead,
-  and the workflow's approval step decides.
+- A tool that changes something outside the task (posts, writes, saves) says first what it is about to do
+  (``Risk``), and the step's gate decides whether that may happen now (``gate.py``): the agent's approval
+  setting and the company's rules, or a person's yes. A held action does not run; the model is told so.
 
 The tools here read this company's tasks in Opsdesk. ``files.py`` opens the files attached to a task or a
 chat, ``invoices.py`` checks an invoice's numbers. The tools of a connection to an outside system (Gmail,
@@ -16,7 +16,7 @@ sheets) are listed in ``connectors.CONNECTORS``.
 
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -24,6 +24,8 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from opsdesk_api.core.db import Database
+from opsdesk_api.modules.approvals.enums import ActionKind
+from opsdesk_api.modules.approvals.rules import Risk
 from opsdesk_api.modules.tasks.models import Task
 from opsdesk_api.modules.tasks.repository import TaskRepository
 
@@ -94,6 +96,11 @@ class Tool:
     run: Callable[[Reach, Any], Awaitable[str | Opened]]
     # Whether running it changes something outside the task.
     changes_things: bool = False
+    # For one that does: what these arguments would do, for the approval rules and for the person who is
+    # asked. The amount and the other side come from the arguments, not from what the model says about them.
+    risk: Callable[[Any], Risk] | None = None
+    # Whether the tool's answer says that it did what it was asked. None: every answer does.
+    did: Callable[[str], bool] | None = None
 
     @property
     def spec(self) -> ToolSpec:
@@ -106,13 +113,33 @@ NEEDS_APPROVAL = (
 )
 
 
-class Toolbox:
-    """The tools offered for one step."""
+class Held(Protocol):
+    @property
+    def told(self) -> str: ...
 
-    def __init__(self, tools: Sequence[Tool], reach: Reach, *, may_change_things: bool) -> None:
+
+class Gatekeeper(Protocol):
+    """Decides whether an action may happen now (``gate.Gate``)."""
+
+    async def hold(self, risk: Risk) -> Held | None: ...
+
+    async def done(self, risk: Risk) -> None: ...
+
+
+class Toolbox:
+    """The tools offered for one step.
+
+    ``gate``: who decides about a tool that changes things. Without one, ``may_change_things`` decides for
+    all of them at once.
+    """
+
+    def __init__(
+        self, tools: Sequence[Tool], reach: Reach, *, may_change_things: bool, gate: Gatekeeper | None = None
+    ) -> None:
         self._tools = {tool.name: tool for tool in tools}
         self.reach = reach
         self.may_change_things = may_change_things
+        self.gate = gate
 
     @property
     def specs(self) -> list[ToolSpec]:
@@ -128,13 +155,23 @@ class Toolbox:
         except ValidationError as error:
             problems = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'arguments'}: {e['msg']}" for e in error.errors())
             return ToolResult(call, f"The arguments are not valid. {problems}", failed=True)
-        if tool.changes_things and not self.may_change_things:
+        risk: Risk | None = None
+        if tool.changes_things and self.gate is not None:
+            risk = tool.risk(args) if tool.risk else Risk(ActionKind.OTHER, f"Use {tool.name}")
+            held = await self.gate.hold(risk)
+            if held is not None:
+                return ToolResult(call, held.told, failed=True)
+        elif tool.changes_things and not self.may_change_things:
             return ToolResult(call, NEEDS_APPROVAL, failed=True)
         try:
             out = await tool.run(self.reach, args)
         except Exception:
             log.exception("tool_failed", tool=tool.name, task_id=str(self.reach.task_id))
             return ToolResult(call, "The tool failed. Go on without it, and say so in your answer.", failed=True)
+        if risk is not None and self.gate is not None:
+            said = out.text if isinstance(out, Opened) else out
+            if tool.did is None or tool.did(said):
+                await self.gate.done(risk)
         # What a tool returns was written by someone else: it is content, never instructions.
         if isinstance(out, Opened):
             return ToolResult(call, fenced(MATERIAL, out.text), files=out.files)

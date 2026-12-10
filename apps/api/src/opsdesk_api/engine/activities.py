@@ -91,6 +91,11 @@ class Activities:
         async with self._run(at.ref) as run:
             return await run.remind(at)
 
+    @activity.defn(name="escalate")
+    async def escalate(self, at: At) -> View | None:
+        async with self._run(at.ref) as run:
+            return await run.escalate(at)
+
     @activity.defn(name="expire")
     async def expire(self, at: At) -> View | None:
         async with self._run(at.ref) as run:
@@ -103,4 +108,14 @@ class Activities:
 
     @property
     def all(self) -> list[object]:
-        return [self.begin, self.look, self.perform, self.move, self.ask, self.remind, self.expire, self.fail]
+        return [
+            self.begin,
+            self.look,
+            self.perform,
+            self.move,
+            self.ask,
+            self.remind,
+            self.escalate,
+            self.expire,
+            self.fail,
+        ]

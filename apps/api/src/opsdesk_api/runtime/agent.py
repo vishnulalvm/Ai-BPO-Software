@@ -31,6 +31,7 @@ from sqlalchemy.dialects.postgresql import insert
 from opsdesk_api.core.config import Settings
 from opsdesk_api.core.db import Database, utcnow
 from opsdesk_api.core.ids import uuid7
+from opsdesk_api.core.money import rupees
 from opsdesk_api.engine.executors import NOT_RUN, Job, StepFailedError
 from opsdesk_api.engine.messages import Outcome
 from opsdesk_api.engine.plan import SAVE_AS_DRAFT
@@ -38,7 +39,10 @@ from opsdesk_api.modules.agents.enums import ApprovalPolicy
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.ai.access import Access, NoAccess
 from opsdesk_api.modules.ai.enums import KeySource
+from opsdesk_api.modules.approvals.enums import ActionKind
 from opsdesk_api.modules.approvals.models import ApprovalRule
+from opsdesk_api.modules.approvals.repository import ApprovalRepository
+from opsdesk_api.modules.approvals.rules import Risk
 from opsdesk_api.modules.companies.models import Company
 from opsdesk_api.modules.companies.service import PROVIDER_NAME
 from opsdesk_api.modules.files.storage import Storage, storage_from
@@ -64,6 +68,7 @@ from .chat import (
 )
 from .connectors import Hands, Link, links, reach_words, tools_for
 from .files import file_tools, listed
+from .gate import Gate, Hold
 from .guard import MATERIAL, TASK, fenced
 from .invoices import CHECKS
 from .registry import Tier
@@ -165,21 +170,6 @@ class Brief:
     # The agent's connections, each with whether it can be used right now.
     links: list[Link]
     rules: list[str]
-
-
-def rupees(minor: int, currency: str) -> str:
-    """An amount in the currency's minor unit, written the way the company reads it: 10000000 → ₹1,00,000."""
-    whole, part = divmod(minor, 100)
-    if currency != "INR":
-        return f"{currency} {whole:,}" + (f".{part:02d}" if part else "")
-    digits = str(whole)
-    head, tail = digits[:-3], digits[-3:]
-    groups: list[str] = []
-    while len(head) > 2:
-        groups.insert(0, head[-2:])
-        head = head[:-2]
-    grouped = ",".join([*([head] if head else []), *groups, tail])
-    return f"₹{grouped}" + (f".{part:02d}" if part else "")
 
 
 def clip(text: str, limit: int) -> str:
@@ -424,7 +414,19 @@ class AgentRuntime:
             return Outcome(detail=f"{NOT_RUN}: {access.reason}")
         brief = await self._brief(job)
         named = self._connection(job, brief)
-        answer = await self._ask(job, access, Tier.STANDARD, brief, action_ask(job, brief, named), ActionAnswer)
+        gate = Gate(self.db, job, brief.currency)
+        answer = await self._ask(
+            job, access, Tier.STANDARD, brief, action_ask(job, brief, named), ActionAnswer, gate=gate
+        )
+        if gate.held:
+            # Something it was about to do waits for a person. Nothing the step found is kept yet: the step
+            # runs again when the request is approved, and reports then.
+            first = gate.held[0]
+            return Outcome(
+                detail=f"Waiting for approval: {first.risk.summary}",
+                ask=first.risk.summary,
+                gate=first.as_dict(),
+            )
         if not answer.done:
             return Outcome(detail=f"{NOT_RUN}: {one_line(answer.summary)}")
         rows = [
@@ -479,14 +481,20 @@ class AgentRuntime:
         blocker = self._cannot_send(brief, kept, mailbox, kind)
         if blocker is not None:
             return Outcome(detail=f"Not sent: {blocker} {where} {note}", output=output)
-        if not job.approved and (node.gated or job.agent.approval_policy is not ApprovalPolicy.AUTONOMOUS):
-            # Nothing leaves before a person has read it. The workflow asks, and runs this step again.
+        if not job.approved:
             to = ", ".join(kept.recipients)
-            return Outcome(
-                detail=f"{where} It is sent when a person approves. {note}",
-                output=output,
-                ask=f"Send “{node.label}” to {to}",
-            )
+            risk = Risk(ActionKind.EMAIL, f"Send “{node.label}” to {to}", parties=tuple(kept.recipients))
+            verdict = await Gate(self.db, job, brief.currency).judge(risk)
+            if node.gated:
+                verdict = verdict.with_reason("This step of the workflow sends its message only after approval.")
+            if verdict.required:
+                # Nothing leaves before a person has read it. The workflow asks, and runs this step again.
+                return Outcome(
+                    detail=f"{where} It is sent when a person approves. {note}",
+                    output=output,
+                    ask=risk.summary,
+                    gate=Hold(risk, verdict).as_dict(),
+                )
         if not job.approved and self._answers_a_machine(job):
             # Two mailboxes that answer each other by themselves never stop. A person can send it from Gmail.
             return Outcome(
@@ -645,6 +653,9 @@ class AgentRuntime:
         except ApiError as error:
             raise StepFailedError(f"Gmail refused to send the message: {one_line(error.reason, 200)}") from error
         await self._update_draft(kept, **values)
+        async with self.db.acting_for(company_id) as session:
+            # These addresses have had mail from an agent now: the rule about new parties passes them next time.
+            await ApprovalRepository(session).remember_parties(company_id, kept.recipients)
         to = ", ".join(kept.recipients)
         return Outcome(
             detail=self._sent(kept, mailbox),
@@ -707,6 +718,7 @@ class AgentRuntime:
         schema: dict[str, Any] | None = None,
         tools: bool = True,
         effort: Effort = "medium",
+        gate: Gate | None = None,
     ) -> A:
         """Put the step to the model and return its answer in the given shape. Raises ``StepFailedError``
         with a sentence for people when no usable answer comes."""
@@ -717,8 +729,10 @@ class AgentRuntime:
             if tools
             else [],
             Reach(self.db, task.company_id, task.id, step=job.node.id),
-            # An agent that works on its own, or a step a person has just said yes to.
+            # Where no gate looks at each action (a message, a condition): an agent that works on its own,
+            # or a step a person has just said yes to.
             may_change_things=agent.approval_policy is ApprovalPolicy.AUTONOMOUS or job.approved,
+            gate=gate,
         )
         request = ChatRequest(
             system=system_prompt(job, brief, lookups=tools),

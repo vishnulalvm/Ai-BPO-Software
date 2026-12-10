@@ -16,11 +16,13 @@ from uuid import UUID
 import structlog
 from pydantic import Field
 
+from opsdesk_api.modules.approvals.enums import ActionKind
+from opsdesk_api.modules.approvals.rules import Risk
 from opsdesk_api.modules.devices.service import Office, OfficeError, RefusedError, UnansweredError
 from opsdesk_api.modules.files.keeper import Keeper, NotKeptError
 from opsdesk_api.modules.files.kinds import size_words
 
-from .grids import added_before, digest_of, note
+from .grids import added_before, did_it, digest_of, note
 from .mail import short
 from .tools import Args, Reach, Tool
 
@@ -162,6 +164,10 @@ def folder_tools(office: Office, keeper: Keeper, *, account: str | None, agent: 
                 SaveToFolder,
                 through_office(save_to_folder),
                 changes_things=True,
+                risk=lambda args: Risk(
+                    ActionKind.FILE, f"Save “{args.name}” in the shared folder “{args.folder}” on the office computer"
+                ),
+                did=did_it,
             ),
         ]
     return tools

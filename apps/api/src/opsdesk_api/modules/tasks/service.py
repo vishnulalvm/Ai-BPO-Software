@@ -20,7 +20,6 @@ from opsdesk_api.core.errors import ConflictError, InvalidError, NotFoundError
 from opsdesk_api.engine.plan import TRIGGER, Plan, Walk, compile_plan, standard_graph
 from opsdesk_api.modules.activity.enums import ActivityType
 from opsdesk_api.modules.activity.service import Journal
-from opsdesk_api.modules.agents.enums import ApprovalPolicy
 from opsdesk_api.modules.agents.models import Agent, Workflow
 from opsdesk_api.modules.agents.repository import AgentRepository
 from opsdesk_api.modules.approvals.enums import ApprovalStatus
@@ -176,8 +175,8 @@ class TaskService:
     async def plan_for(self, agent: Agent) -> tuple[Workflow | None, Plan]:
         """What the agent runs now: its saved workflow, or the standard one when it has none."""
         workflow = await self.agents.get_active_workflow(self.company_id, agent.id)
-        graph = workflow.graph if workflow else standard_graph(agent.description, agent.approval_policy.value)
-        return workflow, compile_plan(graph, supervised=agent.approval_policy is not ApprovalPolicy.AUTONOMOUS)
+        graph = workflow.graph if workflow else standard_graph(agent.description)
+        return workflow, compile_plan(graph)
 
     async def list_steps(self, task: Task, agent: Agent, *, origin: str | None = None, started: bool = False) -> Plan:
         """Give the task to the agent's current workflow: remember the version and list its first steps.

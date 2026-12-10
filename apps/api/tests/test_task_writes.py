@@ -67,9 +67,14 @@ async def test_a_new_task_is_queued_with_the_next_reference(demo: Member) -> Non
     assert (task["status"], task["priority"], task["progress"]) == ("queued", "high", 0)
     assert task["description"] == "Added from the workspace."
     assert task["source"] == {"document": "Typed request", "channel": "Workspace"}
-    # The steps of the agent's workflow, as far as they are sure to come: what follows the check is not known yet.
-    assert [step["label"] for step in task["steps"]] == ["Task received", "Do the work", "Matches an approval rule?"]
-    assert states(task) == ["pending", "pending", "pending"]
+    # The steps of the agent's workflow.
+    assert [step["label"] for step in task["steps"]] == [
+        "Task received",
+        "Do the work",
+        "Save the result",
+        "Report back",
+    ]
+    assert states(task) == ["pending"] * 4
     assert task["steps"][0]["detail"] == "Added by hand"
     assert log(task) == ["Task created by Asha"]
     assert (await demo.post("/tasks", body, expect=201))["ref"] == "ACC-7844"
@@ -316,9 +321,14 @@ async def test_handing_off_starts_the_task_again_with_the_new_agent(demo: Member
     assert (moved["agentId"], moved["status"], moved["progress"]) == (purchase["id"], "queued", 0)
     assert (moved["failure"], moved["finishedAt"], moved["etaMinutes"]) == (None, None, None)
     # The new agent's workflow, from the top.
-    assert [step["label"] for step in moved["steps"]] == ["Task received", "Do the work", "Changes outside data?"]
+    assert [step["label"] for step in moved["steps"]] == [
+        "Task received",
+        "Do the work",
+        "Save the result",
+        "Report back",
+    ]
     assert moved["steps"][0]["detail"] == "Handed over by Customer Support Agent"
-    assert states(moved) == ["pending", "pending", "pending"]
+    assert states(moved) == ["pending"] * 4
     [handoff] = moved["handoffs"]
     assert (handoff["fromAgentId"], handoff["toAgentId"]) == (task["agentId"], purchase["id"])
     assert (handoff["by"], handoff["note"]) == ("person", "Vendor must reship.")

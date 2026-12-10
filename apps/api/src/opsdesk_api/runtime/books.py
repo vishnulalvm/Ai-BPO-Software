@@ -11,10 +11,14 @@ the connector marks the voucher in Tally.
 """
 
 from collections.abc import Sequence
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Literal
 
 from pydantic import Field
 
+from opsdesk_api.core.money import rupees as money
+from opsdesk_api.modules.approvals.enums import ActionKind
+from opsdesk_api.modules.approvals.rules import Risk
 from opsdesk_api.modules.devices.service import Office
 
 from .grids import added_before, digest_of, note
@@ -76,6 +80,26 @@ class PostVoucher(Args):
 
 def rupees(amount: object) -> str:
     return f"₹{amount}" if amount else ""
+
+
+def paise(text: str) -> int:
+    """An amount as the model wrote it ("11,800.00"), in paise. 0 when it is not an amount."""
+    try:
+        amount = Decimal(text.replace(",", "").replace("₹", "").strip() or "0")
+    except InvalidOperation:
+        return 0
+    return int((amount * 100).to_integral_value(ROUND_HALF_UP)) if amount.is_finite() and amount > 0 else 0
+
+
+def voucher_risk(args: PostVoucher) -> Risk:
+    """What posting this voucher is, for the approval rules. The amount is the larger of what its lines
+    debit and what they credit: a voucher whose two sides differ is refused by Tally, and until then the
+    larger side is the careful reading."""
+    amount = max(sum(paise(line.debit) for line in args.lines), sum(paise(line.credit) for line in args.lines))
+    party = " ".join(args.party.split())
+    kind = ActionKind.PAYMENT if args.type == "Payment" else ActionKind.POSTING
+    summary = f"Post a {args.type} voucher of {money(amount)}" + (f" for {party}" if party else "") + " in Tally"
+    return Risk(kind, summary, amount or None, (party,) if party else ())
 
 
 def table(rows: Sequence[Sequence[object]]) -> list[str]:
@@ -212,6 +236,8 @@ def book_tools(office: Office, *, account: str | None, agent: str, in_task: bool
                 PostVoucher,
                 through_office(post_voucher),
                 changes_things=True,
+                risk=voucher_risk,
+                did=lambda said: said.startswith(("Posted:", "Already posted:")),
             )
         )
     return tools

@@ -134,13 +134,23 @@ def test_which_steps_wait_for_a_person() -> None:
     assert Node("a", "approval").gated
     assert Node("m", "message", config={"send": "Send after approval"}).gated
     assert not Node("m", "message", config={"send": "Send right away"}).gated
-    # What an agent that does not work on its own would send right away waits for a person all the same.
+    # The plan says what the workflow says. Whether the company's rules hold an action or a message back
+    # is decided when it is about to happen, not here.
     drawn = {"nodes": [{"id": "m", "kind": "message", "config": {"send": "Send right away"}}], "edges": []}
     assert not compile_plan(drawn).nodes["m"].gated
-    assert compile_plan(drawn, supervised=True).nodes["m"].gated
-    kept = {"nodes": [{"id": "m", "kind": "message", "config": {"send": "Save as draft"}}], "edges": []}
-    assert not compile_plan(kept, supervised=True).nodes["m"].gated
     assert not Node("a", "action").gated
+
+
+def test_who_an_approval_step_asks_and_how_long_it_waits() -> None:
+    assert Node("a", "approval").approver == "manager"
+    assert Node("a", "approval", config={"approver": "Anyone who may approve"}).approver == "manager"
+    assert Node("a", "approval", config={"approver": " An admin or the owner "}).approver == "admin"
+    assert Node("a", "approval", config={"approver": "The owner"}).approver == "owner"
+    assert Node("a", "approval", config={"approver": "Finance head"}).approver == "manager"  # from an older builder
+    assert patience_of(Node("a", "approval")) == ("wait", 0.0)
+    assert patience_of(Node("a", "approval", config={"timeout": "Remind after 4 hours"})) == ("remind", 14400.0)
+    assert patience_of(Node("a", "approval", config={"timeout": "Pass it up after 1 day"})) == ("escalate", 86400.0)
+    assert patience_of(Node("a", "approval", config={"timeout": "Reject after 1 day"})) == ("reject", 86400.0)
 
 
 @pytest.mark.parametrize(
@@ -189,26 +199,14 @@ def test_a_list_of_steps_becomes_a_plan_that_goes_down_it() -> None:
 # The workflow of an agent that has none saved
 
 
-def test_an_agent_that_works_alone_does_its_work_and_reports() -> None:
-    plan = compile_plan(standard_graph("Scores new leads.", "autonomous"))
+def test_an_agent_without_a_workflow_of_its_own_does_its_work_and_reports() -> None:
+    # The same steps whatever the agent's approval setting: the rules stop an action, not the workflow.
+    plan = compile_plan(standard_graph("Scores new leads."))
 
     assert order(plan) == ["start", "work", "save", "report"]
     assert plan.nodes["work"].config["instruction"] == "Scores new leads."
     assert [plan.nodes[step].label for step in Walk(plan).ahead()] == ["Do the work", "Save the result", "Report back"]
-
-
-@pytest.mark.parametrize(
-    ("policy", "question"), [("always", "Changes outside data?"), ("rules", "Matches an approval rule?")]
-)
-def test_an_agent_that_asks_first_checks_and_waits_for_a_person(policy: str, question: str) -> None:
-    plan = compile_plan(standard_graph("Pays vendors.", policy))
-
-    assert order(plan, 0) == ["start", "work", "check", "approval", "save", "report"]
-    assert order(plan, 1) == ["start", "work", "check", "save", "report"]
-    assert plan.nodes["check"].label == question
-    assert patience_of(plan.nodes["approval"]) == ("remind", 14400.0)
-    # What a new task lists: up to the check, whose answer decides the rest.
-    assert Walk(plan).ahead() == ["work", "check"]
+    assert not any(node.gated for node in plan.nodes.values())
 
 
 # A run's walk

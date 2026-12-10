@@ -1,10 +1,11 @@
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import Field, StringConstraints
 
 from opsdesk_api.core.schemas import ApiInput, ApiModel
 from opsdesk_api.modules.agents.enums import ModelProvider
+from opsdesk_api.modules.approvals.enums import ActionKind, Approver, PartyMatch
 from opsdesk_api.modules.tasks.enums import TaskStatus
 
 from .enums import BillingMode
@@ -39,8 +40,16 @@ class ApprovalRuleOut(ApiModel):
     label: str
     detail: str
     enabled: bool
-    # Amount in the currency's minor unit (paise) above which the rule applies. Null: the rule has no amount.
+    # The kinds of action the rule is about. Empty: every kind.
+    actions: list[ActionKind]
+    # Amount in the currency's minor unit (paise) above which the rule applies. Null: the amount is not asked.
     threshold_minor: int | None
+    # Which other side it is about, and for "listed" and "unlisted" the names (or email addresses and domains).
+    parties: PartyMatch
+    party_names: list[str]
+    # The least role that may decide a request this rule makes, and how many people must approve it.
+    approver: Approver
+    approvals_needed: int
 
 
 class NotificationSettings(ApiModel):
@@ -95,11 +104,39 @@ class DepartmentIn(ApiInput):
     name: DepartmentName
 
 
+RuleLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
+RuleDetail = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+PartyName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
 class ApprovalRuleUpdate(ApiInput):
+    """Only the fields sent are changed. ``thresholdMinor: null`` takes the amount out of the rule."""
+
     id: UUID
+    label: RuleLabel | None = None
+    detail: RuleDetail | None = None
     enabled: bool | None = None
-    # In the currency's minor unit (paise). Only for rules that have an amount.
+    actions: list[ActionKind] | None = Field(default=None, max_length=10)
+    # In the currency's minor unit (paise).
     threshold_minor: int | None = Field(default=None, ge=0, le=MAX_THRESHOLD_MINOR)
+    parties: PartyMatch | None = None
+    party_names: list[PartyName] | None = Field(default=None, max_length=200)
+    approver: Approver | None = None
+    approvals_needed: Literal[1, 2] | None = None
+
+
+class ApprovalRuleCreate(ApiInput):
+    # The settings' version, as for every edit of them.
+    version: int
+    label: RuleLabel
+    detail: RuleDetail = ""
+    enabled: bool = True
+    actions: list[ActionKind] = Field(default_factory=list, max_length=10)
+    threshold_minor: int | None = Field(default=None, ge=0, le=MAX_THRESHOLD_MINOR)
+    parties: PartyMatch = PartyMatch.ANY
+    party_names: list[PartyName] = Field(default_factory=list, max_length=200)
+    approver: Approver = Approver.MANAGER
+    approvals_needed: Literal[1, 2] = 1
 
 
 class NotificationUpdate(ApiInput):

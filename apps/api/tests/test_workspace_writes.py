@@ -488,14 +488,14 @@ async def test_changing_settings_touches_only_what_is_sent(demo: Member) -> None
     patch = {
         "version": settings["version"],
         "statusLabels": {"waiting_approval": "  Needs sign-off  "},
-        "notifications": {"dailyDigest": True},
+        "notifications": {"dailyDigest": False},  # on in the demo company
         "approvalRules": [{"id": amount["id"], "thresholdMinor": 2_500_000}, {"id": email["id"], "enabled": True}],
     }
 
     changed = await demo.patch("/settings", patch)
 
     assert changed["statusLabels"] == settings["statusLabels"] | {"waiting_approval": "Needs sign-off"}
-    assert changed["notifications"] == settings["notifications"] | {"dailyDigest": True}
+    assert changed["notifications"] == settings["notifications"] | {"dailyDigest": False}
     rules = {rule["key"]: rule for rule in changed["approvalRules"]}
     assert (rules["amount"]["thresholdMinor"], rules["amount"]["enabled"]) == (2_500_000, True)
     assert rules["external-email"]["enabled"] is True
@@ -539,7 +539,11 @@ async def test_the_default_provider_is_always_switched_on(demo: Member) -> None:
         {"monthlyActionLimit": 1_000_000},  # the plan's limit is not the company's to set
         {"approvalRules": [{"id": "amount", "enabled": True}]},
         {"approvalRules": [{"id": "{amount}", "thresholdMinor": -1}]},
-        {"approvalRules": [{"id": "{amount}", "label": "Anything"}]},
+        {"approvalRules": [{"id": "{amount}", "label": "A"}]},
+        {"approvalRules": [{"id": "{amount}", "actions": ["wire"]}]},
+        {"approvalRules": [{"id": "{amount}", "approver": "operator"}]},
+        {"approvalRules": [{"id": "{amount}", "approvalsNeeded": 3}]},
+        {"approvalRules": [{"id": "{amount}", "key": "other"}]},
     ],
 )
 async def test_settings_that_break_a_rule_are_not_saved(demo: Member, change: dict[str, Any]) -> None:
@@ -561,15 +565,115 @@ async def test_approval_rules_that_cannot_change_that_way(demo: Member) -> None:
     vendor = next(rule for rule in settings["approvalRules"] if rule["key"] == "new-vendor")
     version = {"version": settings["version"]}
 
-    no_amount = await demo.patch(
-        "/settings", version | {"approvalRules": [{"id": vendor["id"], "thresholdMinor": 500}]}, expect=422
+    no_names = await demo.patch(
+        "/settings", version | {"approvalRules": [{"id": vendor["id"], "parties": "listed"}]}, expect=422
     )
     unknown = await demo.patch(
         "/settings", version | {"approvalRules": [{"id": str(uuid4()), "enabled": False}]}, expect=422
     )
 
-    assert no_amount["detail"] == f"“{vendor['label']}” has no amount to set."
+    assert no_names["detail"] == f"“{vendor['label']}” needs at least one name on its list."
     assert unknown["detail"] == "One of the approval rules no longer exists. Reload and try again."
+    assert await demo.get("/settings") == settings
+
+
+async def test_a_rule_says_what_it_is_about_and_who_decides(demo: Member) -> None:
+    settings = await demo.get("/settings")
+    vendor = next(rule for rule in settings["approvalRules"] if rule["key"] == "new-vendor")
+    amount = next(rule for rule in settings["approvalRules"] if rule["key"] == "amount")
+    change = {
+        "id": vendor["id"],
+        "label": "  Vendors we watch ",
+        "detail": "Entries for these vendors.",
+        "actions": ["payment", "posting", "payment"],
+        "thresholdMinor": 500_000,
+        "parties": "listed",
+        "partyNames": ["  Sharma   Traders ", "sharma traders", "Gupta Steel", "@customer.example"],
+        "approver": "admin",
+        "approvalsNeeded": 2,
+    }
+
+    changed = await demo.patch("/settings", {"version": settings["version"], "approvalRules": [change]})
+
+    rules = {rule["key"]: rule for rule in changed["approvalRules"]}
+    assert rules["new-vendor"] == vendor | {
+        "label": "Vendors we watch",
+        "detail": "Entries for these vendors.",
+        "actions": ["payment", "posting"],
+        "thresholdMinor": 500_000,
+        "parties": "listed",
+        "partyNames": ["Sharma Traders", "Gupta Steel", "@customer.example"],
+        "approver": "admin",
+        "approvalsNeeded": 2,
+    }
+    assert rules["amount"] == amount
+
+    # An amount is taken out of a rule by sending null. What is not sent stays.
+    cleared = await demo.patch(
+        "/settings", {"version": changed["version"], "approvalRules": [{"id": vendor["id"], "thresholdMinor": None}]}
+    )
+    again = {rule["key"]: rule for rule in cleared["approvalRules"]}["new-vendor"]
+    assert again == rules["new-vendor"] | {"thresholdMinor": None}
+
+
+async def test_a_company_adds_and_removes_rules_of_its_own(demo: Member, admin_db: Database) -> None:
+    settings = await demo.get("/settings")
+    body = {
+        "version": settings["version"],
+        "label": "Large payments",
+        "actions": ["payment"],
+        "thresholdMinor": 50_000_000,
+        "approver": "owner",
+        "approvalsNeeded": 2,
+    }
+
+    KEY = str(uuid4())  # noqa: N806
+    added = await demo.post("/settings/approval-rules", body, expect=201, key=KEY)
+
+    assert added["version"] == settings["version"] + 1
+    rule = added["approvalRules"][-1]
+    assert rule["key"].startswith("custom-")
+    assert rule | {"id": "", "key": ""} == {
+        "id": "",
+        "key": "",
+        "label": "Large payments",
+        "detail": "",
+        "enabled": True,
+        "actions": ["payment"],
+        "thresholdMinor": 50_000_000,
+        "parties": "any",
+        "partyNames": [],
+        "approver": "owner",
+        "approvalsNeeded": 2,
+    }
+    # The same request again (the answer was lost) adds nothing.
+    assert await demo.post("/settings/approval-rules", body, expect=201, key=KEY) == added
+    assert len((await demo.get("/settings"))["approvalRules"]) == 5
+    # From an old copy of the settings, or with a list and no names: not saved.
+    assert (await demo.post("/settings/approval-rules", body, expect=409))["type"] == "/problems/stale-version"
+    listed = body | {"version": added["version"], "parties": "unlisted"}
+    problem = await demo.post("/settings/approval-rules", listed, expect=422)
+    assert problem["detail"] == "“Large payments” needs at least one name on its list."
+
+    await demo.send("DELETE", f"/settings/approval-rules/{rule['id']}", 409, version=settings["version"])
+    await demo.send("DELETE", f"/settings/approval-rules/{uuid4()}", 404, version=added["version"])
+    removed = await demo.send("DELETE", f"/settings/approval-rules/{rule['id']}", 200, version=added["version"])
+    assert [one["key"] for one in removed["approvalRules"]] == ["amount", "new-vendor", "external-email", "sheet"]
+    assert removed["version"] == added["version"] + 1
+
+    said = [line["message"] for line in (await demo.get("/activity"))["items"][:2]]
+    assert said == ["Asha removed the approval rule “Large payments”", "Asha added the approval rule “Large payments”"]
+
+
+async def test_only_who_may_edit_settings_changes_rules(demo: Member, admin_db: Database) -> None:
+    await add_member(admin_db, demo.company_id, "omar@example.com", Role.MANAGER)
+    settings = await demo.get("/settings")
+    omar = demo.as_("omar")
+    body = {"version": settings["version"], "label": "Anything"}
+
+    await omar.post("/settings/approval-rules", body, expect=403)
+    rule = settings["approvalRules"][0]
+    await omar.send("DELETE", f"/settings/approval-rules/{rule['id']}", 403, version=settings["version"])
     assert await demo.get("/settings") == settings
 
 

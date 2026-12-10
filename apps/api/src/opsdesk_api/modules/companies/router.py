@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from opsdesk_api.core.errors import NotFoundError
 from opsdesk_api.deps import CompanyContextDep, CurrentUser, SessionDep, require
@@ -13,11 +13,13 @@ from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.permissions import Permission
 from opsdesk_api.modules.identity.router import membership_out
 from opsdesk_api.modules.identity.schemas import MembershipOut
+from opsdesk_api.modules.system.idempotency import IdempotencyDep, Reply
 from opsdesk_api.modules.tasks.enums import DEFAULT_STATUS_LABELS, TaskStatus
 
 from .models import Company, CompanySettings
 from .repository import CompanyRepository
 from .schemas import (
+    ApprovalRuleCreate,
     ApprovalRuleOut,
     CompanyCreate,
     CompanyDetail,
@@ -126,4 +128,32 @@ async def update_settings(body: SettingsUpdate, context: EditsSettings, session:
     `billing.manage`.
     """
     settings, rules = await WorkspaceService(session, context).update_settings(body)
+    return settings_out(settings, rules)
+
+
+@router.post("/settings/approval-rules", status_code=status.HTTP_201_CREATED, response_model=SettingsOut)
+async def add_approval_rule(
+    body: ApprovalRuleCreate, context: EditsSettings, session: SessionDep, idempotency: IdempotencyDep
+) -> Reply:
+    """Add an approval rule of the company's own. Answers with the settings as they now are.
+
+    409 `stale-version` when someone saved an edit of the settings after `version` was read.
+    """
+
+    async def work() -> SettingsOut:
+        settings, rules = await WorkspaceService(session, context).add_rule(body)
+        return settings_out(settings, rules)
+
+    return await idempotency.run(work, status_code=status.HTTP_201_CREATED)
+
+
+@router.delete("/settings/approval-rules/{rule_id}")
+async def remove_approval_rule(
+    rule_id: UUID,
+    context: EditsSettings,
+    session: SessionDep,
+    version: Annotated[int, Query(description="The settings' version, as for every edit of them.")],
+) -> SettingsOut:
+    """Remove an approval rule. Requests it made stay as they are. Answers with the settings as they now are."""
+    settings, rules = await WorkspaceService(session, context).remove_rule(rule_id, version)
     return settings_out(settings, rules)

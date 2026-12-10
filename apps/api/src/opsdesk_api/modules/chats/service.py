@@ -16,7 +16,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 
 from opsdesk_api.core.db import utcnow
-from opsdesk_api.core.errors import ConflictError, InvalidError, NotFoundError
+from opsdesk_api.core.errors import ConflictError, InvalidError, NotFoundError, TooManyError
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.agents.repository import AgentRepository
 from opsdesk_api.modules.files.service import attach, claim_files
@@ -24,7 +24,7 @@ from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.system.outbox import emit
 
 from .enums import ChatRole, ChatState
-from .models import Chat, ChatMessage
+from .models import LOST_AFTER, Chat, ChatMessage
 from .repository import ChatRepository
 
 TASK_TITLE_MAX = 80
@@ -53,10 +53,32 @@ class ChatSent:
 
 
 class ChatService:
-    def __init__(self, session: AsyncSession, context: CompanyContext) -> None:
+    def __init__(self, session: AsyncSession, context: CompanyContext, *, at_once: int | None = None) -> None:
         self.session = session
         self.context = context
         self.chats = ChatRepository(session)
+        # How many answers may be written for the company at the same time. None: as many as are asked for.
+        self.at_once = at_once
+
+    async def _room_for(self, more: int) -> None:
+        """Refuse when the company's agents are already writing as many answers as it may have at once.
+        Each answer is a model call that somebody pays for; a person who waits a moment loses nothing."""
+        if self.at_once is None:
+            return
+        writing = await self.session.scalar(
+            sa.select(sa.func.count())
+            .select_from(ChatMessage)
+            .where(
+                ChatMessage.company_id == self.context.company_id,
+                ChatMessage.state == ChatState.WRITING,
+                # One that was lost with its process is not being written.
+                sa.func.coalesce(ChatMessage.writing_since, ChatMessage.at) > utcnow() - LOST_AFTER,
+            )
+        )
+        if (writing or 0) + more > self.at_once:
+            raise TooManyError(
+                f"Your agents are writing {writing} answers right now. Wait until one is finished, then send again."
+            )
 
     def _tell(self, chat: Chat) -> None:
         """For the person's other windows. Nobody else can read the chat, so nobody else is told."""
@@ -91,6 +113,7 @@ class ChatService:
                 raise InvalidError("Every agent you message must exist and be switched on.", field="agentIds")
             agents.append(enabled[agent_id])
         relay = relay and len(agents) > 1
+        await self._room_for(1 if relay else len(agents))
         attached = await claim_files(self.session, company_id, user_id, files)
 
         if chat_id is None:
@@ -176,6 +199,7 @@ class ChatService:
         agent = await AgentRepository(self.session).get(chat.company_id, message.agent_id) if message.agent_id else None
         if agent is None or not agent.enabled:
             raise InvalidError("This agent no longer exists or is switched off. Send your message to another agent.")
+        await self._room_for(1)
         now = utcnow()
         message.state, message.text = ChatState.WRITING, ""
         message.writing_since, message.claimed = now, False

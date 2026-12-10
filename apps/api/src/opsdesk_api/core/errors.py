@@ -43,6 +43,12 @@ class StaleVersionError(ConflictError):
         super().__init__(f"{what} changed after you opened it. Reload to see the changes, then make yours again.")
 
 
+class TooManyError(AppError):
+    """More is asked for at once than the company may have. Waiting helps."""
+
+    status, code, title = 429, "too-many", "Too many at once"
+
+
 class InvalidError(AppError):
     """The request is well formed but breaks a rule that only the data can tell (an agent that is switched off)."""
 

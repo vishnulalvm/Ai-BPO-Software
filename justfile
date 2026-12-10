@@ -46,6 +46,10 @@ migration message:
 seed *args:
     cd apps/api && uv run python -m opsdesk_api.seed {{ args }}
 
+# Show every company's plan, or set one: just plan northstar --actions 2000 --at-limit stop --name Starter
+plan *args:
+    cd apps/api && uv run python -m opsdesk_api.plan {{ args }}
+
 # Rewrite the backend seed file from the web app's demo data
 seed-export:
     pnpm --filter @opsdesk/web exec vitest run src/data/seed-export.test.ts --update

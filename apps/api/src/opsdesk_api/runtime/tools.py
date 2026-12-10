@@ -101,6 +101,9 @@ class Tool:
     risk: Callable[[Any], Risk] | None = None
     # Whether the tool's answer says that it did what it was asked. None: every answer does.
     did: Callable[[str], bool] | None = None
+    # The kind of connection the tool works through ("gmail", "tally"), for the usage screen. None: it
+    # stays inside Opsdesk.
+    connection: str | None = None
 
     @property
     def spec(self) -> ToolSpec:
@@ -140,6 +143,8 @@ class Toolbox:
         self.reach = reach
         self.may_change_things = may_change_things
         self.gate = gate
+        # How often the step reached out through each connection: {"gmail": 3}.
+        self.used: dict[str, int] = {}
 
     @property
     def specs(self) -> list[ToolSpec]:
@@ -163,6 +168,8 @@ class Toolbox:
                 return ToolResult(call, held.told, failed=True)
         elif tool.changes_things and not self.may_change_things:
             return ToolResult(call, NEEDS_APPROVAL, failed=True)
+        if tool.connection is not None:
+            self.used[tool.connection] = self.used.get(tool.connection, 0) + 1
         try:
             out = await tool.run(self.reach, args)
         except Exception:

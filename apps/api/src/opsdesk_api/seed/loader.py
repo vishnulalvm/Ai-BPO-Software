@@ -46,10 +46,21 @@ from opsdesk_api.modules.companies.schemas import NotificationSettings
 from opsdesk_api.modules.identity.enums import Role
 from opsdesk_api.modules.identity.repository import UserRepository
 from opsdesk_api.modules.tasks.enums import TERMINAL_STATUSES, TaskStatus
+from opsdesk_api.modules.usage.enums import UsageKind
 
 from .schema import SeedFile, SeedTask
 
 PAISE_PER_RUPEE = 100
+
+
+def shares(total: int, weights: list[int]) -> list[int]:
+    """``total`` split in proportion to the weights. The parts are whole numbers and add up to it exactly."""
+    whole = sum(weights)
+    parts = [total * weight // whole for weight in weights]
+    parts[-1] += total - sum(parts)
+    return parts
+
+
 _DATE_TOKEN = re.compile(r"\{\{date:([^}]+)\}\}")
 
 
@@ -215,6 +226,8 @@ class _Loader:
             default_provider=seed.settings.default_provider,
             enabled_providers={provider.value: on for provider, on in seed.settings.enabled_providers.items()},
             billing_mode=seed.settings.billing_mode,
+            # The demo company's plan: agents go on above what it includes.
+            plan_name="Growth",
             monthly_action_limit=seed.usage.actions_limit,
         )
         rules = [
@@ -398,12 +411,26 @@ class _Loader:
         costs = [total_cost * row.actions // usage.actions_used if usage.actions_used else 0 for row in usage.by_agent]
         if costs:
             costs[0] += total_cost - sum(costs)  # rounding remainder, so the rows add up to the total exactly
-        # Dated a moment ago, but never in the previous month: the usage screen shows the current month.
+        # Spread over the days of the month so far, never into the previous month: the usage screen shows
+        # the current month, a day at a time. Earlier days get a little less, as in a month that grows.
         month_start = self.now.astimezone(self.timezone).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        at = max(self.now - timedelta(minutes=1), month_start)
-        return [
-            UsageRecord(
-                company_id=company_id, agent_id=agents[row.agent_id].id, actions=row.actions, cost_minor=cost, at=at
-            )
-            for row, cost in zip(usage.by_agent, costs, strict=True)
-        ]
+        latest = max(self.now - timedelta(minutes=1), month_start)
+        days = (latest - month_start).days + 1
+        weights = [10 + day + (3 if day % 7 in (1, 2) else 0) for day in range(days)]
+        records: list[UsageRecord] = []
+        for row, cost in zip(usage.by_agent, costs, strict=True):
+            for share_of_actions, share_of_cost, day in zip(
+                shares(row.actions, weights), shares(cost, weights), range(days), strict=True
+            ):
+                if share_of_actions or share_of_cost:
+                    records.append(
+                        UsageRecord(
+                            company_id=company_id,
+                            kind=UsageKind.SUMMARY,
+                            agent_id=agents[row.agent_id].id,
+                            actions=share_of_actions,
+                            cost_minor=share_of_cost,
+                            at=latest - timedelta(days=days - 1 - day),
+                        )
+                    )
+        return records

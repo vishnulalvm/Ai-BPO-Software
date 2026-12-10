@@ -6,6 +6,7 @@ row-level-security context, and hands over to ``RunService``.
 
 import asyncio
 import contextlib
+import dataclasses
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from uuid import UUID
@@ -55,6 +56,8 @@ class Activities:
             job = await run.job(work, self.db)
         if job is None:
             return Outcome()
+        doing = activity.info()
+        job = dataclasses.replace(job, run=f"{doing.workflow_run_id}:{doing.activity_id}")
         executor = self.executors.get(work.node.kind) or self.executors["action"]
         beating = asyncio.create_task(self._heartbeat())
         try:

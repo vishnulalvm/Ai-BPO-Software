@@ -108,6 +108,12 @@ class Settings(BaseSettings):
     ai_timeout_seconds: float = Field(default=120, gt=0, description="How long one model call may take.")
     ai_attempts: int = Field(default=3, ge=1, description="Tries per model when the provider is busy or down.")
     ai_max_concurrent: int = Field(default=4, ge=1, description="Model calls one worker makes at the same time.")
+    ai_company_concurrent: int = Field(
+        default=2, ge=1, description="Of those, the model calls made for one company at the same time."
+    )
+    chat_answers_at_once: int = Field(
+        default=8, ge=1, description="Chat answers that may be written for one company at the same time."
+    )
     ai_usd_inr: float = Field(
         default=90,
         gt=0,

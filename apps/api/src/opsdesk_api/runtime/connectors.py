@@ -7,7 +7,7 @@ needs it says so instead of pretending.
 """
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 from opsdesk_api.core.config import Settings
@@ -190,7 +190,7 @@ def tools_for(hands: Hands | None, agent: Agent, *, in_task: bool) -> list[Tool]
     if hands is None:
         return []
     return [
-        tool
+        replace(tool, connection=link.kind.value)
         for link in links(agent, hands)
         if not link.idle
         for tool in CONNECTORS[link.kind](hands, link, agent, in_task)

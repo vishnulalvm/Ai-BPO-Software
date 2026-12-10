@@ -39,6 +39,12 @@ class NoAccess:
     reason: str
 
 
+@dataclass(frozen=True)
+class OverLimit(NoAccess):
+    """The company has used the actions its plan includes for the month, and the plan stops there. Unlike
+    a provider that is not set up, this ends the task: a run that went on would finish with nothing done."""
+
+
 def platform_key(settings: Settings, provider: ModelProvider) -> str | None:
     """Opsdesk's own key for the provider, when this server has one."""
     secret = {

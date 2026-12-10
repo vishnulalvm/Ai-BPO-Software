@@ -17,7 +17,7 @@ from opsdesk_api.modules.agents.service import TaskCounts, agent_status, start_o
 from opsdesk_api.modules.chats.enums import ChatRole
 from opsdesk_api.modules.identity.enums import Role
 from opsdesk_api.modules.tasks.enums import RepeatEvery, TaskStatus
-from opsdesk_api.modules.usage.router import month_bounds
+from opsdesk_api.modules.usage.limits import month_bounds
 
 from .conftest import Member, TokenSigner, add_member
 from .factories import make_agent, make_task

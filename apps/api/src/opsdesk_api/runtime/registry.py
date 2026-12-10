@@ -3,11 +3,13 @@
 Model ids are data, not code: a deployment replaces any of them with ``OPSDESK_AI_MODELS``
 (``{"claude.standard": "..."}``). Prices are the providers' list prices in US dollars per million tokens,
 read from their price lists on 2026-12-08. Check them when a model id changes: a model without a price
-here is used all the same, and its calls are recorded without a cost.
+here is used all the same, and its calls are recorded without a cost. A price that changes on a known day
+goes into ``LATER`` with that day, so a call is priced as its own day was.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from enum import StrEnum
 
 from opsdesk_api.modules.agents.enums import ModelProvider
@@ -50,10 +52,24 @@ PRICES: Mapping[str, Price] = {
     "gpt-6.1-terra": _other(1.00, 5.00, 0.05),
     "gpt-6.2-sol": _other(2.00, 10.00, 0.10),
     "gemini-3.5-flash-lite": _other(0.30, 2.50, 0.03),
-    # Its price doubles on 2027-01-01.
     "gemini-3.8-flash": _other(0.75, 3.75, 0.075),
     "gemini-4-hydrogen": _other(1.50, 7.50, 0.075),
 }
+
+# Prices that take the place of the ones above from a day on (UTC), earliest first.
+LATER: Mapping[str, Sequence[tuple[date, Price]]] = {
+    "gemini-3.8-flash": [(date(2027, 1, 1), _other(1.50, 7.50, 0.15))],
+}
+
+
+def price_of(model: str, on: date) -> Price | None:
+    """What the model cost on that day. None: it has no price here."""
+    price = PRICES.get(model)
+    for since, later in LATER.get(model, ()):
+        if on >= since:
+            price = later
+    return price
+
 
 MODELS: Mapping[ModelProvider, Mapping[Tier, str]] = {
     ModelProvider.CLAUDE: {Tier.FAST: "claude-haiku-5-5", Tier.STANDARD: "claude-sonnet-5-5"},
@@ -116,9 +132,10 @@ class Registry:
         return [first, fallback] if fallback else [first]
 
     @staticmethod
-    def cost_micros(model: str, spent: Spent) -> int | None:
-        """What the call cost in millionths of a US dollar. None: this model has no price here."""
-        price = PRICES.get(model)
+    def cost_micros(model: str, spent: Spent, at: datetime | None = None) -> int | None:
+        """What a call made at ``at`` (now, when not given) cost in millionths of a US dollar. None: this
+        model has no price here."""
+        price = price_of(model, (at or datetime.now(UTC)).astimezone(UTC).date())
         if price is None:
             return None
         return round(

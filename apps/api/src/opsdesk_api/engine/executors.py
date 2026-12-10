@@ -47,6 +47,9 @@ class Job:
     # What exactly people said yes to at this step, one entry per approved request. A yes at the approval
     # step right before covers everything the step does (``Covered.kind`` is None).
     covered: tuple[Covered, ...] = ()
+    # What names this doing of the step. The engine gives the same name when it does the step again after
+    # a crash, so the step is metered as one action.
+    run: str | None = None
 
 
 Executor = Callable[[Job], Awaitable[Outcome]]

@@ -63,7 +63,8 @@ async def test_row_counts_match_the_frontend_seed(seeded: SeedResult, seed: Seed
         "tasks": len(seed.tasks),
         # A note for the workflow engine about every task that waits in the queue.
         "task_signals": sum(1 for task in seed.tasks if task.status is TaskStatus.QUEUED),
-        "usage_records": len(seed.usage.by_agent),
+        # A row for every agent on each of the seven days of the month so far.
+        "usage_records": len(seed.usage.by_agent) * 7,
         "users": 1,
     }
     # Guard against an empty or truncated file passing the comparison above.
@@ -201,7 +202,14 @@ async def test_usage_rows_add_up_to_the_seed_totals(session: AsyncSession, seede
     records = (await session.scalars(sa.select(UsageRecord).where(UsageRecord.company_id == seeded.company_id))).all()
     assert sum(record.actions for record in records) == seed.usage.actions_used == 7420
     assert sum(record.cost_minor for record in records) == seed.usage.cost * 100
-    assert {record.at for record in records} == {NOW - timedelta(minutes=1)}
+    # Spread over the days of the month so far, the newest a moment ago; none of it counts as a real step.
+    latest = NOW - timedelta(minutes=1)
+    assert {record.at for record in records} == {latest - timedelta(days=back) for back in range(7)}
+    assert {record.kind.value for record in records} == {"summary"}
+    by_day: dict[datetime, int] = {}
+    for record in records:
+        by_day[record.at] = by_day.get(record.at, 0) + record.actions
+    assert all(actions > 0 for actions in by_day.values())
 
 
 async def test_usage_is_never_dated_in_the_previous_month(session: AsyncSession, seed: SeedFile) -> None:

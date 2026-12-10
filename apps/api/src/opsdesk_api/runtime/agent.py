@@ -37,7 +37,7 @@ from opsdesk_api.engine.messages import Outcome
 from opsdesk_api.engine.plan import SAVE_AS_DRAFT
 from opsdesk_api.modules.agents.enums import ApprovalPolicy
 from opsdesk_api.modules.agents.models import Agent
-from opsdesk_api.modules.ai.access import Access, NoAccess
+from opsdesk_api.modules.ai.access import Access, NoAccess, OverLimit
 from opsdesk_api.modules.ai.enums import KeySource
 from opsdesk_api.modules.approvals.enums import ActionKind
 from opsdesk_api.modules.approvals.models import ApprovalRule
@@ -409,7 +409,7 @@ class AgentRuntime:
 
     async def act(self, job: Job) -> Outcome:
         """An action: the agent does the step and reports what it found."""
-        access = await self.router.access(job.task.company_id, job.agent.provider)
+        access = await self._access(job)
         if isinstance(access, NoAccess):
             return Outcome(detail=f"{NOT_RUN}: {access.reason}")
         brief = await self._brief(job)
@@ -449,14 +449,14 @@ class AgentRuntime:
         then runs the step again), or right away when the agent works on its own. Whatever happens the
         step says where the message is and whether it went out.
         """
-        node, company_id = job.node, job.task.company_id
+        node = job.node
         kind = DRAFT.get(node.config.get("channel", ""), "email")
         brief = await self._brief(job)
         mailbox = self._mailbox(brief) if kind == "email" else None
         kept = await self._draft_of(job)
         output: str | None = None
         if kept is None:
-            access = await self.router.access(company_id, job.agent.provider)
+            access = await self._access(job)
             if isinstance(access, NoAccess):
                 return Outcome(detail=f"{NOT_RUN}: {access.reason}")
             answer = await self._ask(job, access, Tier.STANDARD, brief, message_ask(job, brief), MessageAnswer)
@@ -672,7 +672,7 @@ class AgentRuntime:
         branches = job.node.branches
         if not branches:
             return Outcome()
-        access = await self.router.access(job.task.company_id, job.agent.provider)
+        access = await self._access(job)
         if isinstance(access, NoAccess):
             # The first branch, as before agents could judge: in the standard workflow it leads to a person.
             return Outcome(
@@ -702,6 +702,16 @@ class AgentRuntime:
         kind = next((tool.kind for tool in job.agent.tools if str(tool.id) == chosen), None)
         return next((link for link in brief.links if link.kind is kind), None)
 
+    async def _access(self, job: Job) -> Access | NoAccess:
+        """The key for the agent's provider, or why the step is not run. A company whose plan has stopped
+        its agents for the month ends the task here, with the reason: a run that went on past steps that
+        were not run would finish with nothing done."""
+        access = await self.router.access(job.task.company_id, job.agent.provider)
+        if isinstance(access, OverLimit):
+            reason = access.reason
+            raise StepFailedError(f"{reason[:1].upper()}{reason[1:]}. Then retry the task.")
+        return access
+
     @staticmethod
     def _sorry(access: Access, what: str) -> str:
         return f"{PROVIDER_NAME[access.provider]} {what}"
@@ -723,7 +733,7 @@ class AgentRuntime:
         """Put the step to the model and return its answer in the given shape. Raises ``StepFailedError``
         with a sentence for people when no usable answer comes."""
         task, agent = job.task, job.agent
-        trace = Trace(task.company_id, task.id, agent.id, job.node.id, job.node.label, job.node.kind)
+        trace = Trace(task.company_id, task.id, agent.id, job.node.id, job.node.label, job.node.kind, key=job.run)
         toolbox = Toolbox(
             [*file_tools(self.storage), *CHECKS, *LOOKUPS, *tools_for(self.hands, agent, in_task=True)]
             if tools
@@ -789,6 +799,7 @@ class AgentRuntime:
         except ModelError as error:  # pragma: no cover (every kind is named above)
             raise StepFailedError(self._sorry(access, "did not answer. Retry the task.")) from error
         finally:
+            trace.tools = toolbox.used
             await self.router.settle(trace)
 
     async def _converse[A: BaseModel](

@@ -527,11 +527,21 @@
           "costMinor": {
             "title": "Costminor",
             "type": "integer"
+          },
+          "tokensIn": {
+            "title": "Tokensin",
+            "type": "integer"
+          },
+          "tokensOut": {
+            "title": "Tokensout",
+            "type": "integer"
           }
         },
         "required": [
           "agentId",
           "actions",
+          "tokensIn",
+          "tokensOut",
           "costMinor"
         ],
         "title": "AgentUsageOut",
@@ -1012,6 +1022,15 @@
           "owner"
         ],
         "title": "Approver",
+        "type": "string"
+      },
+      "AtLimit": {
+        "description": "What happens when a company has used the actions its plan includes for the month.",
+        "enum": [
+          "stop",
+          "continue"
+        ],
+        "title": "AtLimit",
         "type": "string"
       },
       "AuditActorOut": {
@@ -1696,6 +1715,48 @@
           "url"
         ],
         "title": "ConnectOut",
+        "type": "object"
+      },
+      "ConnectionUsageOut": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "calls"
+        ],
+        "title": "ConnectionUsageOut",
+        "type": "object"
+      },
+      "DayUsageOut": {
+        "properties": {
+          "actions": {
+            "title": "Actions",
+            "type": "integer"
+          },
+          "costMinor": {
+            "title": "Costminor",
+            "type": "integer"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "actions",
+          "costMinor"
+        ],
+        "title": "DayUsageOut",
         "type": "object"
       },
       "DecisionIn": {
@@ -2546,6 +2607,54 @@
         "title": "ModelProvider",
         "type": "string"
       },
+      "ModelUsageOut": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "costMinor": {
+            "title": "Costminor",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "keySource": {
+            "title": "Keysource",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "tokensIn": {
+            "title": "Tokensin",
+            "type": "integer"
+          },
+          "tokensOut": {
+            "title": "Tokensout",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "keySource",
+          "calls",
+          "failed",
+          "tokensIn",
+          "tokensOut",
+          "costMinor"
+        ],
+        "title": "ModelUsageOut",
+        "type": "object"
+      },
       "NotificationSettings": {
         "properties": {
           "approvals": {
@@ -2783,6 +2892,36 @@
         ],
         "title": "Permission",
         "type": "string"
+      },
+      "PlanOut": {
+        "description": "The plan Opsdesk agreed with the company. The company cannot change it itself.",
+        "properties": {
+          "actionsIncluded": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actionsincluded"
+          },
+          "atLimit": {
+            "$ref": "#/components/schemas/AtLimit"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "actionsIncluded",
+          "atLimit"
+        ],
+        "title": "PlanOut",
+        "type": "object"
       },
       "Priority": {
         "enum": [
@@ -4175,7 +4314,7 @@
         "type": "object"
       },
       "UsageOut": {
-        "description": "Usage in the current calendar month, in the company's time zone.",
+        "description": "Usage in one calendar month, in the company's time zone.",
         "properties": {
           "actionsLimit": {
             "anyOf": [
@@ -4199,8 +4338,44 @@
             "title": "Byagent",
             "type": "array"
           },
+          "byConnection": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionUsageOut"
+            },
+            "title": "Byconnection",
+            "type": "array"
+          },
+          "byDay": {
+            "items": {
+              "$ref": "#/components/schemas/DayUsageOut"
+            },
+            "title": "Byday",
+            "type": "array"
+          },
+          "byModel": {
+            "items": {
+              "$ref": "#/components/schemas/ModelUsageOut"
+            },
+            "title": "Bymodel",
+            "type": "array"
+          },
           "costMinor": {
             "title": "Costminor",
+            "type": "integer"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "months": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "ownKeyCostMinor": {
+            "title": "Ownkeycostminor",
             "type": "integer"
           },
           "periodEnd": {
@@ -4212,15 +4387,40 @@
             "format": "date-time",
             "title": "Periodstart",
             "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/PlanOut"
+          },
+          "stopped": {
+            "title": "Stopped",
+            "type": "boolean"
+          },
+          "tokensIn": {
+            "title": "Tokensin",
+            "type": "integer"
+          },
+          "tokensOut": {
+            "title": "Tokensout",
+            "type": "integer"
           }
         },
         "required": [
           "periodStart",
           "periodEnd",
+          "current",
+          "months",
+          "plan",
           "actionsUsed",
           "actionsLimit",
+          "stopped",
+          "tokensIn",
+          "tokensOut",
           "costMinor",
-          "byAgent"
+          "ownKeyCostMinor",
+          "byAgent",
+          "byDay",
+          "byModel",
+          "byConnection"
         ],
         "title": "UsageOut",
         "type": "object"
@@ -9726,9 +9926,28 @@
     },
     "/api/v1/usage": {
       "get": {
-        "description": "Agent actions and their cost this month, against the monthly limit.",
+        "description": "What the company's agents did in a month and what it cost: against the plan, per agent, per day, per\nmodel and per connection.",
         "operationId": "get_usage_api_v1_usage_get",
         "parameters": [
+          {
+            "description": "A month as `2026-12`. Omit for the month that is running.",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A month as `2026-12`. Omit for the month that is running.",
+              "title": "Month"
+            }
+          },
           {
             "description": "The company to act in. From GET /api/v1/me.",
             "in": "header",
@@ -9777,6 +9996,76 @@
           }
         ],
         "summary": "Get Usage",
+        "tags": [
+          "usage"
+        ]
+      }
+    },
+    "/api/v1/usage/export": {
+      "get": {
+        "description": "A month's model calls as CSV: per day, model and account, with the tokens as the provider bills them\nand the cost in US dollars at its list price. For checking Opsdesk's count against the provider's.",
+        "operationId": "export_usage_api_v1_usage_export_get",
+        "parameters": [
+          {
+            "description": "A month as `2026-12`. Omit for the month that is running.",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A month as `2026-12`. Omit for the month that is running.",
+              "title": "Month"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export Usage",
         "tags": [
           "usage"
         ]

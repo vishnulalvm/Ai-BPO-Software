@@ -7,7 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, VersionMixin, enum_column
 from opsdesk_api.modules.agents.enums import ModelProvider
 
-from .enums import BillingMode
+from .enums import AtLimit, BillingMode
 
 
 class Company(IdMixin, TimestampMixin, VersionMixin, Base):
@@ -48,7 +48,13 @@ class CompanySettings(TimestampMixin, VersionMixin, Base):
     default_provider: Mapped[ModelProvider] = mapped_column(enum_column(ModelProvider, "default_provider"))
     enabled_providers: Mapped[dict[str, bool]] = mapped_column(JSONB, default=dict)
     billing_mode: Mapped[BillingMode] = mapped_column(enum_column(BillingMode, "billing_mode"))
-    # Actions included in the plan per month. NULL: no limit. Phase 15 moves this to the subscription.
+    # The plan Opsdesk agreed with the company. It is set by Opsdesk (``python -m opsdesk_api.plan``), never
+    # by the company: its name, the actions it includes per month (NULL: no limit) and what happens when
+    # they are used up. A table of plans with prices comes with the payment provider.
+    plan_name: Mapped[str] = mapped_column(sa.String(60), default="Pilot", server_default="Pilot")
     monthly_action_limit: Mapped[int | None]
+    at_limit: Mapped[AtLimit] = mapped_column(
+        enum_column(AtLimit, "at_limit"), default=AtLimit.CONTINUE, server_default=AtLimit.CONTINUE.value
+    )
     # Days an attached file is kept after it was uploaded. NULL: until somebody removes it.
     file_retention_days: Mapped[int | None]

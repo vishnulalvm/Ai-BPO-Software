@@ -38,7 +38,7 @@ async def _send(
     answers: list[UUID] = []
 
     async def work() -> ChatSentOut:
-        sent = await ChatService(session, context).send(
+        sent = await ChatService(session, context, at_once=request.app.state.settings.chat_answers_at_once).send(
             chat_id,
             text=body.text,
             agent_ids=body.agent_ids,
@@ -107,7 +107,8 @@ async def retry_answer(
 ) -> ChatMessageOut:
     """Ask again for an answer that failed or was stopped. 409 when it is finished, is being written, or
     has already created a task."""
-    message = await ChatService(session, context).retry(chat_id, message_id)
+    at_once = request.app.state.settings.chat_answers_at_once
+    message = await ChatService(session, context, at_once=at_once).retry(chat_id, message_id)
     out = ChatMessageOut.model_validate(message)
     write(request, context, message.id)
     return out

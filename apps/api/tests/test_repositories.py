@@ -393,6 +393,8 @@ async def test_usage_adds_up_per_agent_inside_the_period(session: AsyncSession) 
             company_id=company.id,
             agent_id=agent_id,
             actions=actions,
+            tokens_in=actions * 100,
+            tokens_out=actions * 10,
             cost_minor=cost,
             at=now - timedelta(days=days_ago),
         )
@@ -404,8 +406,8 @@ async def test_usage_adds_up_per_agent_inside_the_period(session: AsyncSession) 
 
     rows = await usage.by_agent(company.id, start=now - timedelta(days=30), end=now + timedelta(seconds=1))
     assert rows == [
-        AgentUsage(agent_id=busy.id, actions=15, cost_minor=750),
-        AgentUsage(agent_id=quiet.id, actions=2, cost_minor=100),
+        AgentUsage(agent_id=busy.id, actions=15, tokens_in=1500, tokens_out=150, cost_minor=750),
+        AgentUsage(agent_id=quiet.id, actions=2, tokens_in=200, tokens_out=20, cost_minor=100),
     ]
 
 

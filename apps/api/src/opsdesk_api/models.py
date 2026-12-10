@@ -19,7 +19,7 @@ from .modules.identity.models import Invitation, Membership, User
 from .modules.integrations.models import Integration
 from .modules.system.models import EngineStatus, IdempotencyKey, OutboxEvent
 from .modules.tasks.models import Schedule, Task, TaskEvent, TaskHandoff, TaskRefCounter, TaskSignal, TaskStep
-from .modules.usage.models import UsageRecord
+from .modules.usage.models import UsageNotice, UsageRecord
 
 __all__ = [
     "ActivityEvent",
@@ -56,6 +56,7 @@ __all__ = [
     "TaskRefCounter",
     "TaskSignal",
     "TaskStep",
+    "UsageNotice",
     "UsageRecord",
     "User",
 ]

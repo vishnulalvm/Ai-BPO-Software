@@ -1202,9 +1202,31 @@ export interface paths {
         };
         /**
          * Get Usage
-         * @description Agent actions and their cost this month, against the monthly limit.
+         * @description What the company's agents did in a month and what it cost: against the plan, per agent, per day, per
+         *     model and per connection.
          */
         get: operations["get_usage_api_v1_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/usage/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Usage
+         * @description A month's model calls as CSV: per day, model and account, with the tokens as the provider bills them
+         *     and the cost in US dollars at its list price. For checking Opsdesk's count against the provider's.
+         */
+        get: operations["export_usage_api_v1_usage_export_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1401,6 +1423,10 @@ export interface components {
             agentId: string | null;
             /** Costminor */
             costMinor: number;
+            /** Tokensin */
+            tokensIn: number;
+            /** Tokensout */
+            tokensOut: number;
         };
         /** ApprovalOut */
         ApprovalOut: {
@@ -1554,6 +1580,12 @@ export interface components {
          * @enum {string}
          */
         Approver: "manager" | "admin" | "owner";
+        /**
+         * AtLimit
+         * @description What happens when a company has used the actions its plan includes for the month.
+         * @enum {string}
+         */
+        AtLimit: "stop" | "continue";
         /** AuditActorOut */
         AuditActorOut: {
             /**
@@ -1799,10 +1831,29 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ConnectionUsageOut */
+        ConnectionUsageOut: {
+            /** Calls */
+            calls: number;
+            /** Kind */
+            kind: string;
+        };
         /** ConnectOut */
         ConnectOut: {
             /** Url */
             url: string;
+        };
+        /** DayUsageOut */
+        DayUsageOut: {
+            /** Actions */
+            actions: number;
+            /** Costminor */
+            costMinor: number;
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
         };
         /** DecisionIn */
         DecisionIn: {
@@ -2138,6 +2189,25 @@ export interface components {
          * @enum {string}
          */
         ModelProvider: "claude" | "openai" | "gemini";
+        /** ModelUsageOut */
+        ModelUsageOut: {
+            /** Calls */
+            calls: number;
+            /** Costminor */
+            costMinor: number;
+            /** Failed */
+            failed: number;
+            /** Keysource */
+            keySource: string;
+            /** Model */
+            model: string;
+            /** Provider */
+            provider: string;
+            /** Tokensin */
+            tokensIn: number;
+            /** Tokensout */
+            tokensOut: number;
+        };
         /** NotificationSettings */
         NotificationSettings: {
             /**
@@ -2221,6 +2291,17 @@ export interface components {
          * @enum {string}
          */
         Permission: "tasks.create" | "tasks.manage" | "chat.use" | "files.add" | "schedules.manage" | "approvals.decide" | "agents.edit" | "integrations.manage" | "settings.edit" | "members.manage" | "audit.read" | "billing.manage" | "company.delete";
+        /**
+         * PlanOut
+         * @description The plan Opsdesk agreed with the company. The company cannot change it itself.
+         */
+        PlanOut: {
+            /** Actionsincluded */
+            actionsIncluded: number | null;
+            atLimit: components["schemas"]["AtLimit"];
+            /** Name */
+            name: string;
+        };
         /**
          * Priority
          * @enum {string}
@@ -2691,7 +2772,7 @@ export interface components {
         };
         /**
          * UsageOut
-         * @description Usage in the current calendar month, in the company's time zone.
+         * @description Usage in one calendar month, in the company's time zone.
          */
         UsageOut: {
             /** Actionslimit */
@@ -2700,8 +2781,20 @@ export interface components {
             actionsUsed: number;
             /** Byagent */
             byAgent: components["schemas"]["AgentUsageOut"][];
+            /** Byconnection */
+            byConnection: components["schemas"]["ConnectionUsageOut"][];
+            /** Byday */
+            byDay: components["schemas"]["DayUsageOut"][];
+            /** Bymodel */
+            byModel: components["schemas"]["ModelUsageOut"][];
             /** Costminor */
             costMinor: number;
+            /** Current */
+            current: boolean;
+            /** Months */
+            months: string[];
+            /** Ownkeycostminor */
+            ownKeyCostMinor: number;
             /**
              * Periodend
              * Format: date-time
@@ -2712,6 +2805,13 @@ export interface components {
              * Format: date-time
              */
             periodStart: string;
+            plan: components["schemas"]["PlanOut"];
+            /** Stopped */
+            stopped: boolean;
+            /** Tokensin */
+            tokensIn: number;
+            /** Tokensout */
+            tokensOut: number;
         };
         /** UserOut */
         UserOut: {
@@ -5293,7 +5393,10 @@ export interface operations {
     };
     get_usage_api_v1_usage_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description A month as `2026-12`. Omit for the month that is running. */
+                month?: string | null;
+            };
             header?: {
                 /** @description The company to act in. From GET /api/v1/me. */
                 "X-Company-ID"?: string | null;
@@ -5311,6 +5414,39 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["UsageOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_usage_api_v1_usage_export_get: {
+        parameters: {
+            query?: {
+                /** @description A month as `2026-12`. Omit for the month that is running. */
+                month?: string | null;
+            };
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

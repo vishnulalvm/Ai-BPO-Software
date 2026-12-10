@@ -305,6 +305,7 @@ class Conversation:
         except ModelError as error:
             raise NoAnswerError(self._why(access, error)) from error
         finally:
+            trace.tools = toolbox.used
             await self.router.settle(trace)
         if not pad.text:
             if pad.made.task is None:

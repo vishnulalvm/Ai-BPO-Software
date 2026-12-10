@@ -15,14 +15,17 @@ from typing import Any, Protocol
 from uuid import UUID
 
 import structlog
+from sqlalchemy.dialects.postgresql import insert
 
 from opsdesk_api.core.config import Settings
 from opsdesk_api.core.db import Database, utcnow
 from opsdesk_api.core.secrets import Vault
 from opsdesk_api.modules.agents.enums import ModelProvider
-from opsdesk_api.modules.ai.access import Access, NoAccess, access_to
-from opsdesk_api.modules.ai.enums import CallStatus
+from opsdesk_api.modules.ai.access import Access, NoAccess, OverLimit, access_to
+from opsdesk_api.modules.ai.enums import CallStatus, KeySource
 from opsdesk_api.modules.ai.models import ModelCall
+from opsdesk_api.modules.usage.enums import UsageKind
+from opsdesk_api.modules.usage.limits import standing_of, stop_reason, tell
 from opsdesk_api.modules.usage.models import UsageRecord
 
 from .chat import (
@@ -65,9 +68,18 @@ class Trace:
     step: str | None
     label: str
     purpose: str
+    # What names this doing of the step, when the engine may do it again after a crash: the second try
+    # then adds to the same usage record instead of counting a second action.
+    key: str | None = None
     calls: int = 0
     spent: Spent = field(default_factory=Spent)
     cost_micros: int = 0
+    # Whose account the calls were made on, and the model that answered last.
+    provider: ModelProvider | None = None
+    source: KeySource | None = None
+    model: str | None = None
+    # How often the step used each connection: {"gmail": 3}.
+    tools: dict[str, int] = field(default_factory=dict)
 
 
 def _clip(text: str) -> str:
@@ -107,9 +119,23 @@ class ModelRouter:
         self._sleep = sleep
         self._models: dict[tuple[ModelProvider, str], ChatModel] = {}
         self._slots = asyncio.Semaphore(settings.ai_max_concurrent)
+        # One company's share of those calls, so a company with a hundred tasks does not hold up the rest.
+        self._shares: dict[UUID, asyncio.Semaphore] = {}
+
+    def _share(self, company_id: UUID) -> asyncio.Semaphore:
+        share = self._shares.get(company_id)
+        if share is None:
+            share = self._shares[company_id] = asyncio.Semaphore(
+                min(self.settings.ai_company_concurrent, self.settings.ai_max_concurrent)
+            )
+        return share
 
     async def access(self, company_id: UUID, provider: ModelProvider) -> Access | NoAccess:
+        """The key to call the provider with, or why the company's agents cannot call it now."""
         async with self.db.acting_for(company_id) as session:
+            standing = await standing_of(session, company_id)
+            if standing is not None and standing.stopped:
+                return OverLimit(stop_reason(standing))
             return await access_to(session, company_id, provider, settings=self.settings, vault=self.vault)
 
     async def _model(self, access: Access) -> ChatModel:
@@ -152,7 +178,7 @@ class ModelRouter:
             for attempt in range(1, self.settings.ai_attempts + 1):
                 started = time.monotonic()
                 try:
-                    async with self._slots:
+                    async with self._share(trace.company_id), self._slots:
                         reply = await (chat.complete(asked, hear.piece) if hear else chat.complete(asked))
                 except ModelError as error:
                     if hear:
@@ -192,14 +218,18 @@ class ModelRouter:
     ) -> None:
         spent = reply.spent if reply else Spent()
         model = (reply.model if reply else "") or asked.model
-        cost = self.registry.cost_micros(model, spent)
+        now = utcnow()
+        cost = self.registry.cost_micros(model, spent, now)
         if cost is None:
-            cost = self.registry.cost_micros(asked.model, spent)
+            cost = self.registry.cost_micros(asked.model, spent, now)
         if reply is not None and cost is None:
             log.warning("model_has_no_price", model=model)
         trace.calls += 1
         trace.spent += spent
         trace.cost_micros += cost or 0
+        trace.provider, trace.source = access.provider, access.source
+        if reply is not None or trace.model is None:
+            trace.model = model
         row = ModelCall(
             company_id=trace.company_id,
             agent_id=trace.agent_id,
@@ -226,7 +256,7 @@ class ModelRouter:
             },
             response=_turn(reply.turn()) | {"stop": reply.stop} if reply else None,
             request_id=reply.request_id if reply else None,
-            at=utcnow(),
+            at=now,
         )
         try:
             async with self.db.acting_for(trace.company_id) as session:
@@ -236,24 +266,38 @@ class ModelRouter:
             log.exception("model_call_not_recorded", task_id=str(trace.task_id), model=model)
 
     async def settle(self, trace: Trace) -> None:
-        """The step is over: add what it used to the company's usage. One action, however many calls it took."""
+        """The step is over: add what it used to the company's usage. One action, however many calls it
+        took and however often the engine had to begin it again. Never raises: the step's answer is worth
+        more than its record, and the calls themselves are in ``model_calls``."""
         if trace.calls == 0:
             return
-        # Millionths of a dollar to paise: divide by a million, times the rate, times a hundred.
-        row = UsageRecord(
-            company_id=trace.company_id,
-            agent_id=trace.agent_id,
-            task_id=trace.task_id,
-            step=trace.label,
-            actions=1,
-            tokens_in=trace.spent.all_in,
-            tokens_out=trace.spent.tokens_out,
-            cost_minor=round(trace.cost_micros * self.settings.ai_usd_inr / 10_000),
-            at=utcnow(),
-        )
+        values = {
+            "company_id": trace.company_id,
+            "kind": UsageKind.CHAT if trace.purpose == "chat" else UsageKind.STEP,
+            "agent_id": trace.agent_id,
+            "task_id": trace.task_id,
+            "step": trace.label,
+            "key": trace.key,
+            "actions": 1,
+            "provider": trace.provider,
+            "model": trace.model,
+            "key_source": trace.source,
+            "calls": trace.calls,
+            "tokens_in": trace.spent.all_in,
+            "tokens_out": trace.spent.tokens_out,
+            # Millionths of a dollar to paise: divide by a million, times the rate, times a hundred.
+            "cost_minor": round(trace.cost_micros * self.settings.ai_usd_inr / 10_000),
+            "tool_calls": dict(trace.tools),
+            "at": utcnow(),
+        }
         try:
             async with self.db.acting_for(trace.company_id) as session:
-                session.add(row)
+                # The records are only ever added to. A doing that is already counted (the engine began the
+                # step again) gets a second row for what the new try used, which counts no action.
+                counted = insert(UsageRecord).values(values).on_conflict_do_nothing().returning(UsageRecord.id)
+                if await session.scalar(counted) is None:
+                    await session.execute(insert(UsageRecord).values(values | {"key": None, "actions": 0}))
+                # In the same transaction as the record that passed the mark.
+                await tell(session, trace.company_id)
         except Exception:
-            # The calls themselves are in ``model_calls``. The step's answer must not be lost over this.
             log.exception("usage_not_recorded", task_id=str(trace.task_id), step=trace.label)

@@ -52,15 +52,15 @@ export const PRIORITY_RANK: Record<Priority, number> = { urgent: 0, high: 1, med
 export const PROVIDER_LABEL: Record<ModelProvider, string> = { claude: "Claude", openai: "OpenAI", gemini: "Gemini" };
 
 export const POLICY_LABEL: Record<ApprovalPolicy, string> = {
-  always: "Always require approval",
-  selected: "Approval for selected actions",
-  autonomous: "Autonomous for permitted low-risk actions",
+  always: "Ask before every change",
+  selected: "Ask when a rule matches",
+  autonomous: "Work on its own",
 };
 
 export const POLICY_HELP: Record<ApprovalPolicy, string> = {
-  always: "Every action that changes something outside the workspace waits for a person.",
-  selected: "Only actions that match an approval rule wait for a person.",
-  autonomous: "Runs low-risk actions on its own. Anything outside its permitted list still asks first.",
+  always: "Everything the agent would post, pay, send or write outside Opsdesk waits for a person.",
+  selected: "An action waits for a person when it matches one of the company's approval rules in Settings.",
+  autonomous: "The approval rules do not stop it. It asks only where its workflow has an approval step or sends a message after approval.",
 };
 
 /**

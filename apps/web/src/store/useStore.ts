@@ -22,6 +22,7 @@ import type {
   ActivityEvent,
   Agent,
   Approval,
+  ApprovalRule,
   Attachment,
   Chat,
   ChatMessage,
@@ -170,6 +171,9 @@ interface Actions {
   renameDepartment: (id: string, name: string) => Promise<Saved>;
   removeDepartment: (id: string) => Promise<void>;
   updateSettings: (patch: Partial<Omit<Settings, "version">>, options?: SaveOptions) => Promise<Saved>;
+  /** Adds an approval rule of the company's own. The form that asked shows the reason when it fails. */
+  addApprovalRule: (rule: Omit<ApprovalRule, "id">) => Promise<Saved<string>>;
+  removeApprovalRule: (id: string) => Promise<Saved>;
   /** Saves the company's own API key for a provider, in place of the one saved before. The key is not kept here. */
   saveProviderKey: (provider: ModelProvider, key: string) => Promise<Saved>;
   removeProviderKey: (provider: ModelProvider) => Promise<Saved>;
@@ -293,6 +297,27 @@ export const emptyWorkspace = (): Workspace => ({
 });
 
 const nowIso = () => new Date().toISOString();
+
+/** Rupees on screen, paise on the wire. */
+const paise = (rupees: number | undefined) => (rupees === undefined ? null : Math.round(rupees * 100));
+
+const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
+
+/** What to send for a rule that was edited: its id and the fields that differ. Null when nothing does. */
+function ruleChange(stored: ApprovalRule, rule: ApprovalRule): Schemas["ApprovalRuleUpdate"] | null {
+  const change: Schemas["ApprovalRuleUpdate"] = { id: rule.id };
+  if (stored.label !== rule.label) change.label = rule.label;
+  if (stored.detail !== rule.detail) change.detail = rule.detail;
+  if (stored.enabled !== rule.enabled) change.enabled = rule.enabled;
+  if (!same(stored.actions, rule.actions)) change.actions = rule.actions;
+  // Null is a value here: it takes the amount out of the rule.
+  if (stored.threshold !== rule.threshold) change.thresholdMinor = paise(rule.threshold);
+  if (stored.parties !== rule.parties) change.parties = rule.parties;
+  if (!same(stored.partyNames, rule.partyNames)) change.partyNames = rule.partyNames;
+  if (stored.approver !== rule.approver) change.approver = rule.approver;
+  if (stored.approvalsNeeded !== rule.approvalsNeeded) change.approvalsNeeded = rule.approvalsNeeded;
+  return Object.keys(change).length > 1 ? change : null;
+}
 
 const PRIORITY_LABEL: Record<Priority, string> = { low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
 
@@ -491,10 +516,12 @@ export const useStore = create<State>()((set, get) => {
       const before = get().tasks.find((t) => t.id === approval.taskId);
       const title = before?.title ?? approval.action;
 
-      putApprovals([{ ...approval, status: decision, decidedAt: nowIso(), comment: note }]);
+      // A request that needs two people stays open after the first yes, and so does its task.
+      const more = decision === "approved" && approval.decisions.filter((d) => d.approved).length + 1 < approval.needed;
+      if (!more) putApprovals([{ ...approval, status: decision, decidedAt: nowIso(), comment: note }]);
       const result = await edit<Task>({
         ...taskSpec(approval.taskId),
-        change: (task) => ({ ...task, status: decision === "approved" ? "running" : "rejected", etaMinutes: undefined }),
+        change: (task) => (more ? task : { ...task, status: decision === "approved" ? "running" : "rejected", etaMinutes: undefined }),
         send: async () => {
           const reply = await api.decideApproval(approvalId, { decision, comment: note ?? null });
           putApprovals(reply.approvals.map(toApproval));
@@ -505,7 +532,8 @@ export const useStore = create<State>()((set, get) => {
         putApprovals([approval]);
         return;
       }
-      get().toast(decision === "approved" ? `Approved: ${title}` : `Rejected: ${title}`, decision === "approved" ? "success" : "info");
+      if (more) get().toast(`Approved: ${title}. It needs a second person.`, "info");
+      else get().toast(decision === "approved" ? `Approved: ${title}` : `Rejected: ${title}`, decision === "approved" ? "success" : "info");
     },
 
     setTaskPriority: async (taskId, priority) => {
@@ -963,9 +991,10 @@ export const useStore = create<State>()((set, get) => {
           const labels = Object.entries(patch.statusLabels ?? {}).filter(
             ([status, label]) => settings.statusLabels[status as Task["status"]] !== label,
           );
-          const rules = (patch.approvalRules ?? []).filter((rule) => {
+          const rules = (patch.approvalRules ?? []).flatMap((rule) => {
             const stored = settings.approvalRules.find((r) => r.id === rule.id);
-            return !stored || stored.enabled !== rule.enabled || stored.threshold !== rule.threshold;
+            const change = stored ? ruleChange(stored, rule) : null;
+            return change ? [change] : [];
           });
           const reply = await api.updateSettings({
             version: settings.version,
@@ -976,19 +1005,48 @@ export const useStore = create<State>()((set, get) => {
             billingMode: patch.billingMode ?? null,
             // Null is a value here ("until somebody removes them"), so it is sent only when it was changed.
             ...("fileRetentionDays" in patch ? { fileRetentionDays: patch.fileRetentionDays } : {}),
-            approvalRules: rules.length
-              ? rules.map((rule) => ({
-                  id: rule.id,
-                  enabled: rule.enabled,
-                  // Rupees on screen, paise on the wire.
-                  thresholdMinor: rule.threshold === undefined ? null : Math.round(rule.threshold * 100),
-                }))
-              : null,
+            approvalRules: rules.length ? rules : null,
           });
           return toSettings(reply);
         },
         quiet: options?.quiet,
       }),
+
+    addApprovalRule: async (rule) => {
+      try {
+        const reply = await api.addApprovalRule({
+          version: get().settings.version,
+          label: rule.label,
+          detail: rule.detail,
+          enabled: rule.enabled,
+          actions: rule.actions,
+          thresholdMinor: paise(rule.threshold),
+          parties: rule.parties,
+          partyNames: rule.partyNames,
+          approver: rule.approver,
+          approvalsNeeded: rule.approvalsNeeded,
+        });
+        const settings = toSettings(reply);
+        set({ settings });
+        get().toast("Approval rule added");
+        return ok(settings.approvalRules[settings.approvalRules.length - 1]?.id ?? "");
+      } catch (error) {
+        return failed(error, { quiet: true });
+      }
+    },
+
+    removeApprovalRule: async (id) => {
+      const rule = get().settings.approvalRules.find((r) => r.id === id);
+      const result = await edit<Settings>({
+        key: "settings",
+        read: () => get().settings,
+        write: (settings) => set({ settings }),
+        change: (settings) => ({ ...settings, approvalRules: settings.approvalRules.filter((r) => r.id !== id) }),
+        send: async (settings) => toSettings(await api.removeApprovalRule(id, settings.version)),
+      });
+      if (result.ok && rule) get().toast(`Removed the rule “${rule.label}”`, "info");
+      return result;
+    },
 
     receiveTasks: putTasks,
     receiveApprovals: putApprovals,

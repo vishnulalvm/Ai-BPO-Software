@@ -19,6 +19,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ACCEPT } from "../lib/files";
 import { useUploads } from "../lib/useUploads";
 import { useCan } from "../store/useSession";
+import { APPROVER_WHO, approvalCount } from "../lib/approvals";
 import { cn, fullTime, money, pluralize, relative } from "../lib/format";
 import { useTaskLog } from "../api/details";
 import { href } from "../lib/route";
@@ -142,11 +143,34 @@ function ApprovalPanel({ approval, task }: { approval: Approval; task: Task }) {
         <div className="min-w-0 flex-1">
           <p className="text-caption font-medium text-warn">The agent is asking to</p>
           <p className="mt-0.5 text-heading">{approval.action}</p>
-          <p className="mt-1 text-label font-normal text-ink-2">
-            <span className="text-ink">Why it stopped:</span> {approval.reason}
-          </p>
+          {approval.counterparty && <p className="mt-0.5 text-label font-normal text-ink-2">For {approval.counterparty}</p>}
         </div>
         {approval.amount !== undefined && <p className="num shrink-0 text-heading">{money(approval.amount)}</p>}
+      </div>
+
+      <div className="mt-3 rounded-md bg-surface px-3 py-2.5">
+        <p className="text-caption font-medium text-ink">Why it stopped</p>
+        <ul className={cn("mt-1 space-y-1 text-label font-normal text-ink-2", approval.reasons.length > 1 && "list-disc pl-4")}>
+          {approval.reasons.map((reason) => (
+            <li key={reason}>{reason}</li>
+          ))}
+        </ul>
+        <p className="mt-2 text-caption text-ink-2">
+          {APPROVER_WHO[approval.approver]} decides.
+          {approval.needed > 1 && <> Two people must approve: {approvalCount(approval)} so far.</>}
+          {approval.escalatedAt && <> Nobody answered in a day, so it was passed up {relative(approval.escalatedAt).toLowerCase()}.</>}
+        </p>
+        {approval.decisions.length > 0 && (
+          <ul className="mt-2 space-y-1 border-t border-line pt-2 text-caption text-ink-2">
+            {approval.decisions.map((decision) => (
+              <li key={`${decision.name}-${decision.decidedAt}`}>
+                <span className="text-ink">{decision.name}</span> {decision.approved ? "approved" : "rejected"}{" "}
+                {relative(decision.decidedAt).toLowerCase()}
+                {decision.comment && <>: “{decision.comment}”</>}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       {keyFields.length > 0 && (
@@ -181,6 +205,11 @@ function ApprovalPanel({ approval, task }: { approval: Approval; task: Task }) {
 
 function DecisionNote({ approval }: { approval: Approval }) {
   const approved = approval.status === "approved";
+  // Whoever said yes, or whoever said no. Nobody when the request ran out of time.
+  const by = approval.decisions
+    .filter((decision) => decision.approved === approved)
+    .map((decision) => decision.name)
+    .join(" and ");
   return (
     <div
       className={cn(
@@ -191,6 +220,7 @@ function DecisionNote({ approval }: { approval: Approval }) {
       {approved ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" /> : <CircleAlert className="mt-0.5 size-4 shrink-0 text-bad" />}
       <p className="text-label font-normal text-ink">
         <span className="font-medium">{approved ? "Approved" : "Rejected"}</span>
+        {by && <> by {by}</>}
         {approval.decidedAt && <> {relative(approval.decidedAt).toLowerCase()}</>}: {approval.action}
         {approval.comment && <span className="block text-ink-2">“{approval.comment}”</span>}
       </p>

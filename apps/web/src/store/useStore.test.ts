@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { toChatMessages, toFile, toWorkspace } from "../api/adapt";
+import { toApproval, toChatMessages, toFile, toWorkspace } from "../api/adapt";
 import type { Schemas } from "../lib/api";
 import { ASHA, mockApi, problem, signInAs } from "../test/api";
-import { AGENT, APPROVAL, CHAT, COMPANY, SETTINGS, TASK_DETAIL, WORKFLOW, answered, file, replies, said } from "../test/replies";
+import { AGENT, APPROVAL, CHAT, COMPANY, PROVIDERS, SETTINGS, TASK_DETAIL, WORKFLOW, answered, file, replies, said } from "../test/replies";
 import { useSession } from "./useSession";
 import { saving, savesSettled, useStore } from "./useStore";
 
@@ -62,6 +62,28 @@ describe("decideApproval", () => {
     expect(task().log.at(-1)?.message).toBe("Approved by Asha Menon: “looks right”");
     expect(approval().decidedAt).toBe(AT);
     expect(lastToast()).toMatchObject({ tone: "success", message: "Approved: Pay Sharma Traders" });
+  });
+
+  it("leaves a request that needs two people open after the first yes", async () => {
+    const two: Schemas["ApprovalOut"] = { ...APPROVAL, approver: "admin", needed: 2 };
+    const mine = { userId: "user-asha", name: "Asha Menon", approved: true, comment: null, decidedAt: AT };
+    state().receiveApprovals([toApproval(two)]);
+    mockApi({
+      "POST /approvals/approval-1/decision": {
+        body: { task: stored({}, "Approved by Asha Menon. 1 more approval needed"), approvals: [{ ...two, decisions: [mine] }] },
+      },
+    });
+    const waiting = task().status;
+
+    const saving = state().decideApproval("approval-1", "approved");
+
+    // Nothing is shown as decided, before or after the server answers.
+    expect(approval().status).toBe("pending");
+    expect(task().status).toBe(waiting);
+    await saving;
+    expect(approval()).toMatchObject({ status: "pending", needed: 2, decisions: [{ name: "Asha Menon", approved: true }] });
+    expect(task().status).toBe(waiting);
+    expect(lastToast()).toMatchObject({ tone: "info", message: "Approved: Pay Sharma Traders. It needs a second person." });
   });
 
   it("puts everything back and says why when the server fails", async () => {
@@ -840,7 +862,7 @@ describe("company and settings", () => {
     };
     expect(calls.map((call) => call.body)).toEqual([
       { ...empty, version: 1, statusLabels: { queued: "Waiting" } },
-      { ...empty, version: 2, approvalRules: [{ id: "rule-1", enabled: true, thresholdMinor: 7_500_050 }] },
+      { ...empty, version: 2, approvalRules: [{ id: "rule-1", thresholdMinor: 7_500_050 }] },
       { ...empty, version: 3, notifications: { ...settings.notifications, dailyDigest: true } },
     ]);
     expect(state().settings.version).toBe(4);
@@ -855,6 +877,102 @@ describe("company and settings", () => {
 
     expect(state().settings.billingMode).toBe("managed");
     expect(lastToast()?.message).toBe("Only an owner can change how AI usage is billed.");
+  });
+
+  it("sends only the parts of a rule that changed, and null to take its amount out", async () => {
+    const calls = mockApi({
+      "PATCH /settings": (call) => ({ body: { ...SETTINGS, version: (call.body as Schemas["SettingsUpdate"]).version + 1 } }),
+    });
+    const rules = state().settings.approvalRules;
+    const edited = rules.map((rule) =>
+      rule.id === "rule-1"
+        ? {
+            ...rule,
+            label: "Large payments",
+            actions: ["payment" as const],
+            threshold: undefined,
+            approver: "owner" as const,
+            approvalsNeeded: 2 as const,
+          }
+        : rule.id === "rule-2"
+          ? { ...rule, parties: "unlisted" as const, partyNames: ["customer.example"] }
+          : rule,
+    );
+
+    await state().updateSettings({ approvalRules: edited });
+    // The same rules again: nothing differs from what is shown, so no rule is sent.
+    await state().updateSettings({ approvalRules: state().settings.approvalRules });
+
+    expect((calls[0]!.body as Schemas["SettingsUpdate"]).approvalRules).toEqual([
+      { id: "rule-1", label: "Large payments", actions: ["payment"], thresholdMinor: null, approver: "owner", approvalsNeeded: 2 },
+      { id: "rule-2", parties: "unlisted", partyNames: ["customer.example"] },
+    ]);
+    expect((calls[1]!.body as Schemas["SettingsUpdate"]).approvalRules).toBeNull();
+  });
+
+  it("adds a rule and removes one, with the version the settings have", async () => {
+    const added: Schemas["ApprovalRuleOut"] = {
+      id: "rule-3",
+      key: "custom-1",
+      label: "Emails outside our customers",
+      detail: "",
+      enabled: true,
+      actions: ["email"],
+      thresholdMinor: 2_500_000,
+      parties: "unlisted",
+      partyNames: ["customer.example"],
+      approver: "admin",
+      approvalsNeeded: 1,
+    };
+    const calls = mockApi({
+      "POST /settings/approval-rules": {
+        status: 201,
+        body: { ...SETTINGS, approvalRules: [...SETTINGS.approvalRules, added], version: 2 },
+      },
+      "DELETE /settings/approval-rules/rule-3": { body: { ...SETTINGS, version: 3 } },
+      "DELETE /settings/approval-rules/rule-1": problem(409, "stale-version", "The settings changed after you opened them."),
+      "GET /settings": { body: { ...SETTINGS, version: 3 } },
+      "GET /providers": { body: PROVIDERS },
+    });
+
+    const saved = await state().addApprovalRule({
+      label: "Emails outside our customers",
+      detail: "",
+      enabled: true,
+      actions: ["email"],
+      threshold: 25_000,
+      parties: "unlisted",
+      partyNames: ["customer.example"],
+      approver: "admin",
+      approvalsNeeded: 1,
+    });
+
+    expect(saved).toEqual({ ok: true, value: "rule-3" });
+    expect(calls[0]!.body).toEqual({
+      version: 1,
+      label: "Emails outside our customers",
+      detail: "",
+      enabled: true,
+      actions: ["email"],
+      thresholdMinor: 2_500_000,
+      parties: "unlisted",
+      partyNames: ["customer.example"],
+      approver: "admin",
+      approvalsNeeded: 1,
+    });
+    expect(calls[0]!.headers.get("Idempotency-Key")).toMatch(/^[0-9a-f-]{36}$/);
+    expect(state().settings).toMatchObject({ version: 2 });
+    expect(state().settings.approvalRules.at(-1)).toMatchObject({ id: "rule-3", threshold: 25_000, approver: "admin" });
+
+    const removing = state().removeApprovalRule("rule-3");
+    expect(state().settings.approvalRules.map((rule) => rule.id)).toEqual(["rule-1", "rule-2"]);
+    expect(await removing).toMatchObject({ ok: true });
+    expect(calls[1]!.query.get("version")).toBe("2");
+    expect(lastToast()).toMatchObject({ message: "Removed the rule “Emails outside our customers”" });
+
+    // A refusal puts the rule back.
+    expect(await state().removeApprovalRule("rule-1")).toMatchObject({ ok: false });
+    expect(state().settings.approvalRules.map((rule) => rule.id)).toEqual(["rule-1", "rule-2"]);
   });
 });
 

@@ -201,6 +201,7 @@ const PERMISSIONS: Record<Role, Permission[]> = {
     "integrations.manage",
     "settings.edit",
     "members.manage",
+    "audit.read",
   ],
   owner: [
     "tasks.create",
@@ -213,6 +214,7 @@ const PERMISSIONS: Record<Role, Permission[]> = {
     "integrations.manage",
     "settings.edit",
     "members.manage",
+    "audit.read",
     "billing.manage",
     "company.delete",
   ],

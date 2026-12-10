@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { ApprovalPolicy, Workflow } from "../types";
+import type { Workflow } from "../types";
 import { defaultWorkflow, fieldNote, NODE_SPECS } from "./workflow";
 
-const build = (approvalPolicy: ApprovalPolicy, tools = ["gmail", "tally"]) =>
-  defaultWorkflow({ description: "Post invoices", tools, approvalPolicy });
+const build = (tools = ["gmail", "tally"]) => defaultWorkflow({ description: "Post invoices", tools });
 
 /** Every edge must connect two nodes that exist. */
 const assertConnected = (wf: Workflow) => {
@@ -15,31 +14,21 @@ const assertConnected = (wf: Workflow) => {
 };
 
 describe("defaultWorkflow", () => {
-  it("is a straight line without approval for autonomous agents", () => {
-    const wf = build("autonomous");
+  it("is a straight line with no approval step: the rules stop an action, not the workflow", () => {
+    const wf = build();
     expect(wf.nodes.map((n) => n.kind)).toEqual(["trigger", "action", "action", "notification"]);
+    expect(wf.nodes.map((n) => n.title)).toEqual(["New email arrives", "Do the work", "Save the result", "Report back"]);
     expect(wf.edges).toHaveLength(3);
     assertConnected(wf);
   });
 
-  it.each<ApprovalPolicy>(["always", "selected"])("routes through a condition and an approval for %s", (policy) => {
-    const wf = build(policy);
-    expect(wf.nodes.map((n) => n.kind)).toEqual(["trigger", "action", "condition", "approval", "action", "notification"]);
-    const condition = wf.nodes.find((n) => n.kind === "condition")!;
-    const approval = wf.nodes.find((n) => n.kind === "approval")!;
-    const branches = wf.edges.filter((e) => e.source === condition.id);
-    expect(branches.map((e) => e.sourceHandle).sort()).toEqual(["b0", "b1"]);
-    expect(branches.find((e) => e.sourceHandle === "b0")!.target).toBe(approval.id);
-    assertConnected(wf);
-  });
-
   it("picks the trigger from the first tool", () => {
-    expect(build("autonomous", ["gmail"]).nodes[0]!.title).toBe("New email arrives");
-    expect(build("autonomous", []).nodes[0]!.title).toBe("Started by hand");
+    expect(build(["gmail"]).nodes[0]!.title).toBe("New email arrives");
+    expect(build([]).nodes[0]!.title).toBe("Started by hand");
   });
 
   it("saves to the accounting or sheet tool when the agent has one", () => {
-    const save = build("autonomous", ["gmail", "tally"]).nodes.find((n) => n.title === "Save the result")!;
+    const save = build(["gmail", "tally"]).nodes.find((n) => n.title === "Save the result")!;
     expect(save.config.tool).toBe("tally");
   });
 });
@@ -68,5 +57,16 @@ describe("fieldNote", () => {
     }
     expect(fieldNote("message", "send", { channel: "Email", send: "Send right away" }).hint).toMatch(/waits for approval/);
     expect(fieldNote("message", "send", { channel: "Chat", send: "Send right away" }).hint).toMatch(/cannot send chat messages yet/);
+  });
+
+  it("says who decides at an approval step and what happens when nobody does", () => {
+    const [approver, timeout] = NODE_SPECS.approval.fields;
+    expect(approver!.options).toEqual(["Anyone who may approve", "An admin or the owner", "The owner"]);
+    for (const who of approver!.options!) expect(fieldNote("approval", "approver", { approver: who }).hint, who).toBeTruthy();
+    for (const wait of timeout!.options!) expect(fieldNote("approval", "timeout", { timeout: wait }).hint, wait).toBeTruthy();
+    expect(fieldNote("approval", "timeout", { timeout: "Pass it up after 1 day" }).hint).toMatch(/an admin instead of a manager/);
+    // A workflow from before names a job title, which the server takes as anyone who may approve.
+    expect(fieldNote("approval", "approver", { approver: "Finance head" }).hint).toBe("A manager, an admin or the owner decides.");
+    expect(NODE_SPECS.approval.defaults).toEqual({ approver: "Anyone who may approve", timeout: "Remind after 4 hours" });
   });
 });

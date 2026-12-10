@@ -198,6 +198,7 @@ export function followCompany(position: number): () => void {
       if (fits && !store().receiveChatDelta(id, message, at, text)) refresh(`chat:${id}`, refreshChat(id));
     } else if (family === "chat" && id) refresh(`chat:${id}`, refreshChat(id));
     else if (type === "activity.created" && activity) store().receiveActivity(toActivity(activity));
+    // "audit": the log was exported. Nothing on screen follows it: the log is read again whenever it is opened.
     // Anything else is from a newer server than this page. A reload of the page will know it.
   };
 

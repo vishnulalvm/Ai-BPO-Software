@@ -25,7 +25,15 @@ export const demoWorkspace = (): Workspace =>
     tasks,
     olderTasks: null,
     taskCounts: countTasks(tasks),
-    approvals,
+    // As the server gives them out: a reference, one reason, anyone who may approve, and nobody's answer yet.
+    approvals: approvals.map((approval) => ({
+      ...approval,
+      ref: approval.id,
+      reasons: [approval.reason],
+      approver: "manager" as const,
+      needed: 1,
+      decisions: [],
+    })),
     activity,
     integrations: integrations.map((integration) => ({ ...integration, connectable: false })),
     office: null,

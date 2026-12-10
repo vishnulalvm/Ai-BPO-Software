@@ -166,17 +166,66 @@ export interface Handoff {
 
 export type ApprovalStatus = "pending" | "approved" | "rejected";
 
+/** One person's answer to an approval request. */
+export interface ApprovalDecision {
+  /** Left out when the person's account is gone. */
+  userId?: ID;
+  name: string;
+  approved: boolean;
+  comment?: string;
+  decidedAt: string;
+}
+
 export interface Approval {
   id: ID;
+  ref: string;
   taskId: ID;
   agentId: ID;
   action: string;
+  /** The first of `reasons`. */
   reason: string;
+  /** Why the agent stopped: one sentence per cause. */
+  reasons: string[];
   amount?: number;
+  /** What kind of action it is. Left out for a request an approval step of the workflow made. */
+  kind?: ActionKind;
+  /** The other side: the vendor or customer, or the addresses of an email. */
+  counterparty?: string;
+  /** The least role that may decide. */
+  approver: Approver;
+  /** How many people must approve. One rejection rejects. */
+  needed: number;
+  /** Who has answered so far, oldest first. */
+  decisions: ApprovalDecision[];
+  /** When nobody answered in time and the request went one level up. */
+  escalatedAt?: string;
   requestedAt: string;
   status: ApprovalStatus;
   decidedAt?: string;
   comment?: string;
+}
+
+/** One line of the audit log. */
+export interface AuditEntry {
+  id: ID;
+  /** Its number in the company's log. Left out for the moment between saving and sealing. */
+  seq?: number;
+  at: string;
+  actorKind: "user" | "agent" | "system";
+  actorId?: ID;
+  actorName: string;
+  actorEmail?: string;
+  /** What happened, as the server names it: "approval.decided". */
+  action: string;
+  summary: string;
+  outcome: string;
+  taskId?: ID;
+  agentId?: ID;
+  /** What the person was shown, or what a setting was before and after. */
+  data?: Record<string, unknown>;
+  ip?: string;
+  userAgent?: string;
+  hash?: string;
 }
 
 export type ActivityType = "task" | "approval" | "agent" | "integration" | "system";
@@ -243,12 +292,27 @@ export interface UsageRecord {
   byAgent: { agentId: ID; actions: number }[];
 }
 
+/** What an agent's action is, as the approval rules tell actions apart. */
+export type ActionKind = "posting" | "payment" | "email" | "sheet" | "file" | "other";
+/** Which other side a rule is about. "new": one Opsdesk has done nothing with before. */
+export type PartyMatch = "any" | "new" | "listed" | "unlisted";
+/** The least role that may decide a request. */
+export type Approver = "manager" | "admin" | "owner";
+
 export interface ApprovalRule {
   id: ID;
   label: string;
   detail: string;
   enabled: boolean;
+  /** The kinds of action the rule is about. Empty: every kind. */
+  actions: ActionKind[];
+  /** In rupees. The rule applies above it. Left out: the amount is not asked. */
   threshold?: number;
+  parties: PartyMatch;
+  /** For "listed" and "unlisted": names, email addresses or email domains. */
+  partyNames: string[];
+  approver: Approver;
+  approvalsNeeded: 1 | 2;
 }
 
 export interface Settings {

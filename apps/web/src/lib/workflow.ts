@@ -67,16 +67,18 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
         key: "approver",
         label: "Approver",
         type: "select",
-        options: ["Operations manager", "Finance head", "Department lead", "Anyone on the team"],
+        // The server reads these words (`APPROVERS` in `apps/api/src/opsdesk_api/engine/plan.py`): change both.
+        options: ["Anyone who may approve", "An admin or the owner", "The owner"],
       },
       {
         key: "timeout",
         label: "If nobody answers",
         type: "select",
-        options: ["Keep waiting", "Remind after 4 hours", "Reject after 1 day"],
+        // Also read by the server (`PATIENCE` in the same file).
+        options: ["Keep waiting", "Remind after 4 hours", "Pass it up after 1 day", "Reject after 1 day"],
       },
     ],
-    defaults: { approver: "Operations manager", timeout: "Remind after 4 hours" },
+    defaults: { approver: "Anyone who may approve", timeout: "Remind after 4 hours" },
   },
   message: {
     label: "Message",
@@ -157,7 +159,21 @@ const TRIGGER_DETAIL: Record<string, FieldNote> = {
 const SENDING: Record<string, string> = {
   "Save as draft": "Saved in Gmail's Drafts when this agent has Gmail. Nothing is sent.",
   "Send after approval": "A person reads the draft and approves it. Then it is sent from the connected Gmail.",
-  "Send right away": "Sent without asking only by an agent that works on its own. Any other agent waits for approval.",
+  "Send right away":
+    "Sent without asking by an agent that works on its own. An agent that asks before every change waits for approval, and so does one that asks when a rule matches while the company has a rule about emails.",
+};
+
+const APPROVER: Record<string, string> = {
+  "Anyone who may approve": "A manager, an admin or the owner decides.",
+  "An admin or the owner": "A manager sees the request and cannot decide it.",
+  "The owner": "Only an owner of the company can decide.",
+};
+
+const NOBODY_ANSWERS: Record<string, string> = {
+  "Keep waiting": "The task waits until someone decides.",
+  "Remind after 4 hours": "Every 4 hours the task's log and the activity feed say that it still waits.",
+  "Pass it up after 1 day": "After a day the request needs the next level: an admin instead of a manager, the owner instead of an admin.",
+  "Reject after 1 day": "After a day the request is rejected and the task ends.",
 };
 
 export function fieldNote(kind: NodeKind, key: string, config: Record<string, string>): FieldNote {
@@ -166,6 +182,9 @@ export function fieldNote(kind: NodeKind, key: string, config: Record<string, st
     if (config.channel === "Chat") return { hint: "Opsdesk cannot send chat messages yet. The draft stays in the task's result." };
     return { hint: SENDING[config.send ?? ""] };
   }
+  // A workflow saved before these choices existed names a job title: the server takes it as the first choice.
+  if (kind === "approval" && key === "approver") return { hint: APPROVER[config.approver ?? ""] ?? APPROVER["Anyone who may approve"] };
+  if (kind === "approval" && key === "timeout") return { hint: NOBODY_ANSWERS[config.timeout ?? ""] ?? NOBODY_ANSWERS["Keep waiting"] };
   return {};
 }
 
@@ -198,12 +217,13 @@ const TRIGGER_BY_TOOL: Record<string, string> = {
  * A sensible starting flow for an agent that has no saved workflow yet.
  *
  * The engine runs the same flow for such an agent (`standard_graph` in `apps/api/src/opsdesk_api/engine/plan.py`):
- * change the steps or their order in both places.
+ * change the steps or their order in both places. It has no approval step: whether an action waits for a person
+ * is decided when it is about to happen, by the agent's approval setting and the company's rules.
  *
  * `kindOf` says what kind of system a tool is ("gmail", "tally"): an agent's tools are integration ids.
  */
 export function defaultWorkflow(
-  agent: Pick<Agent, "description" | "tools" | "approvalPolicy">,
+  agent: Pick<Agent, "description" | "tools">,
   kindOf: (toolId: string) => string | undefined = (toolId) => toolId,
 ): Workflow {
   const firstTool = agent.tools[0] ?? "";
@@ -216,33 +236,11 @@ export function defaultWorkflow(
     showOnNode: true,
     config: { tool: firstTool, instruction: agent.description },
   });
-  const save = makeNode("action", 1280, 120, { title: "Save the result", config: { tool: lastTool, instruction: "" } });
-  const report = makeNode("notification", 1600, 120, { title: "Report back", config: { to: "Operations manager", via: "In-app" } });
-
-  if (agent.approvalPolicy === "autonomous") {
-    save.x = 640;
-    report.x = 960;
-    return {
-      nodes: [trigger, work, save, report],
-      edges: [link(trigger.id, work.id), link(work.id, save.id), link(save.id, report.id)],
-    };
-  }
-
-  const check = makeNode("condition", 680, 100, {
-    title: agent.approvalPolicy === "always" ? "Changes outside data?" : "Matches an approval rule?",
-    branches: ["Yes", "No"],
-  });
-  const approve = makeNode("approval", 980, 300, { title: "Approval" });
+  const save = makeNode("action", 640, 120, { title: "Save the result", config: { tool: lastTool, instruction: "" } });
+  const report = makeNode("notification", 960, 120, { title: "Report back", config: { to: "Operations manager", via: "In-app" } });
   return {
-    nodes: [trigger, work, check, approve, save, report],
-    edges: [
-      link(trigger.id, work.id),
-      link(work.id, check.id),
-      link(check.id, approve.id, "b0"),
-      link(check.id, save.id, "b1"),
-      link(approve.id, save.id),
-      link(save.id, report.id),
-    ],
+    nodes: [trigger, work, save, report],
+    edges: [link(trigger.id, work.id), link(work.id, save.id), link(save.id, report.id)],
   };
 }
 

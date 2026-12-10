@@ -134,6 +134,12 @@ export const removeDepartment = (departmentId: string) =>
 
 export const updateSettings = (body: Schemas["SettingsUpdate"]) => unwrap(client.PATCH("/api/v1/settings", { body }));
 
+export const addApprovalRule = (body: Schemas["ApprovalRuleCreate"]) =>
+  once((params) => unwrap(client.POST("/api/v1/settings/approval-rules", { params, body })));
+
+export const removeApprovalRule = (ruleId: string, version: number) =>
+  unwrap(client.DELETE("/api/v1/settings/approval-rules/{rule_id}", { params: { path: { rule_id: ruleId }, query: { version } } }));
+
 // AI providers. The server keeps a key encrypted and never sends it back: both answer with every provider's state.
 
 export const saveProviderKey = (provider: Schemas["ModelProvider"], key: string) =>

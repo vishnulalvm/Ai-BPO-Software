@@ -15,6 +15,7 @@ import {
   Wrench,
 } from "lucide-react";
 import type { CSSProperties } from "react";
+import { approvalCount } from "../lib/approvals";
 import { cn, money, relative } from "../lib/format";
 import type { TaskAction } from "../store/useStore";
 import { HUES, PRIORITY_LABEL, taskRef } from "../lib/selectors";
@@ -205,6 +206,7 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
             <span className="line-clamp-2 text-ink">{approval.action}</span>
             {approval.amount !== undefined && <span className="num shrink-0 font-semibold text-ink">{money(approval.amount)}</span>}
           </p>
+          {approvalCount(approval) && <p className="-mt-1 mb-2 text-caption text-ink-2">{approvalCount(approval)}</p>}
           <ApprovalActions approval={approval} fill />
         </div>
       )}

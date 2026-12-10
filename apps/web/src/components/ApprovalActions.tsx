@@ -1,5 +1,6 @@
 import { Check, X } from "lucide-react";
-import { useCan } from "../store/useSession";
+import { APPROVER_WHO, mayDecide } from "../lib/approvals";
+import { useCan, useMembership, useSession } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import type { Approval } from "../types";
 import { Button } from "./ui/Button";
@@ -16,10 +17,17 @@ interface ApprovalActionsProps {
 export function ApprovalActions({ approval, size = "sm", comment, fill }: ApprovalActionsProps) {
   const decide = useStore((s) => s.decideApproval);
   const canDecide = useCan("approvals.decide");
+  const role = useMembership()?.role;
+  const me = useSession((s) => s.user?.id);
   const grow = fill ? "flex-1" : "";
-  if (!canDecide) return <p className="relative z-1 text-caption text-ink-2">A manager, admin or owner can approve this.</p>;
+  // The request names the least role that may decide it. The API checks again.
+  if (!canDecide || !mayDecide(role, approval.approver)) {
+    return <p className="relative z-1 text-caption text-ink-2">{APPROVER_WHO[approval.approver]} can approve this.</p>;
+  }
+  const approved = approval.decisions.some((decision) => decision.approved && decision.userId === me);
   return (
-    <div className="relative z-1 flex items-center gap-2">
+    <div className="relative z-1 flex flex-wrap items-center gap-2">
+      {approved && <p className="text-caption text-ink-2">You approved this. It needs a second person.</p>}
       <Button
         size={size}
         variant="danger"
@@ -29,15 +37,17 @@ export function ApprovalActions({ approval, size = "sm", comment, fill }: Approv
       >
         Reject
       </Button>
-      <Button
-        size={size}
-        variant="primary"
-        className={grow}
-        icon={<Check className="size-3.5" />}
-        onClick={() => decide(approval.id, "approved", comment)}
-      >
-        Approve
-      </Button>
+      {!approved && (
+        <Button
+          size={size}
+          variant="primary"
+          className={grow}
+          icon={<Check className="size-3.5" />}
+          onClick={() => decide(approval.id, "approved", comment)}
+        >
+          Approve
+        </Button>
+      )}
     </div>
   );
 }

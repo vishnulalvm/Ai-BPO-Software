@@ -111,7 +111,7 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 | 11 | [Files and documents](11-files-documents.md) | 06 | Uploads, extraction | Done |
 | 12 | [Cloud integrations](12-cloud-integrations.md) | 08 | Gmail, Sheets, Excel (the CRM is left for later) | Done |
 | 13 | [Local connector](13-local-connector.md) | 08 | Tally, local folders | Done (no ERP adapter, Windows service, signing or updates; not tried with a real Tally) |
-| 14 | [Approvals and audit](14-approvals-audit.md) | 08 | Rule engine, audit log | Proposed |
+| 14 | [Approvals and audit](14-approvals-audit.md) | 08 | Rule engine, audit log | Done (no approve or reject links by email or WhatsApp; sign-ins are not in the log) |
 | 15 | [Usage and billing](15-usage-billing.md) | 09 | Metering, Stripe | Proposed |
 | 16 | [Notifications](16-notifications.md) | 07 | In-app, email, WhatsApp | Proposed |
 | 17 | [Observability and security](17-observability-security.md) | 02+ (continuous) | Tracing, errors, hardening | Proposed |
@@ -120,7 +120,7 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 
 Phases 11–17 can be reordered by business priority once 08 is done. Phase 17 practices (logging, error handling) apply from Phase 02 onward.
 
-### Pending work (9 December 2026)
+### Pending work (10 December 2026)
 
 Work that finished phases left open, and who it waits for. Each phase doc has the detail in its Outcome section. Update this list when an item closes.
 
@@ -129,7 +129,7 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | What | Why it is blocked | Where |
 | --- | --- | --- |
 | Create the Clerk application, add its keys, add the three session-token claims | Needs a Clerk account. Until then sign-in has never run against Clerk, and Phase 04 stays In progress | [04](04-auth-tenancy.md), section 9 |
-| Push the branches and open pull requests | Nothing is on GitHub. Thirteen phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
+| Push the branches and open pull requests | Nothing is on GitHub. Fourteen phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
 | Provide a Windows computer (or virtual machine) with Tally Prime; the educational version is free | The pilot of Phase 13 needs it: build the connector with the "Connector for Windows" workflow, pair it, and post an approved invoice once. Tally does not run on the development machine | [13](13-local-connector.md), sections 6 and 9 |
 | Buy a code-signing certificate for Windows | Without one Windows warns before it runs the connector, and an installer and updates cannot be trusted | [13](13-local-connector.md), section 7 |
 | Choose the CRM (Zoho or HubSpot) when it is known which one the customers use | The CRM connector was left out of Phase 12 on the owner's decision; it is built once the CRM is named | [12](12-cloud-integrations.md), section 10 |
@@ -149,6 +149,7 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | A real model in chat: how soon its first words arrive (the target is 2 seconds), and whether it keeps to the chat's rules, such as creating a task only for work (Phase 10) | The adapters' streaming against the documented wire formats; browser, API and SDK against the stand-in, which streams the way the Messages API does | The owner's provider key exists: chat with an agent, then write evals for chat |
 | Google's and Microsoft's real services: the consent pages, Gmail, Sheets, Graph's Excel calls (Phase 12) | Stand-ins written from the providers' documentation, in pytest and as a process behind the real API and worker in Playwright | The owner's registrations exist: connect each, let an email start a task, approve and send the reply, add and change rows |
 | A real Tally, and the connector on Windows (Phase 13) | The adapter against a stand-in written from Tally's documentation and published captures; the real connector process against the real API and that stand-in in Playwright; the packaging command on macOS | The Windows computer with Tally exists: read ledgers, post a voucher, post it again and see one, try a GST invoice and look at Tally's GST report |
+| A real model stopped by an approval rule in the middle of a step, and two people approving one request in two browsers (Phase 14) | The rule engine and the gate with scripted models; two approvers through the API and in the browser's store; one rule-driven approval end to end with the stand-in model | The owner runs a task with the real model (above) on an agent set to "Ask when a rule matches" |
 | Temporal Cloud, and a worker restarted by hand in the middle of a run (Phase 08) | Tests against Temporal's test server and the local dev server; a terminated execution is picked up again | A staging environment exists (Phase 18) |
 | Live updates behind a corporate proxy and in the Tauri webview (Phase 07) | The stream is plain HTTP with a ping every 15 seconds; tested in Chromium against the real API | A customer network or the desktop shell (Phase 19) exists to try it in |
 
@@ -166,14 +167,16 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | A worker makes four model calls at a time; no limit per agent or per company, and the monthly action limit in Settings is not enforced | 15 |
 | The key that encrypts companies' provider keys is an environment variable, not in a KMS | 18 |
 | A provider key is not tried when it is saved; a wrong one shows on the first task | Open |
-| The approver named on an approval step is not used: any member who may decide can | 14 |
 | The trigger for a schedule's own sources; the builder says under it that it does nothing yet | Open |
 | Long-waiting runs need continue-as-new, and changes to the workflow code need replay tests, before real customers have runs that last months | 18 |
 | Finished tasks load a page at a time and long lists are not virtualised | When lists grow |
 | Files cannot be searched; a scan longer than 10 pages with no text in it cannot be read; `.xls`, `.doc` and `.msg` are refused; no preview inside the app; no storage quota per company | Open (quota: 15) |
 | Chat has no evals, no `search_activity` tool and no summary of a chat that outgrows what the agent is shown (the newest 40 messages) | Open |
 | An API process that stops loses the chat answers it was writing (they say so and can be asked for again), and nothing limits how many answers are asked for at once | 15 (limits); a queue for answers if deploys make it hurt |
-| Agents cannot be deleted, only switched off. Sign-ins are not written to the activity feed (role changes, removals and invitations are) | 14 |
+| Agents cannot be deleted, only switched off. Sign-ins are in neither the activity feed nor the audit log (role changes, removals and invitations are in both) | When Clerk's webhooks exist (04) |
+| Approve and reject links by email or WhatsApp. Nobody is told that a request waits, was passed up or needs a second person, beyond the board, the header and the activity feed | 16 |
+| The audit log's newest seal is not anchored outside the database: cutting off the newest entries is not detected, and an owner of the database could rebuild the chain. No delegation when an approver is away | 18 (anchoring); delegation is open |
+| A spreadsheet change or a saved file waits for approval by its sentence only: the approver does not see the rows. "New" party means new to Opsdesk, not new in the books | Open |
 | Invitation emails come from Clerk and do not name the company or the inviter | 16 |
 | A hidden tab holds no live connection, so notifications need their own delivery | 16 |
 | The relay's and the worker's `LISTEN` need a direct database connection, not a transaction-mode pooler | 18 |

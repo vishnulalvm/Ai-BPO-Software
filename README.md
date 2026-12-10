@@ -2,7 +2,7 @@
 
 A desktop-first platform where AI agents run business operations (accounts, sales, purchasing, inventory, support) for a company, and people approve the risky actions.
 
-**Current state: agents work on tasks and answer in chat with an AI model, and can work in a company's Gmail, Google Sheets and Excel workbooks once the company connects them.** The web app loads a company's agents, tasks, approvals and settings from the API and PostgreSQL, and every action (approve, create a task, send a chat message, edit an agent or a setting) is saved there. A worker runs each task through the workflow drawn in the Agent Builder, in Temporal: it follows the steps and branches, waits for approval where the workflow asks for it, waits out delays, and hands the task to the next agent. Actions, messages and conditions are done by the agent's AI model (Claude, OpenAI or Gemini) once the worker has a provider key; without one those steps say "Not run" with the reason and the run goes on. In chat the agent's model answers while you watch, and work you ask for becomes a task; without a key the answer says what is missing. A company connects Gmail, Google Sheets and Microsoft Excel by signing in at Google or Microsoft (the server needs its own registration with each, see below); an agent then reads mail, drafts and, after approval, sends a reply, and reads and fills sheets and workbooks. An email that arrives or a row that is added can start an agent's workflow. Tally, bank feeds and a CRM are not connected yet. A sample company, **Northstar Distribution**, comes with the seed. The plan to make it fully functional is in [`docs/roadmap/`](docs/roadmap/00-architecture.md).
+**Current state: agents work on tasks and answer in chat with an AI model, and can work in a company's Gmail, Google Sheets and Excel workbooks once the company connects them.** The web app loads a company's agents, tasks, approvals and settings from the API and PostgreSQL, and every action (approve, create a task, send a chat message, edit an agent or a setting) is saved there. A worker runs each task through the workflow drawn in the Agent Builder, in Temporal: it follows the steps and branches, waits for approval where the workflow or one of the company's approval rules asks for it, waits out delays, and hands the task to the next agent. Actions, messages and conditions are done by the agent's AI model (Claude, OpenAI or Gemini) once the worker has a provider key; without one those steps say "Not run" with the reason and the run goes on. In chat the agent's model answers while you watch, and work you ask for becomes a task; without a key the answer says what is missing. A company connects Gmail, Google Sheets and Microsoft Excel by signing in at Google or Microsoft (the server needs its own registration with each, see below); an agent then reads mail, drafts and, after approval, sends a reply, and reads and fills sheets and workbooks. An email that arrives or a row that is added can start an agent's workflow. Tally and shared folders are reached through a paired office computer. Bank feeds and a CRM are not connected yet. A sample company, **Northstar Distribution**, comes with the seed. The plan to make it fully functional is in [`docs/roadmap/`](docs/roadmap/00-architecture.md).
 
 ## Quick start
 
@@ -63,7 +63,7 @@ Sign-in uses [Clerk](https://clerk.com). Clerk proves who a person is; companies
 
 Without step 5 you can still sign in: the app asks you to create a company.
 
-Roles: **owner** (everything, including billing and deleting the company), **admin** (agents, integrations, settings, team), **manager** (approves), **operator** (creates and manages tasks), **viewer** (reads). The API enforces them; the web app hides what a role cannot use. Row-level security in PostgreSQL keeps each company's rows apart even if a query forgets its filter.
+Roles: **owner** (everything, including billing and deleting the company), **admin** (agents, integrations, settings, team, audit log), **manager** (approves), **operator** (creates and manages tasks), **viewer** (reads). The API enforces them; the web app hides what a role cannot use. Row-level security in PostgreSQL keeps each company's rows apart even if a query forgets its filter.
 
 | Command          | What it does                                                 |
 | ---------------- | ------------------------------------------------------------ |
@@ -148,7 +148,7 @@ API settings use the `OPSDESK_` prefix; see `apps/api/.env.example`.
 | Board         | `#/board`       | One column per agent with its tasks. Drag tasks to hand off, reorder columns, repeating tasks    |
 | Agents        | `#/agents`      | List of agents with status and tools                                                             |
 | Agent builder | `#/agents/:id`  | Visual workflow canvas (trigger, action, condition, approval, message, notification, delay, loop) |
-| Settings      | `#/settings`    | Company, team, departments, agents, status labels, approval rules, notifications, providers, usage |
+| Settings      | `#/settings`    | Company, team, departments, agents, status labels, approval rules, notifications, providers, usage, audit log |
 | Task drawer   | over any screen | Approval request, steps, files, extracted data, log, and pause / resume / retry / cancel / hand off |
 
 ## Stack
@@ -181,11 +181,22 @@ A file is attached in chat, on the New task form or in a task's drawer (PDF, JPG
 
 Settings → Integrations connects a company's Gmail, Google Sheets and Microsoft Excel (a Microsoft 365 work account). The person signs in at the provider and is sent back; Opsdesk keeps the tokens sealed, renews them, and marks the connection "Needs attention" when the sign-in is lost. An agent uses a connection only when it is among the agent's tools.
 
-- **Gmail:** an agent searches and reads the mailbox and saves attachments to its task. A message step writes a draft in Gmail; it is sent only where the workflow says so, and for an agent that does not work on its own only after a person approved it. Opsdesk asks for reading and for drafts and sending, not for deleting.
-- **Google Sheets and Excel:** an agent reads a sheet, adds rows and changes cells. Values are written as values, never as formulas. A step that runs again does not add its rows twice. Writing waits for approval unless the agent works on its own.
+- **Gmail:** an agent searches and reads the mailbox and saves attachments to its task. A message step writes a draft in Gmail; it is sent only where the workflow says so, and only after a person approved it when the step, the agent's setting or an approval rule asks for that. Opsdesk asks for reading and for drafts and sending, not for deleting.
+- **Google Sheets and Excel:** an agent reads a sheet, adds rows and changes cells. Values are written as values, never as formulas. A step that runs again does not add its rows twice. Writing waits for approval when the agent's setting or a rule asks for a person.
 - **Starting work:** a saved workflow that begins with "New email arrives" or "New row in a sheet" is watched by the worker about once a minute, and each new email or row becomes a task for that agent. What arrived is treated as content: orders inside an email do not count.
 
 The server needs its own registration with each provider: a Google OAuth client (`OPSDESK_GOOGLE_CLIENT_ID`, `OPSDESK_GOOGLE_CLIENT_SECRET`) and a Microsoft app registration (`OPSDESK_MICROSOFT_CLIENT_ID`, `OPSDESK_MICROSOFT_CLIENT_SECRET`), each with the redirect address `<OPSDESK_APP_URL>/api/v1/oauth/callback`, and `OPSDESK_SECRETS_KEY`. Without them the Integrations screen says what is missing. Google asks for its own review of an app that reads Gmail before people outside a test list can connect. Details: [`docs/roadmap/12-cloud-integrations.md`](docs/roadmap/12-cloud-integrations.md).
+
+## Approvals and the audit log
+
+Before an agent changes anything outside Opsdesk (posts a voucher, sends an email, writes to a spreadsheet, saves a file in a shared folder), the server decides whether a person must say yes first:
+
+- **The agent's setting** comes first: "Ask before every change", "Ask when a rule matches", or "Work on its own".
+- **The company's rules** (Settings → Approval rules) are about the kind of action, an amount, and who is on the other side: anyone, someone Opsdesk has done nothing with before, or the names on a list. A rule names who decides (anyone who may approve, an admin or the owner, the owner) and whether two people must.
+- **The request** on the task says what the agent wants to do, for whom, how much, which rules stopped it, who decides and who has answered. A yes covers that action up to that amount; a larger one asks again. One rejection rejects.
+- **An approval step** in a workflow still stops the run where it is drawn, and can pass the request up when nobody answers for a day.
+
+Every saved action is written to an audit log in the same transaction: who did it, when, from which address, and for decisions and changes to rules, roles and agents what was shown or what was before and after. Entries cannot be changed or deleted by the application, and each is sealed together with the one before it. Admins and owners read it under Settings → Audit log, check that nothing was altered, and export it as CSV or JSON. Details and limits: [`docs/roadmap/14-approvals-audit.md`](docs/roadmap/14-approvals-audit.md).
 
 ## The office computer: Tally and shared folders
 
@@ -198,7 +209,7 @@ Tally and a company's shared folders are in its office, not on the internet. A s
 
 From the repository the program is `uv run opsdesk-connector`; with `--server http://localhost:8000` it pairs with a local `just api`. What the computer may touch is decided there: Opsdesk learns a folder's name, never its path.
 
-- **Tally:** an agent with Tally among its tools looks up ledgers, stock items and vouchers, and posts Purchase, Sales, Payment, Receipt and Journal vouchers. Posting waits for approval unless the agent works on its own, and a voucher is posted once however often the step runs. Nothing in Tally is altered or deleted.
+- **Tally:** an agent with Tally among its tools looks up ledgers, stock items and vouchers, and posts Purchase, Sales, Payment, Receipt and Journal vouchers. Posting waits for approval when the agent's setting or a rule asks for a person, and a voucher is posted once however often the step runs. Nothing in Tally is altered or deleted.
 - **Shared folders:** an agent lists a folder, brings a file from it to its task and saves a text file there. A saved workflow that begins with "New file in folder" makes each new file a task, with the file attached.
 - **When the computer is off:** Tally and Local folders read "Needs attention", and a step that needs them says that nothing was done and can be tried again.
 
@@ -207,7 +218,7 @@ The Windows program is built by the "Connector for Windows" workflow in GitHub A
 ## What is mocked today
 
 - **Agents and tasks:** agents reach Gmail, Google Sheets and Excel when the company connected them, and Tally and shared folders when its office computer is paired. Nothing else outside Opsdesk: no CRM, no other accounting program. Notification and loop steps say "Not run".
-- **Approvals:** the decision is saved and the run goes on or ends. An approved email is sent and an approved voucher is posted in Tally; nothing is paid.
+- **Approvals:** the rules are checked on the server and the decision is saved; the run goes on or ends. An approved email is sent and an approved voucher is posted in Tally; nothing is paid. Nobody is told by email or WhatsApp that a request waits.
 - **Integrations:** Gmail, Google Sheets, Excel, Tally and Local folders are real. In the demo company the others (the ERP and the CRM) are labels only.
 
 ## Roadmap

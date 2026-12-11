@@ -1,14 +1,16 @@
-import { ArrowUpRight, Plus, Sparkles, Workflow } from "lucide-react";
+import { ArrowUpRight, Ellipsis, Eye, MessageSquare, Pause, Pencil, Play, Plus, Sparkles, Workflow } from "lucide-react";
 import { AGENT_ICONS } from "../components/Badges";
 import { ToolStack } from "../components/Tools";
-import { Button } from "../components/ui/Button";
+import { Button, IconButton } from "../components/ui/Button";
 import { Switch } from "../components/ui/Fields";
+import { Menu, type MenuItem } from "../components/ui/Menu";
 import { cn, pluralize } from "../lib/format";
 import { href, navigate } from "../lib/route";
 import { agentStatus, AGENT_STATUS_LABEL, HUES, isOpen, PROVIDER_LABEL } from "../lib/selectors";
 import { defaultWorkflow } from "../lib/workflow";
 import { useCan } from "../store/useSession";
 import { useStore } from "../store/useStore";
+import type { Agent } from "../types";
 
 export function Agents() {
   const agents = useStore((s) => s.agents);
@@ -17,6 +19,40 @@ export function Agents() {
   const updateAgent = useStore((s) => s.updateAgent);
   const on = agents.filter((a) => a.enabled).length;
   const canEdit = useCan("agents.edit");
+  const canChat = useCan("chat.use");
+  const openAgentChat = useStore((s) => s.openAgentChat);
+  const toast = useStore((s) => s.toast);
+
+  /** What can be done with an agent from its card. Only what this person may do, and what works now. */
+  const actions = (agent: Agent): MenuItem[] => [
+    ...(canChat && agent.enabled ? [{ label: "Chat with agent", icon: <MessageSquare />, onSelect: () => openAgentChat(agent.id) }] : []),
+    canEdit
+      ? { label: "Edit agent", icon: <Pencil />, onSelect: () => navigate(`/agents/${agent.id}`) }
+      : { label: "View agent", icon: <Eye />, onSelect: () => navigate(`/agents/${agent.id}`) },
+    ...(canEdit && agent.enabled
+      ? [
+          agent.paused
+            ? {
+                label: "Resume agent",
+                icon: <Play />,
+                hint: "It takes up its queued tasks again",
+                onSelect: () => {
+                  void updateAgent(agent.id, { paused: false });
+                  toast(`${agent.name} resumed`, "info");
+                },
+              }
+            : {
+                label: "Pause agent",
+                icon: <Pause />,
+                hint: "It starts no new task until resumed",
+                onSelect: () => {
+                  void updateAgent(agent.id, { paused: true });
+                  toast(`${agent.name} paused`, "info");
+                },
+              },
+        ]
+      : []),
+  ];
 
   return (
     <div className="min-h-full bg-paper">
@@ -85,11 +121,19 @@ export function Agents() {
                       {departments.find((d) => d.id === agent.departmentId)?.name ?? "No department"}
                     </p>
                   </div>
-                  <span className="relative z-1 pt-0.5">
+                  <span className="relative z-1 flex items-center gap-2">
                     <Switch
                       checked={agent.enabled}
                       onChange={(enabled) => updateAgent(agent.id, { enabled })}
                       label={`${agent.name} enabled`}
+                    />
+                    <Menu
+                      trigger={(props) => (
+                        <IconButton label={`${agent.name} actions`} size="sm" {...props}>
+                          <Ellipsis className="size-4" />
+                        </IconButton>
+                      )}
+                      items={actions(agent)}
                     />
                   </span>
                 </div>

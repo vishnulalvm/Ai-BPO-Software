@@ -7,6 +7,7 @@ import {
   Copy,
   Eye,
   FileText,
+  MessageSquare,
   Paperclip,
   Pause,
   Play,
@@ -319,6 +320,8 @@ function DrawerBody({ task }: { task: Task }) {
   const close = useStore((s) => s.openTask);
   const run = useStore((s) => s.runTaskAction);
   const startHandoff = useStore((s) => s.startHandoff);
+  const openAgentChat = useStore((s) => s.openAgentChat);
+  const canChat = useCan("chat.use");
   const toast = useStore((s) => s.toast);
   const agent = useStore((s) => s.agents.find((a) => a.id === task.agentId));
   const department = useStore((s) => s.company.departments.find((d) => d.id === agent?.departmentId)?.name);
@@ -368,6 +371,11 @@ function DrawerBody({ task }: { task: Task }) {
                 {taskLabel}
                 <Copy className="size-3" />
               </button>
+              {canChat && agent?.enabled && (
+                <Button size="sm" icon={<MessageSquare className="size-3.5" />} onClick={() => openAgentChat(agent.id, task.id)}>
+                  Chat about this task
+                </Button>
+              )}
               <IconButton label="Close task details" size="sm" onClick={() => close(null)}>
                 <X className="size-4" />
               </IconButton>

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { WorkspaceGate } from "./api/WorkspaceGate";
+import { AgentChatDrawer } from "./components/AgentChatDrawer";
 import { EngineNotice } from "./components/EngineNotice";
 import { UsageNotice } from "./components/UsageNotice";
 import { HandoffModal } from "./components/HandoffModal";
@@ -75,6 +76,8 @@ function Workspace({ route }: { route: Route }) {
         (route.param ? <AgentBuilder key={route.param} agentId={route.param === "new" ? undefined : route.param} /> : <Agents />)}
       {route.page === "settings" && <Settings section={route.query.get("section")} />}
       <TaskDetailDrawer />
+      {/* After the task: opened from one, the chat lies over it. */}
+      <AgentChatDrawer />
       <HandoffModal />
     </>
   );

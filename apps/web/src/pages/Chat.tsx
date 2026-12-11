@@ -32,7 +32,7 @@ import { ACCEPT } from "../lib/files";
 import { useUploads } from "../lib/useUploads";
 import { useStore } from "../store/useStore";
 import { useCan } from "../store/useSession";
-import type { Agent, Chat, ChatMessage } from "../types";
+import type { Agent, Chat, ChatMessage, Task } from "../types";
 
 const MAX_FILES = 10;
 const TITLE_MAX = 80;
@@ -280,12 +280,14 @@ const DESIGN_PROMPTS = [
   "Propose a team for how we handle supplier invoices.",
 ];
 
-function Composer({
+export function Composer({
   chatId,
   initialAgents,
   initialDesigner = false,
   onSent,
   quickPick,
+  only,
+  about,
 }: {
   chatId: string | null;
   initialAgents: string[];
@@ -293,6 +295,10 @@ function Composer({
   initialDesigner?: boolean;
   onSent: (chatId: string) => void;
   quickPick?: boolean;
+  /** The one agent every message goes to (the chat beside the work). Nobody else is offered. */
+  only?: Agent;
+  /** The task the chat was opened from. The person chooses whether a message is about it. */
+  about?: Task;
 }) {
   const agents = useStore((s) => s.agents).filter((a) => a.enabled);
   const sendChat = useStore((s) => s.sendChat);
@@ -302,7 +308,10 @@ function Composer({
   // The team designer proposes agents, so it is offered to the people who may add them.
   const canDesign = useCan("agents.edit");
   const [toDesigner, setToDesigner] = useState(initialDesigner);
-  const designer = canDesign && toDesigner;
+  const designer = !only && canDesign && toDesigner;
+  const [aboutTask, setAboutTask] = useState(true);
+  /** Who the message goes to. */
+  const to = only ? [only.id] : selected;
   // A chat's earlier messages load after it opens. Once they are here, a follow-up goes to the agents
   // of the last message (or to the designer), unless the person has already picked some.
   const lastUsed = `${initialAgents.join(",")}:${initialDesigner}`;
@@ -349,7 +358,7 @@ function Composer({
   // Asked to wait for the files: once they are there, there is nothing left to say.
   const hint = said === WAIT && !files.busy ? "" : said;
   const something = text.trim().length > 0 || files.ready.length > 0;
-  const canSend = something && (designer || selected.length > 0) && !sending && !files.busy && !files.failed;
+  const canSend = something && (designer || to.length > 0) && !sending && !files.busy && !files.failed;
 
   const submit = async () => {
     if (sending || !something) return;
@@ -362,7 +371,7 @@ function Composer({
       setHint("One file was not attached. Dismiss it or attach it again, then send.");
       return;
     }
-    if (selected.length === 0 && !designer) {
+    if (to.length === 0 && !designer) {
       setHint("Choose at least one agent to send this to.");
       setPickerOpen(true);
       return;
@@ -372,7 +381,14 @@ function Composer({
     files.forget();
     setHint("");
     setSending(true);
-    const sent = await sendChat(chatId, { text: draft.text, agentIds: designer ? [] : selected, files: draft.files, mode, designer });
+    const sent = await sendChat(chatId, {
+      text: draft.text,
+      agentIds: designer ? [] : to,
+      files: draft.files,
+      mode: only ? "each" : mode,
+      designer,
+      taskId: about && aboutTask ? about.id : undefined,
+    });
     setSending(false);
     if (sent.ok) {
       onSent(sent.value);
@@ -434,7 +450,20 @@ function Composer({
             </span>
           </div>
         )}
-        {selected.length > 0 && (
+        {about && (
+          <label className="flex items-center gap-2 px-3 pt-2 pb-1 text-caption text-ink-2">
+            <input
+              type="checkbox"
+              className="size-4 shrink-0 accent-(--color-accent)"
+              checked={aboutTask}
+              onChange={(e) => setAboutTask(e.target.checked)}
+            />
+            <span className="min-w-0 truncate">
+              Ask about <span className="mono">{taskRef(about)}</span>: {about.title}
+            </span>
+          </label>
+        )}
+        {!only && selected.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-2 pt-1.5 pb-1">
             {selected.map((id) => {
               const agent = agents.find((a) => a.id === id);
@@ -467,11 +496,11 @@ function Composer({
             setHint("");
           }}
           onKeyDown={onKeyDown}
-          aria-label={designer ? "Message to the team designer" : "Message to your agents"}
+          aria-label={designer ? "Message to the team designer" : only ? `Message to ${only.name}` : "Message to your agents"}
           placeholder={
             designer
               ? "Describe your company and the work that repeats…"
-              : selected.length
+              : to.length
                 ? "Ask a question or describe the work…"
                 : "Ask your agents something…"
           }
@@ -495,20 +524,22 @@ function Composer({
               <Paperclip className="size-4.5" />
             </IconButton>
           )}
-          <AgentPicker
-            agents={agents}
-            selected={selected}
-            open={pickerOpen}
-            setOpen={setPickerOpen}
-            onToggle={pickAgent}
-            onAll={(all) => {
-              setToDesigner(false);
-              setSelected(all ? agents.map((a) => a.id) : []);
-            }}
-            designer={designer}
-            onDesigner={canDesign ? () => pickDesigner(!designer) : undefined}
-          />
-          {selected.length > 1 && (
+          {!only && (
+            <AgentPicker
+              agents={agents}
+              selected={selected}
+              open={pickerOpen}
+              setOpen={setPickerOpen}
+              onToggle={pickAgent}
+              onAll={(all) => {
+                setToDesigner(false);
+                setSelected(all ? agents.map((a) => a.id) : []);
+              }}
+              designer={designer}
+              onDesigner={canDesign ? () => pickDesigner(!designer) : undefined}
+            />
+          )}
+          {!only && selected.length > 1 && (
             <div
               role="radiogroup"
               aria-label="How the agents share the work"
@@ -626,7 +657,7 @@ function Composer({
         </div>
       )}
       <p
-        className={cn("mt-2 min-h-4 text-center text-caption", quickPick && !hint && "sr-only", hint ? "text-bad" : "text-ink-3")}
+        className={cn("mt-2 min-h-4 text-center text-caption", (quickPick || only) && !hint && "sr-only", hint ? "text-bad" : "text-ink-3")}
         aria-live="polite"
       >
         {hint ||
@@ -639,6 +670,26 @@ function Composer({
 }
 
 /* ---------- Thread ---------- */
+
+/** The task a person's message is about. It opens the task. */
+function AboutTask({ taskId }: { taskId: string }) {
+  const { task } = useTask(taskId);
+  const openTask = useStore((s) => s.openTask);
+  if (!task) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => openTask(task.id)}
+      className="flex max-w-[85%] items-center gap-1.5 rounded-lg border border-line px-2 py-1 text-caption text-ink-2 transition-colors hover:border-line-2 hover:text-ink"
+    >
+      <SquareCheck className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+      <span className="shrink-0">
+        About <span className="mono">{taskRef(task)}</span>
+      </span>{" "}
+      <span className="truncate">{task.title}</span>
+    </button>
+  );
+}
 
 function TaskLink({ taskId }: { taskId: string }) {
   const { task, loading, error } = useTask(taskId);
@@ -678,6 +729,7 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
     return (
       <div className="flex flex-col items-end gap-2">
         {message.attachments && message.attachments.length > 0 && <FileCards files={message.attachments} align="end" />}
+        {message.aboutTaskId && <AboutTask taskId={message.aboutTaskId} />}
         {message.text && (
           <p className="max-w-[85%] rounded-3xl bg-paper-2 px-4 py-2.5 text-[0.9375rem] whitespace-pre-wrap text-ink">{message.text}</p>
         )}
@@ -793,7 +845,7 @@ function Typing({ name }: { name: string }) {
 /** How close to the end of the thread still counts as "reading the newest". */
 const NEAR_END_PX = 160;
 
-function Thread({ chat }: { chat: Chat }) {
+export function Thread({ chat }: { chat: Chat }) {
   const agents = useStore((s) => s.agents);
   const earlier = useChatMessages(chat);
   const end = useRef<HTMLDivElement>(null);

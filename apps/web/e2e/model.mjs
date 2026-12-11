@@ -152,6 +152,8 @@ const NUMBERS =
  * - any other message that came with a file: it opens the first file and says which invoice it is.
  * - "Remember …" is something to keep: it suggests the message as a note for the company's knowledge.
  * - "What do you know …" is answered with the company's notes it was given, as they stand in its instructions.
+ * - a message the person wrote about a task (Opsdesk says "while looking at task …"): it reads that task and
+ *   says which one it is.
  * - "… slowly …" is answered a word at a time, slowly enough for a test to stop it.
  * - anything else is answered at once.
  *
@@ -168,12 +170,16 @@ function chatAnswer(body) {
     const { number, total } = invoiceIn(opened);
     if (number) return { text: `I opened the file. It is invoice **${number}**, with a total of ${total ?? "nothing stated"}.` };
     if (opened.told.includes("Kept as a suggestion")) return { text: "I suggested a note for that. It counts once it is approved." };
+    const read = /^Reference: (\S+)\nTitle: (.*)\nStatus: (\S+)/m.exec(opened.told);
+    if (read) return { text: `I read task ${read[1]}: “${read[2]}”. Its status is ${read[3]}.` };
     return { text: `The stand-in model's tool answered: ${opened.told.trim() || "nothing"}` };
   }
   // What the person wrote is the last thing in <task> tags, and the files it came with are named before it.
   const last = String(body.messages.at(-1).content);
   const asked = [...last.matchAll(/<task>\n([\s\S]*?)\n<\/task>/g)].at(-1)?.[1] ?? "";
   const files = fileNames(/^Note from Opsdesk: the message came with these files: (.*)$/m.exec(last)?.[1] ?? "");
+  const about = /^Note from Opsdesk: the person wrote this while looking at task (\S+), /m.exec(last)?.[1];
+  if (about) return { tool: { name: "read_task", input: { reference: about } } };
   if (/^please\b/i.test(asked)) {
     const title = asked.split("\n")[0].slice(0, 80);
     return { tool: { name: "create_task", input: { title, description: asked, priority: "medium", files } } };

@@ -434,6 +434,8 @@ export interface ChatMessage {
   designer?: boolean;
   /** The designer's answers: the team it proposed with this answer. */
   planId?: ID;
+  /** User messages: the task the person chose to write about. */
+  aboutTaskId?: ID;
   /** Agent replies: where the answer is. While it is `writing`, `text` is what has arrived so far. */
   state: ChatState;
   /** Files sent with the message. */

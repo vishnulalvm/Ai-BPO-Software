@@ -124,6 +124,11 @@ type CompanyProfile = Pick<Company, "name" | "industry" | "location" | "timezone
  */
 interface Actions {
   openTask: (taskId: string | null) => void;
+  /** Opens the chat beside the work with one agent. `taskId`: the task it is opened from, offered as what to ask about. */
+  openAgentChat: (agentId: string, taskId?: string) => void;
+  closeAgentChat: () => void;
+  /** Remembers the chat an agent's drawer is in. Null: its next message starts a new chat. */
+  setAgentChat: (agentId: string, chatId: string | null) => void;
   toast: (message: string, tone?: EventTone) => void;
   dismissToast: (id: string) => void;
 
@@ -152,11 +157,11 @@ interface Actions {
 
   /**
    * Sends a message to one or more agents, or to the team designer (`designer`, with no agents). Starts a
-   * chat when chatId is null. Gives back the chat's id.
+   * chat when chatId is null. Gives back the chat's id. `taskId`: the task the message is about.
    */
   sendChat: (
     chatId: string | null,
-    input: { text: string; agentIds: string[]; files: Attachment[]; mode?: "each" | "relay"; designer?: boolean },
+    input: { text: string; agentIds: string[]; files: Attachment[]; mode?: "each" | "relay"; designer?: boolean; taskId?: string },
   ) => Promise<Saved<string>>;
   deleteChat: (chatId: string) => Promise<void>;
   renameChat: (chatId: string, title: string) => Promise<void>;
@@ -278,6 +283,10 @@ type State = Workspace & {
   /** The live connection: changes made elsewhere arrive while it is `live`. `off` before a company has loaded. */
   live: LiveStatus;
   drawerTaskId: string | null;
+  /** The chat beside the work: the agent it is with and the task it was opened from. Null: closed. */
+  agentChat: { agentId: string; taskId?: string } | null;
+  /** The chat each agent's drawer goes on in, for as long as this page is open. */
+  agentChatIds: Record<string, string>;
   handoffTaskId: string | null;
   toasts: Toast[];
 } & Actions;
@@ -557,10 +566,19 @@ export const useStore = create<State>()((set, get) => {
     teamPlanChanges: 0,
     live: "off",
     drawerTaskId: null,
+    agentChat: null,
+    agentChatIds: {},
     handoffTaskId: null,
     toasts: [],
 
     openTask: (taskId) => set({ drawerTaskId: taskId }),
+    openAgentChat: (agentId, taskId) => set({ agentChat: { agentId, taskId } }),
+    closeAgentChat: () => set({ agentChat: null }),
+    setAgentChat: (agentId, chatId) =>
+      set((s) => {
+        const { [agentId]: _before, ...others } = s.agentChatIds;
+        return { agentChatIds: chatId ? { ...others, [agentId]: chatId } : others };
+      }),
 
     toast: (message, tone = "success") => set((s) => ({ toasts: [...s.toasts.slice(-2), { id: uid("toast"), tone, message }] })),
 
@@ -663,8 +681,9 @@ export const useStore = create<State>()((set, get) => {
         send: async () => toTaskDetail(await api.removeTaskFile(taskId, fileId)),
       }),
 
-    sendChat: async (chatId, { text, agentIds, files, mode = "each", designer = false }) => {
+    sendChat: async (chatId, { text, agentIds, files, mode = "each", designer = false, taskId }) => {
       const body: Schemas["ChatSend"] = { text: text.trim(), agentIds, files: files.map((file) => file.id), mode, designer };
+      if (taskId) body.taskId = taskId;
       const pendingId = uid("pending");
       if (chatId) {
         // In a chat that is open, the message shows at once.
@@ -676,6 +695,7 @@ export const useStore = create<State>()((set, get) => {
           state: "done",
           agentIds,
           designer: designer || undefined,
+          aboutTaskId: taskId,
           attachments: files.length ? files : undefined,
           pending: true,
         };
@@ -1257,7 +1277,7 @@ export const useStore = create<State>()((set, get) => {
         ...workspace,
         workspaceId,
         // Loading the same company again keeps the person where they were: the open task stays open.
-        ...(s.workspaceId === workspaceId ? {} : { drawerTaskId: null, handoffTaskId: null }),
+        ...(s.workspaceId === workspaceId ? {} : { drawerTaskId: null, handoffTaskId: null, agentChat: null, agentChatIds: {} }),
       })),
 
     reload: () => set((s) => ({ reloads: s.reloads + 1 })),

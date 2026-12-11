@@ -324,6 +324,7 @@ export const toChatMessages = (messages: Schemas["ChatMessageOut"][]): ChatMessa
     taskId: optional(message.taskId),
     designer: message.designer || undefined,
     planId: optional(message.planId),
+    aboutTaskId: optional(message.aboutTaskId),
     attachments: message.files.length ? message.files.map(toFile) : undefined,
   }));
 

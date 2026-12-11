@@ -15,6 +15,7 @@ import {
   Ellipsis,
   Hourglass,
   Layers,
+  MessageSquare,
   Pause,
   Pencil,
   Play,
@@ -494,6 +495,8 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
   const target = incoming && isOver;
   const drawerTaskId = useStore((s) => s.drawerTaskId);
   const updateAgent = useStore((s) => s.updateAgent);
+  const openAgentChat = useStore((s) => s.openAgentChat);
+  const canChat = useCan("chat.use");
   const toast = useStore((s) => s.toast);
   const [showFinished, setShowFinished] = useState(false);
   const hue = HUES[agent.hue];
@@ -580,6 +583,7 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
                 </IconButton>
               )}
               items={[
+                ...(canChat ? [{ label: "Chat with agent", icon: <MessageSquare />, onSelect: () => openAgentChat(agent.id) }] : []),
                 { label: "Edit workflow", icon: <Pencil />, onSelect: () => navigate(`/agents/${agent.id}`) },
                 { label: "Add task", icon: <Plus />, onSelect: onAddTask, disabled: !canCreate },
                 { label: "Move to first", icon: <ArrowLeftToLine />, onSelect: () => onMove("first"), disabled: isFirst },

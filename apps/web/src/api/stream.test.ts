@@ -229,6 +229,25 @@ describe("followStream", () => {
     stop();
   });
 
+  it("stays connected in the desktop app while its window is hidden: that is when its notifications matter", async () => {
+    vi.stubGlobal("isTauri", true);
+    hidden = true;
+    const stream = eventStream();
+    const calls = mockApi({ "GET /stream": stream.reply });
+
+    const { seen, stop } = follow(0);
+    await vi.waitFor(() => expect(stream.open).toBe(1));
+    show(true);
+    show(false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    stream.send("notification.created", { id: "n-1" });
+
+    await vi.waitFor(() => expect(seen.events).toEqual([["notification.created", { id: "n-1" }]]));
+    expect(stream.open).toBe(1);
+    expect(calls).toHaveLength(1);
+    stop();
+  });
+
   it("closes the stream and ends when it is told to stop", async () => {
     const stream = eventStream();
     const calls = mockApi({ "GET /stream": stream.reply });

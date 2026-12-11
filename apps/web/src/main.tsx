@@ -8,12 +8,18 @@ import App from "./App";
 import { createQueryClient } from "./api/queryClient";
 import { AuthGate } from "./auth/AuthGate";
 import "./index.css";
+import { inDesktopApp } from "./platform/shell";
 
 try {
   // Earlier builds kept a copy of the demo data in this browser. Nothing reads it now.
   window.localStorage.removeItem("opsdesk-demo-v1");
 } catch {
   // Storage is blocked: there is nothing to remove.
+}
+
+// In the desktop app's window: its tray, its notifications and its links. The screens do not wait for it.
+if (inDesktopApp()) {
+  void import("./platform/desktop").then((desktop) => desktop.startDesktop()).catch((error: unknown) => console.error(error));
 }
 
 const queryClient = createQueryClient();

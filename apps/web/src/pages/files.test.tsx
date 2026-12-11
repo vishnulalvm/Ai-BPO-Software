@@ -10,6 +10,7 @@ import type { Role } from "../lib/permissions";
 import { useStore } from "../store/useStore";
 import { ASHA, mockApi, problem, signInAs, type Call } from "../test/api";
 import { renderWithQueries } from "../test/render";
+import { onDesktop } from "../test/shell";
 import { AGENT, CHAT, CHAT_DETAIL, SETTINGS, TASK, TASK_DETAIL, answered, file, replies, said } from "../test/replies";
 import { ChatPage } from "./Chat";
 import { Settings } from "./Settings";
@@ -291,6 +292,32 @@ describe("a task's files", () => {
     expect(screen.queryByRole("button", { name: /last-year\.pdf/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Attach files" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove invoice.pdf" })).not.toBeInTheDocument();
+  });
+
+  it("opens a file in the person's browser from the desktop app, whose window shows Opsdesk only", async () => {
+    const user = userEvent.setup();
+    const computer = onDesktop();
+    const open = vi.fn();
+    vi.stubGlobal("open", open);
+    const calls = openDrawer(
+      "viewer",
+      {
+        "GET /files/f1/link": { body: { url: "https://files.example/f1", expiresAt: "2026-12-09T10:05:00Z" } },
+        // The API's own address for a file kept in its folder begins with "/".
+        "GET /files/f2/link": { body: { url: "/api/v1/files/bytes/token-2", expiresAt: "2026-12-09T10:05:00Z" } },
+      },
+      INVOICE,
+      SHEET,
+    );
+
+    await user.click(screen.getByRole("button", { name: /^invoice\.pdf/ }));
+    await waitFor(() => expect(computer.opened).toEqual(["https://files.example/f1"]));
+    expect(calls.at(-1)!.query.get("view")).toBe("true");
+
+    await user.click(screen.getByRole("button", { name: /^ledger\.xlsx/ }));
+    await waitFor(() => expect(computer.opened).toHaveLength(2));
+    expect(computer.opened[1]).toBe(`${window.location.origin}/api/v1/files/bytes/token-2`);
+    expect(open).not.toHaveBeenCalled();
   });
 
   it("closes the tab and says why when a file cannot be opened", async () => {

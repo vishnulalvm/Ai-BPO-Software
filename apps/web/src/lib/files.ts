@@ -6,6 +6,8 @@
  */
 import * as api from "../api/writes";
 import { toFile } from "../api/adapt";
+import { shell } from "../platform/shell";
+import { atApi } from "./api";
 import { pluralize } from "./format";
 import type { Attachment } from "../types";
 
@@ -94,7 +96,7 @@ export async function uploadFile(
 ): Promise<Attachment> {
   const started = await api.startFile({ name: file.name, size: file.size });
   onStep({ file: toFile(started.file) });
-  await sendBytes(started.upload.url, started.upload.headers, file, (sent) => onStep({ sent }), signal);
+  await sendBytes(atApi(started.upload.url), started.upload.headers, file, (sent) => onStep({ sent }), signal);
   onStep({ sent: 1, checking: true });
   return toFile(await api.completeFile(started.file.id));
 }
@@ -108,15 +110,23 @@ export const canView = (file: Attachment) => file.kind === "pdf" || file.kind ==
  *
  * The tab is opened before the address is known. A browser only lets a page open a tab while it handles the
  * click, not after waiting for an answer.
+ *
+ * The desktop app's window shows Opsdesk only: there the file opens in the person's browser, which shows
+ * it or saves it.
  */
 export async function openFile(file: Attachment, { view }: { view: boolean }): Promise<void> {
+  if (shell().desktop) {
+    const { url } = await api.fileLink(file.id, view);
+    await shell().open(atApi(url));
+    return;
+  }
   const tab = view ? window.open("", "_blank") : null;
   // The page that opens there is a file somebody uploaded: it gets no handle on this one.
   if (tab) tab.opener = null;
   try {
     const { url } = await api.fileLink(file.id, view);
-    if (tab) tab.location.href = url;
-    else window.location.assign(url);
+    if (tab) tab.location.href = atApi(url);
+    else window.location.assign(atApi(url));
   } catch (error) {
     tab?.close();
     throw error;

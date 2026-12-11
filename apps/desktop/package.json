@@ -1,0 +1,14 @@
+{
+  "name": "@opsdesk/desktop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "configure": "node scripts/configure.mjs",
+    "test": "node --test scripts/"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0"
+  }
+}

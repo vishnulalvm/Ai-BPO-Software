@@ -13,6 +13,7 @@ import { useSession } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import { ASHA, eventStream, membership, mockApi, problem, signInAs } from "../test/api";
 import { renderWithQueries } from "../test/render";
+import { onDesktop } from "../test/shell";
 import { APPROVAL, PREFERENCES, SETTINGS, TASK, TASK_DETAIL, bell, replies, told, workspaceRoutes } from "../test/replies";
 import { Settings } from "./Settings";
 
@@ -268,6 +269,24 @@ describe("what arrives while the page is open", () => {
     expect(state().toasts).toHaveLength(1);
   });
 
+  it("is also said outside the window by the desktop app, once", async () => {
+    const computer = onDesktop();
+    load([FAILED]);
+    const stream = eventStream();
+    let list = bell([FAILED]);
+    const calls = mockApi({ "GET /stream": stream.reply, "GET /notifications": () => ({ body: list }) });
+    stop = followCompany(0);
+    await waitFor(() => expect(state().live).toBe("live"));
+
+    list = bell([REQUEST, FAILED]);
+    stream.send("notification.created", { id: REQUEST.id });
+    await waitFor(() => expect(computer.announced).toHaveLength(1));
+    stream.send("notification.created", { id: REQUEST.id });
+    await waitFor(() => expect(calls.filter((call) => call.path === "/notifications")).toHaveLength(2));
+
+    expect(computer.announced).toEqual([toNotification(REQUEST)]);
+  });
+
   it("is read here when it was read in another window, or settled by somebody's decision", async () => {
     load([REQUEST, FAILED]);
     const stream = eventStream();
@@ -394,6 +413,63 @@ describe("Settings, Notifications", () => {
     await waitFor(() =>
       expect(calls.filter((call) => call.path === "/notifications/preferences" && call.method === "GET")).toHaveLength(2),
     );
+  });
+
+  it("has nothing about this computer in a browser", async () => {
+    open("owner");
+
+    await screen.findByRole("table", { name: "What you are told, in Opsdesk and by email" });
+    expect(screen.queryByRole("heading", { name: "On this computer" })).not.toBeInTheDocument();
+  });
+
+  it("lets the desktop app start with the computer, and says whether it may show notifications", async () => {
+    const user = userEvent.setup();
+    const computer = onDesktop({ noticesAllowed: true });
+    open("viewer");
+
+    expect(await screen.findByRole("heading", { name: "On this computer" })).toBeInTheDocument();
+    const starts = await screen.findByRole("switch", { name: "Open Opsdesk when I sign in to this computer" });
+    await waitFor(() => expect(starts).toBeEnabled());
+    expect(starts).not.toBeChecked();
+    expect(await screen.findByText("Allowed")).toBeInTheDocument();
+
+    await user.click(starts);
+
+    await waitFor(() => expect(starts).toBeChecked());
+    expect(computer.startsAtLogin).toBe(true);
+    await user.click(starts);
+    await waitFor(() => expect(starts).not.toBeChecked());
+    expect(computer.startsAtLogin).toBe(false);
+  });
+
+  it("asks the computer for notifications when they are not allowed, and says where to allow them after a no", async () => {
+    const user = userEvent.setup();
+    const computer = onDesktop({ allows: false });
+    open("owner");
+
+    const allow = await screen.findByRole("button", { name: "Allow notifications" });
+    await user.click(allow);
+    expect(screen.getByText(/allow them for Opsdesk in this computer's notification settings/)).toBeInTheDocument();
+    expect(screen.queryByText("Allowed")).not.toBeInTheDocument();
+
+    computer.noticesAllowed = true; // the person switched them on in the computer's settings
+    await user.click(allow);
+
+    expect(await screen.findByText("Allowed")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Allow notifications" })).not.toBeInTheDocument();
+  });
+
+  it("leaves the switch as it was and says so when the computer refuses", async () => {
+    const user = userEvent.setup();
+    onDesktop({ broken: true });
+    open("owner");
+    const starts = await screen.findByRole("switch", { name: "Open Opsdesk when I sign in to this computer" });
+    await waitFor(() => expect(starts).toBeEnabled());
+
+    await user.click(starts);
+
+    await waitFor(() => expect(state().toasts.at(-1)?.message).toBe("We couldn't change that on this computer. Try again."));
+    expect(starts).not.toBeChecked();
   });
 
   it("says so when the choices cannot be loaded, and tries again", async () => {

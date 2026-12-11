@@ -1,8 +1,9 @@
 import { Bell, CircleAlert, CircleCheck, Info } from "lucide-react";
 import { useState } from "react";
 import { cn, relative } from "../lib/format";
-import { pageFor, unreadWords } from "../lib/notifications";
-import { href, navigate } from "../lib/route";
+import { unreadWords } from "../lib/notifications";
+import { href } from "../lib/route";
+import { openNotification } from "../platform/open";
 import { useMembership } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import type { Notification } from "../types";
@@ -58,7 +59,6 @@ export function NotificationBell() {
   const more = useStore((s) => s.olderNotifications !== null);
   const read = useStore((s) => s.readNotifications);
   const loadOlder = useStore((s) => s.loadOlderNotifications);
-  const openTask = useStore((s) => s.openTask);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const ref = useDismiss(open, () => setOpen(false));
@@ -67,10 +67,7 @@ export function NotificationBell() {
 
   const show = (notification: Notification) => {
     setOpen(false);
-    void read([notification.id]);
-    const page = pageFor(notification);
-    if (notification.taskId) openTask(notification.taskId);
-    else if (page) navigate(page);
+    openNotification(notification);
   };
 
   const older = async () => {

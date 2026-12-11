@@ -1,12 +1,13 @@
 /**
  * The company's event stream (`GET /api/v1/stream`, server-sent events), kept open for as long as the page
- * is visible.
+ * is visible (in the desktop app: for as long as it runs).
  *
  * Written here and not with the browser's `EventSource`, which cannot send the session token in a header.
  * The server ends a stream every few minutes on purpose; each new one carries a fresh token and the id of
  * the last event received, so nothing is missed in between.
  */
 import { apiUrl, authHeaders } from "../lib/api";
+import { inDesktopApp } from "../platform/shell";
 
 export interface StreamEvent {
   event: string;
@@ -84,12 +85,19 @@ const sleep = (ms: number, signal: AbortSignal) =>
     signal.addEventListener("abort", done);
   });
 
-/** Resolves when the tab is visible. A hidden tab holds no connection: browsers allow only a few per site. */
+/**
+ * Whether this page should hold no connection now. A hidden tab holds none: browsers allow only a few per
+ * site. The desktop app's window is the only one it has, and it is hidden exactly when its notifications
+ * matter: it stays connected.
+ */
+const away = () => document.hidden && !inDesktopApp();
+
+/** Resolves when the page should be connected: the tab is visible, or this is the desktop app. */
 const visible = (signal: AbortSignal) =>
   new Promise<void>((resolve) => {
-    if (!document.hidden || signal.aborted) return resolve();
+    if (!away() || signal.aborted) return resolve();
     function check() {
-      if (document.hidden && !signal.aborted) return;
+      if (away() && !signal.aborted) return;
       document.removeEventListener("visibilitychange", check);
       signal.removeEventListener("abort", check);
       resolve();
@@ -119,7 +127,7 @@ export async function followStream({ after, onEvent, onReset, onStatus, signal }
     // One controller per attempt: hiding the tab closes the connection, and showing it again opens a new one.
     const attempt = new AbortController();
     const stop = () => attempt.abort();
-    const hide = () => document.hidden && attempt.abort();
+    const hide = () => away() && attempt.abort();
     signal.addEventListener("abort", stop);
     document.addEventListener("visibilitychange", hide);
     let silence: ReturnType<typeof setTimeout> | undefined;
@@ -165,7 +173,7 @@ export async function followStream({ after, onEvent, onReset, onStatus, signal }
       document.removeEventListener("visibilitychange", hide);
     }
     if (signal.aborted) return;
-    if (document.hidden) continue; // closed on purpose: no failure, and `visible` waits above
+    if (away()) continue; // closed on purpose: no failure, and `visible` waits above
     failures += 1;
     onStatus("retrying");
     await sleep(backoff(failures), signal);

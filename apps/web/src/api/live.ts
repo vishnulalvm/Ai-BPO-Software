@@ -6,6 +6,7 @@
  * the result is the same, and nothing is shown that the person could not read anyway.
  */
 import { ApiError, type Schemas } from "../lib/api";
+import { shell } from "../platform/shell";
 import { useSession } from "../store/useSession";
 import { saving, savesSettled, useStore } from "../store/useStore";
 import {
@@ -139,7 +140,11 @@ const refreshNotifications = () =>
       const items = page.items.map(toNotification);
       store().receiveNotifications({ items, older: page.nextCursor, unread: page.unread });
       const arrived = items.filter((n) => !n.readAt && !known.has(n.id) && n.createdAt > newest);
-      for (const notification of arrived.slice(0, 2).reverse()) store().toast(notification.title, notification.tone);
+      for (const notification of arrived.slice(0, 2).reverse()) {
+        store().toast(notification.title, notification.tone);
+        // The desktop app also says it outside its window, when that is closed or behind others.
+        shell().announce(notification);
+      }
     },
   );
 

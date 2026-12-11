@@ -45,7 +45,13 @@ export function setApiCompany(id: string | null) {
   companyId = id;
 }
 
-const ORIGIN = globalThis.location?.origin ?? "";
+/**
+ * Where the API is. In a browser it is the site the page came from. The desktop app's pages come from the
+ * app itself, so its build names the API (`VITE_API_URL`).
+ */
+export const apiOrigin = (named: string | undefined, page: string) => (named ? named.replace(/\/+$/, "") : page);
+
+const ORIGIN = apiOrigin(import.meta.env.VITE_API_URL, globalThis.location?.origin ?? "");
 
 /** Who is asking and for which company. The token is fetched fresh: it lasts about a minute. */
 export async function authHeaders(): Promise<Record<string, string>> {
@@ -55,6 +61,12 @@ export async function authHeaders(): Promise<Record<string, string>> {
 
 /** The full address of an API path, for the one request the typed client cannot make: the event stream. */
 export const apiUrl = (path: `/api/v1/${string}`) => `${ORIGIN}${path}`;
+
+/**
+ * An address the API gave for a file's bytes. A bucket's is complete; the API's own begins with "/" and is
+ * the API's, not this page's.
+ */
+export const atApi = (address: string) => (address.startsWith("/") ? `${ORIGIN}${address}` : address);
 
 export const client = createClient<paths>({
   baseUrl: ORIGIN,

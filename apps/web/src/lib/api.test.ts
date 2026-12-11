@@ -1,6 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 import { mockApi, problem } from "../test/api";
-import { ApiError, client, errorMessage, setApiCompany, setTokenSource, unwrap } from "./api";
+import { ApiError, apiOrigin, atApi, client, errorMessage, setApiCompany, setTokenSource, unwrap } from "./api";
+
+describe("where the API is", () => {
+  it("is the page's own site, unless the build names another: the desktop app's pages come from the app", () => {
+    expect(apiOrigin(undefined, "https://app.example.com")).toBe("https://app.example.com");
+    expect(apiOrigin("", "http://localhost:5173")).toBe("http://localhost:5173");
+    expect(apiOrigin("https://api.example.com/", "tauri://localhost")).toBe("https://api.example.com");
+  });
+
+  it("is where a file's address leads when the API gave only a path", () => {
+    expect(atApi("/api/v1/files/bytes/token")).toBe(`${window.location.origin}/api/v1/files/bytes/token`);
+    expect(atApi("https://bucket.example.com/key?signature=1")).toBe("https://bucket.example.com/key?signature=1");
+  });
+});
 
 describe("api client", () => {
   it("sends the session token and the active company", async () => {

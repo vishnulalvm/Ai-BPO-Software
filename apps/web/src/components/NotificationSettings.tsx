@@ -5,6 +5,7 @@ import { toNotificationChoices } from "../api/adapt";
 import { chooseNotification } from "../api/writes";
 import { errorMessage } from "../lib/api";
 import { COMPANY_SWITCH, GROUPS, GROUP_WORDS, hourLabel } from "../lib/notifications";
+import { useShell, type ComputerSwitch } from "../platform/shell";
 import { useCan, useMembership } from "../store/useSession";
 import { useStore, type Saved } from "../store/useStore";
 import type { NotificationChoice, NotificationChoices, Settings } from "../types";
@@ -154,12 +155,77 @@ function CompanyDefaults({ settings, update }: Props) {
   );
 }
 
-/** Settings, Notifications: a person's own choices, and for admins and owners the company's defaults. */
+/** One setting of the desktop app, read from the computer and changed there. */
+function useComputerSwitch(name: string, setting: ComputerSwitch) {
+  const queryClient = useQueryClient();
+  const toast = useStore((s) => s.toast);
+  const queryKey = ["this-computer", name];
+  const { data } = useQuery({ queryKey, queryFn: () => setting.on(), staleTime: 0, gcTime: 0, retry: false });
+  const change = async (on: boolean) => {
+    try {
+      queryClient.setQueryData(queryKey, await setting.set(on));
+    } catch {
+      toast("We couldn't change that on this computer. Try again.", "failure");
+    }
+  };
+  return [data, change] as const;
+}
+
+/**
+ * The desktop app only: what Opsdesk does on this computer. Kept by the computer, not by the account, so
+ * the same person can have it differently at home and in the office.
+ */
+function ThisComputer({ startAtLogin, notices }: { startAtLogin: ComputerSwitch; notices: ComputerSwitch }) {
+  const [starts, setStarts] = useComputerSwitch("start-at-login", startAtLogin);
+  const [allowed, allow] = useComputerSwitch("notices", notices);
+  return (
+    <div className="mt-6 border-t border-line pt-5">
+      <h3 className="text-label">On this computer</h3>
+      <p className="mt-0.5 max-w-[65ch] text-caption text-ink-2">
+        Opsdesk shows a notification on this computer when its window is closed or behind other windows. Closing the window leaves Opsdesk
+        running in the tray. To end it, choose Quit Opsdesk there.
+      </p>
+      <ul className="mt-3 divide-y divide-line">
+        <li className="flex items-center justify-between gap-4 py-2.5">
+          <span className="text-label font-normal">Open Opsdesk when I sign in to this computer</span>
+          <Switch
+            checked={starts ?? false}
+            disabled={starts === undefined}
+            onChange={(on) => void setStarts(on)}
+            label="Open Opsdesk when I sign in to this computer"
+          />
+        </li>
+        <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5 last:pb-0">
+          <span className="text-label font-normal">Notifications on this computer</span>
+          {allowed === undefined ? null : allowed ? (
+            <span className="text-caption text-ink-2">Allowed</span>
+          ) : (
+            <span className="flex flex-wrap items-center gap-3">
+              <span className="max-w-[40ch] text-caption text-ink-2">
+                Not allowed. If the button does nothing, allow them for Opsdesk in this computer's notification settings.
+              </span>
+              <Button size="sm" onClick={() => void allow(true)}>
+                Allow notifications
+              </Button>
+            </span>
+          )}
+        </li>
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * Settings, Notifications: a person's own choices, in the desktop app what it does on this computer, and
+ * for admins and owners the company's defaults.
+ */
 export function NotificationSettings(props: Props) {
   const canEdit = useCan("settings.edit");
+  const { startAtLogin, notices } = useShell();
   return (
     <>
       <OwnChoices />
+      {startAtLogin && notices && <ThisComputer startAtLogin={startAtLogin} notices={notices} />}
       {canEdit && <CompanyDefaults {...props} />}
     </>
   );

@@ -102,6 +102,10 @@ seed *args:
 plan *args:
     cd apps/api && uv run python -m opsdesk_api.plan {{ args }}
 
+# What companies' agents say Opsdesk itself should be able to do: just feedback, just feedback <number>, just feedback <number> --save
+feedback *args:
+    cd apps/api && uv run python -m opsdesk_api.feedback {{ args }}
+
 # Rewrite the backend seed file from the web app's demo data
 seed-export:
     pnpm --filter @opsdesk/web exec vitest run src/data/seed-export.test.ts --update

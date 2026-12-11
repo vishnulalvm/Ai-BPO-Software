@@ -83,7 +83,7 @@ describe("ImprovementsPanel", () => {
     );
     const second = row("No way to read the bank statement");
     expect(second.getByText("Accounts Agent in a chat, 5 min ago")).toBeVisible();
-    expect(second.getByText(/Nobody at your company can change this, and it is not sent anywhere/)).toBeVisible();
+    expect(second.getByText(/Unless you reject it, the people who build Opsdesk can read this report/)).toBeVisible();
     expect(second.queryByText("Suggested description")).not.toBeInTheDocument();
 
     await user.click(first.getByRole("button", { name: "Open task ACC-104" }));

@@ -13,6 +13,8 @@ __pycache__
 .temporal
 .logs
 .files
+# Briefs written by `just feedback --save`: they hold companies' words
+.feedback
 # The desktop app: what a Rust build leaves, and the part of its configuration that a build writes
 apps/desktop/src-tauri/target
 apps/desktop/src-tauri/gen

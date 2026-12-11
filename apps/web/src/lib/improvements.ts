@@ -2,7 +2,8 @@ import type { ImprovementKind } from "../types";
 
 /**
  * What each kind of suggestion is about, and what accepting it does. Only `instructions` changes anything by
- * itself: keep these sentences true to `ImprovementService.decide` in the API.
+ * itself: keep these sentences true to `ImprovementService.decide` in the API, and the one about Opsdesk itself
+ * to what `opsdesk_api/feedback.py` reads.
  */
 export const KIND_WORDS: Record<ImprovementKind, { label: string; next: string }> = {
   instructions: {
@@ -19,6 +20,6 @@ export const KIND_WORDS: Record<ImprovementKind, { label: string; next: string }
   },
   product: {
     label: "Opsdesk itself",
-    next: "Nobody at your company can change this, and it is not sent anywhere. Pass it on to whoever runs Opsdesk for you.",
+    next: "Nobody at your company can change this. Unless you reject it, the people who build Opsdesk can read this report, and they decide what is built.",
   },
 };

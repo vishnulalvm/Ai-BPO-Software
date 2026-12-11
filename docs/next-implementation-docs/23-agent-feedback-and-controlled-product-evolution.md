@@ -1,6 +1,6 @@
 # Phase 23: Agent feedback and controlled product evolution
 
-> Status: **Proposed** · Depends on: existing Phase 14 (approvals/audit), Phase 17 (security/observability), Phase 18 (deployment) and Phase 20 (context manifests) · Priority: **High, but staged**
+> Status: **Done** (11 December 2026), much smaller than proposed: only the company's own path, see sections 12 and 13 · Depends on: existing Phase 14 (approvals/audit), Phase 17 (security/observability), Phase 18 (deployment) and Phase 20 (context manifests) · Priority: **High, but staged**
 
 ## 1. Goal
 
@@ -188,3 +188,52 @@ Use existing auth, role permissions, audit log and transactional outbox conventi
 - Staging and canary checks execute before production approval.
 - Rollback is tested and restores the last known good artifact/configuration.
 - Proposal and release audit trails are complete.
+
+## 12. Decision changes (11 December 2026)
+
+This document was written without the code at hand. Before building, the code was read against it. It describes two things: a company improving how its own agents are set up (path A), and Opsdesk changing its own source code through a coding agent, pull requests, staging, canaries and rollback (path B). Path A was built, in its smallest useful form. Path B was not built at all.
+
+| Proposed | Decided | Why |
+| --- | --- | --- |
+| Path B: an internal product feedback queue, a coding agent in a sandbox that opens pull requests, CI gates, staging, canary rollout, health checks, rollback (`engineering_change_runs`, `release_rollouts`, `/internal/…` endpoints) | Not built. A suggestion about Opsdesk itself (kind `product`) is kept and shown like the others, and the screen says that nobody at the company can change it and that it is not sent anywhere | It needs Phase 17 (security and observability) and Phase 18 (deployment), and neither exists: there is no staging, no production and no Opsdesk staff sign-in. A coding agent that changes the product from what agents wrote, which is text that customers' documents and emails can shape, is the riskiest thing in the pack and is not a first trial's work. It is a product of its own, to be decided when there is something deployed to release to |
+| Types: bug, missing capability, workflow change, SOP gap, integration request, product feature, security issue | Four kinds, by what accepting does: `instructions` (the agent's own description), `workflow` (its steps), `procedure` (the company has no rule for a case), `product` (Opsdesk itself) | A kind that does not change what happens next is a label nobody needs. A missing connection or capability is `product` |
+| A Markdown report in storage next to the structured record | The structured record only: a title, what the agent ran into, what it would change, and for `instructions` the new description. Shown as plain text | Two copies of the same words can differ. The screen is the readable report. An agent's words are never rendered as Markdown or HTML |
+| `proposal_evidence` with sanitized excerpts and classifications | The suggestion names its agent and the task it came from, and the screen opens that task | The evidence is the task: its steps, files and log, which the reader may already see. Copying excerpts out of it would put customer data into a second place |
+| `proposal_reviews`, assign, request changes | One decision per suggestion: accept or reject, with an optional comment, by an admin or owner (`agents.edit`) | One person decides how agents are set up, as everywhere else in Opsdesk. Whoever wants it different rejects it and edits the agent |
+| Approval creates a new agent or workflow version in draft, then validation, dry-run, activation, monitoring, rollback | Accepting `instructions` replaces the agent's description with the suggested one, through `AgentService.update` like any other edit, and only if the agent is still as the person read it (its `version`). The suggestion keeps the description that was replaced. Accepting any other kind changes nothing: the screen says what to do (change the workflow in the builder, write the rule as a note) | Opsdesk has no draft agents and no dry-run (decided in Phase 21). An agent must never write a workflow graph that then runs: a person changes the steps in the builder, which checks them. The description is the one thing that can be read whole, before and after, on one screen |
+| Changing tool permissions or approval thresholds from a suggestion | Never. A suggestion cannot change an agent's connections, its approval setting or the company's approval rules | These are the limits on what agents may do by themselves. An agent does not propose its own limits away |
+| A dedicated Improvements section with two queues | Settings → Improvements, one list: what waits, then what was decided | One queue exists. It sits beside Knowledge, where the same people decide what agents suggested |
+| `POST /agents/{id}/improvement-proposals` | No endpoint creates a suggestion. The agent's tool `suggest_improvement` does, in a task or in a chat, once per step or answer | People do not write suggestions to themselves: they edit the agent |
+| Strict rate limits | One per step or chat answer, at most 20 waiting per company, and a title the agent already suggested (waiting or rejected) is not kept again | As for notes in Phase 20 |
+| Notifications for new proposals | None. A new suggestion is a line in the activity feed and in the audit log, and the list updates by itself | Suggestions are not urgent. Add a notification when people say they miss them |
+| "Do not train or fine-tune on customer data" | Holds: nothing is trained. A suggestion is text in the company's own database | As proposed |
+
+## 13. Outcome (as delivered)
+
+### What exists
+
+- **Agents report what should change.** Every agent has the tool `suggest_improvement`, in tasks and in chat. It is told to use it for an obstacle that would come back and that only a person can remove: its description is wrong, unclear or silent about a case; its steps lack one; the company has no rule for a case; Opsdesk cannot do something the work needs. Not for a problem with one task, and not for a fact about the company (that is a note). The call changes nothing and tells the agent so.
+- **Settings → Improvements.** What waits for a decision: the kind, the title, which agent reported it and out of which task (a link opens the task), what it ran into, what it would change, and what accepting does. A suggestion for the agent's description shows the description the agent has now beside the suggested one. Then what was decided, by whom, with their comment. Everyone in the company can read it; admins and owners decide.
+- **Accepting a new description changes the agent**, at once and from its next step on. It is an ordinary edit of the agent: the agent's version goes up, the audit log has the description before and after, and a decision made on an agent that changed meanwhile is refused (409) so that nothing is replaced unseen.
+- **Accepting anything else only records the decision.** The screen says what to do next: change the workflow in the builder, write the rule under Knowledge, or pass a suggestion about Opsdesk itself on, because it is not sent anywhere.
+- **API:** `GET /improvements`, `POST /improvements/{id}/decision` (`agents.edit`). Topics `improvement.suggested` and `improvement.decided`.
+- **Table** (migration `0021`): `improvements`, with row-level security.
+- **Tests:** 10 pytest tests (`tests/test_improvements.py`: a report changes nothing, accepting changes the description only for the version that was read, the other kinds change nothing, a rejected suggestion is not made again, what an agent may report, who decides, one company's suggestions are its own, the audit log), 9 Vitest tests for the panel and one for the live update, and one Playwright test in which the stand-in model reports a new description, a person accepts it in Settings and the agent is then told the new description.
+
+### What changed for people who used the app before
+
+- **Settings has a section "Improvements"**, after Knowledge.
+- **Agents have one more tool**, and their instructions one more paragraph. A step or an answer in which an agent reports something costs one more model call.
+- **The activity feed and the audit log show** "… suggested an improvement" and "… accepted the improvement …".
+
+### Not verified
+
+- **A real model.** Whether Claude reports the right things, rarely enough, and writes a usable new description has only been tried against the tests' stand-in model. This is the part most worth watching in the trial: if agents report too much, tighten `IMPROVING` in `runtime/improving.py`.
+- **In a browser, by eye.** The screen was tried through the tests (Vitest and Playwright in Chromium), not looked at on a phone or with a screen reader.
+
+### Left for later
+
+- **All of path B**: Opsdesk's own feedback queue, the coding agent, releases. It waits for Phases 17 and 18 and for a decision by the owner.
+- **Sending a `product` suggestion to Opsdesk.** There is nowhere to send it yet.
+- **Notifications** for new suggestions.
+

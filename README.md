@@ -167,7 +167,7 @@ API settings use the `OPSDESK_` prefix; see `apps/api/.env.example`.
 | Board         | `#/board`       | One column per agent with its tasks. Drag tasks to hand off, reorder columns, repeating tasks    |
 | Agents        | `#/agents`      | List of agents with status and tools. A team the designer proposed is reviewed at `#/agents/team?plan=…` |
 | Agent builder | `#/agents/:id`  | Visual workflow canvas (trigger, action, condition, approval, message, notification, delay, loop) |
-| Settings      | `#/settings`    | Company, team, departments, agents, knowledge, status labels, approval rules, notifications, providers, usage, audit log |
+| Settings      | `#/settings`    | Company, team, departments, agents, knowledge, improvements, status labels, approval rules, notifications, providers, usage, audit log |
 | Task drawer   | over any screen | Approval request, steps, files, extracted data, log, and pause / resume / retry / cancel / hand off / chat about this task |
 | Chat drawer   | over any screen | A chat with one agent beside the work: from an agent's menu on the board or the Agents page, or from a task |
 
@@ -198,6 +198,10 @@ A chat also opens beside the work, in a drawer on the right: "Chat with agent" i
 ### What agents know about the company
 
 A task starts clean: an agent is told the task and what that task's earlier steps found, never what another task found. What carries over from one piece of work to the next is the company's knowledge: short notes under Settings → Knowledge ("Shree Packaging is paid within 30 days"), for every agent or for one. Admins and owners write them. An agent is given the ones that are for it with every step and every chat answer, and can suggest a new one while it works; a suggestion reaches no agent until an admin or owner approves it. The list shows how often each note was given to an agent. Details: [`docs/next-implementation-docs/20-context-management-and-knowledge-graph.md`](docs/next-implementation-docs/20-context-management-and-knowledge-graph.md).
+
+### What agents say should change
+
+An agent that keeps meeting the same obstacle reports it: its description does not cover a case, its steps lack one, the company has no rule for something, or Opsdesk cannot do what the work needs. The report changes nothing. It waits under Settings → Improvements, where an admin or owner accepts or rejects it. A suggestion for the agent's description shows the new text beside the one the agent has now, and accepting puts it in place; accepting any other kind only records the decision, and the screen says what to do next. No suggestion can change an agent's connections, its approval setting or the company's approval rules, and nothing here changes Opsdesk itself. Details: [`docs/next-implementation-docs/23-agent-feedback-and-controlled-product-evolution.md`](docs/next-implementation-docs/23-agent-feedback-and-controlled-product-evolution.md).
 
 ### A team of agents from a conversation
 

@@ -236,6 +236,7 @@ describe("attaching files to a new task", () => {
     renderWithQueries(<NewTaskModal onClose={() => undefined} />);
 
     expect(screen.getByRole("button", { name: "Attach files" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^More options/ }));
     await user.click(screen.getByRole("radio", { name: "Daily" }));
 
     expect(screen.queryByRole("button", { name: "Attach files" })).not.toBeInTheDocument();

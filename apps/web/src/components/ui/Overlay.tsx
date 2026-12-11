@@ -54,18 +54,23 @@ interface ModalProps {
   children: ReactNode;
   footer?: ReactNode;
   width?: "sm" | "md" | "lg";
+  /**
+   * At the side of the page, its whole height, with the page still to be seen beside it: for a form a person
+   * fills in while looking at what is behind it. Otherwise in the middle.
+   */
+  side?: boolean;
 }
 
 const WIDTH = { sm: "max-w-md", md: "max-w-xl", lg: "max-w-2xl" };
 
-export function Modal({ title, description, onClose, children, footer, width = "md" }: ModalProps) {
+export function Modal({ title, description, onClose, children, footer, width = "md", side = false }: ModalProps) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
   useOverlay(ref, onClose);
 
   return (
-    <div className="fixed inset-0 z-(--z-modal) flex items-end justify-center sm:items-center sm:p-6">
-      <div className="absolute inset-0 animate-fade-in bg-ink/30" onClick={onClose} aria-hidden="true" />
+    <div className={cn("fixed inset-0 z-(--z-modal)", !side && "flex items-end justify-center sm:items-center sm:p-6")}>
+      <div className={cn("absolute inset-0 animate-fade-in", side ? "bg-ink/12" : "bg-ink/30")} onClick={onClose} aria-hidden="true" />
       <div
         ref={ref}
         role="dialog"
@@ -73,8 +78,10 @@ export function Modal({ title, description, onClose, children, footer, width = "
         aria-labelledby={titleId}
         tabIndex={-1}
         className={cn(
-          "relative flex max-h-[92dvh] w-full animate-pop-in flex-col rounded-t-xl border border-line bg-surface shadow-pop outline-none sm:rounded-xl",
-          WIDTH[width],
+          "flex w-full flex-col bg-surface outline-none",
+          side
+            ? "absolute inset-y-0 end-0 max-w-130 animate-drawer-in shadow-drawer motion-reduce:animate-none"
+            : cn("relative max-h-[92dvh] animate-pop-in rounded-t-xl border border-line shadow-pop sm:rounded-xl", WIDTH[width]),
         )}
       >
         <header className="flex items-start gap-4 border-b border-line px-5 py-4">

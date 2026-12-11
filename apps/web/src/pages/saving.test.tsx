@@ -51,13 +51,12 @@ describe("adding a task", () => {
     });
     renderWithQueries(<NewTaskModal onClose={onClose} />);
 
-    await user.type(screen.getByLabelText("What should the agent do?"), "Reconcile petty cash");
-    await user.type(screen.getByLabelText(/^Details/), "For November.");
+    // One box: its first line is the task's name, the rest its details.
+    await user.type(screen.getByLabelText("What should the agent do?"), "Reconcile petty cash{Enter}For November.");
     await user.click(screen.getByRole("button", { name: "Add task" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Accounts agent is switched off. Switch it on, or pick another agent.");
-    expect(screen.getByLabelText("What should the agent do?")).toHaveValue("Reconcile petty cash");
-    expect(screen.getByLabelText(/^Details/)).toHaveValue("For November.");
+    expect(screen.getByLabelText("What should the agent do?")).toHaveValue("Reconcile petty cash\nFor November.");
     expect(onClose).not.toHaveBeenCalled();
     expect(state().tasks).toHaveLength(1);
 

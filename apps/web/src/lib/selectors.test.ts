@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Task, TaskStatus } from "../types";
-import { agentStatus, byBoardOrder, isOpen } from "./selectors";
+import { agentStatus, byBoardOrder, isOpen, taskWords } from "./selectors";
 
 const agent = (patch: Partial<Agent> = {}): Agent => ({ id: "acc", enabled: true, paused: false, ...patch }) as Agent;
 
@@ -62,5 +62,40 @@ describe("byBoardOrder", () => {
       task("failed", { id: "e" }),
     ];
     expect(tasks.sort(byBoardOrder).map((t) => t.id)).toEqual(["d", "e", "c", "b", "a"]);
+  });
+});
+
+describe("taskWords", () => {
+  it("takes a short line as the name and leaves the details empty", () => {
+    expect(taskWords("  Reconcile petty cash ")).toEqual({ title: "Reconcile petty cash", description: "" });
+  });
+
+  it("takes the first line as the name and the rest as the details", () => {
+    expect(taskWords("Reconcile petty cash\n\nFor November.\nAsk before posting.")).toEqual({
+      title: "Reconcile petty cash",
+      description: "For November.\nAsk before posting.",
+    });
+  });
+
+  it("names a long paragraph by its first sentence and keeps every word for the agent", () => {
+    const text =
+      "Check this bill against our order 5.2 and the goods received note. Tell me whether to pay it, how much, when, and who has to approve.";
+    expect(taskWords(text)).toEqual({ title: "Check this bill against our order 5.2 and the goods received note", description: text });
+  });
+
+  it("cuts a long first sentence at a word", () => {
+    const text = `Check the bill from Wayanad Hill Produce against the order, ${"the note and the register ".repeat(6)}today`;
+    const { title, description } = taskWords(text);
+    expect(title.length).toBeLessThanOrEqual(91);
+    expect(title.endsWith("…")).toBe(true);
+    expect(text.startsWith(title.slice(0, -1))).toBe(true);
+    expect(description).toBe(text);
+  });
+
+  it("uses the name a person gave", () => {
+    expect(taskWords("Check the bill.\nPay it if it is right.", " Wayanad bill ")).toEqual({
+      title: "Wayanad bill",
+      description: "Check the bill.\nPay it if it is right.",
+    });
   });
 });

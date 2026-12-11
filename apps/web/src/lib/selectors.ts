@@ -78,3 +78,27 @@ export const HUES: Record<AgentHue, { fg: string; pastel: string; bg: string; so
   blue: { fg: "#2554b8", pastel: "#aecbfa", bg: "#dfeafe", soft: "#f3f7ff", label: "Sky" },
   slate: { fg: "#46546a", pastel: "#c8d0db", bg: "#e7ebf0", soft: "#f6f8fa", label: "Cloud" },
 };
+
+/** The longest name a task gets from what a person wrote. The board shows it on one or two lines. */
+export const TASK_NAME_MAX = 90;
+/** The most the server keeps of a task's details. */
+export const TASK_DETAILS_MAX = 4000;
+
+/**
+ * A task's name and details from the one box a person writes in. The name is the one they gave, else the
+ * first line, else the first sentence, else the start of the text cut at a word. The details are the rest,
+ * or everything when the name is only a part of a line: the agent must get every word.
+ */
+export function taskWords(text: string, name = ""): { title: string; description: string } {
+  const whole = text.trim();
+  const given = name.trim();
+  if (given) return { title: given, description: whole };
+  const [first = "", ...rest] = whole.split("\n");
+  const line = first.trim();
+  if (line.length <= TASK_NAME_MAX) return { title: line, description: rest.join("\n").trim() };
+  const sentence = /^(.+?)[.?!](?=\s)/.exec(line)?.[1];
+  if (sentence && sentence.length <= TASK_NAME_MAX) return { title: sentence, description: whole };
+  const start = line.slice(0, TASK_NAME_MAX);
+  const space = start.lastIndexOf(" ");
+  return { title: `${(space > TASK_NAME_MAX / 2 ? start.slice(0, space) : start).replace(/[\s,;:]+$/, "")}…`, description: whole };
+}

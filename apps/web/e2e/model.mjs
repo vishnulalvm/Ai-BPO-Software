@@ -152,6 +152,9 @@ const NUMBERS =
  * - any other message that came with a file: it opens the first file and says which invoice it is.
  * - "Remember …" is something to keep: it suggests the message as a note for the company's knowledge.
  * - "What do you know …" is answered with the company's notes it was given, as they stand in its instructions.
+ * - "Your description should say …" is something that should change: it reports it as an improvement, with the
+ *   rest of the message as its new instructions.
+ * - "What is your job …" is answered with its job as it stands in its instructions.
  * - a message the person wrote about a task (Opsdesk says "while looking at task …"): it reads that task and
  *   says which one it is.
  * - "… slowly …" is answered a word at a time, slowly enough for a test to stop it.
@@ -169,6 +172,8 @@ function chatAnswer(body) {
     if (ref) return { text: `I created task ${ref} for this. I am the **stand-in model** of the tests.` };
     const { number, total } = invoiceIn(opened);
     if (number) return { text: `I opened the file. It is invoice **${number}**, with a total of ${total ?? "nothing stated"}.` };
+    if (opened.told.includes("under Settings, Improvements"))
+      return { text: "I reported that. Someone decides about it under Settings, Improvements." };
     if (opened.told.includes("Kept as a suggestion")) return { text: "I suggested a note for that. It counts once it is approved." };
     const read = /^Reference: (\S+)\nTitle: (.*)\nStatus: (\S+)/m.exec(opened.told);
     if (read) return { text: `I read task ${read[1]}: “${read[2]}”. Its status is ${read[3]}.` };
@@ -189,6 +194,12 @@ function chatAnswer(body) {
     const text = asked.replace(/^remember( that)?\s*/i, "");
     return { tool: { name: "suggest_note", input: { title: text.slice(0, 60), text, only_for_me: false } } };
   }
+  if (/^your description should say\b/i.test(asked)) {
+    const text = asked.replace(/^your description should say\s*/i, "");
+    const input = { kind: "instructions", title: text.slice(0, 60), problem: asked, suggestion: `Say: ${text}`, new_instructions: text };
+    return { tool: { name: "suggest_improvement", input } };
+  }
+  if (/^what is your job\b/i.test(asked)) return { text: /^Your job: .*$/m.exec(systemOf(body))?.[0] ?? "I was told no job." };
   if (/^what do you know\b/i.test(asked)) {
     const notes = /<company_notes>\n([\s\S]*?)\n<\/company_notes>/.exec(systemOf(body))?.[1];
     return { text: notes ? `The company's notes say:\n\n${notes}` : "The company has no notes for me." };

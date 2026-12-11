@@ -344,6 +344,14 @@ describe("live updates", () => {
     await waitFor(() => expect(state().knowledgeChanges).toBe(1));
   });
 
+  it("tells the improvements list to load again", async () => {
+    const { stream } = follow();
+
+    stream.send("improvement.suggested", { id: "improvement-1" });
+
+    await waitFor(() => expect(state().improvementChanges).toBe(1));
+  });
+
   it("tells the page of a proposed team to load again", async () => {
     const { stream } = follow();
 

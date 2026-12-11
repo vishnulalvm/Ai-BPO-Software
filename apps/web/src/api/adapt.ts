@@ -23,6 +23,7 @@ import type {
   Company,
   Integration,
   Notification,
+  Improvement,
   KnowledgeNote,
   NotificationChoices,
   OfficeComputer,
@@ -436,6 +437,24 @@ export const toNote = (note: Schemas["NoteOut"]): KnowledgeNote => ({
   createdAt: note.createdAt,
   used: note.used,
   lastUsedAt: optional(note.lastUsedAt),
+});
+
+export const toImprovement = (improvement: Schemas["ImprovementOut"]): Improvement => ({
+  id: improvement.id,
+  kind: improvement.kind,
+  status: improvement.status,
+  title: improvement.title,
+  problem: improvement.problem,
+  suggestion: improvement.suggestion,
+  instructions: optional(improvement.instructions),
+  replaced: optional(improvement.replaced),
+  agentId: optional(improvement.agentId),
+  taskId: optional(improvement.taskId),
+  taskRef: optional(improvement.taskRef),
+  createdAt: improvement.createdAt,
+  comment: improvement.comment,
+  decidedBy: optional(improvement.decidedBy),
+  decidedAt: optional(improvement.decidedAt),
 });
 
 /** Everything `fetchWorkspace` returns, as the API sent it. */

@@ -561,6 +561,32 @@ export interface NotificationChoices {
   digestHour: number;
 }
 
+/** What an agent says should change. It decides what accepting does: only `instructions` changes anything by itself. */
+export type ImprovementKind = "instructions" | "workflow" | "procedure" | "product";
+
+/** Something an agent reported that should change, for a person to accept or reject. An agent's words throughout. */
+export interface Improvement {
+  id: string;
+  kind: ImprovementKind;
+  status: "open" | "accepted" | "rejected";
+  title: string;
+  problem: string;
+  suggestion: string;
+  /** Kind `instructions`: the agent's whole description as it would have it. */
+  instructions?: string;
+  /** The agent's description before this suggestion replaced it. */
+  replaced?: string;
+  /** Missing: the agent was removed. */
+  agentId?: string;
+  /** The task the agent was working on. Missing: it reported in a chat. */
+  taskId?: string;
+  taskRef?: string;
+  createdAt: string;
+  comment: string;
+  decidedBy?: string;
+  decidedAt?: string;
+}
+
 /**
  * Something the company's agents are told with every task and chat. `suggested`: an agent wrote it down and no
  * agent is given it until a person approves it.

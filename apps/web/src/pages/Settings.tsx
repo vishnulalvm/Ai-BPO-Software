@@ -5,6 +5,7 @@ import { AuditPanel } from "../components/AuditPanel";
 import { StatusBadge } from "../components/Badges";
 import { ConfirmDialog, PageHeader } from "../components/Common";
 import { IntegrationsPanel } from "../components/IntegrationsPanel";
+import { ImprovementsPanel } from "../components/ImprovementsPanel";
 import { KnowledgePanel } from "../components/KnowledgePanel";
 import { NotificationSettings } from "../components/NotificationSettings";
 import { RuleDialog } from "../components/RuleDialog";
@@ -26,6 +27,7 @@ type SectionId =
   | "departments"
   | "agents"
   | "knowledge"
+  | "improvements"
   | "statuses"
   | "rules"
   | "notifications"
@@ -41,6 +43,7 @@ const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "departments", label: "Departments" },
   { id: "agents", label: "Agents" },
   { id: "knowledge", label: "Knowledge" },
+  { id: "improvements", label: "Improvements" },
   { id: "statuses", label: "Task statuses" },
   { id: "rules", label: "Approval rules" },
   { id: "notifications", label: "Notifications" },
@@ -790,6 +793,13 @@ export function Settings({ section }: { section?: string | null }) {
               summary="What your agents know about this company beyond the task in front of them. They are given these notes with every task and every chat."
             >
               <KnowledgePanel key={companyId} />
+            </SectionShell>
+          ) : active === "improvements" ? (
+            <SectionShell
+              title="Improvements"
+              summary="What your agents say should change so that the same obstacle does not come back. Nothing changes until an admin or owner accepts it."
+            >
+              <ImprovementsPanel key={companyId} />
             </SectionShell>
           ) : active === "notifications" ? (
             <SectionShell

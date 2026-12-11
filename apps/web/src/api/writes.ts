@@ -93,6 +93,12 @@ export const decideNote = (noteId: string, approve: boolean) =>
 export const removeNote = (noteId: string) =>
   unwrap(client.DELETE("/api/v1/knowledge/{note_id}", { params: { path: { note_id: noteId } } }));
 
+// Improvements agents suggested
+
+/** A person's answer to something an agent said should change. */
+export const decideImprovement = (improvementId: string, body: Schemas["ImprovementDecision"]) =>
+  unwrap(client.POST("/api/v1/improvements/{improvement_id}/decision", { params: { path: { improvement_id: improvementId } }, body }));
+
 // Teams the designer proposed
 
 export const updateTeamPlan = (planId: string, body: Schemas["TeamPlanUpdate"]) =>

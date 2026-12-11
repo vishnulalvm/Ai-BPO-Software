@@ -247,6 +247,8 @@ interface Actions {
   teamChanged: () => void;
   /** A note of the company's knowledge was added, changed, suggested, decided or removed. */
   knowledgeChanged: () => void;
+  /** An agent suggested an improvement, or a person decided one. */
+  improvementChanged: () => void;
   /** A proposed team of agents changed, here or elsewhere: the page that shows one reads it again. */
   teamPlanChanged: () => void;
   setLive: (status: LiveStatus) => void;
@@ -279,6 +281,8 @@ type State = Workspace & {
   teamChanges: number;
   /** Goes up when the company's knowledge changed elsewhere. The knowledge panel watches it. */
   knowledgeChanges: number;
+  /** Goes up when an improvement was suggested or decided elsewhere. The improvements panel watches it. */
+  improvementChanges: number;
   teamPlanChanges: number;
   /** The live connection: changes made elsewhere arrive while it is `live`. `off` before a company has loaded. */
   live: LiveStatus;
@@ -563,6 +567,7 @@ export const useStore = create<State>()((set, get) => {
     reloads: 0,
     teamChanges: 0,
     knowledgeChanges: 0,
+    improvementChanges: 0,
     teamPlanChanges: 0,
     live: "off",
     drawerTaskId: null,
@@ -1268,6 +1273,7 @@ export const useStore = create<State>()((set, get) => {
 
     teamChanged: () => set((s) => ({ teamChanges: s.teamChanges + 1 })),
     knowledgeChanged: () => set((s) => ({ knowledgeChanges: s.knowledgeChanges + 1 })),
+    improvementChanged: () => set((s) => ({ improvementChanges: s.improvementChanges + 1 })),
     teamPlanChanged: () => set((s) => ({ teamPlanChanges: s.teamPlanChanges + 1 })),
 
     setLive: (live) => set({ live }),

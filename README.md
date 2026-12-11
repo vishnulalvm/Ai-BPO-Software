@@ -163,9 +163,9 @@ API settings use the `OPSDESK_` prefix; see `apps/api/.env.example`.
 
 | Screen        | Route           | What it does                                                                                     |
 | ------------- | --------------- | ------------------------------------------------------------------------------------------------ |
-| Chat          | `#/chat`        | Write to one or more agents. They answer, ask, or take the work on as a task on the board        |
+| Chat          | `#/chat`        | Write to one or more agents. They answer, ask, or take the work on as a task on the board. Admins and owners can also write to the team designer |
 | Board         | `#/board`       | One column per agent with its tasks. Drag tasks to hand off, reorder columns, repeating tasks    |
-| Agents        | `#/agents`      | List of agents with status and tools                                                             |
+| Agents        | `#/agents`      | List of agents with status and tools. A team the designer proposed is reviewed at `#/agents/team?plan=…` |
 | Agent builder | `#/agents/:id`  | Visual workflow canvas (trigger, action, condition, approval, message, notification, delay, loop) |
 | Settings      | `#/settings`    | Company, team, departments, agents, knowledge, status labels, approval rules, notifications, providers, usage, audit log |
 | Task drawer   | over any screen | Approval request, steps, files, extracted data, log, and pause / resume / retry / cancel / hand off |
@@ -195,6 +195,10 @@ In chat an agent answers a question, asks one, or creates a task for work it is 
 ### What agents know about the company
 
 A task starts clean: an agent is told the task and what that task's earlier steps found, never what another task found. What carries over from one piece of work to the next is the company's knowledge: short notes under Settings → Knowledge ("Shree Packaging is paid within 30 days"), for every agent or for one. Admins and owners write them. An agent is given the ones that are for it with every step and every chat answer, and can suggest a new one while it works; a suggestion reaches no agent until an admin or owner approves it. The list shows how often each note was given to an agent. Details: [`docs/next-implementation-docs/20-context-management-and-knowledge-graph.md`](docs/next-implementation-docs/20-context-management-and-knowledge-graph.md).
+
+### A team of agents from a conversation
+
+Admins and owners can write to the team designer in Chat instead of to an agent ("Design a team" on the Agents page; it is where an owner with no agents starts). It asks how the company works, reads procedures that are attached, and proposes a few agents: each with a name, a department, a job, steps, an approval setting, connections and the agent it passes its work to. The proposal opens from its answer. There you change what does not fit, leave agents out and create the rest. Nothing exists before that, and the designer itself can change nothing: it proposes. Created agents are agents like any other, started by giving them a task. Details: [`docs/next-implementation-docs/21-conversational-agent-factory.md`](docs/next-implementation-docs/21-conversational-agent-factory.md).
 
 ## Files
 

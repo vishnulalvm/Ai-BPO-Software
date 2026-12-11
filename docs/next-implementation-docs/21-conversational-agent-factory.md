@@ -1,6 +1,6 @@
 # Phase 21: Conversational company onboarding and agent factory
 
-> Status: **Proposed** · Depends on: Phase 20; existing Phase 09, 10 and 14; Phase 11 when SOP/document upload is used · Priority: **High**
+> Status: **Done** (11 December 2026), smaller than proposed: see sections 11 and 12 · Depends on: Phase 20; existing Phase 09, 10 and 14; Phase 11 when SOP/document upload is used · Priority: **High**
 
 ## 1. Goal
 
@@ -186,3 +186,45 @@ Frontend should provide:
 - Unapproved agents cannot run or access tools.
 - Cross-tenant blueprint and SOP access tests pass.
 - A sample SDLC workflow produces a reviewable design/frontend/backend/AI/QA/release agent proposal without claiming that code has been shipped.
+
+## 11. Decision changes (11 December 2026)
+
+This document was written without the code at hand. Before building, the code was read against it. What was found, and what was decided:
+
+| Proposed | Decided | Why |
+| --- | --- | --- |
+| A Master Agent on the "existing LangGraph runtime", with discovery conversation states | The **team designer**: one more voice in the existing chat. It is not a row in `agents`. A message is addressed to it (`designer: true`), and its answer is written by the same runner that writes an agent's answer, with a prompt and tools of its own (`runtime/designer.py`) | Opsdesk has no LangGraph. The chat already keeps the conversation, streams the answer, takes files, can be stopped and retried, and is counted in usage. A second conversation system would repeat all of it |
+| Sessions with their own endpoints (`/operating-model/sessions/…`) and statuses (`collecting_requirements`, `needs_clarification`, …) | None. The chat is the session; whether the designer asks or proposes is the model's decision, guided by its prompt | A state machine around a conversation adds states to keep true and nothing a person can see |
+| `operating_models`, `operating_model_versions`, `workforce_blueprints`, `agent_blueprint_versions`, `blueprint_reviews`, `agent_dependencies` | One table, `team_plans`: the proposal as JSON (what the designer understood, its assumptions, its open questions, the agents), a `version`, and the agents created of it | Nothing reads an operating model apart from the proposal it led to. Who approved which version is in the audit log, which is sealed. Which agent passes work to which is the hand-off step in the agent's workflow, where the engine reads it |
+| Approval of an exact snapshot, by hash | The plan's `version`: every change, a person's or the designer's, raises it, and `POST /team-plans/{id}/create` names the version that was read. Another version is refused with 409 | It is the rule every other saved thing in Opsdesk follows (`check_version`) |
+| Agents created as drafts and activated later | Created switched on. They start only when a person gives them a task, and their approval setting is "ask before every change" unless the person chose otherwise in the plan | An agent in Opsdesk does nothing by itself: the proposed ones are started by hand. A second switch would be one more thing to forget |
+| Dry-run with mocked tools and sample cases | Left out | It needs a second way to run a task that touches nothing, which the engine does not have. A new agent has no connection the company did not give it and asks before every change outside: the first real task, on a sample, is the dry run |
+| Per-agent triggers, input and output schemas, memory scope, context budget, evaluation cases, KPIs | Left out of the proposal. An agent gets a name, a department, a job, up to six steps, an approval setting, connections and the agent it passes its work to | These are what an agent in Opsdesk has today. Triggers other than "by hand" need a connection that is set up, which a person does in the builder afterwards |
+| Source references from each instruction to the SOP passage | Left out | The designer reads an attached procedure with `read_file`, like any agent. What it understood is the proposal's summary and assumptions, which the person reads and corrects |
+| A workflow map view | The review page lists the agents in order, each with "When it is done: pass the task to …" | Proposed teams are short chains. A canvas for them would be a second workflow builder |
+| The Master Agent delegates through "authorized workflow capabilities" | It has two tools: `read_file` for the chat's files and `propose_team`. Neither changes anything | It designs. It does not work |
+| Limits on agents, tools and nodes | 8 agents per plan, 6 steps per agent, one draft per chat (proposing again replaces it) | Small enough to read in one sitting |
+
+## 12. Outcome (as delivered)
+
+### What exists
+
+- **The team designer in Chat.** Admins and owners can address a message to "Team designer" instead of to agents (the composer's "Send to", or "Design a team" on the Agents page). An owner whose company has no agent yet starts with it. It is told the company's name, departments, agents and the connections agents can work in (and which are connected), reads files attached to the chat, asks at most three questions at a time, and proposes when it knows enough.
+- **A proposal is words until a person approves it.** `propose_team` keeps a `team_plans` row and tells the model so. The designer's answer links to it. Proposing again in the same chat replaces the draft; after a team was created, a new proposal is a new plan.
+- **The review page** (`#/agents/team?plan=<id>`): what the designer understood, what it assumed and what it still wants to know; then each agent with its name, department (a new one is added when the agents are created), job, steps, what happens when it is done, approvals and connections. An agent can be left out. "Save changes" and "Create N agents" send the version that was read; when the designer or someone else changed the plan meanwhile, the page says so and offers the newest version.
+- **Creating** makes each agent through the same service as the builder (same checks, same audit entries), then saves its workflow: started by hand, the proposed steps, then a hand-off to the next agent or a report to whoever started the task. All of a team is created or none of it: a name that is taken refuses the whole request. The audit log has one more entry, `team.created`, with who approved which version and which agents came of it.
+- **API:** `POST /chats` and `POST /chats/{id}/messages` take `designer: true` (with no `agentIds`; 403 without `agents.edit`); a chat message has `designer` and `planId`. `GET /team-plans/{id}`, `PATCH /team-plans/{id}`, `POST /team-plans/{id}/create`, all for `agents.edit`.
+- **Tables** (migration `0019`): `team_plans` with row-level security; `chat_messages.designer` and `chat_messages.plan_id`.
+- **Tests:** 18 new pytest tests (`tests/test_teams.py`: what the designer is told, who may write to it, proposing and replacing, a proposal that does not fit together, changing and approving by version, another company and lower roles, all or nothing, and a task that runs through a created team), 15 new Vitest tests, and one Playwright test that asks for a team, changes it, creates it and runs a task from the first agent to the second.
+
+### What changed for people who used the app before
+
+- **Chat's "Send to" has one more choice** for admins and owners, and the Agents page a "Design a team" button.
+- **An owner with no agents** is no longer told to create one first: the chat opens on the team designer. "New agent" on the Agents page is still there.
+- **Every chat message in the API has two more fields**, `designer` and `planId`.
+
+### Not verified
+
+- **A real model.** Whether Claude asks good questions, proposes sensible teams and writes jobs an agent can work from has only been tried against the tests' stand-in model, which proposes the same two agents every time. Try it in the owner's trial: describe a piece of work your company repeats, answer its questions, and read what it proposes.
+- **The size of a proposal.** An answer may be 8,000 tokens. A team of eight agents with long jobs has not been tried against that.
+

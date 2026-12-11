@@ -9,7 +9,7 @@
 | Phase | Status |
 | --- | --- |
 | 20 | Done (11 December 2026), smaller than proposed: plain notes for agents, no knowledge graph, embeddings or Graphify |
-| 21 | Proposed |
+| 21 | Done (11 December 2026), smaller than proposed: a team designer in the existing chat and one table of proposed teams; no operating-model tables, dry-run or draft agents |
 | 22 | Proposed |
 | 23 to 26 | Proposed. Not started: they wait for the owner |
 

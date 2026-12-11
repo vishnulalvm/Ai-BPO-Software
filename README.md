@@ -168,7 +168,8 @@ API settings use the `OPSDESK_` prefix; see `apps/api/.env.example`.
 | Agents        | `#/agents`      | List of agents with status and tools. A team the designer proposed is reviewed at `#/agents/team?plan=…` |
 | Agent builder | `#/agents/:id`  | Visual workflow canvas (trigger, action, condition, approval, message, notification, delay, loop) |
 | Settings      | `#/settings`    | Company, team, departments, agents, knowledge, status labels, approval rules, notifications, providers, usage, audit log |
-| Task drawer   | over any screen | Approval request, steps, files, extracted data, log, and pause / resume / retry / cancel / hand off |
+| Task drawer   | over any screen | Approval request, steps, files, extracted data, log, and pause / resume / retry / cancel / hand off / chat about this task |
+| Chat drawer   | over any screen | A chat with one agent beside the work: from an agent's menu on the board or the Agents page, or from a task |
 
 ## Stack
 
@@ -191,6 +192,8 @@ A task is one run in Temporal. The API never calls Temporal: an action leaves a 
 An action, a message and a condition are each one question to the agent's model: who the agent is, the task, what earlier steps found, and the step to do. The answer has a fixed shape and becomes the step's line, rows in the task's table, the outcome of a check and the task's result. The model can look up the company's other tasks and nothing else. A call that fails is tried again, then with a second model of the same provider; if that fails too the task is failed with a reason and can be retried. Every call is recorded in the company's own rows (`model_calls`: prompt, answer, tokens, cost, time). Text that comes from a task or a lookup is marked as content, and the model is told that orders inside it do not count. Details: [`docs/roadmap/09-agent-runtime.md`](docs/roadmap/09-agent-runtime.md).
 
 In chat an agent answers a question, asks one, or creates a task for work it is asked to do; it never does the work inside the chat, so a chat can do nothing a task could not. It can look up the company's tasks and the approval requests that wait. The answer is saved as it is written and reaches every window you have open; you can stop it, and ask again for one that failed or that you stopped. Details: [`docs/roadmap/10-chat.md`](docs/roadmap/10-chat.md).
+
+A chat also opens beside the work, in a drawer on the right: "Chat with agent" in an agent's menu on the board or on the Agents page, or "Chat about this task" in a task. It is the same chat, and it is in the list on the Chat page. Opened from a task, a message can be about that task ("Ask about ACC-104: …", which you can untick): the agent is told which task it is and reads it before it answers. Details: [`docs/next-implementation-docs/22-agent-task-actions-and-chat-drawer.md`](docs/next-implementation-docs/22-agent-task-actions-and-chat-drawer.md).
 
 ### What agents know about the company
 

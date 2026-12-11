@@ -10,8 +10,8 @@
 | --- | --- |
 | 20 | Done (11 December 2026), smaller than proposed: plain notes for agents, no knowledge graph, embeddings or Graphify |
 | 21 | Done (11 December 2026), smaller than proposed: a team designer in the existing chat and one table of proposed teams; no operating-model tables, dry-run or draft agents |
-| 22 | Proposed |
-| 23 to 26 | Proposed. Not started: they wait for the owner |
+| 22 | Done (11 December 2026), smaller than proposed: a chat drawer on the existing chat and menus; a message can name the task it is about; no agent-scoped chats or new endpoints |
+| 23 to 26 | Proposed. Not started: they wait for the owner, who decided to try 20 to 22 first |
 
 ## Purpose
 

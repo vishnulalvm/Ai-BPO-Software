@@ -1,6 +1,6 @@
 # Phase 22: Agent contextual actions and chat drawer
 
-> Status: **Proposed** · Depends on: existing Phase 05 (API reads), 06 (mutations), 07 (SSE), 10 (agent chat) · Priority: **Medium / UX quick win**
+> Status: **Done** (11 December 2026), smaller than proposed: see sections 9 and 10 · Depends on: existing Phase 05 (API reads), 06 (mutations), 07 (SSE), 10 (agent chat) · Priority: **Medium / UX quick win**
 
 ## 1. Goal
 
@@ -92,3 +92,44 @@ Persist `agent_id` and a context mode/reference on the chat. Validate that the a
 - Task context is included only when explicitly attached and is visible to the user.
 - Company switching closes/reset the drawer and does not leak messages.
 - Responsive, focus and screen-reader checks pass.
+
+## 9. Decision changes (11 December 2026)
+
+This document was written without the code at hand. Before building, the code was read against it. What was found, and what was decided:
+
+| Proposed | Decided | Why |
+| --- | --- | --- |
+| A new action button on agent cards and rows, revealed on hover | The board's columns already had a menu per agent ("… options"): it got "Chat with agent". The cards on the Agents page got a menu of the same kind, always visible | A button that shows only on hover does not exist on a touch screen, and a second menu on the board would be one too many |
+| Menu: chat, edit, view activity, pause or resume, view configuration | Chat with agent, Edit agent (View agent for people who may not edit), Pause or Resume agent. No "View activity" | Each person sees only what they may do, and nothing that would not work (no chat with an agent that is switched off). An agent's activity is its column on the board; there is no screen of its own to open |
+| `POST /agents/{id}/chats`, `GET /agents/{id}/chats`, `agent_id` and a context mode on the chat | No new endpoint and nothing new on the chat. The drawer sends to the endpoints of Phase 10 with the one agent | A chat in Opsdesk is not tied to an agent: each message names who it is for. A chat started in the drawer is an ordinary chat and is in the list on the Chat page |
+| The drawer opens the conversation with this agent | It goes on in the chat it started for as long as the page is open, and offers "Start a new chat". After a reload it starts a new one; the earlier one is on the Chat page | Finding "the" chat with an agent would need the tie that was left out above. A fresh chat is also the cheaper one: it sends no long history |
+| `context_refs` with task and attachment ids | One optional `taskId` on a message, kept in `chat_messages.about_task_id` | Files already travel with a message (Phase 11). A task is the only other thing a person points at |
+| Task context is put into the conversation | The agent is told which task the person is looking at and to read it with `read_task`, a tool every agent has had since Phase 09. Attached a second time, it is told only that the task may have changed | The task is read when it is needed and as it is then, not copied into the prompt as it was. The task's title is a person's words, so it is fenced as content |
+| "Use current task as context" control | A checkbox above the message, "Ask about ACC-104: …", ticked when the drawer was opened from that task and absent when it was opened from an agent. The sent message shows "About ACC-104" | As proposed |
+| Minimise the drawer, keep its draft | The drawer closes. A draft is kept while it is open, also across "Start a new chat" | A minimised chat needs a place on every screen. Reopening the drawer shows the conversation again |
+| TanStack Query for the history | The store, as on the Chat page | The answer arrives piece by piece into the store (`chat.delta`); a second copy of the chat would not follow it |
+| `agents.read`, `chats.create` | `chat.use`, the permission the chat has had since Phase 10 | Opsdesk has no such permissions |
+
+## 10. Outcome (as delivered)
+
+### What exists
+
+- **A chat with one agent beside the work** (`AgentChatDrawer`): a drawer on the right, over the board, the list of agents or an open task. The page behind stays where it was; closing the drawer gives it back. The header shows the agent, its department and its status, and offers a new chat, the same chat on the Chat page, and close. The answer arrives as it is written and can be stopped and asked for again, files can be attached, and a task the agent creates is linked, all as on the Chat page: it is the same thread and the same composer.
+- **Where it opens from:** "Chat with agent" in the menu of a board column and of an agent's card, and "Chat about this task" in the task drawer. Only for people who may chat, and only for agents that are switched on.
+- **A message about a task.** Opened from a task, the composer has "Ask about REF: title", ticked. The message then names the task (`taskId`), the agent is told which task it is and reads it, and the message shows "About REF", which opens the task. Unticked, the message is about nothing but its words.
+- **The agent's card has a menu**: Chat with agent, Edit agent or View agent, Pause agent or Resume agent.
+- **API:** `POST /chats` and `POST /chats/{id}/messages` take an optional `taskId` (422 when the task is not the company's or is gone, or together with `designer`); a chat message has `aboutTaskId`.
+- **Table** (migration `0020`): the column `chat_messages.about_task_id`.
+- **Tests:** one new pytest test (`test_a_message_about_a_task_tells_the_agent_which`: what the agent is told the first and the second time, that the title is fenced, another company's task), 7 new Vitest tests (`AgentChatDrawer.test.tsx`: opening from the menu, going on in one chat, the task checkbox, what each role is offered, pause and resume, closing on a change of company), and one Playwright test that opens the chat from a task and sees the agent read that task.
+
+### What changed for people who used the app before
+
+- **The board's agent menu has a first entry, "Chat with agent"**, and the Agents page a menu on each card.
+- **The task drawer has a "Chat about this task" button** beside the task's reference.
+- **Every chat message in the API has one more field**, `aboutTaskId`.
+
+### Not verified
+
+- **In a browser, by eye.** The drawer and the menus were tried through the tests (Vitest and Playwright in Chromium), not looked at on a phone or with a screen reader.
+- **A real model.** Whether Claude reads the task when it is told to, and answers about it well, has only been tried against the tests' stand-in model.
+

@@ -104,6 +104,11 @@ class CompanyUpdate(ApiInput):
     timezone: Annotated[str, StringConstraints(min_length=1, max_length=64)] | None = None
 
 
+class CompanyDelete(ApiInput):
+    # The company's name as the person typed it, to show they mean this company.
+    name: Annotated[str, StringConstraints(max_length=200)]
+
+
 class DepartmentIn(ApiInput):
     name: DepartmentName
 

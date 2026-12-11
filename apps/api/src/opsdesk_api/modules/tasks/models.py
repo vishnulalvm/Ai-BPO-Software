@@ -171,6 +171,17 @@ class TaskSignal(IdMixin, TenantMixin, Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow, server_default=sa.func.now())
 
 
+class GoneTask(Base):
+    """An unfinished task that was deleted with its company (``companies.closing``). Its workflow may still
+    be open, waiting for a person who will never answer: the engine's dispatcher wakes it, it finds the task
+    gone and ends, and this row is deleted. Ids only, and no company: the company no longer exists."""
+
+    __tablename__ = "gone_tasks"
+
+    task_id: Mapped[UUID] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow, server_default=sa.func.now())
+
+
 class TaskEvent(IdMixin, TenantMixin, Base):
     """A line in the task's log. Append-only: rows are never updated."""
 

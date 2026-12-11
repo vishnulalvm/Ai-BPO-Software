@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from opsdesk_api.core.errors import NotFoundError
 from opsdesk_api.deps import CompanyContextDep, CurrentUser, SessionDep, require
@@ -16,12 +16,14 @@ from opsdesk_api.modules.identity.schemas import MembershipOut
 from opsdesk_api.modules.system.idempotency import IdempotencyDep, Reply
 from opsdesk_api.modules.tasks.enums import DEFAULT_STATUS_LABELS, TaskStatus
 
+from .closing import delete_company
 from .models import Company, CompanySettings
 from .repository import CompanyRepository
 from .schemas import (
     ApprovalRuleCreate,
     ApprovalRuleOut,
     CompanyCreate,
+    CompanyDelete,
     CompanyDetail,
     CompanyOut,
     CompanyUpdate,
@@ -35,6 +37,7 @@ from .service import CompanyService, WorkspaceService
 router = APIRouter(tags=["companies"])
 
 EditsSettings = Annotated[CompanyContext, Depends(require(Permission.SETTINGS_EDIT))]
+DeletesCompany = Annotated[CompanyContext, Depends(require(Permission.COMPANY_DELETE))]
 
 
 async def company_detail(session: SessionDep, company: Company) -> CompanyDetail:
@@ -88,6 +91,23 @@ async def get_company(context: CompanyContextDep, session: SessionDep) -> Compan
 async def update_company(body: CompanyUpdate, context: EditsSettings, session: SessionDep) -> CompanyDetail:
     """Change the company profile. 409 `stale-version` when someone saved an edit after `version` was read."""
     return await company_detail(session, await WorkspaceService(session, context).update_company(body))
+
+
+@router.post("/company/delete", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_company(
+    body: CompanyDelete, context: DeletesCompany, session: SessionDep, request: Request
+) -> Response:
+    """Delete the company and everything it owns: tasks, chats, agents, files, connections, the audit log.
+    Owners only, and it cannot be undone. `name` is the company's name, typed by the person: 422 when it is
+    another. 503 when the files could not be removed from storage: nothing was deleted then."""
+    await delete_company(
+        session,
+        context,
+        typed=body.name,
+        storage=request.app.state.storage,
+        connections=request.app.state.connections,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/departments", status_code=status.HTTP_201_CREATED)

@@ -261,6 +261,33 @@ class Connections:
         await session.refresh(integration)
         return integration
 
+    # When the company is deleted
+
+    async def granted(self, session: AsyncSession, company_id: UUID) -> list[tuple[Provider, str]]:
+        """What the providers gave for the company's connections, for ``forget``: read it before the company's
+        rows are deleted. A provider that has no address for forgetting, and a token this server can no
+        longer open, are left out."""
+        rows = await session.scalars(
+            sa.select(IntegrationCredential).where(IntegrationCredential.company_id == company_id)
+        )
+        found: list[tuple[Provider, str]] = []
+        for credential in rows:
+            provider = provider_of(self.settings, credential.provider)
+            if provider is None or provider.revoke_url is None:
+                continue
+            try:
+                found.append((provider, self.vault.open(credential.refresh or credential.access)))
+            except UnreadableSecretError:
+                continue
+        return found
+
+    async def forget(self, granted: list[tuple[Provider, str]]) -> None:
+        """Tell the providers to forget these tokens. They are deleted here already: one that does not
+        answer is only noted."""
+        for provider, token in granted:
+            if not await revoke(self.http, provider, token):
+                log.warning("integration_revoke_failed", kind="company deleted")
+
     # Using a connection
 
     async def token(self, company_id: UUID, kind: IntegrationKind, *, refused: str | None = None) -> str:

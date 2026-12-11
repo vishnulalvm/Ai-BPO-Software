@@ -409,6 +409,28 @@ export interface paths {
         patch: operations["update_company_api_v1_company_patch"];
         trace?: never;
     };
+    "/api/v1/company/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Company
+         * @description Delete the company and everything it owns: tasks, chats, agents, files, connections, the audit log.
+         *     Owners only, and it cannot be undone. `name` is the company's name, typed by the person: 422 when it is
+         *     another. 503 when the files could not be removed from storage: nothing was deleted then.
+         */
+        post: operations["remove_company_api_v1_company_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/departments": {
         parameters: {
             query?: never;
@@ -2016,6 +2038,11 @@ export interface components {
         };
         /** CompanyCreate */
         CompanyCreate: {
+            /** Name */
+            name: string;
+        };
+        /** CompanyDelete */
+        CompanyDelete: {
             /** Name */
             name: string;
         };
@@ -4383,6 +4410,40 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CompanyDetail"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_company_api_v1_company_delete_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyDelete"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

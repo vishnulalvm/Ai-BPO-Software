@@ -35,6 +35,7 @@ from opsdesk_api.modules.identity.context import EngineContext
 from opsdesk_api.modules.notifications.digest import Digests
 from opsdesk_api.modules.notifications.postman import Postman
 from opsdesk_api.modules.tasks.enums import TERMINAL_STATUSES, TaskStatus
+from opsdesk_api.modules.tasks.models import GoneTask
 from opsdesk_api.modules.tasks.service import ScheduleService
 
 from .messages import WAKE, WORKFLOW, Ref, workflow_id
@@ -121,6 +122,8 @@ class Dispatcher:
             try:
                 while await self.deliver() == BATCH:
                     pass
+                while await self.release() == BATCH:
+                    pass
                 if time.monotonic() >= next_clock:
                     await self.run_due()
                     if self.office is not None:
@@ -158,6 +161,22 @@ class Dispatcher:
                 await self._wake(Ref(str(row.company_id), str(row.task_id)), row.status, row.ref)
             await session.execute(sa.text("SELECT delete_task_signals(:ids)"), {"ids": [row.id for row in rows]})
             return len(rows)
+
+    async def release(self) -> int:
+        """End the workflows of tasks that were deleted with their company: each is woken, finds its task
+        gone and returns. Returns how many tasks were cleared."""
+        async with self.db.session() as session:
+            taken = sa.select(GoneTask.task_id).limit(BATCH).with_for_update(skip_locked=True)
+            ids = list(await session.scalars(taken))
+            for task_id in ids:
+                try:
+                    await self.client.get_workflow_handle(workflow_id(str(task_id))).signal(WAKE)
+                except RPCError as error:
+                    if error.status is not RPCStatusCode.NOT_FOUND:
+                        raise
+            if ids:
+                await session.execute(sa.delete(GoneTask).where(GoneTask.task_id.in_(ids)))
+            return len(ids)
 
     async def _wake(self, task: Ref, status: str, ref: str) -> None:
         if status in FINISHED:

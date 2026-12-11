@@ -26,7 +26,16 @@ from .modules.notifications.models import (
     NotificationPreference,
 )
 from .modules.system.models import EngineStatus, IdempotencyKey, OutboxEvent
-from .modules.tasks.models import Schedule, Task, TaskEvent, TaskHandoff, TaskRefCounter, TaskSignal, TaskStep
+from .modules.tasks.models import (
+    GoneTask,
+    Schedule,
+    Task,
+    TaskEvent,
+    TaskHandoff,
+    TaskRefCounter,
+    TaskSignal,
+    TaskStep,
+)
 from .modules.teams.models import TeamPlan
 from .modules.usage.models import UsageNotice, UsageRecord
 
@@ -50,6 +59,7 @@ __all__ = [
     "DeviceCommand",
     "EngineStatus",
     "File",
+    "GoneTask",
     "IdempotencyKey",
     "Improvement",
     "Integration",

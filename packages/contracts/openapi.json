@@ -1632,6 +1632,21 @@
         "title": "CompanyCreate",
         "type": "object"
       },
+      "CompanyDelete": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "CompanyDelete",
+        "type": "object"
+      },
       "CompanyDetail": {
         "properties": {
           "currency": {
@@ -7800,6 +7815,67 @@
           }
         ],
         "summary": "Update Company",
+        "tags": [
+          "companies"
+        ]
+      }
+    },
+    "/api/v1/company/delete": {
+      "post": {
+        "description": "Delete the company and everything it owns: tasks, chats, agents, files, connections, the audit log.\nOwners only, and it cannot be undone. `name` is the company's name, typed by the person: 422 when it is\nanother. 503 when the files could not be removed from storage: nothing was deleted then.",
+        "operationId": "remove_company_api_v1_company_delete_post",
+        "parameters": [
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyDelete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Company",
         "tags": [
           "companies"
         ]

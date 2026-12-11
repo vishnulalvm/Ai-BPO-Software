@@ -1,6 +1,6 @@
 # Phase 19: Desktop app (Tauri) — optional
 
-> Status: **Proposed** · Depends on: 05 (better after 16) · Estimated effort: 1 week
+> Status: **In progress** (started 11 December 2026) · Depends on: 05 (better after 16) · Estimated effort: 1 week
 
 ## 1. Goal
 
@@ -66,3 +66,14 @@ Platform adapter interface in web: `notify()`, `preferences`, `pickFolder()`, im
 - Could merge with the local connector (Phase 13) for single-machine customers.
 - Offline read-only cache of recent tasks.
 - Mobile (Tauri v2 mobile or React Native) reusing the API client.
+
+## Decision changes (11 December 2026)
+
+The owner started this phase before Phases 17 and 18, and decided three things at the start.
+
+| Planned above | Decided | Why |
+| --- | --- | --- |
+| Rust toolchain on the development computer | No Rust is installed there. The app is built in GitHub Actions only | The owner's decision. The computer has 8 GB, and a Rust build is heavy on it. Nothing is on GitHub yet, so the app has not been built or run in this phase |
+| Sign-in through the system browser and a deep-link callback | The desktop app signs in the way the web app does today: the development sign-in, against an API without Clerk. Sign-in through the browser comes with the Clerk keys (Phase 04) | The owner's decision. There is no Clerk application to try it against |
+| Auto-update, a signed release feed, code signing and notarisation | Left out. The workflow builds installers that are not signed | The owner's decision. There is no Apple Developer ID, no Windows certificate and no release to update from. They come with Phase 18 |
+

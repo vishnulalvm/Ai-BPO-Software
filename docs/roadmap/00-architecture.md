@@ -116,7 +116,7 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 | 16 | [Notifications](16-notifications.md) | 07 | In-app, email (WhatsApp is left for later) | Done |
 | 17 | [Observability and security](17-observability-security.md) | 02+ (continuous) | Tracing, errors, hardening | Proposed |
 | 18 | [Deployment](18-deployment.md) | 04+ | Staging and production | Proposed |
-| 19 | [Desktop shell](19-desktop-shell.md) | 05+ | Tauri app (optional) | Proposed |
+| 19 | [Desktop shell](19-desktop-shell.md) | 05+ | Tauri app (optional) | In progress |
 
 Phases 11–17 can be reordered by business priority once 08 is done. Phase 17 practices (logging, error handling) apply from Phase 02 onward.
 

@@ -1,6 +1,17 @@
 # Opsdesk — Next Implementation Phases (20–26)
 
 > Status: Proposed implementation pack. These documents are additive. They do not replace or modify the existing Phase 00–19 documents.
+>
+> **Read this first (11 December 2026).** These documents were written without the code at hand, and some of what they assume is not so: Opsdesk has no LangGraph (agents run in its own runtime, `apps/api/src/opsdesk_api/runtime`), and Phases 17 and 18 are not built. Before a phase is built it is read against the code, and what was decided differently is written in that phase's "Decision changes" section, with the reason. Where such a section and the rest of a document disagree, the section is right. The owner decided to build Phases 20 to 22 first and to keep each one small.
+
+## Progress
+
+| Phase | Status |
+| --- | --- |
+| 20 | Done (11 December 2026), smaller than proposed: plain notes for agents, no knowledge graph, embeddings or Graphify |
+| 21 | Proposed |
+| 22 | Proposed |
+| 23 to 26 | Proposed. Not started: they wait for the owner |
 
 ## Purpose
 

@@ -167,7 +167,7 @@ API settings use the `OPSDESK_` prefix; see `apps/api/.env.example`.
 | Board         | `#/board`       | One column per agent with its tasks. Drag tasks to hand off, reorder columns, repeating tasks    |
 | Agents        | `#/agents`      | List of agents with status and tools                                                             |
 | Agent builder | `#/agents/:id`  | Visual workflow canvas (trigger, action, condition, approval, message, notification, delay, loop) |
-| Settings      | `#/settings`    | Company, team, departments, agents, status labels, approval rules, notifications, providers, usage, audit log |
+| Settings      | `#/settings`    | Company, team, departments, agents, knowledge, status labels, approval rules, notifications, providers, usage, audit log |
 | Task drawer   | over any screen | Approval request, steps, files, extracted data, log, and pause / resume / retry / cancel / hand off |
 
 ## Stack
@@ -191,6 +191,10 @@ A task is one run in Temporal. The API never calls Temporal: an action leaves a 
 An action, a message and a condition are each one question to the agent's model: who the agent is, the task, what earlier steps found, and the step to do. The answer has a fixed shape and becomes the step's line, rows in the task's table, the outcome of a check and the task's result. The model can look up the company's other tasks and nothing else. A call that fails is tried again, then with a second model of the same provider; if that fails too the task is failed with a reason and can be retried. Every call is recorded in the company's own rows (`model_calls`: prompt, answer, tokens, cost, time). Text that comes from a task or a lookup is marked as content, and the model is told that orders inside it do not count. Details: [`docs/roadmap/09-agent-runtime.md`](docs/roadmap/09-agent-runtime.md).
 
 In chat an agent answers a question, asks one, or creates a task for work it is asked to do; it never does the work inside the chat, so a chat can do nothing a task could not. It can look up the company's tasks and the approval requests that wait. The answer is saved as it is written and reaches every window you have open; you can stop it, and ask again for one that failed or that you stopped. Details: [`docs/roadmap/10-chat.md`](docs/roadmap/10-chat.md).
+
+### What agents know about the company
+
+A task starts clean: an agent is told the task and what that task's earlier steps found, never what another task found. What carries over from one piece of work to the next is the company's knowledge: short notes under Settings → Knowledge ("Shree Packaging is paid within 30 days"), for every agent or for one. Admins and owners write them. An agent is given the ones that are for it with every step and every chat answer, and can suggest a new one while it works; a suggestion reaches no agent until an admin or owner approves it. The list shows how often each note was given to an agent. Details: [`docs/next-implementation-docs/20-context-management-and-knowledge-graph.md`](docs/next-implementation-docs/20-context-management-and-knowledge-graph.md).
 
 ## Files
 
@@ -269,4 +273,4 @@ The app has not been built or run yet: nothing is on GitHub, so the workflow has
 
 ## Roadmap
 
-Start with [`docs/roadmap/00-architecture.md`](docs/roadmap/00-architecture.md). Each phase has its own document, and phases are delivered one at a time. The target stack is FastAPI, PostgreSQL, Temporal and the AI providers' own SDKs behind this frontend. `FUTURE_IMPLEMENTATION.md` is the earlier sketch that the roadmap replaces.
+Start with [`docs/roadmap/00-architecture.md`](docs/roadmap/00-architecture.md). Each phase has its own document, and phases are delivered one at a time. Phases 20 to 26 are in [`docs/next-implementation-docs`](docs/next-implementation-docs/README.md). The target stack is FastAPI, PostgreSQL, Temporal and the AI providers' own SDKs behind this frontend. `FUTURE_IMPLEMENTATION.md` is the earlier sketch that the roadmap replaces.

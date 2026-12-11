@@ -56,6 +56,9 @@ class UsageRecord(IdMixin, TenantMixin, Base):
     cost_minor: Mapped[int] = mapped_column(sa.BigInteger, default=0)  # paise
     # How often the step used each connection: {"gmail": 3, "tally": 1}.
     tool_calls: Mapped[dict[str, int]] = mapped_column(JSONB, default=dict, server_default="{}")
+    # The notes of the company's knowledge the agent was given for this step or answer (their ids): what
+    # it knew beyond the task itself.
+    note_ids: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
     at: Mapped[datetime]
 
 

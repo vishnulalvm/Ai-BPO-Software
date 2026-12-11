@@ -181,7 +181,13 @@ async def test_what_the_agent_is_told(desk: Any, demo: Member, admin_db: Databas
 
     asked = at.asked
     assert (asked.model, asked.effort, asked.answer_name) == ("claude-sonnet-5-5", "medium", "ActionAnswer")
-    assert [tool.name for tool in asked.tools] == ["read_file", "check_invoice", "find_tasks", "read_task"]
+    assert [tool.name for tool in asked.tools] == [
+        "read_file",
+        "check_invoice",
+        "find_tasks",
+        "read_task",
+        "suggest_note",
+    ]
     assert asked.answer is not None
     assert asked.answer["required"] == ["done", "summary", "result", "fields", "check"]
     system = asked.system

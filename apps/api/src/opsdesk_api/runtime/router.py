@@ -80,6 +80,8 @@ class Trace:
     model: str | None = None
     # How often the step used each connection: {"gmail": 3}.
     tools: dict[str, int] = field(default_factory=dict)
+    # The notes of the company's knowledge that were in the prompt (their ids).
+    notes: list[str] = field(default_factory=list)
 
 
 def _clip(text: str) -> str:
@@ -288,6 +290,7 @@ class ModelRouter:
             # Millionths of a dollar to paise: divide by a million, times the rate, times a hundred.
             "cost_minor": round(trace.cost_micros * self.settings.ai_usd_inr / 10_000),
             "tool_calls": dict(trace.tools),
+            "note_ids": list(trace.notes),
             "at": utcnow(),
         }
         try:

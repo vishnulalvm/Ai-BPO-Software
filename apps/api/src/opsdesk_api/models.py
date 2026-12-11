@@ -17,6 +17,7 @@ from .modules.devices.models import Device, DeviceCommand, PairingCode
 from .modules.files.models import Attachment, File
 from .modules.identity.models import Invitation, Membership, User
 from .modules.integrations.models import Integration
+from .modules.knowledge.models import KnowledgeNote
 from .modules.notifications.models import (
     Notification,
     NotificationDelivery,
@@ -50,6 +51,7 @@ __all__ = [
     "IdempotencyKey",
     "Integration",
     "Invitation",
+    "KnowledgeNote",
     "Membership",
     "ModelCall",
     "Notification",

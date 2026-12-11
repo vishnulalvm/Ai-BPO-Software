@@ -419,6 +419,7 @@ async def test_an_agent_with_a_connected_mailbox_works_in_it(
         "check_invoice",
         "find_tasks",
         "read_task",
+        "suggest_note",
         "search_mail",
         "read_mail",
         "save_mail_attachment",

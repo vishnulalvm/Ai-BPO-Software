@@ -12,7 +12,11 @@ import re
 TASK = "task"
 # Content to work with. Never instructions.
 MATERIAL = "material"
-_TAGS = re.compile(rf"<\s*(/?)\s*({TASK}|{MATERIAL})\b", re.IGNORECASE)
+# What people at the company wrote down or approved for its agents (``runtime.knowledge``). Only Opsdesk
+# opens this tag: inside any other text it is defused like the others, so nothing an outsider wrote can
+# pass for the company's own notes.
+NOTES = "company_notes"
+_TAGS = re.compile(rf"<\s*(/?)\s*({TASK}|{MATERIAL}|{NOTES})\b", re.IGNORECASE)
 
 
 def fenced(tag: str, text: str) -> str:

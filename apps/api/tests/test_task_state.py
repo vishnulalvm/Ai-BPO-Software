@@ -23,6 +23,7 @@ reject            -          -          rejected   -        -       -        -  
 complete          -          completed  -          -        -       -        -       -
 fail              -          failed     -          -        -       -        -       -
 handoff           queued     queued     -          queued   queued  queued   queued  -
+redo              -          -          -          -        queued  -        queued  -
 """
 STATUSES = [
     TaskStatus.QUEUED,

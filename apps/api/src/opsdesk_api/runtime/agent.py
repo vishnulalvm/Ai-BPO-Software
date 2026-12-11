@@ -51,7 +51,7 @@ from opsdesk_api.modules.integrations.enums import IntegrationKind
 from opsdesk_api.modules.integrations.gmail import BadAddressError, Mail, addresses
 from opsdesk_api.modules.integrations.service import ConnectionBusyError, NotConnectedError
 from opsdesk_api.modules.knowledge.selection import Given
-from opsdesk_api.modules.tasks.enums import DraftStatus, StepState
+from opsdesk_api.modules.tasks.enums import DraftStatus, HandoffBy, StepState
 from opsdesk_api.modules.tasks.models import MessageDraft, Task
 from opsdesk_api.modules.tasks.schedule import zone_of
 
@@ -228,6 +228,31 @@ def system_prompt(job: Job, brief: Brief, *, lookups: bool = True) -> str:
     return "\n\n".join(paragraphs)
 
 
+def again_lines(task: Task) -> list[str]:
+    """What people said when they gave the task to the agent that has it now, or asked it for the work again.
+
+    A person's words, so they stand with the request. Only the last few, oldest first: what was said to an
+    agent that had the task earlier was not said to this one.
+    """
+    lines: list[str] = []
+    for handoff in [one for one in task.handoffs if one.to_agent_id == task.agent_id][-3:]:
+        note = one_line(handoff.note or "", 500)
+        said = f" What they said: “{note}”" if note else ""
+        if handoff.by is HandoffBy.AGENT:
+            if note:
+                lines.append(f"The agent that had this task before you passed it on with this note: “{note}”")
+        elif handoff.from_agent_id == handoff.to_agent_id:
+            lines.append(
+                "A person at the company read the result and asked for this task to be done again."
+                + (said or " They did not say what should change: go through the work again with care.")
+            )
+        elif note:
+            lines.append(f"A person at the company gave this task to you after another agent had it.{said}")
+    if lines and task.output:
+        lines.append("What was found before is below, with the result as it stood. Correct it where it is wrong.")
+    return lines
+
+
 def task_block(task: Task) -> str:
     source = task.source or {}
     if source.get("outside"):
@@ -244,6 +269,7 @@ def task_block(task: Task) -> str:
         lines.append(f"Its source is described as “{source['document']}”. It is not attached: you cannot open it.")
     if source.get("channel"):
         lines.append(f"It came through: {source['channel']}.")
+    lines += again_lines(task)
     return fenced(TASK, "\n".join(lines))
 
 
@@ -278,6 +304,7 @@ def arrived_block(task: Task) -> str:
     if task.files:
         asked.append("Files that came with it, attached to the task:")
         asked += [f"- {line}" for line in listed(task.files)]
+    asked += again_lines(task)
     arrived = [f"Title: {task.title}", task.description.strip()]
     return (
         fenced(TASK, "\n".join(asked))

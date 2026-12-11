@@ -161,6 +161,13 @@ class TaskHandoffIn(ApiInput):
     note: Annotated[str, StringConstraints(max_length=500)] | None = None
 
 
+class TaskAgainIn(ApiInput):
+    # What should be different this time. The agent is told it, word for word.
+    note: Annotated[str, StringConstraints(max_length=500)] | None = None
+    # The agent that has the task, when left out. Else one that worked on it before.
+    agent_id: UUID | None = None
+
+
 class TaskChangeOut(ApiModel):
     task: TaskDetail
     # Approval requests that changed with the task: closed when their task is cancelled, or the one decided.

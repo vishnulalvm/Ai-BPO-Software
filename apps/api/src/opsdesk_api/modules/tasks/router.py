@@ -24,6 +24,7 @@ from .schemas import (
     ScheduleRunOut,
     ScheduleUpdate,
     TaskActionIn,
+    TaskAgainIn,
     TaskChangeOut,
     TaskCount,
     TaskCreate,
@@ -178,6 +179,15 @@ async def update_task(task_id: UUID, body: TaskUpdate, context: ManagesTasks, se
 async def hand_off_task(task_id: UUID, body: TaskHandoffIn, context: ManagesTasks, session: SessionDep) -> TaskDetail:
     """Move the task to another agent, who starts it from the top. Not while it waits for approval."""
     task = await TaskService(session, context).hand_off(task_id, body.to_agent_id, body.note)
+    return TaskDetail.model_validate(task)
+
+
+@router.post("/tasks/{task_id}/again")
+async def run_task_again(task_id: UUID, body: TaskAgainIn, context: ManagesTasks, session: SessionDep) -> TaskDetail:
+    """Have a completed or rejected task done again from the top, by the agent that has it or by one that
+    worked on it before. The agent is told the note, and still has what was found the first time.
+    409 for any other status: a failed task is retried."""
+    task = await TaskService(session, context).again(task_id, body.note, body.agent_id)
     return TaskDetail.model_validate(task)
 
 

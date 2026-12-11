@@ -386,12 +386,35 @@ class TaskService:
         await self.pass_on(task, to, by=HandoffBy.PERSON, note=note)
         return await self.tasks.reload(task)
 
-    async def pass_on(self, task: Task, to: Agent, *, by: HandoffBy, note: str | None = None) -> None:
-        """Give a locked task to another agent: for a person's request, and for the engine when a workflow
-        says so. The task goes back to the queue with the new agent's steps, and the engine starts it again."""
-        self.set_status(task, transition(task.status, Command.HANDOFF))
+    async def again(self, task_id: UUID, note: str | None = None, agent_id: UUID | None = None) -> Task:
+        """A person read a completed or rejected task and asks for it again, from the top.
 
-        from_agent = await self.agents.get(self.company_id, task.agent_id)
+        The agent that has it does it again, or one that worked on it before. What it found the first time
+        stays on the task, and it is told what the person said (``again_lines`` in ``runtime/agent.py``).
+        """
+        task = await self.locked(task_id)
+        transition(task.status, Command.REDO)  # refused here, before anything is looked up
+        worked = {handoff.from_agent_id for handoff in task.handoffs} | {task.agent_id}
+        if agent_id is not None and agent_id not in worked:
+            raise InvalidError(
+                "Choose an agent that worked on this task. To give it to another one, hand it off.", field="agentId"
+            )
+        to = await self.agent(agent_id or task.agent_id)
+        await self.pass_on(task, to, by=HandoffBy.PERSON, note=note, command=Command.REDO)
+        return await self.tasks.reload(task)
+
+    async def pass_on(
+        self, task: Task, to: Agent, *, by: HandoffBy, note: str | None = None, command: Command = Command.HANDOFF
+    ) -> None:
+        """Give a locked task to another agent: for a person's request, and for the engine when a workflow
+        says so. The task goes back to the queue with the new agent's steps, and the engine starts it again.
+
+        With ``Command.REDO`` the task is run again: ``to`` may then be the agent that has it, and the row in
+        ``task_handoffs`` from an agent to itself is how that is remembered, with what the person said."""
+        self.set_status(task, transition(task.status, command))
+
+        from_agent_id = task.agent_id
+        from_agent = await self.agents.get(self.company_id, from_agent_id)
         from_name = from_agent.name if from_agent else "the last agent"
         note = (note or "").strip() or None
         visited = {handoff.from_agent_id for handoff in task.handoffs} | {task.agent_id, to.id}
@@ -406,7 +429,7 @@ class TaskService:
             TaskHandoff(
                 company_id=self.company_id,
                 task_id=task.id,
-                from_agent_id=task.agent_id,
+                from_agent_id=from_agent_id,
                 to_agent_id=to.id,
                 at=self.now(),
                 by=by,
@@ -418,11 +441,17 @@ class TaskService:
         task.failure = None
         task.eta_minutes = None
         task.progress = 0
-        await self.list_steps(task, to, origin=f"Handed over by {from_name}")
-
-        message = f"Handed off from {from_name} to {to.name}"
-        if by is HandoffBy.PERSON:
-            message += f" by {self.journal.who}"
+        if command is Command.REDO:
+            origin = f"Asked for again by {self.journal.who}"
+            message = f"Run again by {self.journal.who}"
+            if to.id != from_agent_id:
+                message += f", this time by {to.name}"
+        else:
+            origin = f"Handed over by {from_name}"
+            message = f"Handed off from {from_name} to {to.name}"
+            if by is HandoffBy.PERSON:
+                message += f" by {self.journal.who}"
+        await self.list_steps(task, to, origin=origin)
         self.log(task, f"{message}: “{note}”" if note else message)
         wake_engine(self.session, task)
         await self.journal.record(

@@ -1304,6 +1304,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{task_id}/again": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Task Again
+         * @description Have a completed or rejected task done again from the top, by the agent that has it or by one that
+         *     worked on it before. The agent is told the note, and still has what was found the first time.
+         *     409 for any other status: a failed task is retried.
+         */
+        post: operations["run_task_again_api_v1_tasks__task_id__again_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks/{task_id}/files": {
         parameters: {
             query?: never;
@@ -3072,6 +3094,13 @@ export interface components {
              * @enum {string}
              */
             action: "pause" | "resume" | "retry" | "cancel";
+        };
+        /** TaskAgainIn */
+        TaskAgainIn: {
+            /** Agentid */
+            agentId?: string | null;
+            /** Note */
+            note?: string | null;
         };
         /** TaskChangeOut */
         TaskChangeOut: {
@@ -6256,6 +6285,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskChangeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_task_again_api_v1_tasks__task_id__again_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskAgainIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDetail"];
                 };
             };
             /** @description Validation Error */

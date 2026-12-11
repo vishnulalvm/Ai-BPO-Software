@@ -10,6 +10,7 @@ Phase 08). Anything not in the table is refused, so a task cannot reach a status
                        paused          running ──complete──▶ completed      running ──fail──▶ failed ──retry──▶ running
 
     cancel: from any status that is not finished.   handoff: from any status except waiting_approval and cancelled.
+    redo: a person read a completed or rejected task and asks for it again, from the top.
 """
 
 from enum import StrEnum
@@ -33,6 +34,7 @@ class Command(StrEnum):
     COMPLETE = "complete"
     FAIL = "fail"
     HANDOFF = "handoff"
+    REDO = "redo"
 
 
 TRANSITIONS: dict[Command, dict[TaskStatus, TaskStatus]] = {
@@ -61,6 +63,8 @@ TRANSITIONS: dict[Command, dict[TaskStatus, TaskStatus]] = {
         S.COMPLETED: S.QUEUED,
         S.REJECTED: S.QUEUED,
     },
+    # Only what a person has read to its end. A failed task is retried, and goes on from the step that failed.
+    Command.REDO: {S.COMPLETED: S.QUEUED, S.REJECTED: S.QUEUED},
 }
 
 _IS: dict[TaskStatus, str] = {
@@ -85,6 +89,7 @@ _CANNOT_BE: dict[Command, str] = {
     Command.COMPLETE: "completed",
     Command.FAIL: "marked as failed",
     Command.HANDOFF: "handed off",
+    Command.REDO: "run again",
 }
 
 
@@ -107,5 +112,11 @@ def transition(status: TaskStatus, command: Command) -> TaskStatus:
     except KeyError:
         if command is Command.HANDOFF and status is S.WAITING_APPROVAL:
             detail = "Approve or reject the pending request before handing this task off."
+            raise IllegalTransitionError(status, command, detail) from None
+        if command is Command.REDO and status is S.FAILED:
+            detail = "This task failed. Retry it: it goes on from the step that failed."
+            raise IllegalTransitionError(status, command, detail) from None
+        if command is Command.REDO and status not in (S.CANCELLED, S.FAILED):
+            detail = f"This task is {_IS[status]}. It can be run again once it is completed or rejected."
             raise IllegalTransitionError(status, command, detail) from None
         raise IllegalTransitionError(status, command) from None

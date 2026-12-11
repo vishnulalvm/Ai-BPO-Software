@@ -50,7 +50,8 @@ async def get_principal(
         if settings.dev_login_email:
             # Local development without an identity provider (the setting is refused anywhere else).
             email = settings.dev_login_email.strip().lower()
-            return Principal(subject=f"local|{email}", email=email, email_verified=True, name=None, local=True)
+            name = (settings.dev_login_name or "").strip() or None
+            return Principal(subject=f"local|{email}", email=email, email_verified=True, name=name, local=True)
         raise UnauthorizedError("Sign in to continue.")
     verifier: TokenVerifier = request.app.state.token_verifier
     return await verifier.verify(credentials.credentials)

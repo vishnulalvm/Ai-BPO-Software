@@ -100,6 +100,26 @@ async def seed_demo_company(
     return await _Loader(session, seed, now or utcnow()).run()
 
 
+async def remove_demo_company(session: AsyncSession, seed: SeedFile | None = None) -> bool:
+    """Delete the demo company and everything it owns. False when it is not loaded. The caller commits.
+
+    Its owner goes too, unless a person signed in as them or they are in another company: a user row is not
+    the demo company's own.
+    """
+    seed = seed or load_seed_file()
+    company = await CompanyRepository(session).get_by_slug(seed.company.id)
+    if company is None:
+        return False
+    await session.delete(company)  # the database cascades to every table the company owns
+    await session.flush()
+    users = UserRepository(session)
+    user = await users.get_by_email(seed.company.user.email.lower())
+    if user is not None and user.external_auth_id is None and not await users.list_memberships(user.id):
+        await session.delete(user)
+        await session.flush()
+    return True
+
+
 async def grant_demo_access(session: AsyncSession, email: str, seed: SeedFile | None = None) -> bool:
     """Make the person with this email an owner of the demo company. False when the company is not loaded.
 
@@ -353,12 +373,16 @@ class _Loader:
         return SeedResult(company_id=cid, counts=dict(sorted(self.counts.items())))
 
     async def demo_user(self) -> User:
-        """Users are not owned by a company, so a reset keeps the user. Reuse it when it exists."""
+        """Users are not owned by a company, so a reset keeps the user. Reuse it when it exists, under the
+        name the demo data gives it: a development sign-in may have called it something else."""
         users = UserRepository(self.session)
         user = await users.get_by_email(self.seed.company.user.email)
         if user is None:
             user = User(id=uuid7(), email=self.seed.company.user.email.lower(), name=self.seed.company.user.name)
             await self.insert([user])
+        elif user.name != self.seed.company.user.name:
+            user.name = self.seed.company.user.name
+            await self.session.flush()
         return user
 
     def task_prefixes(self) -> dict[str, str]:

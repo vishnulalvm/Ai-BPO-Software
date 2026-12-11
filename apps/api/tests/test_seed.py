@@ -28,7 +28,15 @@ from opsdesk_api.modules.approvals.enums import ApprovalStatus
 from opsdesk_api.modules.identity.enums import Role
 from opsdesk_api.modules.tasks.enums import TERMINAL_STATUSES, TaskStatus
 from opsdesk_api.modules.tasks.repository import TaskRepository
-from opsdesk_api.seed import SeedError, SeedFile, SeedResult, grant_demo_access, load_seed_file, seed_demo_company
+from opsdesk_api.seed import (
+    SeedError,
+    SeedFile,
+    SeedResult,
+    grant_demo_access,
+    load_seed_file,
+    remove_demo_company,
+    seed_demo_company,
+)
 from opsdesk_api.seed import __main__ as cli
 
 NOW = datetime(2026, 12, 7, 9, 30, tzinfo=UTC)  # 3:00 PM in Pune
@@ -238,13 +246,44 @@ async def test_seeding_twice_changes_nothing(session: AsyncSession, seeded: Seed
 async def test_reset_replaces_the_company_and_keeps_the_user(
     session: AsyncSession, seeded: SeedResult, seed: SeedFile
 ) -> None:
+    owner = await session.scalar(sa.select(User).where(User.email == seed.company.user.email))
+    assert owner is not None
+    owner.name = "Somebody Else"  # as a development sign-in with a name of its own leaves it
+    await session.flush()
+
     again = await seed_demo_company(session, seed, now=NOW, reset=True)
     assert again is not None
     assert again.company_id != seeded.company_id
     assert "users" not in again.counts  # the existing user was reused
+    assert owner.name == seed.company.user.name
     assert await session.scalar(sa.select(sa.func.count()).select_from(User)) == 1
     assert await session.scalar(sa.select(sa.func.count()).select_from(Agent)) == len(seed.agents)
     assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == len(seed.tasks)
+
+
+async def test_removing_takes_the_company_and_its_owner_away(
+    session: AsyncSession, seeded: SeedResult, seed: SeedFile
+) -> None:
+    assert await remove_demo_company(session, seed) is True
+
+    for model in (Company, User, Agent, Task):
+        assert await session.scalar(sa.select(sa.func.count()).select_from(model)) == 0, model.__name__
+    # Nothing is left to remove, and that is not a mistake.
+    assert await remove_demo_company(session, seed) is False
+
+
+async def test_removing_keeps_an_owner_whom_a_person_signed_in_as(
+    session: AsyncSession, seeded: SeedResult, seed: SeedFile
+) -> None:
+    owner = await session.scalar(sa.select(User).where(User.email == seed.company.user.email))
+    assert owner is not None
+    owner.external_auth_id = "user_meera"
+    await session.flush()
+
+    assert await remove_demo_company(session, seed) is True
+
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Company)) == 0
+    assert await session.scalar(sa.select(sa.func.count()).select_from(User)) == 1
 
 
 async def test_a_developer_can_be_made_owner_of_the_demo_company(
@@ -341,6 +380,13 @@ def test_command_loads_then_reports_already_loaded_then_resets(
         assert "Loaded the demo company" in output
         assert "tasks" in output
         assert "dev@example.com is an owner of the demo company" in output
+        assert cli.main(["--remove"]) == 0
+        assert "Removed the demo company" in capsys.readouterr().out
+        assert cli.main(["--remove"]) == 0
+        assert "Nothing was removed" in capsys.readouterr().out
+        with pytest.raises(SystemExit):
+            cli.main(["--remove", "--reset"])
+        assert "cannot be combined" in capsys.readouterr().err
     finally:
         remove_demo_data(settings)
 

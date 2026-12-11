@@ -56,6 +56,23 @@ async def test_a_person_nobody_knows_is_created_and_starts_with_no_company(local
     assert created.status_code == 201
 
 
+async def test_the_person_is_called_by_the_name_that_was_set(settings: Settings, migrated: None) -> None:
+    async def name_with(name: str | None) -> str:
+        local = settings.model_copy(update={"auth_issuer": None, "dev_login_email": EMAIL, "dev_login_name": name})
+        app = create_app(local)
+        try:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                return str((await client.get(f"{V1}/me")).json()["user"]["name"])
+        finally:
+            await app.state.db.dispose()
+
+    assert await name_with("  Meera Kulkarni ") == "Meera Kulkarni"
+    # The name is a setting, so changing it there changes it here. Taking the setting away changes nothing.
+    assert await name_with("Meera K. Kulkarni") == "Meera K. Kulkarni"
+    assert await name_with(None) == "Meera K. Kulkarni"
+    assert await name_with("   ") == "Meera K. Kulkarni"
+
+
 async def test_the_row_stays_free_for_a_real_sign_in_later(
     local_client: AsyncClient, admin_db: Database, client: AsyncClient, signer: TokenSigner
 ) -> None:

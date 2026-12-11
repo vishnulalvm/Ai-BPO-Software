@@ -36,6 +36,8 @@ export const apiEnv = {
   OPSDESK_DATABASE_URL: process.env.OPSDESK_E2E_DATABASE_URL ?? "postgresql+asyncpg://opsdesk_app@localhost/opsdesk_e2e",
   OPSDESK_DATABASE_ADMIN_URL: process.env.OPSDESK_E2E_DATABASE_ADMIN_URL ?? "postgresql+asyncpg://localhost/opsdesk_e2e",
   OPSDESK_DEV_LOGIN_EMAIL: "meera@northstar.example",
+  // Empty on purpose: a developer's own apps/api/.env may name them, and the demo company's owner keeps her name.
+  OPSDESK_DEV_LOGIN_NAME: "",
   // Empty on purpose: a developer's own apps/api/.env may turn Clerk on, and the two cannot be combined.
   OPSDESK_AUTH_ISSUER: "",
   OPSDESK_CORS_ORIGINS: JSON.stringify([`http://localhost:${WEB_PORT}`]),

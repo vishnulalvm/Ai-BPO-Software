@@ -223,6 +223,10 @@ class Settings(BaseSettings):
         description="Local development without an identity provider: every request with no token acts as the "
         "person with this email. Refused outside the local and test environments.",
     )
+    dev_login_name: str | None = Field(
+        default=None,
+        description="What that person is called in Opsdesk. Without it: the part of the address before the @.",
+    )
 
     @property
     def files_max_bytes(self) -> int:

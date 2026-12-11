@@ -100,12 +100,16 @@ class IdentityService:
         assert principal.email is not None
         user = await self.users.get_by_email(principal.email)
         if user is None:
-            name = principal.email.partition("@")[0]
+            name = principal.name or principal.email.partition("@")[0]
             await self.session.execute(
                 insert(User).values(id=uuid7(), email=principal.email, name=name).on_conflict_do_nothing()
             )
             user = await self.users.get_by_email(principal.email)
             assert user is not None
+        elif principal.name and user.name != principal.name:
+            # The name is a setting here (``OPSDESK_DEV_LOGIN_NAME``), so a changed one is taken.
+            user.name = principal.name
+            await self.session.flush()
         return user
 
     async def accept_invitations(self, user: User, principal: Principal) -> int:

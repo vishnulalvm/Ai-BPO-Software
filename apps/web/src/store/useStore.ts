@@ -237,6 +237,8 @@ interface Actions {
   forgetChat: (chatId: string) => void;
   /** Members, roles or invitations changed. */
   teamChanged: () => void;
+  /** A note of the company's knowledge was added, changed, suggested, decided or removed. */
+  knowledgeChanged: () => void;
   setLive: (status: LiveStatus) => void;
 
   /*
@@ -265,6 +267,8 @@ type State = Workspace & {
   reloads: number;
   /** Goes up when the team changed elsewhere. The team panel watches it. */
   teamChanges: number;
+  /** Goes up when the company's knowledge changed elsewhere. The knowledge panel watches it. */
+  knowledgeChanges: number;
   /** The live connection: changes made elsewhere arrive while it is `live`. `off` before a company has loaded. */
   live: LiveStatus;
   drawerTaskId: string | null;
@@ -543,6 +547,7 @@ export const useStore = create<State>()((set, get) => {
     workspaceId: null,
     reloads: 0,
     teamChanges: 0,
+    knowledgeChanges: 0,
     live: "off",
     drawerTaskId: null,
     handoffTaskId: null,
@@ -1234,6 +1239,7 @@ export const useStore = create<State>()((set, get) => {
     forgetChat: (chatId) => set((s) => ({ chats: s.chats.filter((c) => c.id !== chatId) })),
 
     teamChanged: () => set((s) => ({ teamChanges: s.teamChanges + 1 })),
+    knowledgeChanged: () => set((s) => ({ knowledgeChanges: s.knowledgeChanges + 1 })),
 
     setLive: (live) => set({ live }),
 

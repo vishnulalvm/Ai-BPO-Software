@@ -79,6 +79,20 @@ export const readNotifications = (ids: string[] | null) => unwrap(client.POST("/
 /** Switches one kind of news on or off for the person, in Opsdesk or by email. Answers with all their choices. */
 export const chooseNotification = (body: Schemas["ChoiceIn"]) => unwrap(client.PUT("/api/v1/notifications/preferences", { body }));
 
+// Knowledge
+
+export const createNote = (body: Schemas["NoteCreate"]) => unwrap(client.POST("/api/v1/knowledge", { body }));
+
+export const updateNote = (noteId: string, body: Schemas["NoteUpdate"]) =>
+  unwrap(client.PATCH("/api/v1/knowledge/{note_id}", { params: { path: { note_id: noteId } }, body }));
+
+/** A person's answer to a note an agent suggested. */
+export const decideNote = (noteId: string, approve: boolean) =>
+  unwrap(client.POST("/api/v1/knowledge/{note_id}/decision", { params: { path: { note_id: noteId } }, body: { approve } }));
+
+export const removeNote = (noteId: string) =>
+  unwrap(client.DELETE("/api/v1/knowledge/{note_id}", { params: { path: { note_id: noteId } } }));
+
 // Repeating tasks
 
 export const createSchedule = (body: Schemas["ScheduleCreate"]) =>

@@ -137,6 +137,10 @@ function stepResult(said, shape, title, name, opened) {
   };
 }
 
+/** The standing instructions of a request, which the SDK sends as text or as blocks of text. */
+const systemOf = (body) =>
+  Array.isArray(body.system) ? body.system.map((block) => block.text ?? "").join("\n") : String(body.system ?? "");
+
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const NUMBERS =
@@ -146,6 +150,8 @@ const NUMBERS =
  * What an agent does in a chat:
  * - "Please …" is work: it creates a task with the message as its title and the message's files, and then says so.
  * - any other message that came with a file: it opens the first file and says which invoice it is.
+ * - "Remember …" is something to keep: it suggests the message as a note for the company's knowledge.
+ * - "What do you know …" is answered with the company's notes it was given, as they stand in its instructions.
  * - "… slowly …" is answered a word at a time, slowly enough for a test to stop it.
  * - anything else is answered at once.
  */
@@ -157,6 +163,7 @@ function chatAnswer(body) {
     if (ref) return { text: `I created task ${ref} for this. I am the **stand-in model** of the tests.` };
     const { number, total } = invoiceIn(opened);
     if (number) return { text: `I opened the file. It is invoice **${number}**, with a total of ${total ?? "nothing stated"}.` };
+    if (opened.told.includes("Kept as a suggestion")) return { text: "I suggested a note for that. It counts once it is approved." };
     return { text: `The stand-in model's tool answered: ${opened.told.trim() || "nothing"}` };
   }
   // What the person wrote is the last thing in <task> tags, and the files it came with are named before it.
@@ -168,6 +175,14 @@ function chatAnswer(body) {
     return { tool: { name: "create_task", input: { title, description: asked, priority: "medium", files } } };
   }
   if (files.length) return { tool: { name: "read_file", input: { name: files[0], part: 1 } } };
+  if (/^remember\b/i.test(asked)) {
+    const text = asked.replace(/^remember( that)?\s*/i, "");
+    return { tool: { name: "suggest_note", input: { title: text.slice(0, 60), text, only_for_me: false } } };
+  }
+  if (/^what do you know\b/i.test(asked)) {
+    const notes = /<company_notes>\n([\s\S]*?)\n<\/company_notes>/.exec(systemOf(body))?.[1];
+    return { text: notes ? `The company's notes say:\n\n${notes}` : "The company has no notes for me." };
+  }
   if (/slowly/i.test(asked)) return { text: NUMBERS, gap: 150 };
   return { text: `This is the **stand-in model** of the tests. You wrote: “${asked}”` };
 }

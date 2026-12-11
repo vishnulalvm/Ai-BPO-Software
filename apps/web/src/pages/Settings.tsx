@@ -5,6 +5,7 @@ import { AuditPanel } from "../components/AuditPanel";
 import { StatusBadge } from "../components/Badges";
 import { ConfirmDialog, PageHeader } from "../components/Common";
 import { IntegrationsPanel } from "../components/IntegrationsPanel";
+import { KnowledgePanel } from "../components/KnowledgePanel";
 import { NotificationSettings } from "../components/NotificationSettings";
 import { RuleDialog } from "../components/RuleDialog";
 import { TeamPanel } from "../components/TeamPanel";
@@ -24,6 +25,7 @@ type SectionId =
   | "team"
   | "departments"
   | "agents"
+  | "knowledge"
   | "statuses"
   | "rules"
   | "notifications"
@@ -38,6 +40,7 @@ const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "team", label: "Team" },
   { id: "departments", label: "Departments" },
   { id: "agents", label: "Agents" },
+  { id: "knowledge", label: "Knowledge" },
   { id: "statuses", label: "Task statuses" },
   { id: "rules", label: "Approval rules" },
   { id: "notifications", label: "Notifications" },
@@ -780,6 +783,13 @@ export function Settings({ section }: { section?: string | null }) {
               summary="Every saved action in this company: who did it, when, from where, and what they were shown or changed."
             >
               <AuditPanel key={companyId} />
+            </SectionShell>
+          ) : active === "knowledge" ? (
+            <SectionShell
+              title="Knowledge"
+              summary="What your agents know about this company beyond the task in front of them. They are given these notes with every task and every chat."
+            >
+              <KnowledgePanel key={companyId} />
             </SectionShell>
           ) : active === "notifications" ? (
             <SectionShell

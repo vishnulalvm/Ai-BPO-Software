@@ -228,6 +228,7 @@ export function followCompany(position: number): () => void {
     else if (family === "device") refresh("office", refreshOffice);
     else if (family === "usage") refresh("usage", refreshUsage);
     else if (family === "notification") refresh("notifications", refreshNotifications);
+    else if (family === "knowledge") store().knowledgeChanged();
     else if (family === "member" || family === "invitation") refresh(`team:${id ?? ""}`, refreshTeam(id ?? undefined));
     else if (type === "chat.deleted" && id) store().forgetChat(id);
     else if (type === "chat.delta") {

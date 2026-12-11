@@ -517,3 +517,25 @@ export interface NotificationChoices {
   /** The hour of the day, where the company is, from which the day's summary is sent. */
   digestHour: number;
 }
+
+/**
+ * Something the company's agents are told with every task and chat. `suggested`: an agent wrote it down and no
+ * agent is given it until a person approves it.
+ */
+export interface KnowledgeNote {
+  id: string;
+  title: string;
+  text: string;
+  status: "suggested" | "approved";
+  /** The one agent it is for. Missing: every agent. */
+  agentId?: string;
+  /** The person who wrote it. Missing: an agent suggested it. */
+  createdBy?: string;
+  suggestedById?: string;
+  /** The task the agent was working on when it suggested the note. */
+  taskRef?: string;
+  createdAt: string;
+  /** In how many steps and chat answers an agent was given it, and when last. */
+  used: number;
+  lastUsedAt?: string;
+}

@@ -23,6 +23,7 @@ import type {
   Company,
   Integration,
   Notification,
+  KnowledgeNote,
   NotificationChoices,
   OfficeComputer,
   ProviderStatus,
@@ -378,6 +379,21 @@ export const toNotificationChoices = (preferences: Schemas["PreferencesOut"]): N
   emailReady: preferences.emailReady,
   address: preferences.address,
   digestHour: preferences.digestHour,
+});
+
+export const toNote = (note: Schemas["NoteOut"]): KnowledgeNote => ({
+  id: note.id,
+  title: note.title,
+  text: note.text,
+  // The list holds no rejected note: a rejected suggestion is gone from it.
+  status: note.status === "suggested" ? "suggested" : "approved",
+  agentId: optional(note.agentId),
+  createdBy: optional(note.createdBy),
+  suggestedById: optional(note.suggestedById),
+  taskRef: optional(note.taskRef),
+  createdAt: note.createdAt,
+  used: note.used,
+  lastUsedAt: optional(note.lastUsedAt),
 });
 
 /** Everything `fetchWorkspace` returns, as the API sent it. */

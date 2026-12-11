@@ -96,18 +96,20 @@ async def running_engine(
     pace: float = 0.0,
     storage: Storage | None = None,
     hands: Hands | None = None,
+    mail_ready: bool = False,
 ) -> AsyncIterator[Engine]:
     """``model``: what every provider answers with. Without one the server has no account with any provider,
     as on a machine where nobody added a key, and the steps that need a model say that they were not run.
 
-    ``replace``: executors of the test's own, by kind of step.
+    ``replace``: executors of the test's own, by kind of step. ``mail_ready``: as on a server that has a
+    mail server, so a notification step may say "by email".
     """
     settings = Settings(env="test", _env_file=None, **NO_KEYS)
     if model is not None:
         settings = with_keys(settings)
     runtime = AgentRuntime(db, settings, router_with(db, settings, model), storage, hands)
     async with await WorkflowEnvironment.start_time_skipping() as env:
-        activities = Activities(db, executors_with(runtime) | dict(replace or {}), pace=pace)
+        activities = Activities(db, executors_with(runtime, mail_ready=mail_ready) | dict(replace or {}), pace=pace)
         worker = Worker(
             env.client,
             task_queue=TASK_QUEUE,

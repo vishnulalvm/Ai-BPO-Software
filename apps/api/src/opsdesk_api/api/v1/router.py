@@ -13,6 +13,7 @@ from opsdesk_api.modules.files.local_router import router as storage_router
 from opsdesk_api.modules.files.router import router as files_router
 from opsdesk_api.modules.identity.router import router as identity_router
 from opsdesk_api.modules.integrations.router import router as integrations_router
+from opsdesk_api.modules.notifications.router import router as notifications_router
 from opsdesk_api.modules.system.router import router as live_router
 from opsdesk_api.modules.tasks.router import router as tasks_router
 from opsdesk_api.modules.usage.router import router as usage_router
@@ -31,6 +32,7 @@ router.include_router(audit_router)
 router.include_router(integrations_router)
 router.include_router(devices_router)
 router.include_router(connector_router)
+router.include_router(notifications_router)
 router.include_router(usage_router)
 router.include_router(ai_router)
 router.include_router(chats_router)

@@ -17,6 +17,9 @@ from opsdesk_api.core.db import Database
 from opsdesk_api.core.logging import configure_logging
 from opsdesk_api.modules.files.janitor import FileJanitor
 from opsdesk_api.modules.files.storage import Storage, storage_from
+from opsdesk_api.modules.notifications.digest import Digests
+from opsdesk_api.modules.notifications.mail import mailer_from
+from opsdesk_api.modules.notifications.postman import Postman
 from opsdesk_api.runtime.agent import AgentRuntime
 from opsdesk_api.runtime.connectors import Hands
 
@@ -39,7 +42,7 @@ async def connect(settings: Settings) -> Client:
 def build(
     settings: Settings, db: Database, client: Client, runtime: AgentRuntime, storage: Storage, hands: Hands
 ) -> tuple[Worker, Dispatcher]:
-    activities = Activities(db, executors_with(runtime), pace=settings.step_seconds)
+    activities = Activities(db, executors_with(runtime, mail_ready=settings.mail_ready), pace=settings.step_seconds)
     worker = Worker(
         client,
         task_queue=settings.temporal_task_queue,
@@ -65,6 +68,14 @@ def build(
         watch_seconds=settings.engine_watch_seconds,
         # And it notices an office computer that has gone quiet.
         office=hands.office,
+        # And it is the postman: the emails that notifications owe, and each company's summary of the day.
+        # Without a mail server the postman still runs, and closes what waits with the reason.
+        postman=Postman(
+            db, mailer_from(settings), web_url=settings.web_url, gap_seconds=settings.notify_email_gap_seconds
+        ),
+        post_seconds=settings.notify_send_seconds,
+        digests=Digests(db, hour=settings.digest_hour),
+        digest_seconds=settings.digest_check_seconds,
     )
     return worker, dispatcher
 

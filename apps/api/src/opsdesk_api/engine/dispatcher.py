@@ -12,7 +12,8 @@ notes wait in the table. A note is delivered at least once, and the workflow rea
 twice does no harm.
 
 The same loop is the engine's clock (repeating tasks that are due become tasks, and so does mail that
-arrived in a connected mailbox: ``watcher``) and its heartbeat (the API tells people when no worker is
+arrived in a connected mailbox: ``watcher``), its postman (the emails that notifications owe go out, and
+each company's summary of the day is made) and its heartbeat (the API tells people when no worker is
 running).
 """
 
@@ -31,6 +32,8 @@ from opsdesk_api.core.db import Database, set_rls_context
 from opsdesk_api.modules.devices.service import Office
 from opsdesk_api.modules.files.janitor import FileJanitor
 from opsdesk_api.modules.identity.context import EngineContext
+from opsdesk_api.modules.notifications.digest import Digests
+from opsdesk_api.modules.notifications.postman import Postman
 from opsdesk_api.modules.tasks.enums import TERMINAL_STATUSES, TaskStatus
 from opsdesk_api.modules.tasks.service import ScheduleService
 
@@ -60,6 +63,10 @@ class Dispatcher:
         watcher: Watcher | None = None,
         watch_seconds: float = 60.0,
         office: Office | None = None,
+        postman: Postman | None = None,
+        post_seconds: float = 10.0,
+        digests: Digests | None = None,
+        digest_seconds: float = 300.0,
     ) -> None:
         self.db = db
         self.dsn = dsn
@@ -72,6 +79,10 @@ class Dispatcher:
         self.watcher = watcher
         self.watch_seconds = watch_seconds
         self.office = office
+        self.postman = postman
+        self.post_seconds = post_seconds
+        self.digests = digests
+        self.digest_seconds = digest_seconds
         self._kick = asyncio.Event()
 
     def _on_notify(self, *_: object) -> None:
@@ -101,7 +112,7 @@ class Dispatcher:
                     await asyncio.shield(connection.close(timeout=2))
 
     async def _work(self, connection: asyncpg.Connection) -> None:
-        next_clock = next_tidy = next_watch = time.monotonic()
+        next_clock = next_tidy = next_watch = next_post = next_digest = time.monotonic()
         while True:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._kick.wait(), self.sweep_seconds)
@@ -121,6 +132,12 @@ class Dispatcher:
                     # Counted from the start: a slow provider must not make the looks come one on another.
                     next_watch = time.monotonic() + self.watch_seconds
                     await self.watch()
+                if self.digests is not None and time.monotonic() >= next_digest:
+                    next_digest = time.monotonic() + self.digest_seconds
+                    await self.summarise()
+                if self.postman is not None and time.monotonic() >= next_post:
+                    next_post = time.monotonic() + self.post_seconds
+                    await self.post()
                 if self.janitor is not None and time.monotonic() >= next_tidy:
                     next_tidy = time.monotonic() + self.tidy_seconds
                     await self.tidy()
@@ -183,6 +200,29 @@ class Dispatcher:
             raise
         except Exception as error:
             log.warning("engine_watch_failed", error=str(error), kind=type(error).__name__)
+            return 0
+
+    async def post(self) -> int:
+        """Send the emails that are due. A mail server that does not answer is tried again later, by the
+        rows themselves: nothing else the dispatcher does waits for it."""
+        assert self.postman is not None
+        try:
+            return await self.postman.send_due()
+        except sa.exc.DBAPIError:
+            raise
+        except Exception as error:
+            log.warning("engine_post_failed", error=str(error), kind=type(error).__name__)
+            return 0
+
+    async def summarise(self) -> int:
+        """Make the day's summary for every company whose hour has come."""
+        assert self.digests is not None
+        try:
+            return await self.digests.run()
+        except sa.exc.DBAPIError:
+            raise
+        except Exception as error:
+            log.warning("engine_digest_failed", error=str(error), kind=type(error).__name__)
             return 0
 
     async def tidy(self) -> int:

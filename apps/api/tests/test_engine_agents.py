@@ -57,7 +57,7 @@ async def test_an_agent_does_its_steps_and_the_task_shows_what_it_found(
         ("Task received", "done", "Added by hand"),
         ("Do the work", "done", "Scored 14 leads from the enquiry list."),
         ("Save the result", "done", "Not run: Nothing is connected to save the scores to."),
-        ("Report back", "done", "Not run: notifications cannot be sent yet"),
+        ("Report back", "done", "Told Asha in Opsdesk"),
     ]
     assert done["output"] == "14 leads scored. 3 are worth a call this week."
     assert [(row["label"], row["value"]) for row in done["fields"]] == [("Leads", "14"), ("Worth a call", "3")]

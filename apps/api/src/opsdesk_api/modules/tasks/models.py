@@ -63,6 +63,9 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
     # The workflow version this task started with.
     workflow_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("workflows.id"), index=True)
     schedule_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("schedules.id", ondelete="SET NULL"), index=True)
+    # The person who added the task. None: no person did (a repeating task, an email, a row, a file), or
+    # the task is from before this was kept. They hear when the task fails.
+    created_by_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("users.id", ondelete="SET NULL"))
     title: Mapped[str]
     description: Mapped[str] = mapped_column(default="")
     category: Mapped[str] = mapped_column(default="")

@@ -53,10 +53,14 @@ class ApprovalRuleOut(ApiModel):
 
 
 class NotificationSettings(ApiModel):
+    """What goes out by email to people who have not chosen for themselves (``notifications.routing``)."""
+
     approvals: bool = True
     failures: bool = True
     daily_digest: bool = False
     integration_alerts: bool = True
+    # A share of the month's agent actions is used.
+    usage: bool = True
 
 
 class SettingsOut(ApiModel):
@@ -144,6 +148,7 @@ class NotificationUpdate(ApiInput):
     failures: bool | None = None
     daily_digest: bool | None = None
     integration_alerts: bool | None = None
+    usage: bool | None = None
 
 
 class SettingsUpdate(ApiInput):

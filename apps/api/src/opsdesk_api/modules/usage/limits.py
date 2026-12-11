@@ -20,6 +20,7 @@ from opsdesk_api.modules.activity.service import Journal
 from opsdesk_api.modules.companies.enums import AtLimit
 from opsdesk_api.modules.companies.models import Company, CompanySettings
 from opsdesk_api.modules.identity.context import EngineContext
+from opsdesk_api.modules.notifications.service import Notifier
 from opsdesk_api.modules.tasks.enums import EventTone
 
 from .models import UsageNotice, UsageRecord
@@ -159,5 +160,12 @@ async def tell(session: AsyncSession, company_id: UUID, *, now: datetime | None 
             entity_id=company_id,
             outcome=EventTone.WARNING,
             data={"used": standing.used, "limit": standing.limit, "plan": standing.plan, "percent": max(new)},
+        )
+        # The people who look after the company's settings hear it wherever they are.
+        await Notifier(session, company_id).usage(
+            f"{notice(standing, max(new))}.",
+            month=standing.period_start.date(),
+            percent=max(new),
+            stopped=max(new) >= 100 and standing.at_limit is AtLimit.STOP,
         )
     return standing

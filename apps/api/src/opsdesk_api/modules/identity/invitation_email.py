@@ -1,7 +1,8 @@
 """Tells an invited person that they were invited.
 
-Until Phase 16 (notifications) the identity provider sends the email: Clerk's invitation carries a sign-up link.
-Without a Clerk secret key nothing is sent, and the inviter passes the app's address on by hand.
+The identity provider sends the email, not Opsdesk's own mail (``modules/notifications``): Clerk's invitation
+carries a sign-up link that only Clerk can make. Without a Clerk secret key nothing is sent, and the inviter
+passes the app's address on by hand.
 """
 
 from typing import Protocol

@@ -17,6 +17,12 @@ from .modules.devices.models import Device, DeviceCommand, PairingCode
 from .modules.files.models import Attachment, File
 from .modules.identity.models import Invitation, Membership, User
 from .modules.integrations.models import Integration
+from .modules.notifications.models import (
+    Notification,
+    NotificationDelivery,
+    NotificationDigest,
+    NotificationPreference,
+)
 from .modules.system.models import EngineStatus, IdempotencyKey, OutboxEvent
 from .modules.tasks.models import Schedule, Task, TaskEvent, TaskHandoff, TaskRefCounter, TaskSignal, TaskStep
 from .modules.usage.models import UsageNotice, UsageRecord
@@ -46,6 +52,10 @@ __all__ = [
     "Invitation",
     "Membership",
     "ModelCall",
+    "Notification",
+    "NotificationDelivery",
+    "NotificationDigest",
+    "NotificationPreference",
     "OutboxEvent",
     "PairingCode",
     "ProviderKey",

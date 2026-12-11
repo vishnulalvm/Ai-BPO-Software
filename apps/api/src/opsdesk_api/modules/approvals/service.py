@@ -6,6 +6,7 @@ from opsdesk_api.core.errors import ConflictError, ForbiddenError, NotFoundError
 from opsdesk_api.modules.activity.enums import ActivityType
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.permissions import ROLE_RANK
+from opsdesk_api.modules.notifications.service import Notifier
 from opsdesk_api.modules.tasks.enums import EventTone, StepState, TaskStatus
 from opsdesk_api.modules.tasks.service import TaskChange, TaskService
 from opsdesk_api.modules.tasks.signals import wake_engine
@@ -107,6 +108,8 @@ class ApprovalService:
             )
             self.tasks.journal.also("task.updated", task.id)
             await self.tasks.session.flush()
+            # The others who may decide hear that it now waits for one of them.
+            await Notifier(self.tasks.session, company_id).approval_second(approval, task, who)
             return TaskChange(await self.tasks.tasks.reload(task), [approval])
 
         status = transition(task.status, Command.APPROVE if approve else Command.REJECT)
@@ -141,5 +144,7 @@ class ApprovalService:
             data=shown,
         )
         self.tasks.journal.also("task.updated", task.id)
+        # Nobody else needs to look at it now, and an email about it that still waits is not sent.
+        await Notifier(self.tasks.session, company_id).settle(approval_id=approval.id)
         assert task.status is not TaskStatus.WAITING_APPROVAL
         return TaskChange(await self.tasks.tasks.reload(task), [approval])

@@ -808,6 +808,71 @@ export interface paths {
         patch: operations["change_member_role_api_v1_members__user_id__patch"];
         trace?: never;
     };
+    "/api/v1/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Notifications
+         * @description What the signed-in person was told in this company, newest first, and how much of it is unread.
+         */
+        get: operations["list_notifications_api_v1_notifications_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Preferences
+         * @description What the signed-in person is told about in this company, in Opsdesk and by email. Where they have
+         *     not chosen, the company's defaults hold.
+         */
+        get: operations["get_preferences_api_v1_notifications_preferences_get"];
+        /**
+         * Set Preference
+         * @description Switch one kind of news on or off for yourself, in Opsdesk or by email. Answers with all your choices.
+         */
+        put: operations["set_preference_api_v1_notifications_preferences_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read Notifications
+         * @description Mark notifications as read: the ones named, or all of them. Marking one twice changes nothing.
+         */
+        post: operations["read_notifications_api_v1_notifications_read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/providers": {
         parameters: {
             query?: never;
@@ -1653,6 +1718,11 @@ export interface components {
          * @enum {string}
          */
         BillingMode: "byok" | "managed";
+        /**
+         * Channel
+         * @enum {string}
+         */
+        Channel: "app" | "email";
         /** ChatDetail */
         ChatDetail: {
             /**
@@ -1762,6 +1832,24 @@ export interface components {
          * @enum {string}
          */
         ChatState: "done" | "writing" | "stopped" | "failed";
+        /** ChoiceIn */
+        ChoiceIn: {
+            channel: components["schemas"]["Channel"];
+            group: components["schemas"]["Group"];
+            /** On */
+            on: boolean;
+        };
+        /**
+         * ChoiceOut
+         * @description One kind of news, and whether this person gets it in Opsdesk and by email.
+         */
+        ChoiceOut: {
+            /** App */
+            app: boolean | null;
+            /** Email */
+            email: boolean;
+            group: components["schemas"]["Group"];
+        };
         /** CompanyCreate */
         CompanyCreate: {
             /** Name */
@@ -2003,6 +2091,13 @@ export interface components {
             problem: string | null;
         };
         /**
+         * Group
+         * @description What a person chooses about: the rows of Settings → Notifications. The company's own switches
+         *     (``CompanySettings.notifications``) have the same names.
+         * @enum {string}
+         */
+        Group: "approvals" | "failures" | "integration_alerts" | "usage" | "daily_digest";
+        /**
          * HandoffBy
          * @enum {string}
          */
@@ -2208,7 +2303,52 @@ export interface components {
             /** Tokensout */
             tokensOut: number;
         };
-        /** NotificationSettings */
+        /**
+         * NotificationKind
+         * @description What a person is told about.
+         * @enum {string}
+         */
+        NotificationKind: "approval_requested" | "approval_reminder" | "approval_escalated" | "approval_second" | "task_failed" | "integration_attention" | "usage" | "step";
+        /** NotificationOut */
+        NotificationOut: {
+            /** Approvalid */
+            approvalId: string | null;
+            /** Body */
+            body: string | null;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Integrationid */
+            integrationId: string | null;
+            kind: components["schemas"]["NotificationKind"];
+            /** Readat */
+            readAt: string | null;
+            /** Taskid */
+            taskId: string | null;
+            /** Title */
+            title: string;
+            tone: components["schemas"]["EventTone"];
+        };
+        /** NotificationPage */
+        NotificationPage: {
+            /** Items */
+            items: components["schemas"]["NotificationOut"][];
+            /** Nextcursor */
+            nextCursor: string | null;
+            /** Unread */
+            unread: number;
+        };
+        /**
+         * NotificationSettings
+         * @description What goes out by email to people who have not chosen for themselves (``notifications.routing``).
+         */
         NotificationSettings: {
             /**
              * Approvals
@@ -2230,6 +2370,11 @@ export interface components {
              * @default true
              */
             integrationAlerts: boolean;
+            /**
+             * Usage
+             * @default true
+             */
+            usage: boolean;
         };
         /** NotificationUpdate */
         NotificationUpdate: {
@@ -2241,6 +2386,8 @@ export interface components {
             failures?: boolean | null;
             /** Integrationalerts */
             integrationAlerts?: boolean | null;
+            /** Usage */
+            usage?: boolean | null;
         };
         /** Page[ActivityEventOut] */
         Page_ActivityEventOut_: {
@@ -2302,6 +2449,17 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** PreferencesOut */
+        PreferencesOut: {
+            /** Address */
+            address: string;
+            /** Choices */
+            choices: components["schemas"]["ChoiceOut"][];
+            /** Digesthour */
+            digestHour: number;
+            /** Emailready */
+            emailReady: boolean;
+        };
         /**
          * Priority
          * @enum {string}
@@ -2328,6 +2486,11 @@ export interface components {
             provider: components["schemas"]["ModelProvider"];
             /** Ready */
             ready: boolean;
+        };
+        /** ReadIn */
+        ReadIn: {
+            /** Ids */
+            ids?: string[] | null;
         };
         /** Readiness */
         Readiness: {
@@ -2760,6 +2923,11 @@ export interface components {
             ok: boolean;
             /** Text */
             text: string;
+        };
+        /** UnreadOut */
+        UnreadOut: {
+            /** Unread */
+            unread: number;
         };
         /** UploadOut */
         UploadOut: {
@@ -4553,6 +4721,147 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemberOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_notifications_api_v1_notifications_get: {
+        parameters: {
+            query?: {
+                /** @description `nextCursor` from the previous page. Omit for the first page. */
+                cursor?: string | null;
+                /** @description How many items to return. */
+                limit?: number;
+            };
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_preferences_api_v1_notifications_preferences_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferencesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_preference_api_v1_notifications_preferences_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChoiceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferencesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_notifications_api_v1_notifications_read_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadOut"];
                 };
             };
             /** @description Validation Error */

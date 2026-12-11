@@ -20,6 +20,7 @@ from opsdesk_api.modules.approvals.models import Approval
 from opsdesk_api.modules.approvals.repository import ApprovalRepository, request_facts
 from opsdesk_api.modules.approvals.rules import WHO, Covered, above
 from opsdesk_api.modules.identity.context import EngineContext
+from opsdesk_api.modules.notifications.service import Notifier
 from opsdesk_api.modules.tasks.enums import TERMINAL_STATUSES, EventTone, HandoffBy, StepState, TaskStatus
 from opsdesk_api.modules.tasks.models import Task, TaskStep
 from opsdesk_api.modules.tasks.service import TaskService
@@ -42,6 +43,8 @@ class RunService:
         self.task_id = UUID(ref.task_id)
         self.agents = AgentRepository(session)
         self.approvals = ApprovalRepository(session)
+        # Who is told about what the run writes, in the same transaction.
+        self.notifier = Notifier(session, self.company_id)
         self._tasks: TaskService | None = None
 
     # Reading
@@ -331,6 +334,7 @@ class RunService:
                     data={"request": request_facts(approval), "task": {"ref": task.ref, "title": task.title}},
                 )
                 self.tasks.journal.also("task.updated", task.id)
+                await self.notifier.approval_requested(approval, task, agent.name)
         return await self._view(task, agent)
 
     async def escalate(self, at: At) -> View | None:
@@ -361,10 +365,13 @@ class RunService:
                 data={"request": request_facts(request), "before": before.value, "after": request.approver.value},
             )
             self.tasks.journal.also("task.updated", task.id)
+            if request.approver is not before:
+                await self.notifier.approval_escalated(request, task)
         return await self._view(task, agent)
 
-    async def remind(self, at: At) -> View | None:
-        """Nobody has answered the request at this step for a while: say so where people look."""
+    async def remind(self, at: At, *, doing: str | None = None) -> View | None:
+        """Nobody has answered the request at this step for a while: say so where people look, and tell
+        the people who may decide. ``doing`` names this reminder, so each is told once."""
         found = await self._task()
         if found is None:
             return None
@@ -381,6 +388,8 @@ class RunService:
                 agent_id=agent.id,
                 task_id=task.id,
             )
+            hours = max(round((self.tasks.now() - request.requested_at).total_seconds() / 3600), 1)
+            await self.notifier.approval_reminder(request, task, hours, doing=doing)
         return await self._view(task, agent)
 
     async def expire(self, at: At) -> View | None:
@@ -396,6 +405,7 @@ class RunService:
                 approval.status, approval.decided_at = ApprovalStatus.REJECTED, self.tasks.now()
                 approval.comment = reason
                 self.tasks.journal.also("approval.decided", approval.id)
+                await self.notifier.settle(approval_id=approval.id)
             cursor = self._cursor(task)
             if cursor is not None:
                 cursor.state, cursor.detail = StepState.FAILED, f"Rejected: {reason[:1].lower()}{reason[1:]}"
@@ -432,4 +442,5 @@ class RunService:
                 agent_id=agent.id,
                 task_id=task.id,
             )
+            await self.notifier.task_failed(task, agent.name, at.text)
         return await self._view(task, agent)

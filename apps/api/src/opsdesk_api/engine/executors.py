@@ -1,9 +1,9 @@
 """What doing a step means, by kind of step.
 
 An action, a message and a condition are done by the agent's AI model (``runtime.agent``). Where no provider
-is set up for the company, each says under its name that it was not run, and why. Notifications need
-delivery (Phase 16) and loops need lists that only tools give (Phases 12 and 13): they say "Not run" too,
-and the run goes on.
+is set up for the company, each says under its name that it was not run, and why. A notification step tells
+the people it names, in Opsdesk and by email (``tell_people``). Loops need lists that only tools give: they
+say "Not run", and the run goes on.
 
 Delays, approvals and the trigger are not here: the workflow handles them itself.
 """
@@ -14,9 +14,14 @@ from typing import Protocol
 from uuid import UUID
 
 from opsdesk_api.core.db import Database
+from opsdesk_api.core.ids import uuid7
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.agents.repository import AgentRepository
 from opsdesk_api.modules.approvals.rules import Covered
+from opsdesk_api.modules.notifications.enums import NotificationKind
+from opsdesk_api.modules.notifications.routing import Person, named
+from opsdesk_api.modules.notifications.service import Note, Notifier, sentence
+from opsdesk_api.modules.tasks.enums import StepState
 from opsdesk_api.modules.tasks.models import Task
 
 from .messages import Outcome
@@ -90,13 +95,62 @@ async def hand_over(job: Job) -> Outcome:
     return Outcome(hand_to=str(to.id), hand_note=job.node.config.get("note") or None)
 
 
-def executors_with(doer: Doer) -> dict[str, Executor]:
+def called(people: list[Person]) -> str:
+    """The people by name, as a step's line says them: the first three, and how many more."""
+    names = [person.name for person in people[:3]]
+    if len(people) > 3:
+        names.append(f"{len(people) - 3} more")
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def tell_people(*, mail_ready: bool) -> Executor:
+    """A notification step: the people the step names are told where the task stands, in Opsdesk, and by
+    email when the step says so. ``mail_ready``: whether this server can send email at all.
+
+    Whom "Notify" means is ``notifications.routing.named``. Done again after a crash, the step tells nobody
+    twice: the doing's name is the notification's key.
+    """
+
+    async def run(job: Job) -> Outcome:
+        via = job.node.config.get("via", "").strip().casefold()
+        if via == "whatsapp":
+            return Outcome(detail=f"{NOT_RUN}: Opsdesk cannot send WhatsApp messages yet")
+        by_email = via == "email" and mail_ready
+        task = job.task
+        said = (
+            job.node.description.strip()
+            or task.output
+            or next((step.detail for step in reversed(task.steps) if step.state is StepState.DONE and step.detail), "")
+        )
+        note = Note(
+            NotificationKind.STEP,
+            f"{job.agent.name}: {job.node.label}",
+            f"{task.ref} “{task.title}”. {sentence(said)}".strip(),
+            task_id=task.id,
+            key=f"step:{job.run or uuid7()}",
+        )
+        async with job.db.acting_for(task.company_id) as session:
+            notifier = Notifier(session, task.company_id)
+            people = named(job.node.config.get("to", ""), await notifier.people(), task.created_by_id)
+            if not people:
+                return Outcome(detail="Nobody was told: no person started this task")
+            await notifier.tell(note, people, email=by_email)
+        if via == "email" and not mail_ready:
+            return Outcome(
+                detail=f"Told {called(people)} in Opsdesk. No email was sent: email is not set up on this server"
+            )
+        return Outcome(detail=f"Told {called(people)} in Opsdesk{' and by email' if by_email else ''}")
+
+    return run
+
+
+def executors_with(doer: Doer, *, mail_ready: bool = False) -> dict[str, Executor]:
     return {
         ACTION: doer.act,
         STEP: doer.act,
         MESSAGE: doer.write,
         CONDITION: doer.judge,
-        NOTIFICATION: not_yet(f"{NOT_RUN}: notifications cannot be sent yet"),
+        NOTIFICATION: tell_people(mail_ready=mail_ready),
         LOOP: not_yet(f"{NOT_RUN}: lists cannot be read yet, so nothing was repeated"),
         HANDOFF: hand_over,
     }

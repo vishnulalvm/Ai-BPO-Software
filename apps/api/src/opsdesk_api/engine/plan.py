@@ -183,7 +183,7 @@ def standard_graph(description: str) -> dict[str, Any]:
             node("start", TRIGGER, "Started by hand", 0, source="Started by hand", detail=""),
             node("work", ACTION, "Do the work", 320, tool="", instruction=description),
             node("save", ACTION, "Save the result", 640, tool="", instruction=""),
-            node("report", NOTIFICATION, "Report back", 960, to="Operations manager", via="In-app"),
+            node("report", NOTIFICATION, "Report back", 960, to="Whoever started the task", via="In-app"),
         ],
         "edges": [edge("start", "work"), edge("work", "save"), edge("save", "report")],
     }

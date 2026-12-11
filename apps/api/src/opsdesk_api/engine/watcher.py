@@ -48,6 +48,7 @@ from opsdesk_api.modules.integrations.gmail import Mail
 from opsdesk_api.modules.integrations.models import TriggerItem, TriggerState
 from opsdesk_api.modules.integrations.service import ConnectionBusyError, NotConnectedError
 from opsdesk_api.modules.integrations.sheets import NotASheetError, Tab, a1, book_id, tab_in
+from opsdesk_api.modules.notifications.service import Notifier
 from opsdesk_api.modules.tasks.enums import EventTone
 from opsdesk_api.modules.tasks.service import NewTask
 from opsdesk_api.runtime.connectors import Hands
@@ -280,6 +281,13 @@ class Watcher:
                     entity_id=watch.integration_id,
                     outcome=EventTone.WARNING,
                     agent_id=watch.agent_id,
+                )
+                await Notifier(session, company_id).integration_attention(
+                    watch.integration_id,
+                    f"{watch.agent} cannot watch {WATCHED[watch.source]}",
+                    problem,
+                    day=utcnow().date(),
+                    about=str(watch.agent_id),
                 )
             state.problem = problem
 

@@ -36,6 +36,7 @@ from opsdesk_api.modules.activity.service import Journal
 from opsdesk_api.modules.identity.context import CompanyContext, EngineContext
 from opsdesk_api.modules.identity.permissions import Permission, can
 from opsdesk_api.modules.identity.repository import UserRepository
+from opsdesk_api.modules.notifications.service import Notifier
 from opsdesk_api.modules.tasks.enums import EventTone
 
 from .connectors import BY_COMPUTER, CONNECTORS, PROVIDER_NAMES, Connector, account_of, provider_of, setup_problem
@@ -369,6 +370,9 @@ class Connections:
                 topic="integration.attention",
                 entity_id=integration.id,
                 outcome=EventTone.WARNING,
+            )
+            await Notifier(session, company_id).integration_attention(
+                integration.id, f"{integration.name} needs attention", note, day=utcnow().date()
             )
 
 

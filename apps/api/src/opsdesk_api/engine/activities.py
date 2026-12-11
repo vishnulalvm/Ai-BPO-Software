@@ -91,8 +91,10 @@ class Activities:
 
     @activity.defn(name="remind")
     async def remind(self, at: At) -> View | None:
+        # The reminder's name: tried again after a crash, it reminds nobody twice.
+        doing = activity.info() if activity.in_activity() else None
         async with self._run(at.ref) as run:
-            return await run.remind(at)
+            return await run.remind(at, doing=f"{doing.workflow_run_id}:{doing.activity_id}" if doing else None)
 
     @activity.defn(name="escalate")
     async def escalate(self, at: At) -> View | None:

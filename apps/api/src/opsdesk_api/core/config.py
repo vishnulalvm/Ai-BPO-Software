@@ -168,6 +168,40 @@ class Settings(BaseSettings):
         default=30, gt=0, description="How long one call to a connected system may take."
     )
 
+    # Email that Opsdesk sends itself: notifications and the day's summary. Plain SMTP, so any provider
+    # works (Amazon SES, Resend, a local test inbox). Without a host nothing is sent and people are told in
+    # Opsdesk only. Only the worker sends.
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_security: Literal["starttls", "tls", "none"] = Field(
+        default="starttls",
+        description="starttls (port 587), tls (port 465), or none for a test inbox on this machine. "
+        "none is refused in staging and production.",
+    )
+    smtp_timeout_seconds: float = Field(default=20, gt=0, description="How long sending one email may take.")
+    mail_from: str | None = Field(
+        default=None,
+        description='Who Opsdesk\'s email is from, for example "Opsdesk <notifications@example.com>". The '
+        "address must be on a domain the mail provider has verified. Required with OPSDESK_SMTP_HOST.",
+    )
+    notify_send_seconds: float = Field(
+        default=10, gt=0, description="How often the worker sends the emails that are due."
+    )
+    notify_email_gap_seconds: float = Field(
+        default=300,
+        ge=0,
+        description="The least time between two emails to one person. What happens meanwhile goes into the "
+        "next one together, so a burst of failed tasks is one email and not fifty.",
+    )
+    digest_hour: int = Field(
+        default=18, ge=0, le=23, description="The hour, where the company is, from which its day's summary is sent."
+    )
+    digest_check_seconds: float = Field(
+        default=300, gt=0, description="How often the worker looks whether a company's summary is due."
+    )
+
     # Sign-in (Clerk, or any OIDC provider that signs RS256 tokens and publishes a JWKS).
     auth_issuer: str | None = Field(
         default=None, description="The token issuer. For Clerk: the Frontend API URL, e.g. https://x.clerk.accounts.dev"
@@ -198,6 +232,11 @@ class Settings(BaseSettings):
     def web_url(self) -> str:
         """Where people open Opsdesk, without a slash at the end."""
         return self.app_url.rstrip("/")
+
+    @property
+    def mail_ready(self) -> bool:
+        """Whether this server can send email at all."""
+        return bool(self.smtp_host and self.mail_from)
 
     @property
     def docs_enabled(self) -> bool:
@@ -258,6 +297,14 @@ class Settings(BaseSettings):
             raise ValueError("OPSDESK_CLAMAV_ADDRESS must be host:port, for example localhost:3310")
         if self.integration_base_urls and self.env in ("staging", "production"):
             raise ValueError("OPSDESK_INTEGRATION_BASE_URLS is for tests: it must be empty in staging and production")
+        if bool(self.smtp_host) != bool(self.mail_from):
+            raise ValueError("OPSDESK_SMTP_HOST and OPSDESK_MAIL_FROM go together: set both or neither")
+        if self.mail_from and "@" not in self.mail_from:
+            raise ValueError(
+                'OPSDESK_MAIL_FROM must hold an address, for example "Opsdesk <notifications@example.com>"'
+            )
+        if self.smtp_host and self.smtp_security == "none" and self.env in ("staging", "production"):
+            raise ValueError("OPSDESK_SMTP_SECURITY=none sends email unencrypted: use starttls or tls")
         if bool(self.google_client_id) != bool(self.google_client_secret):
             raise ValueError(
                 "OPSDESK_GOOGLE_CLIENT_ID and OPSDESK_GOOGLE_CLIENT_SECRET go together: set both or neither"

@@ -29,6 +29,8 @@ from opsdesk_api.modules.companies.repository import CompanyRepository
 from opsdesk_api.modules.files.models import Attachment, File
 from opsdesk_api.modules.files.service import attach, claim_files, drop_if_unattached
 from opsdesk_api.modules.identity.context import Acting, CompanyContext
+from opsdesk_api.modules.notifications.enums import NotificationKind
+from opsdesk_api.modules.notifications.service import Notifier
 
 from .enums import TERMINAL_STATUSES, EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
 from .models import Schedule, Task, TaskEvent, TaskHandoff, TaskStep
@@ -219,6 +221,7 @@ class TaskService:
             agent_id=agent.id,
             workflow_id=workflow.id if workflow else None,
             schedule_id=new.schedule_id,
+            created_by_id=self.journal.actor_id,
             title=new.title,
             description=new.description or "Added from the workspace.",
             category=new.category,
@@ -349,8 +352,13 @@ class TaskService:
             agent_id=task.agent_id,
             task_id=task.id,
         )
+        notifier = Notifier(self.session, self.company_id)
         for approval in approvals:
             self.journal.also("approval.decided", approval.id)
+            await notifier.settle(approval_id=approval.id)
+        if command in (Command.RETRY, Command.CANCEL) and was is TaskStatus.FAILED:
+            # Someone took care of the failure: the others need not read about it any more.
+            await notifier.settle(task_id=task.id, kinds=[NotificationKind.TASK_FAILED])
         return TaskChange(await self.tasks.reload(task), approvals)
 
     async def set_priority(self, task_id: UUID, priority: Priority) -> Task:

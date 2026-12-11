@@ -48,6 +48,7 @@ async def test_settings_carry_labels_rules_and_limits(demo: Member) -> None:
         "failures": True,
         "dailyDigest": True,
         "integrationAlerts": False,
+        "usage": True,
     }
     assert settings["enabledProviders"] == {"claude": True, "openai": True, "gemini": False}
     assert settings["monthlyActionLimit"] == 10000

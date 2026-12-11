@@ -1,7 +1,10 @@
 import logging
 
 import pytest
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
+
+from opsdesk_api.core.config import Settings
+from opsdesk_api.main import create_app
 
 LIVE = "/api/v1/health/live"
 
@@ -46,4 +49,36 @@ async def test_cors_preflight_from_the_web_app(client: AsyncClient) -> None:
 
 async def test_cors_rejects_unknown_origin(client: AsyncClient) -> None:
     response = await client.get(LIVE, headers={"Origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in response.headers
+
+
+@pytest.mark.parametrize("origin", ["tauri://localhost", "http://tauri.localhost"])
+async def test_cors_lets_the_desktop_app_in_when_its_address_is_listed(settings: Settings, origin: str) -> None:
+    """The desktop app's pages come from the app itself: "tauri://localhost" on macOS, "http://tauri.localhost"
+    on Windows. Its requests carry the token and the company in headers, so they are asked for first."""
+    listed = settings.model_copy(update={"cors_origins": [*settings.cors_origins, origin]})
+    app = create_app(listed)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as desktop:
+            asked = await desktop.options(
+                "/api/v1/me",
+                headers={
+                    "Origin": origin,
+                    "Access-Control-Request-Method": "GET",
+                    "Access-Control-Request-Headers": "authorization,x-company-id,idempotency-key,last-event-id",
+                },
+            )
+            answered = await desktop.get(LIVE, headers={"Origin": origin})
+    finally:
+        await app.state.replies.close()
+        await app.state.db.dispose()
+
+    assert asked.status_code == 200
+    assert asked.headers["access-control-allow-origin"] == origin
+    assert "last-event-id" in asked.headers["access-control-allow-headers"]
+    assert answered.headers["access-control-allow-origin"] == origin
+
+
+async def test_cors_keeps_the_desktop_app_out_when_its_address_is_not_listed(client: AsyncClient) -> None:
+    response = await client.get(LIVE, headers={"Origin": "tauri://localhost"})
     assert "access-control-allow-origin" not in response.headers

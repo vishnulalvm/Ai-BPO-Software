@@ -10,6 +10,7 @@ import {
   TEMPORAL_PORT,
   WEB_PORT,
   apiEnv,
+  webEnv,
   workerEnv,
 } from "./e2e/env";
 
@@ -104,7 +105,7 @@ export default defineConfig({
     {
       // Test the production build, not the dev server.
       command: `pnpm build && pnpm preview --port ${WEB_PORT} --strictPort`,
-      env: { OPSDESK_API_URL: API_URL },
+      env: webEnv,
       url: `http://localhost:${WEB_PORT}`,
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,

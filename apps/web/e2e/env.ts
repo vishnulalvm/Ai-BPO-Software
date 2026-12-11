@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const WEB_PORT = 4173;
 // Not 8000: a developer's own `just api` keeps running, on its own database.
@@ -79,3 +81,28 @@ export const workerEnv = {
   OPSDESK_NOTIFY_SEND_SECONDS: "1",
   OPSDESK_NOTIFY_EMAIL_GAP_SECONDS: "1",
 };
+
+/**
+ * `just e2e-desktop`: the web app as the desktop app (`apps/desktop`) builds it. Its pages do not come from
+ * the API's site, so the build names the API (`VITE_API_URL`) and every request crosses to another site,
+ * and the pages are served under the app's own content security policy. The same tests then show that
+ * nothing in the web app needs more than that policy allows. The window itself (tray, notifications,
+ * links) is not in these tests: it needs the built app.
+ */
+export const DESKTOP_BUILD = Boolean(process.env.OPSDESK_E2E_DESKTOP);
+
+/** The policy in `apps/desktop/src-tauri/tauri.conf.json`, with the API added as `scripts/configure.mjs` does. */
+export function desktopPolicy(): string {
+  const file = fileURLToPath(new URL("../../desktop/src-tauri/tauri.conf.json", import.meta.url));
+  const config = JSON.parse(readFileSync(file, "utf8")) as { app: { security: { csp: Record<string, string> } } };
+  const policy = { ...config.app.security.csp };
+  policy["connect-src"] = `${policy["connect-src"]} ${API_URL}`;
+  return Object.entries(policy)
+    .map(([directive, sources]) => `${directive} ${sources}`)
+    .join("; ");
+}
+
+/** What the web app's build and its server are given. */
+export const webEnv: Record<string, string> = DESKTOP_BUILD
+  ? { OPSDESK_API_URL: API_URL, VITE_API_URL: API_URL, OPSDESK_PREVIEW_CSP: desktopPolicy() }
+  : { OPSDESK_API_URL: API_URL };

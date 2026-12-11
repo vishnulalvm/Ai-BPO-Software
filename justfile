@@ -95,6 +95,14 @@ evals *args:
 e2e:
     pnpm --filter @opsdesk/web e2e
 
+# The same tests against the web app as the desktop app builds it: the API on another site, under the app's content security policy
+e2e-desktop:
+    OPSDESK_E2E_DESKTOP=1 pnpm --filter @opsdesk/web e2e
+
+# Open the desktop app on the web app's dev server. Needs Rust (rustup), which this repository does not ask for otherwise, and `just api`
+desktop:
+    pnpm --filter @opsdesk/desktop app
+
 # Build every package
 build:
     pnpm build

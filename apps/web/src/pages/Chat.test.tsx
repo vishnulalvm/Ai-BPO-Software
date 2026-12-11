@@ -143,6 +143,14 @@ describe("an agent's answer", () => {
   });
 });
 
+/** The button that says who a message is for, and opens the list to choose. */
+const picker = () => screen.getAllByRole("button").find((button) => button.getAttribute("aria-haspopup") === "listbox")!;
+/** An agent in the open list. */
+const agentOption = (name: string) =>
+  within(screen.getByRole("listbox", { name: "Agents" })).getByRole("option", { name: new RegExp(name) });
+/** The team designer in the open list. */
+const designerChoice = () => screen.getByRole("button", { name: /Proposes new agents/ });
+
 describe("the team designer", () => {
   const start = () => {
     mockApi({});
@@ -163,13 +171,14 @@ describe("the team designer", () => {
       "GET /chats/chat-2": { body: { ...sent.chat, messages: sent.messages } },
     });
     renderWithQueries(<ChatPage />);
-    const pick = screen.getByRole("group", { name: "Send to" });
-
-    await user.click(within(pick).getByRole("button", { name: AGENT.name }));
-    await user.click(within(pick).getByRole("button", { name: "Team designer" }));
+    await user.click(picker());
+    await user.click(within(agentOption(AGENT.name)).getByRole("button"));
+    await user.click(designerChoice());
 
     // Choosing the designer lets the agent go.
-    expect(within(pick).getByRole("button", { name: AGENT.name })).toHaveAttribute("aria-pressed", "false");
+    expect(agentOption(AGENT.name)).toHaveAttribute("aria-selected", "false");
+    expect(designerChoice()).toHaveAttribute("aria-pressed", "true");
+    expect(picker()).toHaveTextContent("Team designer");
     expect(screen.getByText("The team designer proposes agents. Nothing is created until you approve it.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Help me set up agents for my company." })).toBeInTheDocument();
     await user.type(screen.getByRole("textbox", { name: "Message to the team designer" }), "We sell packaging.");
@@ -189,22 +198,24 @@ describe("the team designer", () => {
   it("lets the designer go when an agent is chosen", async () => {
     const user = userEvent.setup();
     start();
-    const pick = screen.getByRole("group", { name: "Send to" });
+    await user.click(picker());
+    await user.click(designerChoice());
+    await user.click(within(agentOption(AGENT.name)).getByRole("button"));
 
-    await user.click(within(pick).getByRole("button", { name: "Team designer" }));
-    await user.click(within(pick).getByRole("button", { name: AGENT.name }));
-
-    expect(within(pick).getByRole("button", { name: "Team designer" })).toHaveAttribute("aria-pressed", "false");
+    expect(designerChoice()).toHaveAttribute("aria-pressed", "false");
+    expect(picker()).toHaveTextContent(AGENT.name);
     expect(screen.getByRole("textbox", { name: "Message to your agents" })).toBeInTheDocument();
   });
 
-  it("is not offered to someone who may not add agents", () => {
+  it("is not offered to someone who may not add agents", async () => {
+    const user = userEvent.setup();
     const own = signInAs("operator");
     state().hydrate(own.company.id, toWorkspace(replies(), ASHA, own));
     start();
+    await user.click(picker());
 
-    expect(screen.getByRole("button", { name: AGENT.name })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Team designer" })).not.toBeInTheDocument();
+    expect(agentOption(AGENT.name)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Proposes new agents/ })).not.toBeInTheDocument();
   });
 
   it("is who an owner starts with when the company has no agent", () => {
@@ -231,6 +242,69 @@ describe("the team designer", () => {
     expect(screen.getByRole("link", { name: /Review the proposed team/ })).toHaveAttribute("href", "#/agents/team?plan=plan-1");
     // A follow-up in this chat goes to the designer again.
     expect(await screen.findByRole("textbox", { name: "Message to the team designer" })).toBeInTheDocument();
+  });
+});
+
+describe("a new chat", () => {
+  it("shows the send button once there is something to send, and keeps the welcome", async () => {
+    const user = userEvent.setup();
+    mockApi({});
+    renderWithQueries(<ChatPage />);
+    await user.click(picker());
+
+    // Each agent in the list says in a line what it is for.
+    expect(agentOption(AGENT.name)).toHaveTextContent(AGENT.description.split(".")[0]!);
+    await user.click(within(agentOption(AGENT.name)).getByRole("button"));
+    // The agent is named once, in the picker.
+    expect(picker()).toHaveTextContent(AGENT.name);
+    expect(screen.getByRole("heading", { name: "What should your agents work on?" })).toBeInTheDocument();
+    // Nothing to send yet, so there is no send button.
+    expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
+
+    await user.type(screen.getByRole("textbox", { name: "Message to your agents" }), "Is the rent paid?");
+
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+    // The welcome and the suggestions stay while the person writes.
+    expect(screen.getByRole("heading", { name: "What should your agents work on?" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Suggestions" })).toBeInTheDocument();
+
+    // Emptied again, there is nothing to send.
+    await user.clear(screen.getByRole("textbox", { name: "Message to your agents" }));
+    expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
+  });
+});
+
+describe("a message's actions", () => {
+  it("copies an answer's words", async () => {
+    const user = userEvent.setup();
+    await open({ text: "The rent is paid." });
+
+    const answerBox = screen.getByText("The rent is paid.").closest(".group\\/message") as HTMLElement;
+    await user.click(within(answerBox).getByRole("button", { name: "Copy message" }));
+
+    expect(await navigator.clipboard.readText()).toBe("The rent is paid.");
+    expect(within(answerBox).getByRole("button", { name: "Copied" })).toBeInTheDocument();
+  });
+
+  it("puts a sent message back in the box to change and send again", async () => {
+    const user = userEvent.setup();
+    await open({ text: "Yes." });
+
+    await user.click(screen.getByRole("button", { name: "Edit message" }));
+
+    const box = screen.getByRole("textbox", { name: "Message to your agents" });
+    expect(box).toHaveValue("Is the rent paid?");
+    await waitFor(() => expect(box).toHaveFocus());
+    // It goes to the agent the message went to.
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+  });
+
+  it("is stopped from the send button while an answer is written, not from under the answer", async () => {
+    await open({ state: "writing" });
+
+    const stop = screen.getByRole("button", { name: `Stop ${AGENT.name}'s answer` });
+    expect(stop.closest(".group\\/message")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
   });
 });
 

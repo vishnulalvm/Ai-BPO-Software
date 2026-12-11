@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Browser, type Page } from "@playwright/test";
 import { API_URL } from "./env";
 import { attach, invoice } from "./files";
+import { chooseAgent } from "./agents";
 
 /** How long a run of a few steps may take: the worker gives each working step a second (see `workerEnv`). */
 const RUN = { timeout: 20_000 };
@@ -174,7 +175,7 @@ test("work asked for in chat becomes a task: the agent says so, and the board in
   const mine = await (await browser.newContext()).newPage();
   await mine.goto("/#/chat");
 
-  await mine.getByRole("group", { name: "Send to" }).getByRole("button", { name: "Sales Operations Agent" }).click();
+  await chooseAgent(mine, "Sales Operations Agent");
   await mine.getByLabel("Message to your agents").fill(text);
   await mine.getByRole("button", { name: "Send", exact: true }).click();
 
@@ -197,7 +198,7 @@ test("an invoice sent in chat becomes a task with the file, and the task shows w
   const sent = invoice(Date.now());
   const text = `Please post this invoice ${sent.number}`;
   await page.goto("/#/chat");
-  await page.getByRole("group", { name: "Send to" }).getByRole("button", { name: "Sales Operations Agent" }).click();
+  await chooseAgent(page, "Sales Operations Agent");
 
   await attach(page.locator('input[type="file"]'), sent.file);
   await page.getByLabel("Message to your agents").fill(text);

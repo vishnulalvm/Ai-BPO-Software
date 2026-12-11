@@ -74,6 +74,7 @@
   --animate-rise-in: rise-in 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   --animate-shimmer: shimmer 1.6s linear infinite;
   --animate-breathe: breathe 2.4s ease-in-out infinite;
+  --animate-bell: bell 600ms ease-in-out;
 
   @keyframes drawer-in {
     from {
@@ -121,6 +122,22 @@
       transform: translateX(250%);
     }
   }
+  @keyframes bell {
+    0%,
+    100% {
+      transform: rotate(0);
+    }
+    20% {
+      transform: rotate(14deg);
+    }
+    45% {
+      transform: rotate(-10deg);
+    }
+    70% {
+      transform: rotate(5deg);
+    }
+  }
+
   @keyframes breathe {
     0%,
     100% {
@@ -313,4 +330,179 @@ button {
 }
 .board-scroll::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+/* A light that passes over a line of text: an agent's status words while it works. */
+.text-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--color-ink-2) 0%,
+    var(--color-ink-2) 40%,
+    var(--color-ink-3) 50%,
+    var(--color-ink-2) 60%,
+    var(--color-ink-2) 100%
+  );
+  background-size: 250% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: text-shimmer 2.2s linear infinite;
+}
+@keyframes text-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -150% 0;
+  }
+}
+
+/*
+ * Icons that move when the control they sit in is pointed at or reached by keyboard. Each motion says what the
+ * control does (a pencil writes, an arrow goes, a check is drawn). Reduced motion is honoured above, for all of them.
+ */
+:where(a, button, label, [role="button"], [role="option"] > button):is(:hover, :focus-visible),
+.icon-host:is(:hover, :focus-within) {
+  & .icon-wiggle {
+    animation: icon-wiggle 520ms ease-in-out;
+  }
+  & .icon-lift {
+    animation: icon-lift 460ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  & .icon-go {
+    animation: icon-go 460ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  & .icon-drop {
+    animation: icon-drop 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  & .icon-turn {
+    animation: icon-turn 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  & .icon-spin {
+    animation: icon-spin 620ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  & .icon-flip {
+    animation: icon-flip 640ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  & .icon-shake {
+    animation: icon-shake 420ms ease-in-out;
+  }
+  & .icon-pop {
+    animation: icon-pop 380ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  & .icon-tilt {
+    animation: icon-tilt 560ms ease-in-out;
+  }
+  & .icon-draw :is(path, line, polyline, circle, rect) {
+    stroke-dasharray: 64;
+    animation: icon-draw 640ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+}
+@keyframes icon-wiggle {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  25% {
+    transform: rotate(-14deg);
+  }
+  55% {
+    transform: rotate(10deg);
+  }
+  80% {
+    transform: rotate(-4deg);
+  }
+}
+@keyframes icon-lift {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  45% {
+    transform: translateY(-3px);
+  }
+}
+@keyframes icon-go {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  45% {
+    transform: translateX(3px);
+  }
+}
+@keyframes icon-drop {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  45% {
+    transform: translateY(2px);
+  }
+}
+@keyframes icon-turn {
+  from {
+    transform: rotate(0);
+  }
+  to {
+    transform: rotate(90deg);
+  }
+}
+@keyframes icon-spin {
+  from {
+    transform: rotate(0);
+  }
+  to {
+    transform: rotate(-360deg);
+  }
+}
+@keyframes icon-flip {
+  from {
+    transform: rotate(0);
+  }
+  to {
+    transform: rotate(180deg);
+  }
+}
+@keyframes icon-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20%,
+  60% {
+    transform: translateX(-1.5px);
+  }
+  40%,
+  80% {
+    transform: translateX(1.5px);
+  }
+}
+@keyframes icon-pop {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.18);
+  }
+}
+@keyframes icon-tilt {
+  0%,
+  100% {
+    transform: rotate(0) translateY(0);
+  }
+  30% {
+    transform: rotate(-10deg) translateY(-1px);
+  }
+  65% {
+    transform: rotate(6deg);
+  }
+}
+@keyframes icon-draw {
+  from {
+    stroke-dashoffset: 64;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
 }

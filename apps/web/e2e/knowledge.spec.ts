@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { chooseAgent } from "./agents";
 
 /**
  * The company's knowledge: a note a person writes reaches the agents, and a note an agent suggests reaches
@@ -10,7 +11,7 @@ import { expect, test, type Page } from "@playwright/test";
 /** Starts a chat with the first agent in the list. */
 async function ask(page: Page, text: string) {
   await page.goto("/#/chat");
-  await page.getByRole("group", { name: "Send to" }).getByRole("button").first().click();
+  await chooseAgent(page);
   await page.getByLabel("Message to your agents").fill(text);
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page).toHaveURL(/#\/chat\/.+/);

@@ -96,7 +96,7 @@ describe("sending a chat message", () => {
     renderWithQueries(<ChatPage chatId="chat-1" />);
     await screen.findByText("I made a task for it.");
     // The follow-up goes to the agent of the last message.
-    expect(screen.getByRole("button", { name: `Remove ${AGENT.name}` })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: AGENT.name, expanded: false })).toHaveAttribute("aria-haspopup", "listbox");
 
     const box = screen.getByLabelText("Message to your agents");
     await user.type(box, "Pay the rent{Enter}");

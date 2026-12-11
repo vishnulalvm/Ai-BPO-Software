@@ -1,12 +1,17 @@
 import {
   ArrowRight,
+  Building2,
+  CircleCheck,
+  Hourglass,
+  Receipt,
+  Repeat,
   ArrowUp,
   Bot,
   Check,
+  Copy,
   Sparkles,
   ChevronDown,
   PanelLeft,
-  Paperclip,
   Pencil,
   Plus,
   RotateCcw,
@@ -16,15 +21,14 @@ import {
   Trash2,
   TriangleAlert,
   Upload,
-  X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
-import { AGENT_ICONS, AgentMark, StatusBadge } from "../components/Badges";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
+import { AgentMark, StatusBadge } from "../components/Badges";
 import { Markdown } from "../components/Markdown";
 import { HUES, taskRef } from "../lib/selectors";
 import { Button, IconButton } from "../components/ui/Button";
 import { useDismiss } from "../components/ui/Menu";
-import { clock, cn, relative } from "../lib/format";
+import { clock, cn } from "../lib/format";
 import { href, navigate, teamPlanPath } from "../lib/route";
 import { useChatMessages, useTask } from "../api/details";
 import { FileCards, UploadTray } from "../components/Files";
@@ -84,7 +88,7 @@ function ChatSidebar({ activeId, onNavigate, onClose }: { activeId?: string; onN
       <div className="flex h-14 shrink-0 items-center justify-between px-3">
         <span className="ps-1 text-heading">Chats</span>
         <IconButton label="Hide chat list" size="sm" onClick={onClose}>
-          <PanelLeft className="size-4" />
+          <PanelLeft className="icon-draw size-4" />
         </IconButton>
       </div>
       <div className="px-2">
@@ -92,50 +96,52 @@ function ChatSidebar({ activeId, onNavigate, onClose }: { activeId?: string; onN
           href={href("/chat")}
           onClick={onNavigate}
           className={cn(
-            "flex h-10 items-center gap-2.5 rounded-lg px-2.5 text-label transition-colors",
-            !activeId ? "bg-surface text-ink shadow-card" : "text-ink hover:bg-surface/70",
+            "group flex h-10 items-center gap-2.5 rounded-xl px-2.5 text-label transition-[background-color,box-shadow,transform] duration-200 active:scale-[0.98]",
+            !activeId ? "bg-surface text-ink shadow-card" : "text-ink hover:bg-surface hover:shadow-card",
           )}
         >
-          <SquarePen className="size-4" />
+          <span className="flex size-6 items-center justify-center rounded-lg bg-accent-soft text-accent transition-transform duration-300 group-hover:scale-110">
+            <SquarePen className="icon-wiggle size-3.5" />
+          </span>
           New chat
         </a>
       </div>
 
-      <p className="mt-5 px-4 pb-1.5 text-caption text-ink-2">Recents</p>
-      <ul className="quiet-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <p className="mt-6 px-4 pb-2 text-caption font-medium text-ink-3">Recents</p>
+      <ul className="quiet-scroll min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
         {chats.length === 0 && <li className="px-2.5 py-2 text-caption text-ink-3">Your chats with agents show up here.</li>}
-        {chats.map((chat) =>
+        {chats.map((chat, i) =>
           chat.id === renaming ? (
             <li key={chat.id}>
               <RenameChat chat={chat} onDone={() => setRenaming(null)} />
             </li>
           ) : (
-            <li key={chat.id} className="group relative">
+            <li key={chat.id} className="group relative animate-rise-in" style={{ animationDelay: `${Math.min(i, 12) * 25}ms` }}>
               <a
                 href={href(`/chat/${chat.id}`)}
                 onClick={onNavigate}
                 aria-current={chat.id === activeId ? "page" : undefined}
                 className={cn(
-                  "flex h-9 items-center rounded-lg ps-2.5 pe-16 text-label font-normal transition-colors",
-                  chat.id === activeId ? "bg-surface text-ink shadow-card" : "text-ink-2 hover:bg-surface/70 hover:text-ink",
+                  "relative flex h-9 items-center rounded-xl ps-3 pe-3 text-label font-normal transition-[background-color,color,padding] duration-200 group-focus-within:pe-17 group-hover:pe-17 max-lg:pe-17",
+                  chat.id === activeId ? "bg-accent-soft font-medium text-accent" : "text-ink-2 hover:bg-surface hover:text-ink",
                 )}
-                title={chat.title}
               >
                 <span className="truncate">{chat.title}</span>
               </a>
-              <span className="absolute end-1 top-1 flex opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 max-lg:opacity-100">
-                <IconButton label={`Rename chat ${chat.title}`} size="sm" onClick={() => setRenaming(chat.id)}>
-                  <Pencil className="size-3.5" />
+              <span className="absolute end-1 top-1 flex translate-x-1 opacity-0 transition-[opacity,transform] duration-200 group-focus-within:translate-x-0 group-focus-within:opacity-100 group-hover:translate-x-0 group-hover:opacity-100 max-lg:translate-x-0 max-lg:opacity-100">
+                <IconButton label={`Rename chat ${chat.title}`} size="sm" className="rounded-lg" onClick={() => setRenaming(chat.id)}>
+                  <Pencil className="icon-wiggle size-3.5" />
                 </IconButton>
                 <IconButton
                   label={`Delete chat ${chat.title}`}
                   size="sm"
+                  className="rounded-lg hover:bg-bad-soft hover:text-bad"
                   onClick={() => {
                     void deleteChat(chat.id);
                     if (chat.id === activeId) navigate("/chat");
                   }}
                 >
-                  <Trash2 className="size-3.5" />
+                  <Trash2 className="icon-shake size-3.5" />
                 </IconButton>
               </span>
             </li>
@@ -165,6 +171,24 @@ function DesignerMark({ size = "md" }: { size?: "sm" | "md" }) {
   );
 }
 
+/** One line about an agent, for the picker: the first sentence of its description. */
+function aboutAgent(agent: Agent) {
+  const text = agent.description.trim();
+  const end = text.search(/[.!?](\s|$)/);
+  return end > 0 ? text.slice(0, end + 1) : text;
+}
+
+type Mode = "each" | "relay";
+
+const MODES = [
+  { value: "each", label: "Each answers", title: "Every agent answers for itself, and takes on its own task" },
+  {
+    value: "relay",
+    label: "One after another",
+    title: "The first agent answers. A task it creates is passed on in the order you picked the agents",
+  },
+] as const;
+
 function AgentPicker({
   agents,
   selected,
@@ -174,6 +198,9 @@ function AgentPicker({
   setOpen,
   designer,
   onDesigner,
+  mode,
+  onMode,
+  below = false,
 }: {
   agents: Agent[];
   selected: string[];
@@ -185,76 +212,89 @@ function AgentPicker({
   designer: boolean;
   /** Left out for people who may not add agents: they are not offered the designer. */
   onDesigner?: () => void;
+  /** How several agents share the work. */
+  mode: Mode;
+  onMode: (mode: Mode) => void;
+  /** Open the list under the button: where the composer is high on the page, with room below it. */
+  below?: boolean;
 }) {
   const ref = useDismiss(open, () => setOpen(false));
   const all = agents.length > 0 && selected.length === agents.length;
-  const label = designer
-    ? DESIGNER
-    : selected.length === 0
-      ? "Choose agents"
-      : selected.length === 1
-        ? (agents.find((a) => a.id === selected[0])?.name ?? "1 agent")
-        : `${selected.length} agents`;
+  const chosen = selected.map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => Boolean(a));
+  // The picker is the one place that says who the message is for, so it names them.
+  const [first] = chosen;
+  const label = designer ? DESIGNER : !first ? "Choose agents" : chosen.length === 1 ? first.name : `${first.name} +${chosen.length - 1}`;
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative flex h-10 min-w-0 shrink items-center">
       <button
         type="button"
         aria-expanded={open}
         aria-haspopup="listbox"
+        title={chosen.length > 1 ? chosen.map((a) => a.name).join(", ") : undefined}
         onClick={() => setOpen(!open)}
         className={cn(
-          "flex h-9 items-center gap-1.5 rounded-lg border px-3 text-label transition-colors",
-          selected.length || designer
-            ? "border-accent/30 bg-accent-soft text-accent"
-            : "border-line-2 text-ink-2 hover:bg-paper hover:text-ink",
+          "flex h-9 max-w-full items-center gap-2 rounded-full ps-2.5 pe-2 text-label transition-colors hover:bg-paper-2",
+          designer || first ? "text-ink" : "text-ink-2",
         )}
       >
-        {designer ? <Sparkles className="size-4" /> : <Bot className="size-4" />}
-        <span className="max-w-40 truncate">{label}</span>
-        <ChevronDown className="size-3.5" />
+        {designer ? (
+          <DesignerMark size="sm" />
+        ) : first ? (
+          <span className="flex shrink-0 -space-x-1">
+            {chosen.slice(0, 3).map((agent) => (
+              <span key={agent.id} className="rounded-[6px] ring-2 ring-surface">
+                <AgentMark agent={agent} size="sm" />
+              </span>
+            ))}
+          </span>
+        ) : (
+          <Bot className="icon-tilt size-4" />
+        )}
+        <span className="max-w-44 min-w-0 truncate">{label}</span>
+        <ChevronDown className={cn("size-4 shrink-0 text-ink-3 transition-transform duration-200", open ? "rotate-180" : "icon-drop")} />
       </button>
       {open && (
-        <div className="absolute bottom-full start-0 z-(--z-dropdown) mb-2 w-72 animate-pop-in rounded-xl border border-line bg-surface p-1.5 shadow-pop">
-          <div className="flex items-center justify-between px-2 pt-1 pb-2">
-            <span className="text-caption text-ink-2">Send to</span>
+        <div
+          className={cn(
+            "absolute end-0 z-(--z-dropdown) w-84 max-w-[calc(100vw-2rem)] animate-pop-in rounded-2xl border border-line bg-surface p-1.5 shadow-pop",
+            below ? "top-full mt-3" : "bottom-full mb-3",
+          )}
+        >
+          <div className="flex items-center justify-between px-2.5 pt-1.5 pb-2">
+            <span className="text-caption font-medium text-ink-2">Send to</span>
             {agents.length > 0 && (
               <button type="button" onClick={() => onAll(!all)} className="text-caption font-medium text-accent hover:underline">
                 {all ? "Clear" : "Select all"}
               </button>
             )}
           </div>
-          {onDesigner && (
-            <button
-              type="button"
-              aria-pressed={designer}
-              onClick={onDesigner}
-              className="mb-1 flex w-full items-center gap-2.5 rounded-lg border-b border-line px-2 py-2 text-start hover:bg-paper"
-            >
-              <DesignerMark size="sm" />
-              <span className="min-w-0 flex-1">
-                <span className="block text-label font-normal">{DESIGNER}</span>
-                <span className="block text-caption text-ink-2">Proposes agents for your company</span>
-              </span>
-              {designer && <Check className="size-4 text-accent" strokeWidth={3} />}
-            </button>
-          )}
-          <ul role="listbox" aria-multiselectable="true" aria-label="Agents" className="quiet-scroll max-h-72 overflow-y-auto">
+          <ul role="listbox" aria-multiselectable="true" aria-label="Agents" className="quiet-scroll max-h-80 overflow-y-auto">
             {agents.map((agent) => {
               const checked = selected.includes(agent.id);
+              const about = aboutAgent(agent);
               return (
                 <li key={agent.id} role="option" aria-selected={checked}>
                   <button
                     type="button"
                     onClick={() => onToggle(agent.id)}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-start hover:bg-paper"
+                    title={agent.description || undefined}
+                    className={cn(
+                      "flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-start transition-colors hover:bg-paper",
+                      checked && "bg-accent-soft/50",
+                    )}
                   >
-                    <AgentMark agent={agent} size="sm" />
-                    <span className="min-w-0 flex-1 truncate text-label font-normal">{agent.name}</span>
-                    {agent.paused && <span className="text-caption text-ink-3">Paused</span>}
+                    <AgentMark agent={agent} size="md" />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-2">
+                        <span className="truncate text-label font-medium text-ink">{agent.name}</span>
+                        {agent.paused && <span className="shrink-0 text-caption text-ink-3">Paused</span>}
+                      </span>
+                      {about && <span className="block truncate text-caption text-ink-2">{about}</span>}
+                    </span>
                     <span
                       className={cn(
-                        "flex size-4.5 items-center justify-center rounded border",
+                        "flex size-4.5 shrink-0 items-center justify-center rounded border transition-colors",
                         checked ? "border-accent bg-accent text-white" : "border-line-2",
                       )}
                     >
@@ -265,6 +305,52 @@ function AgentPicker({
               );
             })}
           </ul>
+          {onDesigner && (
+            <button
+              type="button"
+              aria-pressed={designer}
+              onClick={onDesigner}
+              className={cn(
+                "mt-1 flex w-full items-center gap-3 rounded-xl border-t border-line px-2.5 py-2 text-start transition-colors hover:bg-paper",
+                agents.length === 0 && "border-t-0",
+                designer && "bg-accent-soft/50",
+              )}
+            >
+              <DesignerMark />
+              <span className="min-w-0 flex-1">
+                <span className="block text-label font-medium text-ink">{DESIGNER}</span>
+                <span className="block truncate text-caption text-ink-2">Proposes new agents for your company</span>
+              </span>
+              {designer && <Check className="size-4 shrink-0 text-accent" strokeWidth={3} />}
+            </button>
+          )}
+          {chosen.length > 1 && (
+            <div className="mt-1 flex items-center justify-between gap-2 border-t border-line px-2.5 pt-2.5 pb-1">
+              <span className="text-caption whitespace-nowrap text-ink-2">Several agents</span>
+              <div
+                role="radiogroup"
+                aria-label="How the agents share the work"
+                className="flex items-center gap-0.5 rounded-lg bg-paper-2 p-0.5"
+              >
+                {MODES.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={mode === opt.value}
+                    title={opt.title}
+                    onClick={() => onMode(opt.value)}
+                    className={cn(
+                      "h-7 rounded-md px-2.5 text-caption font-medium whitespace-nowrap transition-colors",
+                      mode === opt.value ? "bg-surface text-ink shadow-card" : "text-ink-2 hover:text-ink",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -272,12 +358,16 @@ function AgentPicker({
 }
 
 // Questions every company's agents can answer from the first day: they need no connection, only the tasks.
-const PROMPTS = ["What is waiting for my approval?", "Which tasks failed this week, and why?", "What did you finish today?"];
+const PROMPTS = [
+  { text: "What is waiting for my approval?", icon: Hourglass, motion: "icon-flip" },
+  { text: "Which tasks failed this week, and why?", icon: TriangleAlert, motion: "icon-shake" },
+  { text: "What did you finish today?", icon: CircleCheck, motion: "icon-draw" },
+];
 // Ways to begin with the team designer. It asks for what it still needs.
 const DESIGN_PROMPTS = [
-  "Help me set up agents for my company.",
-  "Here is the work my team repeats every week. Which agents do we need?",
-  "Propose a team for how we handle supplier invoices.",
+  { text: "Help me set up agents for my company.", icon: Building2, motion: "icon-lift" },
+  { text: "Here is the work my team repeats every week. Which agents do we need?", icon: Repeat, motion: "icon-spin" },
+  { text: "Propose a team for how we handle supplier invoices.", icon: Receipt, motion: "icon-draw" },
 ];
 
 export function Composer({
@@ -300,8 +390,13 @@ export function Composer({
   /** The task the chat was opened from. The person chooses whether a message is about it. */
   about?: Task;
 }) {
-  const agents = useStore((s) => s.agents).filter((a) => a.enabled);
+  const allAgents = useStore((s) => s.agents);
+  const agents = useMemo(() => allAgents.filter((a) => a.enabled), [allAgents]);
   const sendChat = useStore((s) => s.sendChat);
+  const stopAnswer = useStore((s) => s.stopAnswer);
+  // The answers in this chat that are being written: while the box is empty, the send button stops them.
+  const chatMessages = useStore((s) => (chatId ? s.chats.find((c) => c.id === chatId)?.messages : undefined));
+  const writing = useMemo(() => (chatMessages ?? []).filter((m) => m.role === "agent" && m.state === "writing"), [chatMessages]);
   const [text, setText] = useState("");
   const usable = (ids: string[]) => ids.filter((id) => agents.some((a) => a.id === id));
   const [selected, setSelected] = useState<string[]>(() => usable(initialAgents));
@@ -339,7 +434,7 @@ export function Composer({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [said, setHint] = useState("");
   const [dragging, setDragging] = useState(false);
-  const [mode, setMode] = useState<"each" | "relay">("each");
+  const [mode, setMode] = useState<Mode>("each");
   const [sending, setSending] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -349,8 +444,54 @@ export function Composer({
     const el = textarea.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
   }, [text]);
+
+  // The colour of the agent the message is for (the first, when there are several); the app's own blue otherwise.
+  const tintAgent = only ?? (designer ? undefined : allAgents.find((a) => a.id === selected[0]));
+  const tint = tintAgent ? HUES[tintAgent.hue].fg : "var(--color-accent)";
+
+  // The send button shows once there is something to send.
+  const started = text.trim().length > 0 || files.uploads.length > 0 || sending;
+
+  // "Edit" on a sent message puts its words back here, for the same agents, to change and send again.
+  useEffect(() => {
+    const take = (e: Event) => {
+      const asked = (e as CustomEvent<EditRequest>).detail;
+      if (asked.chatId !== chatId) return;
+      setText(asked.text);
+      setHint("");
+      if (!only) {
+        if (asked.designer && canDesign) {
+          setToDesigner(true);
+          setSelected([]);
+        } else if (asked.agentIds.length) {
+          const still = asked.agentIds.filter((id) => agents.some((a) => a.id === id));
+          if (still.length) {
+            setToDesigner(false);
+            setSelected(still);
+          }
+        }
+      }
+      requestAnimationFrame(() => {
+        const el = textarea.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      });
+    };
+    window.addEventListener(EDIT_EVENT, take);
+    return () => window.removeEventListener(EDIT_EVENT, take);
+  }, [chatId, only, canDesign, agents]);
+
+  /** Who is writing, in words for the stop button. */
+  const writerName = (m: ChatMessage) => (m.designer ? DESIGNER : (allAgents.find((a) => a.id === m.agentId)?.name ?? "the agent"));
+  const [first] = writing;
+  const stopLabel = writing.length === 1 && first ? `Stop ${writerName(first)}'s answer` : "Stop the answers";
+  const stop = () => {
+    if (!chatId) return;
+    for (const m of writing) void stopAnswer(chatId, m.id);
+  };
 
   // Each file starts uploading as it is added, so sending does not wait for it.
   const addFiles = (list: FileList | null) => setHint(files.add(list) ?? "");
@@ -422,36 +563,23 @@ export function Composer({
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
+        style={{ "--tint": tint } as CSSProperties}
         className={cn(
-          "relative rounded-3xl border bg-surface p-2 shadow-[0_1px_2px_rgb(20_24_31/0.05),0_8px_28px_-10px_rgb(20_24_31/0.18)] transition-[border-color,box-shadow] duration-300 focus-within:border-accent/40 focus-within:shadow-[0_0_0_4px_rgb(47_107_237/0.08),0_8px_28px_-10px_rgb(20_24_31/0.18)]",
+          "relative rounded-[1.75rem] border bg-surface shadow-[0_1px_2px_rgb(20_24_31/0.05),0_8px_28px_-10px_rgb(20_24_31/0.18)] transition-[border-color,box-shadow] duration-300",
+          // The light around the box is the colour of the agent it is for.
+          "hover:border-[color-mix(in_srgb,var(--tint)_28%,var(--color-line))] hover:shadow-[0_0_0_4px_color-mix(in_srgb,var(--tint)_6%,transparent),0_8px_28px_-10px_rgb(20_24_31/0.18)]",
+          "focus-within:border-[color-mix(in_srgb,var(--tint)_45%,transparent)] focus-within:shadow-[0_0_0_4px_color-mix(in_srgb,var(--tint)_12%,transparent),0_10px_30px_-12px_color-mix(in_srgb,var(--tint)_40%,transparent)]",
           dragging ? "border-accent bg-accent-soft/40" : "border-line",
         )}
       >
         {dragging && (
-          <div className="pointer-events-none absolute inset-0 z-1 flex items-center justify-center gap-2 rounded-3xl text-label text-accent">
+          <div className="pointer-events-none absolute inset-0 z-1 flex items-center justify-center gap-2 rounded-[1.75rem] text-label text-accent">
             <Upload className="size-4" />
             Drop files to attach
           </div>
         )}
-
-        {designer && (
-          <div className="flex flex-wrap gap-1.5 px-2 pt-1.5 pb-1">
-            <span className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-paper-2 ps-1 pe-1 text-caption text-ink">
-              <DesignerMark size="sm" />
-              {DESIGNER}
-              <button
-                type="button"
-                aria-label={`Remove ${DESIGNER}`}
-                onClick={() => pickDesigner(false)}
-                className="flex size-5 items-center justify-center rounded-full text-ink-2 hover:bg-line hover:text-ink"
-              >
-                <X className="size-3" />
-              </button>
-            </span>
-          </div>
-        )}
         {about && (
-          <label className="flex items-center gap-2 px-3 pt-2 pb-1 text-caption text-ink-2">
+          <label className="flex items-center gap-2 px-5 pt-3 text-caption text-ink-2">
             <input
               type="checkbox"
               className="size-4 shrink-0 accent-(--color-accent)"
@@ -463,51 +591,9 @@ export function Composer({
             </span>
           </label>
         )}
-        {!only && selected.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 px-2 pt-1.5 pb-1">
-            {selected.map((id) => {
-              const agent = agents.find((a) => a.id === id);
-              if (!agent) return null;
-              return (
-                <span key={id} className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-paper-2 ps-1 pe-1 text-caption text-ink">
-                  <AgentMark agent={agent} size="sm" />
-                  {agent.name}
-                  <button
-                    type="button"
-                    aria-label={`Remove ${agent.name}`}
-                    onClick={() => setSelected((s) => s.filter((a) => a !== id))}
-                    className="flex size-5 items-center justify-center rounded-full text-ink-2 hover:bg-line hover:text-ink"
-                  >
-                    <X className="size-3" />
-                  </button>
-                </span>
-              );
-            })}
-          </div>
-        )}
-        <UploadTray uploads={files.uploads} onRemove={files.remove} className="px-2 pt-1.5 pb-1" />
+        <UploadTray uploads={files.uploads} onRemove={files.remove} className="px-4 pt-3" />
 
-        <textarea
-          ref={textarea}
-          rows={1}
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value);
-            setHint("");
-          }}
-          onKeyDown={onKeyDown}
-          aria-label={designer ? "Message to the team designer" : only ? `Message to ${only.name}` : "Message to your agents"}
-          placeholder={
-            designer
-              ? "Describe your company and the work that repeats…"
-              : to.length
-                ? "Ask a question or describe the work…"
-                : "Ask your agents something…"
-          }
-          className="block max-h-50 min-h-11 w-full resize-none bg-transparent px-3 py-2.5 text-[0.9375rem] text-ink placeholder:text-ink-3 focus:outline-none"
-        />
-
-        <div className="flex items-center gap-1.5 px-1">
+        <div className="flex items-end gap-1 p-2">
           <input
             ref={fileInput}
             type="file"
@@ -520,10 +606,32 @@ export function Composer({
             }}
           />
           {canAttach && (
-            <IconButton label="Attach files" className="rounded-lg" onClick={() => fileInput.current?.click()}>
-              <Paperclip className="size-4.5" />
+            <IconButton label="Attach files" className="size-10 rounded-full" onClick={() => fileInput.current?.click()}>
+              <Plus className="icon-turn size-5" strokeWidth={1.75} />
             </IconButton>
           )}
+          <textarea
+            ref={textarea}
+            rows={1}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              setHint("");
+            }}
+            onKeyDown={onKeyDown}
+            aria-label={designer ? "Message to the team designer" : only ? `Message to ${only.name}` : "Message to your agents"}
+            placeholder={
+              designer
+                ? "Describe your company and the work that repeats"
+                : to.length
+                  ? "Ask a question or describe the work"
+                  : "Ask your agents something"
+            }
+            className={cn(
+              "quiet-scroll block max-h-60 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-[0.9375rem] leading-[1.6] text-ink placeholder:text-ink-3 focus:outline-none",
+              canAttach ? "px-1.5" : "px-3",
+            )}
+          />
           {!only && (
             <AgentPicker
               agents={agents}
@@ -537,124 +645,63 @@ export function Composer({
               }}
               designer={designer}
               onDesigner={canDesign ? () => pickDesigner(!designer) : undefined}
+              mode={mode}
+              onMode={setMode}
+              below={quickPick}
             />
           )}
-          {!only && selected.length > 1 && (
-            <div
-              role="radiogroup"
-              aria-label="How the agents share the work"
-              className="flex animate-pop-in items-center gap-0.5 rounded-lg bg-paper-2 p-0.5"
+          {!started && writing.length > 0 && (
+            <button
+              type="button"
+              onClick={stop}
+              aria-label={stopLabel}
+              title={stopLabel}
+              className="group/stop relative flex size-10 shrink-0 animate-pop-in items-center justify-center rounded-full bg-ink text-white transition-colors hover:bg-ink/85"
             >
-              {(
-                [
-                  { value: "each", label: "Each answers", title: "Every agent answers for itself, and takes on its own task" },
-                  {
-                    value: "relay",
-                    label: "One after another",
-                    title: "The first agent answers. A task it creates is passed on in the order you picked the agents",
-                  },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={mode === opt.value}
-                  title={opt.title}
-                  onClick={() => setMode(opt.value)}
-                  className={cn(
-                    "h-7 rounded-md px-2.5 text-caption font-medium transition-colors max-sm:px-2",
-                    mode === opt.value ? "bg-surface text-ink shadow-card" : "text-ink-2 hover:text-ink",
-                  )}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+              <span aria-hidden="true" className="absolute inset-0 animate-ping rounded-full bg-ink/15 [animation-duration:1.8s]" />
+              <Square className="size-3.5 fill-current transition-transform group-hover/stop:scale-90" />
+            </button>
           )}
-          <button
-            type="button"
-            onClick={() => void submit()}
-            aria-label="Send"
-            title={canSend ? "Send" : files.busy ? "Wait until your files are uploaded" : "Write a message and choose who it is for"}
-            className={cn(
-              "ms-auto flex size-9 items-center justify-center rounded-lg transition-all duration-200",
-              canSend
-                ? "scale-100 bg-accent text-white shadow-[0_4px_12px_-2px_rgb(47_107_237/0.5)] hover:bg-accent-strong"
-                : "scale-95 bg-paper-2 text-ink-3",
-            )}
-          >
-            <ArrowUp className="size-4.5" strokeWidth={2.5} />
-          </button>
+          {started && (
+            <button
+              type="button"
+              onClick={() => void submit()}
+              aria-label="Send"
+              title={canSend ? "Send" : files.busy ? "Wait until your files are uploaded" : "Choose who it is for"}
+              className={cn(
+                "flex size-10 shrink-0 animate-pop-in items-center justify-center rounded-full transition-colors duration-200",
+                canSend
+                  ? "bg-accent text-white shadow-[0_4px_12px_-2px_rgb(47_107_237/0.5)] hover:bg-accent-strong"
+                  : "bg-paper-2 text-ink-3",
+              )}
+            >
+              <ArrowUp className="icon-lift size-4.5" strokeWidth={2.5} />
+            </button>
+          )}
         </div>
       </div>
       {quickPick && (
-        <div className="mt-5 space-y-4">
-          <div className="flex flex-wrap justify-center gap-2" role="group" aria-label="Send to">
-            {agents.map((agent, i) => {
-              const on = selected.includes(agent.id);
-              const hue = HUES[agent.hue];
-              const Icon = AGENT_ICONS[agent.icon];
-              return (
-                <button
-                  key={agent.id}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => pickAgent(agent.id)}
-                  style={{
-                    animationDelay: `${120 + i * 40}ms`,
-                    ...(on ? { background: hue.bg, borderColor: hue.pastel, color: hue.fg } : {}),
-                  }}
-                  className="flex h-9 animate-rise-in items-center gap-2 rounded-lg border border-line bg-surface ps-1 pe-3 text-label font-normal text-ink-2 shadow-card transition-colors hover:border-line-2 hover:text-ink"
-                >
-                  <span
-                    className="flex size-7 items-center justify-center rounded-full transition-transform duration-300"
-                    style={{ background: hue.pastel, color: hue.fg, transform: on ? "scale(1)" : "scale(0.86)" }}
-                  >
-                    {on ? <Check className="size-3.5" strokeWidth={3} /> : <Icon className="size-3.5" />}
-                  </span>
-                  {agent.name}
-                </button>
-              );
-            })}
-            {canDesign && (
+        <ul aria-label="Suggestions" className="mt-6 flex flex-col items-start gap-0.5 ps-2">
+          {(designer ? DESIGN_PROMPTS : agents.length ? PROMPTS : []).map((prompt, i) => (
+            <li key={prompt.text}>
               <button
-                type="button"
-                aria-pressed={designer}
-                onClick={() => pickDesigner(!designer)}
-                style={{ animationDelay: `${120 + agents.length * 40}ms` }}
-                className={cn(
-                  "flex h-9 animate-rise-in items-center gap-2 rounded-lg border ps-1 pe-3 text-label font-normal shadow-card transition-colors",
-                  designer
-                    ? "border-accent/30 bg-accent-soft text-accent"
-                    : "border-line bg-surface text-ink-2 hover:border-line-2 hover:text-ink",
-                )}
-              >
-                <span className="flex size-7 items-center justify-center rounded-full bg-accent-soft text-accent">
-                  {designer ? <Check className="size-3.5" strokeWidth={3} /> : <Sparkles className="size-3.5" />}
-                </span>
-                {DESIGNER}
-              </button>
-            )}
-          </div>
-          <div className="flex flex-col items-center gap-1.5">
-            {(designer ? DESIGN_PROMPTS : agents.length ? PROMPTS : []).map((prompt, i) => (
-              <button
-                key={prompt}
                 type="button"
                 onClick={() => {
-                  setText(prompt);
+                  setText(prompt.text);
                   textarea.current?.focus();
                 }}
-                style={{ animationDelay: `${260 + i * 50}ms` }}
-                className="group flex animate-rise-in items-center gap-2 rounded-lg px-3 py-1.5 text-label font-normal text-ink-2 transition-colors hover:bg-surface hover:text-ink"
+                style={{ animationDelay: `${160 + i * 50}ms` }}
+                className="group flex animate-rise-in items-center gap-3.5 rounded-xl px-3 py-2.5 text-start text-body text-ink-2 transition-colors hover:bg-surface hover:text-ink"
               >
-                <Sparkles className="size-3.5 text-accent transition-transform duration-300 group-hover:rotate-12" />
-                {prompt}
+                <prompt.icon
+                  className={cn(prompt.motion, "size-4.5 shrink-0 text-ink-3 transition-colors group-hover:text-accent")}
+                  strokeWidth={1.75}
+                />
+                {prompt.text}
               </button>
-            ))}
-          </div>
-        </div>
+            </li>
+          ))}
+        </ul>
       )}
       <p
         className={cn("mt-2 min-h-4 text-center text-caption", (quickPick || only) && !hint && "sr-only", hint ? "text-bad" : "text-ink-3")}
@@ -682,7 +729,7 @@ function AboutTask({ taskId }: { taskId: string }) {
       onClick={() => openTask(task.id)}
       className="flex max-w-[85%] items-center gap-1.5 rounded-lg border border-line px-2 py-1 text-caption text-ink-2 transition-colors hover:border-line-2 hover:text-ink"
     >
-      <SquareCheck className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+      <SquareCheck className="icon-draw size-3.5 shrink-0 text-accent" aria-hidden="true" />
       <span className="shrink-0">
         About <span className="mono">{taskRef(task)}</span>
       </span>{" "}
@@ -710,7 +757,7 @@ function TaskLink({ taskId }: { taskId: string }) {
       <span className="min-w-0 flex-1">
         <span className="block truncate text-label">{task.title}</span>
         <span className="mt-1 flex items-center gap-1.5 text-caption text-ink-2">
-          <SquareCheck className="size-3.5 text-accent" />
+          <SquareCheck className="icon-draw size-3.5 text-accent" />
           <span className="mono">{taskRef(task)}</span>
         </span>
       </span>
@@ -719,21 +766,67 @@ function TaskLink({ taskId }: { taskId: string }) {
   );
 }
 
+/** What a message offers on hover: copy its words, and for one's own message, write it again. */
+function MessageActions({ message, chatId, align }: { message: ChatMessage; chatId: string; align: "start" | "end" }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = window.setTimeout(() => setCopied(false), 1600);
+    return () => window.clearTimeout(t);
+  }, [copied]);
+  if (!message.text || message.state === "writing" || message.state === "failed") return null;
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(message.text);
+      setCopied(true);
+    } catch {
+      // The browser said no (no permission, or not a secure page): nothing was copied, so nothing is claimed.
+    }
+  };
+
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-0.5 opacity-0 transition-opacity duration-200 group-hover/message:opacity-100 focus-within:opacity-100 max-lg:opacity-100",
+        align === "end" && "justify-end",
+      )}
+    >
+      <IconButton label={copied ? "Copied" : "Copy message"} size="sm" className="rounded-lg" onClick={() => void copy()}>
+        {copied ? <Check className="size-3.5 animate-pop-in text-ok" strokeWidth={2.5} /> : <Copy className="icon-pop size-3.5" />}
+      </IconButton>
+      {message.role === "user" && (
+        <IconButton label="Edit message" size="sm" className="rounded-lg" onClick={() => editMessage(chatId, message)}>
+          <Pencil className="icon-wiggle size-3.5" />
+        </IconButton>
+      )}
+    </div>
+  );
+}
+
+/** Asks the chat's composer to take a sent message's words back, to change them and send them again. */
+const EDIT_EVENT = "opsdesk:edit-message";
+type EditRequest = { chatId: string; text: string; agentIds: string[]; designer: boolean };
+function editMessage(chatId: string, message: ChatMessage) {
+  const detail: EditRequest = { chatId, text: message.text, agentIds: message.agentIds ?? [], designer: Boolean(message.designer) };
+  window.dispatchEvent(new CustomEvent<EditRequest>(EDIT_EVENT, { detail }));
+}
+
 function Message({ chatId, message, agents }: { chatId: string; message: ChatMessage; agents: Agent[] }) {
-  const stopAnswer = useStore((s) => s.stopAnswer);
   const retryAnswer = useStore((s) => s.retryAnswer);
   const [asking, setAsking] = useState(false);
 
   if (message.role === "user") {
     const to = (message.agentIds ?? []).map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => Boolean(a));
     return (
-      <div className="flex flex-col items-end gap-2">
+      <div className="group/message flex flex-col items-end gap-2">
         {message.attachments && message.attachments.length > 0 && <FileCards files={message.attachments} align="end" />}
         {message.aboutTaskId && <AboutTask taskId={message.aboutTaskId} />}
         {message.text && (
           <p className="max-w-[85%] rounded-3xl bg-paper-2 px-4 py-2.5 text-[0.9375rem] whitespace-pre-wrap text-ink">{message.text}</p>
         )}
-        <p className="flex items-center gap-1.5 text-caption text-ink-3">
+        <div className="flex items-center gap-1.5 text-caption text-ink-3">
+          <MessageActions message={message} chatId={chatId} align="end" />
           To
           <span className="flex -space-x-1">
             {message.designer && <DesignerMark size="sm" />}
@@ -746,7 +839,7 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
           <span className="max-w-60 truncate">{message.designer ? DESIGNER : to.length === 1 ? to[0]?.name : `${to.length} agents`}</span>
           <span aria-hidden="true">·</span>
           <time dateTime={message.at}>{clock(message.at)}</time>
-        </p>
+        </div>
       </div>
     );
   }
@@ -764,7 +857,7 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
   };
 
   return (
-    <div className="flex gap-3">
+    <div className="group/message flex gap-3">
       {message.designer ? <DesignerMark /> : agent ? <AgentMark agent={agent} /> : <span className="size-8" />}
       <div className="min-w-0 flex-1">
         <p className="flex items-baseline gap-2">
@@ -783,7 +876,12 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
               </span>
             </p>
           ) : message.text ? (
-            <Markdown text={message.text} />
+            <>
+              <Markdown text={message.text} />
+              {state === "writing" && (
+                <span aria-hidden="true" className="mt-1 inline-block h-4 w-1.5 animate-pulse rounded-full bg-accent/60 align-middle" />
+              )}
+            </>
           ) : (
             state === "writing" && <Typing name={name} />
           )}
@@ -800,25 +898,14 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
               <span className="block text-label">Review the proposed team</span>
               <span className="mt-0.5 block text-caption text-ink-2">Read it, change what does not fit, then create the agents.</span>
             </span>
-            <ArrowRight className="size-4 shrink-0 text-ink-3" aria-hidden="true" />
+            <ArrowRight className="icon-go size-4 shrink-0 text-ink-3" aria-hidden="true" />
           </a>
-        )}
-        {state === "writing" && (
-          <Button
-            size="sm"
-            className="mt-2.5"
-            icon={<Square className="size-3 fill-current" />}
-            aria-label={`Stop ${name}'s answer`}
-            onClick={() => void stopAnswer(chatId, message.id)}
-          >
-            Stop
-          </Button>
         )}
         {canRetry && (
           <Button
             size="sm"
             className="mt-2.5"
-            icon={<RotateCcw className="size-3.5" />}
+            icon={<RotateCcw className="icon-spin size-3.5" />}
             aria-label={`Ask ${name} again`}
             disabled={asking}
             onClick={() => void retry()}
@@ -826,18 +913,40 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
             Try again
           </Button>
         )}
+        <div className="mt-1.5 -ms-1.5">
+          <MessageActions message={message} chatId={chatId} align="start" />
+        </div>
       </div>
     </div>
   );
 }
 
+/**
+ * Words shown while an answer has not begun. They say only that the agent is at work, never what it is doing:
+ * Opsdesk does not know that until the answer comes, and shows no progress it does not have.
+ */
+const WORKING_WORDS = [
+  "Thinking",
+  "Pondering",
+  "Mulling it over",
+  "Connecting the dots",
+  "Brewing an answer",
+  "Putting it together",
+  "Weighing it up",
+];
+
 /** An answer that has not begun: the agent's model is thinking, or looking something up. */
 function Typing({ name }: { name: string }) {
+  const [at, setAt] = useState(() => Math.floor(Math.random() * WORKING_WORDS.length));
+  useEffect(() => {
+    const t = window.setInterval(() => setAt((i) => (i + 1) % WORKING_WORDS.length), 2400);
+    return () => window.clearInterval(t);
+  }, []);
   return (
-    <span role="status" aria-label={`${name} is replying`} className="inline-flex items-center gap-1 rounded-lg bg-paper-2 px-3 py-2.5">
-      {[0, 1, 2].map((i) => (
-        <span key={i} className="size-1.5 animate-bounce rounded-full bg-ink-3" style={{ animationDelay: `${i * 120}ms` }} />
-      ))}
+    <span role="status" aria-label={`${name} is replying`} className="inline-flex h-8 items-center text-[0.9375rem]">
+      <span key={at} aria-hidden="true" className="text-shimmer animate-fade-in">
+        {WORKING_WORDS[at]}…
+      </span>
     </span>
   );
 }
@@ -924,10 +1033,10 @@ export function ChatPage({ chatId, toDesigner = false }: { chatId?: string; toDe
         {!listOpen && (
           <div className="absolute start-3 top-3 z-(--z-sticky) flex gap-1">
             <IconButton label="Show chat list" onClick={() => setListOpen(true)}>
-              <PanelLeft className="size-4.5" />
+              <PanelLeft className="icon-draw size-4.5" />
             </IconButton>
             <IconButton label="New chat" onClick={() => navigate("/chat")}>
-              <SquarePen className="size-4.5" />
+              <SquarePen className="icon-wiggle size-4.5" />
             </IconButton>
           </div>
         )}
@@ -949,29 +1058,34 @@ export function ChatPage({ chatId, toDesigner = false }: { chatId?: string; toDe
           </>
         ) : (
           <div className="quiet-scroll relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-[6vh]">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-[60%] animate-fade-in"
-              style={{
-                background: "radial-gradient(60% 70% at 50% 0%, rgb(47 107 237 / 0.09), rgb(161 73 214 / 0.05) 45%, transparent 75%)",
-              }}
-            />
-            {chatId && <p className="mb-4 text-caption text-ink-2">That chat no longer exists. Start a new one below.</p>}
-            <h1 className="relative mb-2 animate-rise-in text-center text-[1.875rem] leading-tight font-semibold tracking-tight text-ink">
-              {startWithDesigner ? "Which agents does your company need?" : "What should your agents work on?"}
-            </h1>
-            <p className="relative mb-8 max-w-[65ch] animate-rise-in text-center text-body text-ink-2 [animation-delay:60ms]">
-              {startWithDesigner
-                ? "Tell the team designer what your company does and which work repeats. It asks what it needs, then proposes agents for you to review."
-                : `Pick one or more agents, then ask a question or describe the work. ${enabledCount === 0 ? "You need an agent first." : ""}`}
-            </p>
+            <>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-[60%] animate-fade-in"
+                style={{
+                  background: "radial-gradient(60% 70% at 50% 0%, rgb(47 107 237 / 0.09), rgb(161 73 214 / 0.05) 45%, transparent 75%)",
+                }}
+              />
+              {chatId && <p className="mb-4 text-caption text-ink-2">That chat no longer exists. Start a new one below.</p>}
+              <h1 className="relative mb-3 animate-rise-in text-center text-[2rem] leading-tight font-semibold tracking-tight text-ink">
+                {startWithDesigner ? "Which agents does your company need?" : "What should your agents work on?"}
+              </h1>
+              {startWithDesigner ? (
+                <p className="relative mb-10 max-w-[60ch] animate-rise-in text-center text-body text-pretty text-ink-2 [animation-delay:60ms]">
+                  Tell the team designer what your company does and which work repeats. It asks what it needs, then proposes agents for you
+                  to review.
+                </p>
+              ) : (
+                <div className="mb-8" />
+              )}
+            </>
             <div className="relative w-full max-w-3xl animate-rise-in [animation-delay:100ms]">
               {enabledCount === 0 && !canDesign ? (
                 <a
                   href={href("/agents/new")}
                   className="mx-auto flex h-10 w-fit items-center gap-2 rounded-lg bg-accent px-4 text-label text-white hover:bg-accent-strong"
                 >
-                  <Plus className="size-4" />
+                  <Plus className="icon-turn size-4" />
                   Create an agent
                 </a>
               ) : (
@@ -985,20 +1099,9 @@ export function ChatPage({ chatId, toDesigner = false }: { chatId?: string; toDe
                 />
               )}
             </div>
-            <RecentHint />
           </div>
         )}
       </div>
     </div>
-  );
-}
-
-function RecentHint() {
-  const latest = useStore((s) => s.chats[0]);
-  if (!latest) return null;
-  return (
-    <a href={href(`/chat/${latest.id}`)} className="mt-6 text-caption text-ink-2 hover:text-ink hover:underline hover:underline-offset-4">
-      Continue “{latest.title}” · {relative(latest.updatedAt).toLowerCase()}
-    </a>
   );
 }

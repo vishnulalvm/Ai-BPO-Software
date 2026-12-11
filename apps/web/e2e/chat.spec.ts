@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { attach, invoice } from "./files";
+import { chooseAgent } from "./agents";
 
 /**
  * Agents answer through the stand-in model (e2e/model.mjs), which the API reaches the way it reaches Claude.
@@ -10,9 +11,7 @@ import { attach, invoice } from "./files";
 /** Starts a chat with the first agent in the list and gives the name of that agent. */
 async function ask(page: Page, text: string): Promise<string> {
   await page.goto("/#/chat");
-  const first = page.getByRole("group", { name: "Send to" }).getByRole("button").first();
-  const agent = (await first.innerText()).trim();
-  await first.click();
+  const agent = await chooseAgent(page);
   await page.getByLabel("Message to your agents").fill(text);
   await page.getByRole("button", { name: "Send", exact: true }).click();
   // The new chat opens, with what the server stored.
@@ -62,7 +61,7 @@ test("an answer can be stopped while it is written, and asked for again", async 
 test("a file is uploaded with a message, the agent opens it, and it can be downloaded again", async ({ page }) => {
   const sent = invoice(Date.now());
   await page.goto("/#/chat");
-  await page.getByRole("group", { name: "Send to" }).getByRole("button").first().click();
+  await chooseAgent(page);
 
   // The file goes to the server as soon as it is picked.
   await attach(page.locator('input[type="file"]'), sent.file);

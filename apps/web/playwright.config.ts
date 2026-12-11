@@ -1,5 +1,17 @@
 import { defineConfig, devices } from "@playwright/test";
-import { API_PORT, API_URL, GOOGLE_PORT, MODEL_PORT, TALLY_PORT, TEMPORAL_PORT, WEB_PORT, apiEnv, workerEnv } from "./e2e/env";
+import {
+  API_PORT,
+  API_URL,
+  GOOGLE_PORT,
+  MAILBOX_PORT,
+  MODEL_PORT,
+  SMTP_PORT,
+  TALLY_PORT,
+  TEMPORAL_PORT,
+  WEB_PORT,
+  apiEnv,
+  workerEnv,
+} from "./e2e/env";
 
 const CHROMIUM = { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } };
 
@@ -16,12 +28,14 @@ export default defineConfig({
   },
   // Chromium only: keeps local disk and RAM use low on the 8 GB dev machine.
   projects: [
-    { name: "chromium", use: CHROMIUM, testIgnore: /(engine|providers|connections|office|usage)\.spec\.ts/ },
+    { name: "chromium", use: CHROMIUM, testIgnore: /(engine|notifications|providers|connections|office|usage)\.spec\.ts/ },
     // Tasks that agents run make and close approval requests by themselves. They run after the tests that
     // count requests on screen, not next to them.
     { name: "engine", use: CHROMIUM, testMatch: /engine\.spec\.ts/, dependencies: ["chromium"] },
     // Changes how the whole company pays its AI providers, which every agent's work depends on: last, and alone.
-    { name: "providers", use: CHROMIUM, testMatch: /providers\.spec\.ts/, dependencies: ["engine"] },
+    // Lets an agent ask for approval and reads the email about it: with the tests that let agents work, after them.
+    { name: "notifications", use: CHROMIUM, testMatch: /notifications\.spec\.ts/, dependencies: ["engine"] },
+    { name: "providers", use: CHROMIUM, testMatch: /providers\.spec\.ts/, dependencies: ["notifications"] },
     // Connects the company's Gmail, after which mail starts work by itself: after everything else.
     { name: "connections", use: CHROMIUM, testMatch: /connections\.spec\.ts/, dependencies: ["providers"] },
     // Pairs an office computer, after which Tally and the local folders read connected: last of all.
@@ -58,6 +72,14 @@ export default defineConfig({
       command: `uv run python tests/fake_tally.py ${TALLY_PORT}`,
       cwd: "../connector",
       port: TALLY_PORT,
+      reuseExistingServer: !process.env.CI,
+      timeout: 30_000,
+    },
+    {
+      // Stands in for the mail server. The worker hands it the emails; a test reads them on the second port.
+      command: `uv run python tests/mailbox.py ${SMTP_PORT} ${MAILBOX_PORT}`,
+      cwd: "../api",
+      port: MAILBOX_PORT,
       reuseExistingServer: !process.env.CI,
       timeout: 30_000,
     },

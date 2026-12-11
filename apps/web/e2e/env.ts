@@ -16,6 +16,11 @@ export const GOOGLE_URL = `http://localhost:${GOOGLE_PORT}`;
 // connector's own tests use. Not 9000, where a real Tally answers.
 export const TALLY_PORT = 8016;
 export const TALLY_URL = `http://localhost:${TALLY_PORT}`;
+// A stand-in for the mail server (apps/api/tests/mailbox.py): the worker hands it the emails over SMTP, and
+// a test reads them at MAILBOX_URL. No test sends real email.
+export const SMTP_PORT = 8018;
+export const MAILBOX_PORT = 8020;
+export const MAILBOX_URL = `http://127.0.0.1:${MAILBOX_PORT}/e2e/mail`;
 // Where the API under test keeps uploaded files, and the worker reads them. Not a developer's own `.files`.
 export const FILES_DIR = join(tmpdir(), "opsdesk-e2e-files");
 
@@ -50,6 +55,13 @@ export const apiEnv = {
   OPSDESK_FILES_DIR: FILES_DIR,
   OPSDESK_FILES_BUCKET: "",
   OPSDESK_CLAMAV_ADDRESS: "",
+  // Opsdesk's mail server is the stand-in, also when a developer's own apps/api/.env names a real one.
+  OPSDESK_SMTP_HOST: "127.0.0.1",
+  OPSDESK_SMTP_PORT: String(SMTP_PORT),
+  OPSDESK_SMTP_SECURITY: "none",
+  OPSDESK_SMTP_USERNAME: "",
+  OPSDESK_SMTP_PASSWORD: "",
+  OPSDESK_MAIL_FROM: "Opsdesk <notifications@opsdesk.test>",
 };
 
 /** The worker that runs the tasks: the same settings as the API, and where Temporal is. */
@@ -62,4 +74,8 @@ export const workerEnv = {
   OPSDESK_ENGINE_STEP_SECONDS: "1",
   // It looks into connected accounts this often, so a test sees an email become a task without a long wait.
   OPSDESK_ENGINE_WATCH_SECONDS: "2",
+  // It sends the emails that are owed every second, and does not hold one back because the person had
+  // another a moment ago: a test reads its email without a long wait.
+  OPSDESK_NOTIFY_SEND_SECONDS: "1",
+  OPSDESK_NOTIFY_EMAIL_GAP_SECONDS: "1",
 };

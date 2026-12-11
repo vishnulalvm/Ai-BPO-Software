@@ -1,7 +1,12 @@
 """Mail for tests: a mailer that keeps what it is given, and a mail server on this computer that speaks
-enough SMTP for ``smtplib`` to hand it a message. No test sends real email."""
+enough SMTP for ``smtplib`` to hand it a message. No test sends real email.
+
+Run as a program it is the mail server of the end-to-end tests (``python tests/mailbox.py 8018 8020``): the
+worker under test hands it the emails, and the tests read them at ``GET /e2e/mail`` on the second port.
+"""
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from email import message_from_bytes, policy
@@ -80,3 +85,42 @@ async def mail_server() -> AsyncIterator[MailServer]:
     box.port = server.sockets[0].getsockname()[1]
     async with server:
         yield box
+
+
+def _listed(message: EmailMessage) -> dict[str, str]:
+    body = message.get_body(("plain",))
+    return {"to": str(message["To"]), "subject": str(message["Subject"]), "text": body.get_content() if body else ""}
+
+
+async def _inbox(box: MailServer, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    """The messages as JSON, for a test to read. ``DELETE`` empties the box."""
+    try:
+        asked = (await reader.readline()).decode().split()
+        if len(asked) < 2:
+            return  # someone only looked whether the port is open
+        method, path = asked[:2]
+        while (await reader.readline()).strip():
+            pass
+        found = path == "/e2e/mail"
+        if found and method == "DELETE":
+            box.messages.clear()
+        body = json.dumps([_listed(message) for message in box.messages] if found else []).encode()
+        head = f"HTTP/1.1 {'200 OK' if found else '404 Not Found'}\r\nContent-Type: application/json\r\n"
+        writer.write(f"{head}Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body)
+        await writer.drain()
+    finally:
+        writer.close()
+
+
+async def main(smtp_port: int, inbox_port: int) -> None:
+    box = MailServer()
+    mail = await asyncio.start_server(box._serve, "127.0.0.1", smtp_port)
+    inbox = await asyncio.start_server(lambda reader, writer: _inbox(box, reader, writer), "127.0.0.1", inbox_port)
+    async with mail, inbox:
+        await asyncio.Event().wait()
+
+
+if __name__ == "__main__":
+    import sys
+
+    asyncio.run(main(int(sys.argv[1]), int(sys.argv[2])))

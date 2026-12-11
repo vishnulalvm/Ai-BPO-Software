@@ -5,6 +5,7 @@ import { AuditPanel } from "../components/AuditPanel";
 import { StatusBadge } from "../components/Badges";
 import { ConfirmDialog, PageHeader } from "../components/Common";
 import { IntegrationsPanel } from "../components/IntegrationsPanel";
+import { DeleteCompany } from "../components/DeleteCompany";
 import { ImprovementsPanel } from "../components/ImprovementsPanel";
 import { KnowledgePanel } from "../components/KnowledgePanel";
 import { NotificationSettings } from "../components/NotificationSettings";
@@ -824,7 +825,12 @@ export function Settings({ section }: { section?: string | null }) {
               )}
               {/* A disabled fieldset switches off every control inside it. The API refuses the change as well. */}
               <fieldset disabled={!canEdit} className="min-w-0">
-                {active === "company" && <CompanySection />}
+                {active === "company" && (
+                  <>
+                    <CompanySection />
+                    <DeleteCompany />
+                  </>
+                )}
                 {active === "departments" && <DepartmentsSection />}
                 {active === "agents" && <AgentsSection />}
                 {active === "statuses" && <StatusesSection {...props} />}

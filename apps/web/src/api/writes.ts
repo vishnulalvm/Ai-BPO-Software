@@ -93,6 +93,9 @@ export const decideNote = (noteId: string, approve: boolean) =>
 export const removeNote = (noteId: string) =>
   unwrap(client.DELETE("/api/v1/knowledge/{note_id}", { params: { path: { note_id: noteId } } }));
 
+/** Deletes the company of this session, with everything it owns. `name`: the company's name as the person typed it. */
+export const deleteCompany = (name: string) => unwrap(client.POST("/api/v1/company/delete", { body: { name } }));
+
 // Improvements agents suggested
 
 /** A person's answer to something an agent said should change. */

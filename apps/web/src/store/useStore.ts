@@ -124,11 +124,11 @@ type CompanyProfile = Pick<Company, "name" | "industry" | "location" | "timezone
  */
 interface Actions {
   openTask: (taskId: string | null) => void;
-  /** Opens the chat beside the work with one agent. `taskId`: the task it is opened from, offered as what to ask about. */
-  openAgentChat: (agentId: string, taskId?: string) => void;
+  /** Opens the chat beside the work with one agent. */
+  openAgentChat: (agentId: string) => void;
   closeAgentChat: () => void;
-  /** Remembers the chat an agent's drawer is in. Null: its next message starts a new chat. */
-  setAgentChat: (agentId: string, chatId: string | null) => void;
+  /** Remembers the chat an agent's drawer, or a task's Chat tab, is in. Null: its next message starts a new chat. */
+  setAgentChat: (slot: string, chatId: string | null) => void;
   toast: (message: string, tone?: EventTone) => void;
   dismissToast: (id: string) => void;
 
@@ -154,6 +154,11 @@ interface Actions {
   startHandoff: (taskId: string | null) => void;
   /** Moves a task to another agent, who starts it from the top. */
   handoffTask: (taskId: string, toAgentId: string, options?: { note?: string }) => Promise<void>;
+  /**
+   * Has a completed or rejected task done again from the top, by the agent that has it or by one that worked
+   * on it before. The agent is told the note: what should be different this time.
+   */
+  runTaskAgain: (taskId: string, options?: { note?: string; agentId?: string }) => Promise<void>;
 
   /**
    * Sends a message to one or more agents, or to the team designer (`designer`, with no agents). Starts a
@@ -287,9 +292,12 @@ type State = Workspace & {
   /** The live connection: changes made elsewhere arrive while it is `live`. `off` before a company has loaded. */
   live: LiveStatus;
   drawerTaskId: string | null;
-  /** The chat beside the work: the agent it is with and the task it was opened from. Null: closed. */
-  agentChat: { agentId: string; taskId?: string } | null;
-  /** The chat each agent's drawer goes on in, for as long as this page is open. */
+  /** The chat beside the work: the agent it is with. Null: closed. */
+  agentChat: { agentId: string } | null;
+  /**
+   * The chat each agent's drawer goes on in, for as long as this page is open. A task's Chat tab has one of
+   * its own, under the agent's and the task's ids together.
+   */
   agentChatIds: Record<string, string>;
   handoffTaskId: string | null;
   toasts: Toast[];
@@ -577,12 +585,12 @@ export const useStore = create<State>()((set, get) => {
     toasts: [],
 
     openTask: (taskId) => set({ drawerTaskId: taskId }),
-    openAgentChat: (agentId, taskId) => set({ agentChat: { agentId, taskId } }),
+    openAgentChat: (agentId) => set({ agentChat: { agentId } }),
     closeAgentChat: () => set({ agentChat: null }),
-    setAgentChat: (agentId, chatId) =>
+    setAgentChat: (slot, chatId) =>
       set((s) => {
-        const { [agentId]: _before, ...others } = s.agentChatIds;
-        return { agentChatIds: chatId ? { ...others, [agentId]: chatId } : others };
+        const { [slot]: _before, ...others } = s.agentChatIds;
+        return { agentChatIds: chatId ? { ...others, [slot]: chatId } : others };
       }),
 
     toast: (message, tone = "success") => set((s) => ({ toasts: [...s.toasts.slice(-2), { id: uid("toast"), tone, message }] })),
@@ -806,6 +814,20 @@ export const useStore = create<State>()((set, get) => {
         send: async () => toTaskDetail(await api.handOffTask(taskId, { toAgentId, note: note?.trim() || null })),
       });
       if (result.ok) get().toast(`Handed to ${to.name}`, "info");
+    },
+
+    runTaskAgain: async (taskId, { note, agentId } = {}) => {
+      const task = get().tasks.find((t) => t.id === taskId);
+      if (!task || (task.status !== "completed" && task.status !== "rejected")) return;
+      const by = get().agents.find((a) => a.id === (agentId ?? task.agentId));
+      if (!by) return;
+      const result = await edit<Task>({
+        ...taskSpec(taskId),
+        change: (t) => ({ ...t, agentId: by.id, status: "queued", progress: 0, failure: undefined, etaMinutes: undefined }),
+        send: async () =>
+          toTaskDetail(await api.runTaskAgain(taskId, { note: note?.trim() || null, agentId: by.id === task.agentId ? null : by.id })),
+      });
+      if (result.ok) get().toast(`${by.name} is doing it again`, "info");
     },
 
     addSchedule: async ({ title, description, agentId, priority, repeat, runNow }) => {

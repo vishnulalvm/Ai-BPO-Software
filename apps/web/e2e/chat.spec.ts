@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { attach, invoice } from "./files";
 import { chooseAgent } from "./agents";
+import { showTab } from "./task";
 
 /**
  * Agents answer through the stand-in model (e2e/model.mjs), which the API reaches the way it reaches Claude.
@@ -112,7 +113,7 @@ test("a chat can be renamed in the list", async ({ page }) => {
   await expect(page.getByRole("complementary", { name: "Chats" }).getByRole("link", { name: renamed })).toBeVisible();
 });
 
-test("a chat beside the work: opened from a task, the agent is told which task and reads it", async ({ page }) => {
+test("a task's Chat tab: the agent is told which task and reads it", async ({ page }) => {
   // A task of the demo company that waits for a person, and that no other test decides (see saving.spec.ts).
   const title = "Approve 3 leave requests";
   const text = `Why does this wait ${Date.now()}?`;
@@ -120,20 +121,19 @@ test("a chat beside the work: opened from a task, the agent is told which task a
   await page.getByRole("button", { name: title, exact: true }).first().click();
   const task = page.getByRole("dialog", { name: new RegExp(title) });
 
-  await task.getByRole("button", { name: "Chat about this task" }).click();
-  const chat = page.getByRole("dialog", { name: /^Chat with / });
-  // The task is offered as what to ask about, and the person may untick it.
-  await expect(chat.getByRole("checkbox", { name: new RegExp(`^Ask about \\S+: ${title}`) })).toBeChecked();
-  await chat.getByRole("textbox", { name: /^Message to / }).fill(text);
-  await chat.getByRole("button", { name: "Send", exact: true }).click();
+  // The task's own Chat tab. The task is offered as what to ask about, and the person may untick it.
+  await showTab(task, "Chat");
+  await expect(task.getByRole("checkbox", { name: new RegExp(`^Ask about \\S+: ${title}`) })).toBeChecked();
+  await task.getByRole("textbox", { name: /^Message to / }).fill(text);
+  await task.getByRole("button", { name: "Send", exact: true }).click();
 
   // The stand-in model reads the task it was pointed to and says which one it is (e2e/model.mjs).
-  await expect(chat.getByText(new RegExp(`I read task \\S+: “${title}”\\. Its status is waiting_approval\\.`))).toBeVisible();
-  await expect(chat.getByRole("button", { name: new RegExp(`^About \\S+ ${title}`) })).toBeVisible();
+  await expect(task.getByText(new RegExp(`I read task \\S+: “${title}”\\. Its status is waiting_approval\\.`))).toBeVisible();
+  await expect(task.getByRole("button", { name: new RegExp(`^About \\S+ ${title}`) })).toBeVisible();
 
-  // Closing the chat leaves the task as it was, and the chat is in the list on the Chat page.
-  await chat.getByRole("button", { name: "Close chat" }).click();
-  await expect(task).toBeVisible();
+  // The rest of the task is a tab away, as it was, and the chat is in the list on the Chat page.
+  await showTab(task, "Overview");
+  await expect(task.getByRole("region", { name: "Approval request" })).toBeVisible();
   await page.goto("/#/chat");
   await expect(page.getByRole("link", { name: text }).first()).toBeVisible();
 });

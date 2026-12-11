@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { API_URL, GOOGLE_URL } from "./env";
+import { showTab, shown } from "./task";
 
 /** How long the worker may take: it looks into the mailbox every two seconds, and a working step takes one. */
 const RUN = { timeout: 30_000 };
@@ -101,25 +102,25 @@ test("a company connects its Gmail, and an email is answered once a person appro
   await expect(card).toBeVisible(RUN);
   await card.click();
   const drawer = page.getByRole("dialog", { name: new RegExp(subject) });
-  await expect(drawer.getByText(`Task created by an email in Gmail (${ACCOUNT})`)).toBeVisible();
+  await shown(drawer, `Task created by an email in Gmail (${ACCOUNT})`);
 
   // The reply is written and saved in the mailbox's drafts. Nothing is sent: a person is asked first.
+  await showTab(drawer, "Overview");
   const approval = drawer.getByRole("region", { name: "Approval request" });
   await expect(approval).toBeVisible(RUN);
   await expect(approval.getByText("Send “Answer the sender” to meera@customer.example")).toBeVisible();
-  await expect(
-    drawer.getByText(`Draft saved in Gmail (${ACCOUNT}), to meera@customer.example. It is sent when a person approves.`, { exact: false }),
-  ).toBeVisible();
-  await expect(drawer.getByText("This draft was written by the stand-in model of the tests.", { exact: false }).first()).toBeVisible();
+  await shown(drawer, `Draft saved in Gmail (${ACCOUNT}), to meera@customer.example. It is sent when a person approves.`);
+  await shown(drawer, "This draft was written by the stand-in model of the tests.");
   const before = await mailbox(request);
   expect(before.drafts.map((draft) => draft.to)).toEqual(["meera@customer.example"]);
   expect(before.sent).toEqual([]);
 
+  await showTab(drawer, "Overview");
   await approval.getByRole("button", { name: "Approve" }).click();
 
   // Approved: the same words leave the mailbox, in the conversation the customer started.
-  await expect(drawer.getByText(`Sent to meera@customer.example from ${ACCOUNT}.`, { exact: false })).toBeVisible(RUN);
-  await expect(drawer.getByText("Task completed")).toBeVisible(RUN);
+  await shown(drawer, `Sent to meera@customer.example from ${ACCOUNT}.`, { ...RUN });
+  await shown(drawer, "Task completed", { ...RUN });
   const after = await mailbox(request);
   expect(after.drafts).toEqual([]);
   expect(after.sent).toHaveLength(1);

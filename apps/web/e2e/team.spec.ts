@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { shown } from "./task";
 
 /**
  * The team designer: a person asks for a team in a chat, reads what was proposed, changes it and creates
@@ -63,6 +64,6 @@ test("the team designer proposes a team, a person changes and creates it, and a 
   await form.getByRole("button", { name: "Add task" }).click();
   await page.getByRole("button", { name: title, exact: true }).first().click();
   const drawer = page.getByRole("dialog", { name: new RegExp(title) });
-  await expect(drawer.getByText(`Started by ${payables}`)).toBeVisible(RUN);
-  await expect(drawer.getByText("Task completed")).toBeVisible(RUN);
+  await shown(drawer, `Started by ${payables}`, { ...RUN });
+  await shown(drawer, "Task completed", { ...RUN });
 });

@@ -1,7 +1,7 @@
 import { BookOpenCheck, Contact, Database, FileSpreadsheet, Folder, Mail, Sheet, Wrench, type LucideIcon } from "lucide-react";
 import { cn } from "../lib/format";
 import { useStore } from "../store/useStore";
-import type { IntegrationKind } from "../types";
+import type { IntegrationKind, IntegrationStatus } from "../types";
 
 export const TOOL_ICON: Record<IntegrationKind, LucideIcon> = {
   gmail: Mail,
@@ -22,6 +22,13 @@ export const TOOL_COLOR: Record<IntegrationKind, string> = {
   erp: "#6b5bd6",
   crm: "#dc7b05",
   folders: "#5d6b7e",
+};
+
+/** How a connection stands, in the words and colours every screen uses for it. */
+export const TOOL_STATUS: Record<IntegrationStatus, { label: string; className: string }> = {
+  connected: { label: "Connected", className: "bg-ok-soft text-ok" },
+  attention: { label: "Needs attention", className: "bg-warn-soft text-warn" },
+  not_connected: { label: "Not connected", className: "bg-paper-2 text-ink-2" },
 };
 
 /** Overlapping round tool badges, like an avatar stack. */

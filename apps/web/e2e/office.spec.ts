@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { API_URL, TALLY_URL } from "./env";
 import { invoice } from "./files";
+import { showTab, shown } from "./task";
 
 /** How long the connector and the worker may take: the folder is looked into every second, a step takes one. */
 const RUN = { timeout: 45_000 };
@@ -164,26 +165,26 @@ test("a company pairs its office computer, and an invoice put in a folder is pos
   await expect(card).toBeVisible(RUN);
   await card.click();
   const drawer = page.getByRole("dialog", { name: new RegExp(bill.file.name) });
-  await expect(drawer.getByText("Task created by a file in the folder “Invoices” on OFFICE-PC")).toBeVisible();
+  await shown(drawer, "Task created by a file in the folder “Invoices” on OFFICE-PC");
 
   // The agent read the invoice and was stopped when it went to post: the request says what it wants to do
   // and which rule stopped it. Nothing is in Tally yet.
+  await showTab(drawer, "Overview");
   const approval = drawer.getByRole("region", { name: "Approval request" });
   await expect(approval).toBeVisible(RUN);
   await expect(approval.getByText("Post a Purchase voucher of ₹11,800 for Sharma Traders in Tally")).toBeVisible();
   await expect(approval.getByText(`Rule “${AMOUNT_RULE}”: the amount, ₹11,800, is above ₹10,000.`)).toBeVisible();
   await expect(approval.getByText("A manager, admin or owner decides.")).toBeVisible();
-  await expect(drawer.getByText(`Opened “${bill.file.name}” and read invoice ${bill.number}.`).first()).toBeVisible();
+  await shown(drawer, `Opened “${bill.file.name}” and read invoice ${bill.number}.`);
   expect(await vouchers(request, bill.number)).toEqual([]);
 
+  await showTab(drawer, "Overview");
   await approval.getByRole("textbox").fill("Matches the purchase order");
   await approval.getByRole("button", { name: "Approve" }).click();
 
   // Approved: one purchase voucher, for the invoice's total, and the task says which.
-  await expect(drawer.getByText("Task completed")).toBeVisible(RUN);
-  await expect(
-    drawer.getByText(/posted Purchase voucher \d+ of .* for ₹11800\.00 in Tally \(Northstar Distribution\)/).first(),
-  ).toBeVisible();
+  await shown(drawer, "Task completed", { ...RUN });
+  await shown(drawer, /posted Purchase voucher \d+ of .* for ₹11800\.00 in Tally \(Northstar Distribution\)/);
   const posted = await vouchers(request, bill.number);
   expect(posted).toHaveLength(1);
   expect(posted[0]).toMatchObject({ type: "Purchase", party: "Sharma Traders" });

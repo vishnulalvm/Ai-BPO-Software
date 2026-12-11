@@ -7,6 +7,7 @@ import { useStore } from "../store/useStore";
 import { ASHA, mockApi, problem, signInAs } from "../test/api";
 import { renderWithQueries } from "../test/render";
 import { CHAT_DETAIL, TASK_DETAIL, replies } from "../test/replies";
+import { showTab } from "../test/task";
 import { toWorkspace } from "./adapt";
 
 const state = () => useStore.getState();
@@ -28,6 +29,7 @@ describe("task log", () => {
     renderWithQueries(<TaskDetailDrawer />);
 
     const drawer = screen.getByRole("dialog", { name: "Task ACC-7842: Pay Sharma Traders" });
+    showTab("Activity");
     expect(within(drawer).getByRole("status")).toHaveTextContent("Loading the log…");
     expect(await within(drawer).findByText("Task created from an email")).toBeInTheDocument();
     expect(within(drawer).getByText(/^2\s+events$/)).toBeInTheDocument();
@@ -87,6 +89,7 @@ describe("task log", () => {
     state().openTask("task-1");
 
     renderWithQueries(<TaskDetailDrawer />);
+    showTab("Activity");
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("We couldn't load the log. We couldn't find that. It may have been removed.");

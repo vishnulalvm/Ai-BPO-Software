@@ -32,6 +32,9 @@ export const updateTask = (taskId: string, body: Schemas["TaskUpdate"]) =>
 export const handOffTask = (taskId: string, body: Schemas["TaskHandoffIn"]) =>
   unwrap(client.POST("/api/v1/tasks/{task_id}/handoff", { params: { path: { task_id: taskId } }, body }));
 
+export const runTaskAgain = (taskId: string, body: Schemas["TaskAgainIn"]) =>
+  unwrap(client.POST("/api/v1/tasks/{task_id}/again", { params: { path: { task_id: taskId } }, body }));
+
 export const decideApproval = (approvalId: string, body: Schemas["DecisionIn"]) =>
   once((params) =>
     unwrap(client.POST("/api/v1/approvals/{approval_id}/decision", { params: { ...params, path: { approval_id: approvalId } }, body })),

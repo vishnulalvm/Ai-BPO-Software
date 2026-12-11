@@ -4,6 +4,7 @@ import { expect, test, type APIRequestContext, type Browser, type Page } from "@
 import { API_URL } from "./env";
 import { attach, invoice } from "./files";
 import { chooseAgent } from "./agents";
+import { showTab, shown } from "./task";
 
 /** How long a run of a few steps may take: the worker gives each working step a second (see `workerEnv`). */
 const RUN = { timeout: 20_000 };
@@ -118,16 +119,17 @@ test("a task runs through its agent's workflow: it stops for a person, and finis
   const theirDrawer = await openTask(theirs, title);
 
   // Nobody touches it: the agent starts it, works, and stops where its workflow asks for a person.
-  await expect(myDrawer.getByText(`Started by ${CAREFUL}`)).toBeVisible(RUN);
+  await shown(myDrawer, `Started by ${CAREFUL}`, { ...RUN });
+  await shown(myDrawer, "Waiting for approval: Save the result", { ...RUN });
+  // What the agent's model answered is under the step, and its result is on the task.
+  await shown(myDrawer, "Read the task and noted what it asks for.");
+  await shown(myDrawer, `The stand-in model read “${title}”.`);
+  // The request is the first thing on the task. It says why the agent stopped and who decides.
+  await showTab(myDrawer, "Overview");
   const request = myDrawer.getByRole("region", { name: "Approval request" });
   await expect(request).toBeVisible(RUN);
-  await expect(myDrawer.getByText("Waiting for approval: Save the result")).toBeVisible();
-  // The request says why the agent stopped and who decides.
   await expect(request.getByText(/workflow asks for a person here\./)).toBeVisible();
   await expect(request.getByText("A manager, admin or owner decides.")).toBeVisible();
-  // What the agent's model answered is under the step, and its result is on the task.
-  await expect(myDrawer.getByText("Read the task and noted what it asks for.")).toBeVisible();
-  await expect(myDrawer.getByText(`The stand-in model read “${title}”.`)).toBeVisible();
   // The other window has followed, without a reload.
   await expect(theirDrawer.getByRole("region", { name: "Approval request" })).toBeVisible(RUN);
 
@@ -136,16 +138,17 @@ test("a task runs through its agent's workflow: it stops for a person, and finis
   await expect(mine.getByText(`Approved: ${title}`)).toBeVisible();
 
   // The run goes on from the approval to its end, in both windows. A step the agent could not do says so.
-  await expect(myDrawer.getByText("Task completed")).toBeVisible(RUN);
-  await expect(myDrawer.getByText("Not run: Nothing is connected to save the result to.")).toBeVisible();
-  await expect(theirDrawer.getByText("Approved by Meera Kulkarni: “The amount matches the bill”")).toBeVisible(RUN);
-  await expect(theirDrawer.getByText("Task completed")).toBeVisible(RUN);
+  await shown(myDrawer, "Task completed", { ...RUN });
+  await shown(myDrawer, "Not run: Nothing is connected to save the result to.");
+  await shown(theirDrawer, "Approved by Meera Kulkarni: “The amount matches the bill”", { ...RUN });
+  await shown(theirDrawer, "Task completed", { ...RUN });
 
   // And it is saved: a fresh page has it among the finished tasks.
   await mine.reload();
   await mine.getByRole("button", { name: /^Completed \d+$/ }).click();
   const again = await openTask(mine, title);
-  await expect(again.getByText("Task completed")).toBeVisible();
+  await shown(again, "Task completed");
+  await showTab(again, "Overview");
   await expect(again.getByRole("region", { name: "Approval request" })).toBeHidden();
 });
 
@@ -156,16 +159,40 @@ test("a paused task waits, and goes on when it is resumed", async ({ browser }) 
   // The Sales Operations Agent works alone: nothing in its workflow waits for a person.
   await addTask(page, title, "Sales Operations Agent");
   const drawer = await openTask(page, title);
-  await expect(drawer.getByText("Started by Sales Operations Agent")).toBeVisible(RUN);
+  await shown(drawer, "Started by Sales Operations Agent", { ...RUN });
 
   await drawer.getByRole("button", { name: "Pause task" }).click();
-  await expect(drawer.getByText(/Paused by Meera Kulkarni/)).toBeVisible();
-  // Longer than the rest of the run would take.
+  await shown(drawer, /Paused by Meera Kulkarni/);
+  // Longer than the rest of the run would take. The log is open, and it does not say the task is over.
   await page.waitForTimeout(4000);
+  await expect(drawer.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
   await expect(drawer.getByText("Task completed")).toBeHidden();
 
   await drawer.getByRole("button", { name: "Resume task" }).click();
-  await expect(drawer.getByText("Task completed")).toBeVisible(RUN);
+  await shown(drawer, "Task completed", { ...RUN });
+});
+
+test("a finished task is run again: the person says what should be different, and the agent does it from the top", async ({ browser }) => {
+  const title = `Score the leads of the week ${Date.now()}`;
+  const page = await openBoard(browser);
+  await addTask(page, title, "Sales Operations Agent");
+  const drawer = await openTask(page, title);
+  await shown(drawer, "Task completed", { ...RUN });
+
+  await showTab(drawer, "Overview");
+  await drawer.getByRole("button", { name: "Run again" }).click();
+  const again = page.getByRole("dialog", { name: "Run this task again" });
+  await again.getByLabel("What should be different?").fill("Leave out the leads from last month.");
+  await again.getByRole("button", { name: "Run again" }).click();
+
+  await expect(page.getByText("Sales Operations Agent is doing it again", { exact: true })).toBeVisible();
+  await shown(drawer, "Run again by Meera Kulkarni: “Leave out the leads from last month.”", { ...RUN });
+  // Its steps from the top, and the first one says why.
+  await shown(drawer, "Asked for again by Meera Kulkarni", { ...RUN });
+  await expect(drawer.getByText("Task completed")).toHaveCount(2, RUN);
+  // Finished again: it can be asked for once more.
+  await showTab(drawer, "Overview");
+  await expect(drawer.getByRole("button", { name: "Run again" })).toBeVisible();
 });
 
 test("work asked for in chat becomes a task: the agent says so, and the board in another window shows it", async ({ browser }) => {
@@ -190,8 +217,8 @@ test("work asked for in chat becomes a task: the agent says so, and the board in
   // From the chat the task opens. It was created as the person who asked, and it runs like any other.
   await link.click();
   const drawer = mine.getByRole("dialog", { name: new RegExp(text) });
-  await expect(drawer.getByText(/Task created by Meera/)).toBeVisible();
-  await expect(drawer.getByText("Task completed")).toBeVisible(RUN);
+  await shown(drawer, /Task created by Meera/);
+  await shown(drawer, "Task completed", { ...RUN });
 });
 
 test("an invoice sent in chat becomes a task with the file, and the task shows what the agent read in it", async ({ page }) => {
@@ -210,18 +237,20 @@ test("an invoice sent in chat becomes a task with the file, and the task shows w
   const drawer = page.getByRole("dialog", { name: new RegExp(text) });
 
   // The task has the file, and the agent opened it: what it read is on the task.
+  await showTab(drawer, "Files");
   await expect(drawer.getByRole("button", { name: new RegExp(`^${sent.file.name}`) })).toBeVisible();
-  await expect(drawer.getByText(`Opened “${sent.file.name}” and read invoice ${sent.number}.`)).toBeVisible(RUN);
-  await expect(drawer.getByText("Invoice number")).toBeVisible();
-  await expect(drawer.getByText(sent.number, { exact: true })).toBeVisible();
-  await expect(drawer.getByText(sent.total, { exact: true })).toBeVisible();
-  await expect(drawer.getByText("Task completed")).toBeVisible(RUN);
+  await shown(drawer, `Opened “${sent.file.name}” and read invoice ${sent.number}.`, { ...RUN });
+  await shown(drawer, "Invoice number");
+  await shown(drawer, sent.number, { exact: true });
+  await shown(drawer, sent.total, { exact: true });
+  await shown(drawer, "Task completed", { ...RUN });
 
   // Saved: a fresh page has the task with its file, and the file comes back as it was sent.
   await page.goto("/#/board");
   await page.reload();
   await page.getByRole("button", { name: /^Completed \d+$/ }).click();
   const again = await openTask(page, text);
+  await showTab(again, "Files");
   const download = page.waitForEvent("download");
   await again.getByRole("button", { name: `Download ${sent.file.name}` }).click();
   const path = await (await download).path();
@@ -243,12 +272,15 @@ test("a file attached to a new task is on the task, and can be taken off again",
   await expect(page.getByText(`Task added to the queue: ${title}`)).toBeVisible();
 
   const drawer = await openTask(page, title);
+  await showTab(drawer, "Files");
   await expect(drawer.getByRole("button", { name: new RegExp(`^${sent.file.name}`) })).toBeVisible();
-  await expect(drawer.getByText(`Opened “${sent.file.name}” and read invoice ${sent.number}.`)).toBeVisible(RUN);
+  await shown(drawer, `Opened “${sent.file.name}” and read invoice ${sent.number}.`, { ...RUN });
+  await showTab(drawer, "Overview");
   await expect(drawer.getByRole("region", { name: "Approval request" })).toBeVisible(RUN);
 
+  await showTab(drawer, "Files");
   await drawer.getByRole("button", { name: `Remove ${sent.file.name}` }).click();
 
   await expect(drawer.getByRole("button", { name: new RegExp(`^${sent.file.name}`) })).toBeHidden();
-  await expect(drawer.getByText(`Meera Kulkarni removed “${sent.file.name}”`)).toBeVisible();
+  await shown(drawer, `Meera Kulkarni removed “${sent.file.name}”`);
 });

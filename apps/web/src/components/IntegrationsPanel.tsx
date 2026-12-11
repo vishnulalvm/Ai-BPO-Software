@@ -6,15 +6,9 @@ import { useCan } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import type { Integration, OfficeComputer, PairingCode } from "../types";
 import { ConfirmDialog } from "./Common";
-import { TOOL_COLOR, TOOL_ICON } from "./Tools";
+import { TOOL_COLOR, TOOL_ICON, TOOL_STATUS as STATUS } from "./Tools";
 import { Button } from "./ui/Button";
 import { Modal } from "./ui/Overlay";
-
-const STATUS: Record<Integration["status"], { label: string; className: string }> = {
-  connected: { label: "Connected", className: "bg-ok-soft text-ok" },
-  attention: { label: "Needs attention", className: "bg-warn-soft text-warn" },
-  not_connected: { label: "Not connected", className: "bg-paper-2 text-ink-2" },
-};
 
 /**
  * How a try to connect ended. The provider sends the person back with one of these words in the address

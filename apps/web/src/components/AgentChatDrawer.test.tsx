@@ -9,6 +9,7 @@ import { useStore } from "../store/useStore";
 import { ASHA, mockApi, signInAs } from "../test/api";
 import { renderWithQueries } from "../test/render";
 import { AGENT, CHAT, TASK, WORKFLOW, answered, replies, said } from "../test/replies";
+import { showTab } from "../test/task";
 import { AgentChatDrawer } from "./AgentChatDrawer";
 import { TaskDetailDrawer } from "./TaskDetailDrawer";
 
@@ -85,38 +86,40 @@ describe("the chat beside the work", () => {
     expect(state().agentChatIds).toEqual({});
   });
 
-  it("offers the task it was opened from as what to ask about, and the person decides", async () => {
+  it("is a tab of an open task, about that task unless the person says otherwise", async () => {
     const user = userEvent.setup();
     const calls = mockApi({
       "POST /chats": { status: 201, body: sent("chat-9", "Why does this wait?", { aboutTaskId: TASK.id }) },
       "POST /chats/chat-9/messages": { status: 201, body: sent("chat-9", "Anything else waiting?") },
     });
     state().openTask(TASK.id);
-    renderWithQueries(
-      <>
-        <TaskDetailDrawer />
-        <AgentChatDrawer />
-      </>,
-    );
+    renderWithQueries(<TaskDetailDrawer />);
+    const task = () => within(screen.getByRole("dialog", { name: `Task ${TASK.ref}: ${TASK.title}` }));
 
-    await user.click(await screen.findByRole("button", { name: "Chat about this task" }));
+    // The chat is made when its tab is first opened.
+    expect(task().queryByRole("textbox", { name: `Message to ${AGENT.name}` })).not.toBeInTheDocument();
+    showTab("Chat");
 
-    const about = drawer().getByRole("checkbox", { name: `Ask about ${TASK.ref}: ${TASK.title}` });
+    const about = task().getByRole("checkbox", { name: `Ask about ${TASK.ref}: ${TASK.title}` });
     expect(about).toBeChecked();
-    await user.type(drawer().getByRole("textbox", { name: `Message to ${AGENT.name}` }), "Why does this wait?{Enter}");
+    await user.type(task().getByRole("textbox", { name: `Message to ${AGENT.name}` }), "Why does this wait?{Enter}");
     await waitFor(() => expect(calls.at(-1)!.body).toMatchObject({ text: "Why does this wait?", taskId: TASK.id }));
     // The message says which task it is about.
-    expect(await drawer().findByRole("button", { name: `About ${TASK.ref} ${TASK.title}` })).toBeInTheDocument();
+    expect(await task().findByRole("button", { name: `About ${TASK.ref} ${TASK.title}` })).toBeInTheDocument();
 
     // Unticked, a message is about no task.
     await user.click(about);
-    await user.type(drawer().getByRole("textbox", { name: `Message to ${AGENT.name}` }), "Anything else waiting?{Enter}");
+    await user.type(task().getByRole("textbox", { name: `Message to ${AGENT.name}` }), "Anything else waiting?{Enter}");
     await waitFor(() => expect(calls.at(-1)!.path).toBe("/chats/chat-9/messages"));
     expect(calls.at(-1)!.body).not.toHaveProperty("taskId");
 
-    // Closing the chat leaves the task open, as it was.
-    await user.click(drawer().getByRole("button", { name: "Close chat" }));
-    expect(screen.getByRole("dialog", { name: `Task ${TASK.ref}: ${TASK.title}` })).toBeInTheDocument();
+    // The task has a chat of its own: the agent's drawer, opened from the board, starts another.
+    expect(state().agentChatIds).toEqual({ [`${AGENT.id}:${TASK.id}`]: "chat-9" });
+    // Reading another tab and coming back, the conversation is still there.
+    showTab("Overview");
+    expect(task().queryByRole("textbox", { name: `Message to ${AGENT.name}` })).not.toBeInTheDocument();
+    showTab("Chat");
+    expect(task().getByText("Anything else waiting?")).toBeVisible();
   });
 
   it("is not about a task when it is opened from an agent", async () => {
@@ -158,7 +161,8 @@ describe("the chat beside the work", () => {
       </>,
     );
     expect(await screen.findByRole("dialog", { name: `Task ${TASK.ref}: ${TASK.title}` })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Chat about this task" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Chat" })).not.toBeInTheDocument();
     act(() => state().openTask(null));
     expect(await items()).toEqual(["View agent"]);
   });

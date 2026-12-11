@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { shown } from "./task";
 
 // From the demo company the API is seeded with.
 const TASK = "Post invoice from Shree Balaji Packaging";
@@ -19,8 +20,8 @@ test("opening a task loads its log", async ({ page }) => {
   // The reference people quote, not the database id.
   await expect(drawer).toHaveAccessibleName(/^Task [A-Z]{2,4}-\d+: /);
 
-  await expect(drawer.getByText(/^[1-9]\d*\s+events?$/)).toBeVisible();
-  await expect(drawer.getByText("Task created from invoice batch", { exact: false })).toBeVisible();
+  await shown(drawer, /^[1-9]\d*\s+events?$/);
+  await shown(drawer, "Task created from invoice batch");
   await expect(drawer.getByText("Loading the log…")).toBeHidden();
 });
 

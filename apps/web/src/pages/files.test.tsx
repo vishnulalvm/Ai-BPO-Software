@@ -12,6 +12,7 @@ import { ASHA, mockApi, problem, signInAs, type Call } from "../test/api";
 import { renderWithQueries } from "../test/render";
 import { onDesktop } from "../test/shell";
 import { AGENT, CHAT, CHAT_DETAIL, SETTINGS, TASK, TASK_DETAIL, answered, file, replies, said } from "../test/replies";
+import { showTab } from "../test/task";
 import { ChatPage } from "./Chat";
 import { Settings } from "./Settings";
 
@@ -256,6 +257,7 @@ describe("a task's files", () => {
     const calls = mockApi({ "GET /tasks/task-1": { body: withFiles(...files) }, ...routes });
     state().openTask(TASK.id);
     renderWithQueries(<TaskDetailDrawer />);
+    showTab("Files");
     return calls;
   };
 
@@ -380,6 +382,7 @@ describe("a task's files", () => {
     mockApi({ "GET /tasks/task-1": { body: { ...withFiles(INVOICE), status: "completed" } } });
     state().openTask(TASK.id);
     renderWithQueries(<TaskDetailDrawer />);
+    showTab("Files");
 
     expect(screen.getByRole("button", { name: /^invoice\.pdf/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Attach files" })).not.toBeInTheDocument();

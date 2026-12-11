@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { API_URL } from "./env";
+import { shown } from "./task";
 
 /** How long a run of a few steps may take: the worker gives each working step a second (see `workerEnv`). */
 const RUN = { timeout: 20_000 };
@@ -44,10 +45,8 @@ test("a company that pays its provider itself saves its key once, and its agents
 
   // Without a key, an agent that uses Claude leaves its steps undone and says why. The task still ends.
   const without = await addTask(page, `Score the leads without a key ${stamp}`);
-  await expect(without.getByText("Not run: this company has no Claude API key. Add one in Settings, AI providers").first()).toBeVisible(
-    RUN,
-  );
-  await expect(without.getByText("Task completed")).toBeVisible(RUN);
+  await shown(without, "Not run: this company has no Claude API key. Add one in Settings, AI providers", { ...RUN });
+  await shown(without, "Task completed", { ...RUN });
 
   await page.goto("/#/settings?section=providers");
   await page.reload();
@@ -69,8 +68,8 @@ test("a company that pays its provider itself saves its key once, and its agents
 
   // With the key, the agent's model does the work.
   const withKey = await addTask(page, `Score the leads with a key ${stamp}`);
-  await expect(withKey.getByText("Read the task and noted what it asks for.")).toBeVisible(RUN);
-  await expect(withKey.getByText("Task completed")).toBeVisible(RUN);
+  await shown(withKey, "Read the task and noted what it asks for.", { ...RUN });
+  await shown(withKey, "Task completed", { ...RUN });
 
   await page.goto("/#/settings?section=providers");
   await page.reload();

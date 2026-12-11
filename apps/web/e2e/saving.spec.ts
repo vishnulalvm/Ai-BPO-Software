@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { showTab, shown } from "./task";
 
 // Tasks of the demo company that wait for approval. A retry of a test that already decided one takes the next.
 const WAITING = ["Post invoice from Shree Balaji Packaging", "Prepare vendor payment run", "Create purchase order for reorder items"];
@@ -23,16 +24,17 @@ test("an approval is saved: it is still decided after the page loads again", asy
 
   await expect(page.getByText(`Approved: ${title}`)).toBeVisible();
   await expect(request).toBeHidden();
-  await expect(drawer.getByText("Approved by Meera Kulkarni: “Matches the purchase order”")).toBeVisible();
+  await shown(drawer, "Approved by Meera Kulkarni: “Matches the purchase order”");
   // Approved, the agent goes on with the task and finishes it: wait for that, so the task is in one known place.
-  await expect(drawer.getByText("Task completed")).toBeVisible({ timeout: 20_000 });
+  await shown(drawer, "Task completed", { timeout: 20_000 });
 
   await page.reload();
 
   await page.getByRole("button", { name: /^Completed \d+$/ }).click();
   const again = await openTask(page, title);
   // The log comes from the server now, and it holds the decision.
-  await expect(again.drawer.getByText("Approved by Meera Kulkarni: “Matches the purchase order”")).toBeVisible();
+  await shown(again.drawer, "Approved by Meera Kulkarni: “Matches the purchase order”");
+  await showTab(again.drawer, "Overview");
   await expect(again.request).toBeHidden();
 });
 
@@ -53,7 +55,7 @@ test("a new task is saved: it is on the board after the page loads again", async
   const { drawer } = await openTask(page, title);
   // The server gave it a reference and wrote the first line of its log.
   await expect(drawer).toHaveAccessibleName(/^Task [A-Z]{2,4}-\d+: /);
-  await expect(drawer.getByText("Task created by Meera Kulkarni")).toBeVisible();
+  await shown(drawer, "Task created by Meera Kulkarni");
 });
 
 test("a decision that could not be saved is put back, with the reason", async ({ page }) => {

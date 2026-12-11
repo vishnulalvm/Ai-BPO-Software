@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { shown } from "./task";
 
 /** How soon a change must show in another window after the server has saved it. */
 const SOON = { timeout: 1000 };
@@ -50,10 +51,11 @@ test("a task added in one window shows in another without a reload, and so does 
   await card(theirs, title).click();
   const theirDrawer = theirs.getByRole("dialog", { name: new RegExp(title) });
   await theirDrawer.getByRole("button", { name: "Cancel task" }).click();
-  await expect(theirDrawer.getByText(/Cancelled by Meera Kulkarni/)).toBeVisible();
+  await shown(theirDrawer, /Cancelled by Meera Kulkarni/);
 
-  await expect(myDrawer.getByText(/Cancelled by Meera Kulkarni/)).toBeVisible(SOON);
-  await expect(myDrawer.getByRole("button", { name: "Cancel task" })).toBeDisabled();
+  await shown(myDrawer, /Cancelled by Meera Kulkarni/, { ...SOON });
+  // Nothing is left to cancel, so the button is gone.
+  await expect(myDrawer.getByRole("button", { name: "Cancel task" })).toBeHidden();
 });
 
 test("an approval given in one window closes the request in another", async ({ browser }) => {
@@ -87,7 +89,7 @@ test("an approval given in one window closes the request in another", async ({ b
   await expect(mine.getByText(`Approved: ${title}`)).toBeVisible();
 
   await expect(theirRequest).toBeHidden(SOON);
-  await expect(theirDrawer.getByText("Approved by Meera Kulkarni: “Checked against the order”")).toBeVisible(SOON);
+  await shown(theirDrawer, "Approved by Meera Kulkarni: “Checked against the order”", { ...SOON });
   // The header counts one request fewer. With one left it would still say so; with none the link is gone.
   const waitingLink = theirs.getByRole("link", { name: /waiting for you/ });
   if (waitingBefore > 1) await expect(waitingLink).toHaveText(new RegExp(`^${waitingBefore - 1} waiting for you$`), SOON);

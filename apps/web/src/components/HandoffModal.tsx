@@ -39,7 +39,8 @@ function HandoffForm({ taskId }: { taskId: string }) {
       title="Hand off to another agent"
       description={
         <>
-          “{task.title}” moves from {from?.name ?? "its agent"} to the agent you pick. They start from the steps done so far.
+          “{task.title}” moves from {from?.name ?? "its agent"} to the agent you pick. It starts its own steps from the top, reads what was
+          found so far, and is told your note.
         </>
       }
       onClose={() => close(null)}

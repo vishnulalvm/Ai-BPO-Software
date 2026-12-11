@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, test, type Page } from "@playwright/test";
 import { apiEnv } from "./env";
+import { shown } from "./task";
 
 /** How long a run of a few steps may take: the worker gives each working step a second (see `workerEnv`). */
 const RUN = { timeout: 20_000 };
@@ -55,13 +56,13 @@ test("a company's month is shown against its plan, and a plan that stops at its 
   await page.getByRole("button", { name: title, exact: true }).first().click();
   const drawer = page.getByRole("dialog", { name: new RegExp(title) });
   // Said where the task failed, and under the step that did not start.
-  await expect(drawer.getByText(/^This month's 100 agent actions are used up\. Agents work again from 1 /).first()).toBeVisible(RUN);
+  await shown(drawer, /^This month's 100 agent actions are used up\. Agents work again from 1 /, { ...RUN });
 
   // The plan is raised: the notice goes, and the same task runs to its end.
   await plan(...AS_LOADED);
   await expect(stopped).toBeHidden();
   await drawer.getByRole("button", { name: "Retry" }).click();
-  await expect(drawer.getByText("Task completed")).toBeVisible(RUN);
+  await shown(drawer, "Task completed", { ...RUN });
 
   // What the task's steps used is in the month.
   await page.keyboard.press("Escape");

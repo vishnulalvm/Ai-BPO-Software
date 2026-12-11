@@ -286,11 +286,17 @@ class Replies:
                 .order_by(ChatMessage.at, ChatMessage.id)
             )
         ).all()
-        made = {message.task_id for message in messages if message.task_id}
+        named = {task for message in messages for task in (message.task_id, message.about_task_id) if task}
         refs: dict[UUID, str] = {}
-        if made:
-            rows = await session.execute(sa.select(Task.id, Task.ref).where(Task.id.in_(made)))
-            refs = {row.id: row.ref for row in rows}
+        titles: dict[UUID, str] = {}
+        if named:
+            rows = await session.execute(sa.select(Task.id, Task.ref, Task.title).where(Task.id.in_(named)))
+            for row in rows:
+                refs[row.id], titles[row.id] = row.ref, row.title
+
+        def about(message: ChatMessage) -> tuple[str, str] | None:
+            task = message.about_task_id
+            return (refs[task], titles[task]) if task in refs else None
 
         def name(agent_id: UUID) -> str:
             return agents[agent_id].name if agent_id in agents else "an agent that was removed"
@@ -309,6 +315,7 @@ class Replies:
                         *([DESIGNER_NAME] if message.designer and me is not None else []),
                     ],
                     files=listed(message.files),
+                    about=about(message),
                 )
                 if message.id == answer.reply_to:
                     question, asking = line, message

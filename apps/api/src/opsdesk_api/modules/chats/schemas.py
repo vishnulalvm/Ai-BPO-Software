@@ -29,6 +29,8 @@ class ChatMessageOut(ApiModel):
     # (GET /team-plans/{id}).
     designer: bool
     plan_id: UUID | None
+    # A person's message: the task they chose to write about.
+    about_task_id: UUID | None
 
 
 class ChatOut(ApiModel):
@@ -50,6 +52,9 @@ class ChatSend(ApiInput):
     # True: the message is for the team designer, which proposes a team of agents from what it is told about
     # the company. It is written to on its own, by people who may add agents.
     designer: bool = False
+    # The task the message is about: one the person was looking at and chose to attach. The agents are told
+    # which task it is and read it themselves.
+    task_id: UUID | None = None
     # Files the message comes with: ids from POST /files, uploaded by you and ready. The agents can read them.
     files: list[UUID] = Field(default_factory=list, max_length=10)
     # "each": every agent answers, and takes on its own task if the message asks for work. "relay": the first
@@ -62,6 +67,8 @@ class ChatSend(ApiInput):
             raise ValueError("Write a message or attach a file.")
         if self.designer and self.agent_ids:
             raise ValueError("Write to the team designer on its own, without other agents.")
+        if self.designer and self.task_id:
+            raise ValueError("The team designer is not asked about a task. Write to the task's agent.")
         if not self.designer and not self.agent_ids:
             raise ValueError("Choose at least one agent to write to.")
         return self

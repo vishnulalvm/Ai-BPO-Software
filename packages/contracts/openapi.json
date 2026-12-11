@@ -1304,6 +1304,18 @@
       },
       "ChatMessageOut": {
         "properties": {
+          "aboutTaskId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Abouttaskid"
+          },
           "agentId": {
             "anyOf": [
               {
@@ -1404,7 +1416,8 @@
           "replyTo",
           "taskId",
           "designer",
-          "planId"
+          "planId",
+          "aboutTaskId"
         ],
         "title": "ChatMessageOut",
         "type": "object"
@@ -1498,6 +1511,18 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "taskId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taskid"
           },
           "text": {
             "default": "",

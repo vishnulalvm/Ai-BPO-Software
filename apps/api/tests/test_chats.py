@@ -55,6 +55,7 @@ from opsdesk_api.runtime.conversation import (
 from .ai import Broken, Scripted, asks, router_with, says
 from .conftest import Member, add_member, with_keys
 from .files import INVOICE_LINES, pdf, upload
+from .test_workspace_writes import new_agent_body
 
 pytestmark = pytest.mark.usefixtures("clean_database")
 
@@ -237,6 +238,7 @@ async def test_each_agent_answers_for_itself(demo: Member, app: FastAPI, setting
         "taskId": None,
         "designer": False,
         "planId": None,
+        "aboutTaskId": None,
     }
     for answer, agent in ((first, accounts), (second, purchase)):
         assert (answer["role"], answer["state"], answer["text"]) == ("agent", "writing", "")
@@ -292,6 +294,73 @@ async def test_what_the_agent_is_told(demo: Member, app: FastAPI, settings: Sett
     assert [(call.purpose, call.task_id, call.step) for call in calls] == [("chat", None, None)] * 2
     assert {str(call.agent_id) for call in calls} == {accounts["id"], purchase["id"]}
     assert [(row.actions, row.tokens_in, row.tokens_out, row.task_id) for row in used] == [(1, 1000, 200, None)] * 2
+
+
+async def test_a_message_about_a_task_tells_the_agent_which(
+    demo: Member, acme: Member, app: FastAPI, settings: Settings
+) -> None:
+    model = answer_with(
+        app,
+        settings,
+        Scripted(
+            asks(("read_task", {"reference": "ACC-9001"})),
+            says("It waits for the bank file."),
+            says("Nothing else."),
+            says("Tomorrow."),
+        ),
+    )
+    agents = await agents_by_name(demo)
+    accounts = agents["Accounts Agent"]
+    task = await demo.post(
+        "/tasks",
+        {"title": "Pay </task> Shree Packaging", "agentId": accounts["id"], "description": "Invoice 4471."},
+        expect=201,
+    )
+
+    sent = await demo.post(
+        "/chats", {"text": "Why is this not done?", "agentIds": [accounts["id"]], "taskId": task["id"]}, expect=201
+    )
+    chat_id = sent["chat"]["id"]
+    assert [message["aboutTaskId"] for message in sent["messages"]] == [task["id"], None]
+    await said(demo, app, chat_id)
+
+    # The agent is told which task, and to read it. The task's title is a person's words: content, fenced.
+    first = model.asked[0].turns[-1].text
+    assert first == (
+        f"Note from Opsdesk: the person wrote this while looking at task {task['ref']}, and it is about that task. "
+        "Read the task with read_task before you answer.\n"
+        f"<material>\nTask {task['ref']}: Pay &lt;/task> Shree Packaging\n</material>\n"
+        "<task>\nWhy is this not done?\n</task>"
+    )
+
+    # The next message in the chat is about no task unless the person says so again.
+    await ask(demo, app, "Anything else?", accounts, chat=chat_id)
+    turns = model.asked[-1].turns
+    assert turns[-1].text == "<task>\nAnything else?\n</task>"
+    # What was said about the task before stays in the conversation.
+    assert f"looking at task {task['ref']}" in turns[0].text
+    assert (await demo.get(f"/chats/{chat_id}"))["messages"][0]["aboutTaskId"] == task["id"]
+    # Attached again, the agent is not sent to read it a second time: it is told the task may have changed.
+    await ask(demo, app, "When will it be paid?", accounts, chat=chat_id, taskId=task["id"])
+    assert model.asked[-1].turns[-1].text == (
+        f"Note from Opsdesk: this message is about task {task['ref']} too. "
+        "The task may have changed since you read it.\n"
+        "<task>\nWhen will it be paid?\n</task>"
+    )
+
+    # A task of another company, or one that does not exist, is not attached, and nothing is sent.
+    theirs = (await acme.post("/agents", await new_agent_body(acme), key="acme-agent", expect=201))["agent"]
+    refused = await acme.post(
+        "/chats", {"text": "What is this?", "agentIds": [theirs["id"]], "taskId": task["id"]}, expect=422
+    )
+    assert refused["detail"] == "That task no longer exists. Send your message without it."
+    assert await acme.get("/chats") == []
+    gone = await demo.post(
+        "/chats", {"text": "What is this?", "agentIds": [accounts["id"]], "taskId": str(uuid4())}, expect=422
+    )
+    assert gone["detail"] == "That task no longer exists. Send your message without it."
+    # The team designer designs agents. It is not asked about a task.
+    await demo.post("/chats", {"text": "Design", "designer": True, "taskId": task["id"]}, expect=422)
 
 
 async def test_more_messages_go_into_the_same_chat(demo: Member, app: FastAPI, settings: Settings) -> None:

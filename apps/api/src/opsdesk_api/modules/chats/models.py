@@ -46,6 +46,8 @@ class ChatMessage(IdMixin, TenantMixin, Base):
     designer: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
     # The designer's answers: the team it proposed with this answer.
     plan_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("team_plans.id", ondelete="SET NULL"))
+    # User messages: the task the person was looking at and chose to write about. The agents are told which.
+    about_task_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("tasks.id", ondelete="SET NULL"))
     # User messages: whether the agents were asked to work one after another on one task.
     relay: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
     # Agent replies: the message it answers, where the answer is, since when it has been asked for, and

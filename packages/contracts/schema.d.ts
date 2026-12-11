@@ -1856,6 +1856,8 @@ export interface components {
         };
         /** ChatMessageOut */
         ChatMessageOut: {
+            /** Abouttaskid */
+            aboutTaskId: string | null;
             /** Agentid */
             agentId: string | null;
             /** Agentids */
@@ -1932,6 +1934,8 @@ export interface components {
              * @enum {string}
              */
             mode: "each" | "relay";
+            /** Taskid */
+            taskId?: string | null;
             /**
              * Text
              * @default

@@ -23,6 +23,7 @@ from opsdesk_api.modules.files.service import attach, claim_files
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.permissions import Permission
 from opsdesk_api.modules.system.outbox import emit
+from opsdesk_api.modules.tasks.repository import TaskRepository
 
 from .enums import ChatRole, ChatState
 from .models import LOST_AFTER, Chat, ChatMessage
@@ -100,6 +101,7 @@ class ChatService:
         files: Sequence[UUID] = (),
         relay: bool = False,
         designer: bool = False,
+        about_task: UUID | None = None,
     ) -> ChatSent:
         """Add the message to the chat (a new one when ``chat_id`` is None), with an empty answer for every
         agent that will write one.
@@ -109,6 +111,8 @@ class ChatService:
 
         ``designer``: the message is for the team designer, which answers alone. What it proposes becomes
         agents, so only people who may add agents write to it.
+
+        ``about_task``: the task the person chose to write about. Everyone in a company may read its tasks.
         """
         company_id, user_id = self.context.company_id, self.context.user.id
         if designer and not self.context.can(Permission.AGENTS_EDIT):
@@ -123,6 +127,8 @@ class ChatService:
             agents.append(enabled[agent_id])
         relay = relay and len(agents) > 1
         await self._room_for(1 if relay or designer else len(agents))
+        if about_task is not None and await TaskRepository(self.session).get(company_id, about_task) is None:
+            raise InvalidError("That task no longer exists. Send your message without it.", field="taskId")
         attached = await claim_files(self.session, company_id, user_id, files)
 
         if chat_id is None:
@@ -141,6 +147,7 @@ class ChatService:
             agent_ids=[agent.id for agent in agents],
             relay=relay,
             designer=designer,
+            about_task_id=about_task,
         )
         self.session.add(asked)
         await self.session.flush()

@@ -86,6 +86,8 @@ class Line:
     stopped: bool = False
     # The team designer's answer: whether it proposed a team with it.
     proposed: bool = False
+    # A person's message: the task they chose to write about, as its reference and its title.
+    about: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -204,7 +206,8 @@ def chat_prompt(asked: Asked, brief: Brief) -> str:
     return "\n\n".join(paragraphs)
 
 
-def _person(line: Line) -> str:
+def _person(line: Line, told: set[str]) -> str:
+    """A person's message as the model reads it. ``told``: the tasks this agent was already pointed to."""
     if not line.for_me:
         to = listed(line.others) if line.others else "other agents"
         return fenced(MATERIAL, f"The person wrote this to {to}, not to you:\n{line.text}")
@@ -215,6 +218,21 @@ def _person(line: Line) -> str:
         )
     if line.files:
         notes.append(f"Note from Opsdesk: the message came with these files: {'; '.join(line.files)}.")
+    if line.about:
+        reference, title = line.about
+        if reference in told:
+            notes.append(
+                f"Note from Opsdesk: this message is about task {reference} too. The task may have changed since "
+                "you read it."
+            )
+        else:
+            told.add(reference)
+            # The reference is Opsdesk's own. The title is a person's words, so it is content.
+            notes.append(
+                f"Note from Opsdesk: the person wrote this while looking at task {reference}, and it is about "
+                "that task. Read the task with read_task before you answer.\n"
+                + fenced(MATERIAL, f"Task {reference}: {title}")
+            )
     return "\n".join([*notes, fenced(TASK, line.text or "(no words, only the files)")])
 
 
@@ -245,9 +263,10 @@ def turns_for(asked: Asked) -> list[Turn]:
 
     if cut:
         say(EARLIER_LEFT_OUT)
+    told: set[str] = set()
     for line in [*lines, asked.message]:
         if line.by == "person":
-            say(_person(line))
+            say(_person(line, told))
         elif line.by == "other":
             made = f"\n(With this answer {line.name} created task {line.task_ref}.)" if line.task_ref else ""
             say(fenced(MATERIAL, f"{line.name} answered:\n{line.text}{made}"))

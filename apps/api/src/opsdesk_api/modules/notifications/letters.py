@@ -16,7 +16,8 @@ from uuid import UUID
 from .enums import NotificationKind
 
 # The colours of the web app, written out: an email cannot load its stylesheet.
-INK, INK_2, LINE, PAPER, ACCENT = "#1b1f27", "#5b6472", "#e4e7ec", "#f6f7f9", "#2f6bed"
+# The web app's colours (``apps/web/src/index.css``): ink, ink-2, line, paper and accent.
+INK, INK_2, LINE, PAPER, ACCENT = "#1b1e24", "#5d6370", "#e6e8ec", "#f5f6f8", "#2f6bed"
 FONT = "font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
 # How many things one email lists. More than that are counted, and Opsdesk has them all.
 LISTED = 10

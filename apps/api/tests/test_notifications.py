@@ -1050,8 +1050,8 @@ async def test_the_standard_workflow_reports_back_to_whoever_started_the_task(
     assert (done["steps"][-1]["label"], done["steps"][-1]["detail"]) == ("Report back", "Told Omar in Opsdesk")
     [mine] = await inbox(team.omar)
     assert (mine["kind"], mine["tone"], mine["taskId"]) == ("step", "info", task_id)
-    assert mine["title"] == "Sales Operations Agent: Report back"
-    assert mine["body"].startswith(f"{done['ref']} “Score the new leads”. ")
+    assert mine["title"] == "Report back: “Score the new leads”"
+    assert mine["body"].startswith(f"Sales Operations Agent, {done['ref']}. ")
     # In Opsdesk only: the step does not say "by email".
     assert await inbox(team.asha) == []
     assert await owed(admin_db, team.asha) == {}
@@ -1084,8 +1084,9 @@ async def test_a_step_tells_the_people_it_names_the_way_it_says(
         assert await last_step(engine, by_title) == "Told Meera Kulkarni in Opsdesk"
         assert await last_step(engine, by_phone) == "Not run: Opsdesk cannot send WhatsApp messages yet"
     [mine] = await inbox(team.nina)
-    assert (mine["title"], mine["body"].partition(". ")[2]) == ("Mail Agent: Tell the team", "The books are closed.")
-    # A step's own choice, not the person's: Nina gets the email although she switched emails about failures off.
+    assert mine["title"] == "Tell the team: “Close the books”"
+    assert mine["body"].partition(". ")[2] == "The books are closed."
+    # The step says "Email": that is the workflow's choice, whatever each person chose for other news.
     assert sorted(await owed(admin_db, team.asha)) == ["asha", "meera", "nina"]
     assert await inbox(team.omar) == []
 

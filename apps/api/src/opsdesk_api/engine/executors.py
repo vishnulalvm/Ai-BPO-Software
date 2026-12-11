@@ -124,8 +124,8 @@ def tell_people(*, mail_ready: bool) -> Executor:
         )
         note = Note(
             NotificationKind.STEP,
-            f"{job.agent.name}: {job.node.label}",
-            f"{task.ref} “{task.title}”. {sentence(said)}".strip(),
+            f"{job.node.label}: “{task.title}”",
+            f"{job.agent.name}, {task.ref}. {sentence(said)}".strip(),
             task_id=task.id,
             key=f"step:{job.run or uuid7()}",
         )

@@ -85,6 +85,8 @@ Roles: **owner** (everything, including billing and deleting the company), **adm
 | `just typecheck` | TypeScript and mypy checks                                   |
 | `just test`      | Unit tests (Vitest and pytest). pytest uses `opsdesk_test`   |
 | `just e2e`       | End-to-end tests (Playwright): the production build against the API and the `opsdesk_e2e` database |
+| `just e2e-desktop` | The same tests against the web app as the desktop app builds it: the API on another site, under the app's content security policy |
+| `just desktop`   | Open the desktop app on the dev server. Needs Rust (`rustup`) and `just api` |
 | `just evals`     | Give a real AI model sample steps and check its answers. Costs money; needs a provider key in `apps/api/.env`, skipped without one |
 | `just build`     | Production build to `apps/web/dist`                          |
 | `just ci`        | Everything CI runs, in order                                 |
@@ -103,6 +105,7 @@ apps/
       store/          Zustand stores: the loaded company and its actions (useStore), signed-in user and companies (useSession)
       lib/            Formatting, hash router, selectors, workflow and schedule helpers, typed API client, permissions
       auth/           Sign-in gate (Clerk), first-run screens
+      platform/       What differs between a browser tab and the desktop app's window; desktop.ts is the app's side
       components/     Task card, task drawer, modals, shared UI primitives (components/ui)
       pages/          One file per screen
       test/           Test setup, the fetch stub, API replies typed from the contract
@@ -120,6 +123,9 @@ apps/
       seed/           Demo company: northstar.json and its loader
     migrations/       Alembic migrations
     tests/            pytest (needs the opsdesk_test database)
+  desktop/            The desktop app (Tauri): a window, a tray icon and the computer's notifications around apps/web
+    src-tauri/        The Rust program, its configuration, what its window may ask of the computer (capabilities/), its icons
+    scripts/          Writes the part of the configuration that names the API a build talks to
   connector/          Opsdesk Connector: the program on a company's office computer (Python package opsdesk_connector)
     src/opsdesk_connector/
       cli.py          The commands: pair, tally, folder, status, run, unpair
@@ -229,10 +235,25 @@ From the repository the program is `uv run opsdesk-connector`; with `--server ht
 
 The Windows program is built by the "Connector for Windows" workflow in GitHub Actions. It is not signed and does not install itself as a service yet. It has not met a real Tally: everything is tested against a stand-in. Details: [`docs/roadmap/13-local-connector.md`](docs/roadmap/13-local-connector.md).
 
+## The desktop app
+
+Opsdesk also runs as an app for macOS and Windows (`apps/desktop`, built with [Tauri](https://tauri.app)): the same screens in a window of their own, for people who keep it open all day.
+
+- **In the tray:** closing the window leaves Opsdesk running. Its icon says how many requests wait for your decision; a click brings the window back, and "Quit Opsdesk" ends it.
+- **Notifications:** what you are told under the bell is also shown as a notification of the computer when the window is closed or behind other windows. A click on it opens the task.
+- **Links:** `opsdesk://task/<id>` and `opsdesk://board?company=<id>&task=<id>` open the app at that place.
+- **On this computer** (Settings → Notifications): start Opsdesk when you sign in to the computer.
+
+The app is built by the "Desktop app" workflow in GitHub Actions, not on the development computer: nothing in this repository needs Rust otherwise. It talks to one API, named when it is built (`VITE_API_URL`), and that API has to let it in: add `"tauri://localhost"` (macOS) and `"http://tauri.localhost"` (Windows) to `OPSDESK_CORS_ORIGINS`. With Rust installed (`rustup`), `just desktop` opens the app on the dev server.
+
+What the app does on the computer is written in `apps/web/src/platform/desktop.ts` and tested with the web app's tests. `just e2e-desktop` runs the end-to-end tests against the web app as the desktop app builds it: the API on another site, under the app's content security policy.
+
+The app has not been built or run yet: nothing is on GitHub, so the workflow has never run. It is not signed, does not update itself, and signs in only the way the web app does without Clerk. Details: [`docs/roadmap/19-desktop-shell.md`](docs/roadmap/19-desktop-shell.md).
+
 ## What is mocked today
 
-- **Agents and tasks:** agents reach Gmail, Google Sheets and Excel when the company connected them, and Tally and shared folders when its office computer is paired. Nothing else outside Opsdesk: no CRM, no other accounting program. Notification and loop steps say "Not run".
-- **Approvals:** the rules are checked on the server and the decision is saved; the run goes on or ends. An approved email is sent and an approved voucher is posted in Tally; nothing is paid. Nobody is told by email or WhatsApp that a request waits.
+- **Agents and tasks:** agents reach Gmail, Google Sheets and Excel when the company connected them, and Tally and shared folders when its office computer is paired. Nothing else outside Opsdesk: no CRM, no other accounting program. Loop steps and a notification step set to WhatsApp say "Not run".
+- **Approvals:** the rules are checked on the server and the decision is saved; the run goes on or ends. An approved email is sent and an approved voucher is posted in Tally; nothing is paid. The people who may decide are told under the bell, and by email once a mail server is set up. There is no WhatsApp, and nothing is decided from an email.
 - **Integrations:** Gmail, Google Sheets, Excel, Tally and Local folders are real. In the demo company the others (the ERP and the CRM) are labels only.
 - **Usage and billing:** what agents do is counted and a plan's limit is enforced, but nobody is charged. In the demo company the month's usage up to the day it was loaded is sample data: it has no model calls behind it.
 

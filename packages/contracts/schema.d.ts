@@ -649,6 +649,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/improvements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Improvements
+         * @description What the company's agents said should change: what waits for a decision, and the newest decided.
+         */
+        get: operations["list_improvements_api_v1_improvements_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/improvements/{improvement_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Improvement
+         * @description Accept or reject a suggestion. Accepting one that comes with new instructions for its agent puts
+         *     them in place: name the agent's version you read (409 when the agent changed since). 409 when the
+         *     suggestion was decided already.
+         */
+        post: operations["decide_improvement_api_v1_improvements__improvement_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integrations": {
         parameters: {
             query?: never;
@@ -2265,6 +2307,71 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** ImprovementDecision */
+        ImprovementDecision: {
+            /** Accept */
+            accept: boolean;
+            /** Agentversion */
+            agentVersion?: number | null;
+            /**
+             * Comment
+             * @default
+             */
+            comment: string;
+        };
+        /**
+         * ImprovementKind
+         * @description What an agent says should change. It decides what accepting the suggestion does.
+         * @enum {string}
+         */
+        ImprovementKind: "instructions" | "workflow" | "procedure" | "product";
+        /** ImprovementList */
+        ImprovementList: {
+            /** Items */
+            items: components["schemas"]["ImprovementOut"][];
+        };
+        /** ImprovementOut */
+        ImprovementOut: {
+            /** Agentid */
+            agentId: string | null;
+            /** Comment */
+            comment: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Decidedat */
+            decidedAt: string | null;
+            /** Decidedby */
+            decidedBy: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Instructions */
+            instructions: string | null;
+            kind: components["schemas"]["ImprovementKind"];
+            /** Problem */
+            problem: string;
+            /** Replaced */
+            replaced: string | null;
+            status: components["schemas"]["ImprovementStatus"];
+            /** Suggestion */
+            suggestion: string;
+            /** Taskid */
+            taskId: string | null;
+            /** Taskref */
+            taskRef: string | null;
+            /** Title */
+            title: string;
+        };
+        /**
+         * ImprovementStatus
+         * @enum {string}
+         */
+        ImprovementStatus: "open" | "accepted" | "rejected";
         /**
          * IntegrationKind
          * @enum {string}
@@ -4706,6 +4813,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Readiness"];
+                };
+            };
+        };
+    };
+    list_improvements_api_v1_improvements_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImprovementList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_improvement_api_v1_improvements__improvement_id__decision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                improvement_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImprovementDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImprovementOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

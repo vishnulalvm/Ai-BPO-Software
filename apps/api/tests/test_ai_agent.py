@@ -187,6 +187,7 @@ async def test_what_the_agent_is_told(desk: Any, demo: Member, admin_db: Databas
         "find_tasks",
         "read_task",
         "suggest_note",
+        "suggest_improvement",
     ]
     assert asked.answer is not None
     assert asked.answer["required"] == ["done", "summary", "result", "fields", "check"]

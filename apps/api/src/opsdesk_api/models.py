@@ -16,6 +16,7 @@ from .modules.companies.models import Company, CompanySettings, Department
 from .modules.devices.models import Device, DeviceCommand, PairingCode
 from .modules.files.models import Attachment, File
 from .modules.identity.models import Invitation, Membership, User
+from .modules.improvements.models import Improvement
 from .modules.integrations.models import Integration
 from .modules.knowledge.models import KnowledgeNote
 from .modules.notifications.models import (
@@ -50,6 +51,7 @@ __all__ = [
     "EngineStatus",
     "File",
     "IdempotencyKey",
+    "Improvement",
     "Integration",
     "Invitation",
     "KnowledgeNote",

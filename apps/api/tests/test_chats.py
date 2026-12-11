@@ -283,6 +283,7 @@ async def test_what_the_agent_is_told(demo: Member, app: FastAPI, settings: Sett
         "list_tasks",
         "waiting_approvals",
         "suggest_note",
+        "suggest_improvement",
     ]
     assert (request.effort, request.max_tokens, request.answer) == ("low", 4000, None)
     assert model.streamed == [True, True]

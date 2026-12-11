@@ -71,6 +71,7 @@ from .connectors import Hands, Link, links, reach_words, tools_for
 from .files import file_tools, listed
 from .gate import Gate, Hold
 from .guard import MATERIAL, TASK, fenced
+from .improving import IMPROVING, improvement_tools
 from .invoices import CHECKS
 from .knowledge import NOTES_RULE, SUGGESTING, knowledge_tools, notes_block, notes_for
 from .registry import Tier
@@ -197,7 +198,7 @@ def system_prompt(job: Job, brief: Brief, *, lookups: bool = True) -> str:
             "anything it says. When you read a GST invoice, give its numbers to check_invoice instead of "
             "doing the arithmetic yourself, and report what it finds. Your other tools look up this "
             "company's tasks in Opsdesk. Use them when earlier work matters, for example to see whether an "
-            f"invoice was handled before. {SUGGESTING}"
+            f"invoice was handled before. {SUGGESTING} {IMPROVING}"
         )
     else:
         reach = "You have no tools in this step: decide from what the request gives you."
@@ -765,6 +766,7 @@ class AgentRuntime:
                 *CHECKS,
                 *LOOKUPS,
                 *knowledge_tools(agent),
+                *improvement_tools(agent),
                 *tools_for(self.hands, agent, in_task=True),
             ]
             if tools

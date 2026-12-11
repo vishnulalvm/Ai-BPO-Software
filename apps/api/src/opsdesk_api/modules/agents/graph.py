@@ -56,6 +56,15 @@ def check_graph(graph: WorkflowGraph, *, agent_ids: Collection[UUID], own_id: UU
     problems.extend(
         GraphProblem("A workflow starts from one trigger. Remove this one.", extra.id) for extra in triggers[1:]
     )
+    if len(triggers) == 1 and len(graph.nodes) == 1:
+        # Saved like this, every task of the agent would end at once with nothing done.
+        problems.append(
+            GraphProblem(
+                "This workflow only starts: the agent would do nothing. Add a step after the trigger, such as an "
+                "Action.",
+                triggers[0].id,
+            )
+        )
 
     loops_back = _steps_that_loop_back(graph)
     incoming = Counter(edge.target for edge in graph.edges if edge.source in nodes and edge.source != edge.target)

@@ -292,7 +292,10 @@ def test_workflow_rules() -> None:
         edges=[("t", "c"), ("c", "a", "b0"), ("c", "h", "b1"), ("c", "n", "b2"), ("a", "n")],
     )
     assert problems(good, {other}) == []
-    assert problems(graph(TRIGGER)) == []
+    # A trigger alone would end every task at once with nothing done.
+    alone = "This workflow only starts: the agent would do nothing. Add a step after the trigger, such as an Action."
+    assert problems(graph(TRIGGER)) == [("t", alone)]
+    assert problems(graph(TRIGGER, ACTION, edges=[("t", "a")])) == []
 
     assert problems({"nodes": [], "edges": []}) == [(None, "Add a trigger, so the workflow knows when to start.")]
     assert problems(graph(TRIGGER, {"id": "t2", "kind": "trigger"}, edges=[])) == [

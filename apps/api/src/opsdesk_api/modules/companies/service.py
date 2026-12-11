@@ -37,6 +37,8 @@ from .schemas import ApprovalRuleCreate, CompanyUpdate, NotificationSettings, Se
 
 log = structlog.get_logger("opsdesk.companies")
 _SLUG_ATTEMPTS = 4
+# The department a new company starts with. Renamed, and others added, under Settings, Departments.
+FIRST_DEPARTMENT = "General"
 
 
 def slugify(name: str) -> str:
@@ -70,8 +72,10 @@ class CompanyService:
                 company_id=company.id, default_provider=ModelProvider.CLAUDE, billing_mode=BillingMode.MANAGED
             )
             # What the company can connect is listed from the start, not connected. It starts with the
-            # approval rules most companies want, to change in Settings.
-            self.session.add_all([membership, settings, *unconnected(company.id), *starting_rules(company.id)])
+            # approval rules most companies want, to change in Settings, and with one department, because
+            # an agent belongs to one: the first agent can then be created at once.
+            first = Department(company_id=company.id, name=FIRST_DEPARTMENT, sort_order=0)
+            self.session.add_all([membership, settings, first, *unconnected(company.id), *starting_rules(company.id)])
             await self.session.flush()
             log.info("company_created", company_id=str(company.id), user_id=str(user.id))
             return membership, company

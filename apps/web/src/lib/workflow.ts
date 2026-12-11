@@ -34,11 +34,13 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
         key: "source",
         label: "Starts when",
         type: "select",
-        options: ["New email arrives", "New file in folder", "On a schedule", "New row in a sheet", "Started by hand"],
+        // Only what starts something. Work at fixed times is a repeating task, added in the workspace.
+        options: ["New email arrives", "New file in folder", "New row in a sheet", "Started by hand"],
+        keepsOther: true,
       },
       { key: "detail", label: "Details", type: "text" },
     ],
-    defaults: { source: "New email arrives", detail: "" },
+    defaults: { source: "Started by hand", detail: "" },
   },
   action: {
     label: "Action",
@@ -88,10 +90,9 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
     label: "Message",
     help: "Draft an email or reply",
     icon: MessageSquare,
-    fields: [
-      { key: "channel", label: "Channel", type: "segmented", options: ["Email", "Chat"] },
-      { key: "send", label: "Sending", type: "select", options: ["Save as draft", "Send after approval", "Send right away"] },
-    ],
+    // Email is the one channel Opsdesk can send on, so there is nothing to choose: `channel` stays in the
+    // step for the server, which reads it.
+    fields: [{ key: "send", label: "Sending", type: "select", options: ["Save as draft", "Send after approval", "Send right away"] }],
     defaults: { channel: "Email", send: "Save as draft" },
   },
   notification: {
@@ -108,7 +109,7 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
         options: [TO_STARTER, "Managers, admins and owners", "Admins and owners", "Owners", "Everyone in the company"],
         keepsOther: true,
       },
-      { key: "via", label: "Via", type: "select", options: ["In-app", "Email", "WhatsApp"] },
+      { key: "via", label: "Via", type: "select", options: ["In-app", "Email"], keepsOther: true },
     ],
     defaults: { to: TO_STARTER, via: "In-app" },
   },
@@ -164,7 +165,10 @@ const TRIGGER_DETAIL: Record<string, FieldNote> = {
     placeholder: "Invoices",
     hint: "The name the folder was shared under on the office computer. Leave empty to start for a new file in any shared folder. Needs Local folders connected and among this agent's tools. Files that are in the folder already start nothing.",
   },
-  "On a schedule": { hint: "Opsdesk does not read a schedule from here yet. Add a repeating task for this agent instead." },
+  // No longer offered. A workflow that was saved with it still says why nothing starts.
+  "On a schedule": {
+    hint: "Opsdesk does not read a schedule from here. Add a repeating task for this agent instead, or choose another way to start.",
+  },
   "Started by hand": { hint: "Starts when someone adds a task for this agent, in the workspace or in chat." },
 };
 
@@ -200,13 +204,18 @@ const NOTIFY: Record<string, string> = {
 const VIA: Record<string, string> = {
   "In-app": "They see it under the bell in Opsdesk.",
   Email: "Under the bell, and as an email to the address each person signs in with. While Opsdesk cannot send email, the step says so.",
-  WhatsApp: "Opsdesk cannot send WhatsApp messages yet. The step tells nobody and says so in the task.",
+  // No longer offered. A workflow that was saved with it still says what happens.
+  WhatsApp: "Opsdesk cannot send WhatsApp messages. The step tells nobody and says so in the task. Choose In-app or Email.",
 };
 
 export function fieldNote(kind: NodeKind, key: string, config: Record<string, string>): FieldNote {
   if (kind === "trigger" && key === "detail") return TRIGGER_DETAIL[config.source ?? ""] ?? {};
   if (kind === "message" && key === "send") {
-    if (config.channel === "Chat") return { hint: "Opsdesk cannot send chat messages yet. The draft stays in the task's result." };
+    // Saved when the builder still offered it.
+    if (config.channel === "Chat")
+      return {
+        hint: "This step was saved for chat, which Opsdesk cannot send. The draft stays in the task's result. Remove the step and add a new one to send email.",
+      };
     return { hint: SENDING[config.send ?? ""] };
   }
   // A workflow saved before these choices existed names a job title: the server takes it as the first choice.
@@ -222,7 +231,9 @@ export function fieldNote(kind: NodeKind, key: string, config: Record<string, st
   return {};
 }
 
-export const NODE_KINDS = Object.keys(NODE_SPECS) as NodeKind[];
+/** What the library offers. A loop step does no work (the engine says "Not run"), so it is not offered; one that
+ * was saved is still drawn, from its entry in `NODE_SPECS`. */
+export const NODE_KINDS = (Object.keys(NODE_SPECS) as NodeKind[]).filter((kind) => kind !== "loop");
 
 export function makeNode(kind: NodeKind, x: number, y: number, patch: Partial<WorkflowNode> = {}): WorkflowNode {
   const spec = NODE_SPECS[kind];
@@ -243,8 +254,6 @@ const TRIGGER_BY_TOOL: Record<string, string> = {
   gmail: "New email arrives",
   folders: "New file in folder",
   sheets: "New row in a sheet",
-  crm: "New row in a sheet",
-  tally: "On a schedule",
 };
 
 /**
@@ -261,7 +270,7 @@ export function defaultWorkflow(
   kindOf: (toolId: string) => string | undefined = (toolId) => toolId,
 ): Workflow {
   const firstTool = agent.tools[0] ?? "";
-  const lastTool = agent.tools.find((t) => ["tally", "sheets", "crm"].includes(kindOf(t) ?? "")) ?? firstTool;
+  const lastTool = agent.tools.find((t) => ["tally", "sheets", "excel"].includes(kindOf(t) ?? "")) ?? firstTool;
   const starts = TRIGGER_BY_TOOL[kindOf(firstTool) ?? ""] ?? "Started by hand";
   const trigger = makeNode("trigger", 0, 120, { title: starts, config: { source: starts, detail: "" } });
   const work = makeNode("action", 320, 120, {
@@ -282,4 +291,14 @@ function link(source: string, target: string, sourceHandle?: string) {
   return { id: uid("edge"), source, target, sourceHandle };
 }
 
-export const starterWorkflow = (): Workflow => ({ nodes: [makeNode("trigger", 0, 120, { title: "New email arrives" })], edges: [] });
+/**
+ * What a new agent's canvas starts with: a flow that does the task it is given and says so. It starts by hand,
+ * because every other way needs a connection first. The step has no instruction of its own: the agent goes by
+ * its description and by what the task asks.
+ */
+export function starterWorkflow(): Workflow {
+  const trigger = makeNode("trigger", 0, 120, { title: "Started by hand", config: { source: "Started by hand", detail: "" } });
+  const work = makeNode("action", 320, 120, { title: "Do the work" });
+  const report = makeNode("notification", 640, 120, { title: "Report back", config: { to: TO_STARTER, via: "In-app" } });
+  return { nodes: [trigger, work, report], edges: [link(trigger.id, work.id), link(work.id, report.id)] };
+}

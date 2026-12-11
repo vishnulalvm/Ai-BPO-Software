@@ -85,7 +85,8 @@ async def test_a_new_company_reads_as_empty_not_as_an_error(acme: Member) -> Non
     ]
     assert settings["monthlyActionLimit"] is None
 
-    assert (await acme.get("/company"))["departments"] == []
+    # One department from the start, so the first agent has one to belong to.
+    assert [department["name"] for department in (await acme.get("/company"))["departments"]] == ["General"]
     for path in ("/agents", "/workflows", "/schedules", "/chats"):
         assert await acme.get(path) == [], path
     # What it can connect is listed, and nothing is connected.

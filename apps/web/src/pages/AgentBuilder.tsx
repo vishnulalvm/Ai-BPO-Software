@@ -448,15 +448,27 @@ function AgentPanel({
           )}
         </Field>
         <Field label="Department">
-          {(id) => (
-            <Select id={id} value={meta.departmentId} onChange={(e) => onChange({ departmentId: e.target.value })}>
-              {departments.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </Select>
-          )}
+          {(id) =>
+            departments.length === 0 ? (
+              <p id={id} className="text-caption text-ink-2">
+                This company has no departments, and an agent belongs to one.{" "}
+                <a href="#/settings?section=departments" className="font-medium text-accent hover:underline">
+                  Add a department in Settings
+                </a>
+                , then come back.
+              </p>
+            ) : (
+              <Select id={id} value={meta.departmentId} onChange={(e) => onChange({ departmentId: e.target.value })}>
+                {/* The department it had was removed, or the first one was added while this screen was open. */}
+                {!departments.some((d) => d.id === meta.departmentId) && <option value="">Choose a department</option>}
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </Select>
+            )
+          }
         </Field>
       </PanelSection>
 
@@ -578,7 +590,8 @@ export function AgentBuilder({ agentId }: { agentId?: string }) {
 
 function Builder({ agentId }: { agentId?: string }) {
   const existing = useStore((s) => s.agents.find((a) => a.id === agentId));
-  const firstDepartment = useStore((s) => s.company.departments[0]?.id ?? "");
+  const departments = useStore((s) => s.company.departments);
+  const firstDepartment = departments[0]?.id ?? "";
   const defaultProvider = useStore((s) => s.settings.defaultProvider);
   const saveAgent = useStore((s) => s.saveAgent);
   const integrations = useStore((s) => s.integrations);
@@ -722,6 +735,14 @@ function Builder({ agentId }: { agentId?: string }) {
     if (saving) return;
     if (!meta.name.trim()) {
       setError("Give the agent a name, for example “Returns Agent”.");
+      deselectAll();
+      setPanelOpen(true);
+      return;
+    }
+    if (!departments.some((d) => d.id === meta.departmentId)) {
+      // The server would only say that a field is missing.
+      const what = departments.length ? "Choose a department for this agent" : "Add a department under Settings, Departments first";
+      setProblems({ general: [`${what}: an agent belongs to one.`], byNode: new Map() });
       deselectAll();
       setPanelOpen(true);
       return;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Workflow } from "../types";
-import { defaultWorkflow, fieldNote, NODE_SPECS } from "./workflow";
+import { defaultWorkflow, fieldNote, NODE_KINDS, NODE_SPECS, starterWorkflow } from "./workflow";
 
 const build = (tools = ["gmail", "tally"]) => defaultWorkflow({ description: "Post invoices", tools });
 
@@ -25,11 +25,37 @@ describe("defaultWorkflow", () => {
   it("picks the trigger from the first tool", () => {
     expect(build(["gmail"]).nodes[0]!.title).toBe("New email arrives");
     expect(build([]).nodes[0]!.title).toBe("Started by hand");
+    // Tally starts nothing by itself: such an agent's work is added by hand or as a repeating task.
+    expect(build(["tally"]).nodes[0]!.title).toBe("Started by hand");
   });
 
   it("saves to the accounting or sheet tool when the agent has one", () => {
     const save = build(["gmail", "tally"]).nodes.find((n) => n.title === "Save the result")!;
     expect(save.config.tool).toBe("tally");
+  });
+});
+
+describe("starterWorkflow", () => {
+  it("gives a new agent a flow that works: it starts by hand, does the task and reports back", () => {
+    const wf = starterWorkflow();
+    expect(wf.nodes.map((n) => [n.kind, n.title])).toEqual([
+      ["trigger", "Started by hand"],
+      ["action", "Do the work"],
+      ["notification", "Report back"],
+    ]);
+    // Nothing outside is connected in a new company, so nothing outside starts it or is used.
+    expect(wf.nodes[0]!.config).toEqual({ source: "Started by hand", detail: "" });
+    expect(wf.nodes[1]!.config).toEqual({ tool: "", instruction: "" });
+    expect(wf.edges).toHaveLength(2);
+    assertConnected(wf);
+  });
+});
+
+describe("NODE_KINDS", () => {
+  it("offers only steps that do something: a loop step is drawn when saved, and not offered", () => {
+    expect(NODE_KINDS).not.toContain("loop");
+    expect(NODE_KINDS).toContain("handoff");
+    expect(NODE_SPECS.loop.label).toBe("Loop");
   });
 });
 
@@ -46,7 +72,9 @@ describe("fieldNote", () => {
       label: "Folder name",
       hint: expect.stringMatching(/shared under on the office computer.*Needs Local folders connected/),
     });
-    expect(fieldNote("trigger", "detail", { source: "On a schedule" }).hint).toMatch(/does not read a schedule from here yet/);
+    // No longer offered: nothing reads a schedule from a workflow. One that was saved with it says so.
+    expect(sources).not.toContain("On a schedule");
+    expect(fieldNote("trigger", "detail", { source: "On a schedule" }).hint).toMatch(/does not read a schedule from here/);
     expect(fieldNote("trigger", "source", { source: "New email arrives" })).toEqual({});
   });
 
@@ -65,7 +93,8 @@ describe("fieldNote", () => {
     // A workflow saved before there were choices names a job title. An empty one means the first choice.
     expect(fieldNote("notification", "to", { to: "Operations manager" }).hint).toMatch(/job title, name or email address/);
     expect(fieldNote("notification", "to", { to: "" }).hint).toBe(fieldNote("notification", "to", { to: "Whoever started the task" }).hint);
-    expect(fieldNote("notification", "via", { via: "WhatsApp" }).hint).toMatch(/cannot send WhatsApp messages yet/);
+    expect(via!.options).toEqual(["In-app", "Email"]);
+    expect(fieldNote("notification", "via", { via: "WhatsApp" }).hint).toMatch(/cannot send WhatsApp messages/);
     expect(fieldNote("notification", "via", { via: "Email" }).hint).toMatch(/address each person signs in with/);
     expect(build().nodes.at(-1)!.config).toEqual({ to: "Whoever started the task", via: "In-app" });
   });
@@ -76,7 +105,10 @@ describe("fieldNote", () => {
       expect(fieldNote("message", "send", { channel: "Email", send }).hint, send).toBeTruthy();
     }
     expect(fieldNote("message", "send", { channel: "Email", send: "Send right away" }).hint).toMatch(/waits for approval/);
-    expect(fieldNote("message", "send", { channel: "Chat", send: "Send right away" }).hint).toMatch(/cannot send chat messages yet/);
+    // Email is the only channel, so the step has no choice of one. It still names it for the server.
+    expect(NODE_SPECS.message.fields.map((field) => field.key)).toEqual(["send"]);
+    expect(NODE_SPECS.message.defaults.channel).toBe("Email");
+    expect(fieldNote("message", "send", { channel: "Chat", send: "Send right away" }).hint).toMatch(/chat, which Opsdesk cannot send/);
   });
 
   it("says who decides at an approval step and what happens when nobody does", () => {

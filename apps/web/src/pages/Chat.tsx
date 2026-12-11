@@ -227,11 +227,8 @@ function AgentPicker({
   );
 }
 
-const PROMPTS = [
-  "What is waiting for my approval?",
-  "Process this week's supplier invoices and flag duplicates",
-  "Check stock against reorder levels and draft purchase orders",
-];
+// Questions every company's agents can answer from the first day: they need no connection, only the tasks.
+const PROMPTS = ["What is waiting for my approval?", "Which tasks failed this week, and why?", "What did you finish today?"];
 
 function Composer({
   chatId,

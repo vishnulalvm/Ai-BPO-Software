@@ -113,14 +113,14 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 | 13 | [Local connector](13-local-connector.md) | 08 | Tally, local folders | Done (no ERP adapter, Windows service, signing or updates; not tried with a real Tally) |
 | 14 | [Approvals and audit](14-approvals-audit.md) | 08 | Rule engine, audit log | Done (no approve or reject links by email or WhatsApp; sign-ins are not in the log) |
 | 15 | [Usage and billing](15-usage-billing.md) | 09 | Metering, plans and limits | Done (nothing is charged: no payment provider, prices or invoices yet) |
-| 16 | [Notifications](16-notifications.md) | 07 | In-app, email, WhatsApp | Proposed |
+| 16 | [Notifications](16-notifications.md) | 07 | In-app, email (WhatsApp is left for later) | Done |
 | 17 | [Observability and security](17-observability-security.md) | 02+ (continuous) | Tracing, errors, hardening | Proposed |
 | 18 | [Deployment](18-deployment.md) | 04+ | Staging and production | Proposed |
 | 19 | [Desktop shell](19-desktop-shell.md) | 05+ | Tauri app (optional) | Proposed |
 
 Phases 11–17 can be reordered by business priority once 08 is done. Phase 17 practices (logging, error handling) apply from Phase 02 onward.
 
-### Pending work (10 December 2026)
+### Pending work (11 December 2026)
 
 Work that finished phases left open, and who it waits for. Each phase doc has the detail in its Outcome section. Update this list when an item closes.
 
@@ -129,7 +129,7 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | What | Why it is blocked | Where |
 | --- | --- | --- |
 | Create the Clerk application, add its keys, add the three session-token claims | Needs a Clerk account. Until then sign-in has never run against Clerk, and Phase 04 stays In progress | [04](04-auth-tenancy.md), section 9 |
-| Push the branches and open pull requests | Nothing is on GitHub. Fifteen phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
+| Push the branches and open pull requests | Nothing is on GitHub. Sixteen phase branches are stacked on `main`, each on the one before | `CLAUDE.md`, Current |
 | Provide a Windows computer (or virtual machine) with Tally Prime; the educational version is free | The pilot of Phase 13 needs it: build the connector with the "Connector for Windows" workflow, pair it, and post an approved invoice once. Tally does not run on the development machine | [13](13-local-connector.md), sections 6 and 9 |
 | Buy a code-signing certificate for Windows | Without one Windows warns before it runs the connector, and an installer and updates cannot be trusted | [13](13-local-connector.md), section 7 |
 | Choose the CRM (Zoho or HubSpot) when it is known which one the customers use | The CRM connector was left out of Phase 12 on the owner's decision; it is built once the CRM is named | [12](12-cloud-integrations.md), section 10 |
@@ -137,6 +137,8 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | Run a task and a chat with the real model: restart the worker and the API, then try both, with and without a file | A key for Claude is in `apps/api/.env` since Phase 11 and the evals pass with it, but nobody has used the app itself with a real model yet | [09](09-agent-runtime.md), [10](10-chat.md) and [11](11-files-documents.md), Not verified |
 | Name a bucket for files (`OPSDESK_FILES_BUCKET`) with a CORS rule for the web app's origin, before staging | Files are kept in a folder on the development machine; staging and production refuse to start without a bucket | [11](11-files-documents.md), Not verified |
 | Decide who may create a company | Today anyone who can sign in can, and the company starts with no limit on actions. Left open in Phase 15 on the owner's decision. Needed before a public launch | [15](15-usage-billing.md), decision changes |
+| Open an account with an email provider that speaks SMTP (Amazon SES in `ap-south-1`, Resend or another), verify a sending domain with SPF, DKIM and DMARC, and add the host, username, password and sender to `apps/api/.env` | Until then no email is sent: people are told in Opsdesk only, and Settings → Notifications says so | [16](16-notifications.md), Not verified; `apps/api/.env.example` |
+| Start Meta's business verification and have message templates approved, if people should be told by WhatsApp | WhatsApp was left out of Phase 16 on the owner's decision; both take Meta days to weeks | [16](16-notifications.md), decision changes |
 | Choose the payment provider and open the account (Razorpay is the likely one: Stripe has taken new Indian accounts by invitation only since May 2024), decide the plans and their prices, and have the GST registration details at hand | Payments were left out of Phase 15 on the owner's decision. Until then usage is counted and limits are enforced, but nobody is charged and there are no invoices | [15](15-usage-billing.md), sections 4 and 9 |
 
 **Not verified yet**
@@ -152,6 +154,7 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | A real Tally, and the connector on Windows (Phase 13) | The adapter against a stand-in written from Tally's documentation and published captures; the real connector process against the real API and that stand-in in Playwright; the packaging command on macOS | The Windows computer with Tally exists: read ledgers, post a voucher, post it again and see one, try a GST invoice and look at Tally's GST report |
 | A real model stopped by an approval rule in the middle of a step, and two people approving one request in two browsers (Phase 14) | The rule engine and the gate with scripted models; two approvers through the API and in the browser's store; one rule-driven approval end to end with the stand-in model | The owner runs a task with the real model (above) on an agent set to "Ask when a rule matches" |
 | Opsdesk's count of tokens and cost against a provider's own usage export and bill (Phase 15) | Cost arithmetic against the list prices in unit tests; the export's lines against rows written in tests; the usage of real runs against the stand-in model end to end | The owner has run tasks with the real model for some days: download the month under Settings → Usage and billing and lay it beside the provider's console |
+| Email through a real mail server: that it is taken (STARTTLS and the password), that it arrives and not as spam, and how it looks in Gmail, Outlook and on a phone; an email's link through a real sign-in (Phase 16) | The SMTP client against a mail server of the tests' own, without encryption; the emails' HTML in Chromium; the link end to end with the development sign-in | The owner's email account and sending domain exist: let an agent ask for approval and read the email on a phone. The link through sign-in: when the Clerk keys exist |
 | Temporal Cloud, and a worker restarted by hand in the middle of a run (Phase 08) | Tests against Temporal's test server and the local dev server; a terminated execution is picked up again | A staging environment exists (Phase 18) |
 | Live updates behind a corporate proxy and in the Tauri webview (Phase 07) | The stream is plain HTTP with a ping every 15 seconds; tested in Chromium against the real API | A customer network or the desktop shell (Phase 19) exists to try it in |
 
@@ -163,11 +166,10 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | The connector is one program started by hand: no Windows service, no installer, not signed, no updates by itself. One office computer per company, one company in Tally | Open (needs the Windows computer and the certificate above) |
 | Vouchers are ledger entries only: no stock lines, cost centres or foreign currency, and no ledger is created. Folders: no subfolders, and agents save text files only | Open |
 | New email and rows are seen by asking once a minute, not pushed; Excel has no trigger; a company created before Phase 12 has no Excel entry; no eval uses a connection | Open (push: when a minute is too slow) |
-| Nobody is told when a connection needs attention, beyond the Integrations screen and the activity feed | 16 |
-| Notification and loop steps say "Not run" | 16 (notifications); loops are open |
+| A quiet office computer tells nobody (admins and owners are told when a cloud connection needs attention, once a day). A notification step cannot send WhatsApp, and loop steps say "Not run" | Open |
+| People are told in Opsdesk and by email only: no WhatsApp, no push, no desktop notification. No bounce handling, no quiet hours, English only, and notifications are kept for good | WhatsApp when Meta's verification exists; desktop in 19; retention in 17 |
 | The record of model calls (`model_calls`) has no screen and no retention rule | 17 |
 | No limit on model calls or actions per agent (per company there is one since Phase 15); the share of model calls is per worker process, not across workers; no storage quota per company | Open |
-| A company is told that its month is nearly or fully used in the activity feed and on screen only | 16 |
 | The usage export is laid beside a provider's bill by hand; the dollar rate is one fixed setting; usage of a step whose worker stops before the step ends is in `model_calls` but not in the month's actions | Open (17 for the screen of model calls) |
 | The key that encrypts companies' provider keys is an environment variable, not in a KMS | 18 |
 | A provider key is not tried when it is saved; a wrong one shows on the first task | Open |
@@ -178,11 +180,10 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | Chat has no evals, no `search_activity` tool and no summary of a chat that outgrows what the agent is shown (the newest 40 messages) | Open |
 | An API process that stops loses the chat answers it was writing (they say so and can be asked for again) | A queue for answers if deploys make it hurt |
 | Agents cannot be deleted, only switched off. Sign-ins are in neither the activity feed nor the audit log (role changes, removals and invitations are in both) | When Clerk's webhooks exist (04) |
-| Approve and reject links by email or WhatsApp. Nobody is told that a request waits, was passed up or needs a second person, beyond the board, the header and the activity feed | 16 |
+| Nothing is decided from an email: its link opens the request in Opsdesk (the owner's decision in Phase 16) | Open |
 | The audit log's newest seal is not anchored outside the database: cutting off the newest entries is not detected, and an owner of the database could rebuild the chain. No delegation when an approver is away | 18 (anchoring); delegation is open |
 | A spreadsheet change or a saved file waits for approval by its sentence only: the approver does not see the rows. "New" party means new to Opsdesk, not new in the books | Open |
-| Invitation emails come from Clerk and do not name the company or the inviter | 16 |
-| A hidden tab holds no live connection, so notifications need their own delivery | 16 |
+| Invitation emails come from Clerk and do not name the company or the inviter | When the Clerk keys exist (04): Clerk's own template |
 | The relay's and the worker's `LISTEN` need a direct database connection, not a transaction-mode pooler | 18 |
 | Composite foreign keys so a row cannot point at another company's row (row-level security and repository filters cover it today) | Open; decide in 17 |
 

@@ -41,6 +41,8 @@ Without them everything else works: tasks are saved and wait in the queue, and t
 
 For agents to call an AI model, add an account key for a provider to `apps/api/.env` (`OPSDESK_ANTHROPIC_API_KEY`, `OPSDESK_OPENAI_API_KEY` or `OPSDESK_GEMINI_API_KEY`; see `apps/api/.env.example`) and restart `just worker` and `just api` (the worker does the steps of tasks, the API writes the answers in chat). Without a key, Settings, AI providers says what is missing, the steps that need a model say "Not run" and an agent's answer in chat says why none came. A company can also pay its providers itself: choose "Bring your own key" under Usage and billing and save the key under AI providers. It is stored encrypted and never shown again.
 
+People are told what needs them under the bell in the header: a request that waits for their decision, a task that failed, a connection that stopped. For email as well, give the worker a mail server: set `OPSDESK_SMTP_HOST`, `OPSDESK_MAIL_FROM` and the settings beside them in `apps/api/.env` (see `apps/api/.env.example`) and restart `just worker` and `just api`. Any SMTP account works. To only look at the emails, run a local inbox such as [Mailpit](https://mailpit.axllent.org) (`brew install mailpit`) and set the host to `localhost`, the port to `1025` and `OPSDESK_SMTP_SECURITY=none`. Without a mail server nothing is emailed, and Settings, Notifications says so.
+
 ### Sign-in (optional)
 
 Sign-in uses [Clerk](https://clerk.com). Clerk proves who a person is; companies, roles and invitations are in our database. It replaces the development sign-in above: remove `OPSDESK_DEV_LOGIN_EMAIL` when you set `OPSDESK_AUTH_ISSUER` (the API refuses to start with both).

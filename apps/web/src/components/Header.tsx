@@ -11,10 +11,11 @@ import { NotificationBell } from "./NotificationBell";
 import { Menu, type MenuItem } from "./ui/Menu";
 import { Modal } from "./ui/Overlay";
 
-const TABS: { page: PageId; label: string; icon: LucideIcon }[] = [
-  { page: "chat", label: "Chat", icon: MessageSquare },
-  { page: "board", label: "Board", icon: Columns3 },
-  { page: "agents", label: "Agents", icon: Bot },
+/** Each tab's icon, and how it moves when pointed at (see the icon motions in index.css). */
+const TABS: { page: PageId; label: string; icon: LucideIcon; motion: string }[] = [
+  { page: "chat", label: "Chat", icon: MessageSquare, motion: "icon-wiggle" },
+  { page: "board", label: "Board", icon: Columns3, motion: "icon-draw" },
+  { page: "agents", label: "Agents", icon: Bot, motion: "icon-tilt" },
 ];
 
 /** Pill tabs with one white indicator that slides to the active tab. */
@@ -33,15 +34,15 @@ function Tabs({ page }: { page: PageId }) {
   }, [page]);
 
   return (
-    <nav aria-label="Main" className="relative flex rounded-xl bg-paper-2/80 p-1">
+    <nav aria-label="Main" className="relative flex rounded-full bg-paper-2/70 p-1">
       {box && (
         <span
           aria-hidden="true"
-          className="absolute inset-y-1 rounded-lg bg-accent-soft shadow-[0_0_0_1px_rgb(47_107_237/0.12)] transition-[left,width] duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]"
+          className="absolute inset-y-1 rounded-full bg-surface shadow-[0_1px_2px_rgb(20_24_31/0.08),0_0_0_1px_rgb(20_24_31/0.04)] transition-[left,width] duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]"
           style={{ left: box.left, width: box.width }}
         />
       )}
-      {TABS.map(({ page: target, label, icon: Icon }) => {
+      {TABS.map(({ page: target, label, icon: Icon, motion }) => {
         const active = page === target;
         return (
           <a
@@ -52,11 +53,13 @@ function Tabs({ page }: { page: PageId }) {
             href={href(`/${target}`)}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "relative z-1 flex h-8 items-center gap-1.5 rounded-lg px-3 text-label transition-colors duration-200",
-              active ? "text-accent" : "font-normal text-ink-2 hover:text-ink",
+              "group relative z-1 flex h-8 items-center gap-1.5 rounded-full px-3.5 text-label transition-colors duration-200 active:scale-[0.97]",
+              active ? "text-ink" : "font-normal text-ink-2 hover:text-ink",
             )}
           >
-            <Icon className={cn("size-4 transition-colors", active && "text-accent")} />
+            <Icon
+              className={cn(motion, "size-4 transition-colors duration-200", active ? "text-accent" : "text-ink-3 group-hover:text-ink-2")}
+            />
             <span className="max-sm:sr-only">{label}</span>
           </a>
         );
@@ -110,7 +113,7 @@ function AccountMenu() {
             type="button"
             aria-label={`Account menu for ${user.name}`}
             title={user.name}
-            className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-caption font-semibold text-accent transition-colors hover:bg-accent-soft/70"
+            className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-caption font-semibold text-accent ring-0 ring-accent/20 transition-[box-shadow,transform] duration-200 hover:ring-4 active:scale-95 aria-expanded:ring-4"
             {...props}
           >
             {initials(user.name)}
@@ -138,16 +141,16 @@ function AccountMenu() {
 }
 
 /**
- * Says whether changes made elsewhere are arriving. Quiet while they are: a dot. A lost connection is named,
+ * Says whether changes made elsewhere are arriving. Quiet while they are: nothing shows. A lost connection is named,
  * because the screen may then be behind.
  */
 function LiveStatus() {
   const live = useStore((s) => s.live);
   if (live === "live") {
+    // Nothing to see while all is well; screen readers still hear it.
     return (
-      <span role="status" title="Live: changes show up as they happen" className="flex size-6 items-center justify-center max-sm:hidden">
-        <span aria-hidden="true" className="size-2 rounded-full bg-ok" />
-        <span className="sr-only">Live</span>
+      <span role="status" className="sr-only">
+        Live
       </span>
     );
   }
@@ -187,16 +190,18 @@ export function Header({ page }: { page: PageId }) {
   const pending = useCan("approvals.decide") ? pendingCount : 0;
 
   return (
-    <header className="relative z-(--z-sticky) flex h-15 shrink-0 items-center gap-3 border-b border-line bg-surface/90 px-4 backdrop-blur sm:gap-5 sm:px-6">
-      <a href={href("/chat")} className="flex min-w-0 items-center gap-2.5 rounded-md" aria-label={`${company}, go to chat`}>
-        <Logo />
-        <span className="truncate text-heading max-md:hidden">{company}</span>
+    <header className="relative z-(--z-sticky) flex h-15 shrink-0 items-center gap-3 border-b border-line/70 bg-surface/85 px-4 backdrop-blur-md sm:gap-5 sm:px-6">
+      <a href={href("/chat")} className="group flex min-w-0 items-center gap-2.5 rounded-md" aria-label={`${company}, go to chat`}>
+        <span className="transition-transform duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)] group-hover:-rotate-6 group-hover:scale-105 group-active:scale-95">
+          <Logo />
+        </span>
+        <span className="truncate text-heading tracking-tight max-md:hidden">{company}</span>
       </a>
       <span aria-hidden="true" className="h-5 w-px bg-line max-md:hidden" />
 
       <Tabs page={page} />
 
-      <div className="ms-auto flex items-center gap-2">
+      <div className="ms-auto flex items-center gap-1.5">
         <LiveStatus />
         {pending > 0 && (
           <a
@@ -213,8 +218,8 @@ export function Header({ page }: { page: PageId }) {
           title="Settings"
           aria-current={page === "settings" ? "page" : undefined}
           className={cn(
-            "group flex size-9 shrink-0 items-center justify-center rounded-xl border transition-colors",
-            page === "settings" ? "border-accent/30 bg-accent-soft text-accent" : "border-line text-ink-2 hover:bg-paper hover:text-ink",
+            "group flex size-9 shrink-0 items-center justify-center rounded-full transition-colors active:scale-95",
+            page === "settings" ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-paper-2 hover:text-ink",
           )}
         >
           <Settings className="size-4.5 transition-transform duration-500 group-hover:rotate-90" />

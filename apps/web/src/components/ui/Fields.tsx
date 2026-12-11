@@ -61,8 +61,10 @@ interface SearchInputProps {
 
 export function SearchInput({ value, onChange, placeholder, label, className }: SearchInputProps) {
   return (
-    <div className={cn("relative", className)}>
-      <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-ink-2" aria-hidden="true" />
+    <div className={cn("icon-host relative", className)}>
+      <span className="pointer-events-none absolute start-2.5 top-1/2 flex -translate-y-1/2" aria-hidden="true">
+        <Search className="icon-tilt size-4 text-ink-2" />
+      </span>
       <input
         type="search"
         aria-label={label}

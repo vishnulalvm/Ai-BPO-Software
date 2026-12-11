@@ -86,15 +86,15 @@ export function NotificationBell() {
         aria-haspopup="dialog"
         onClick={() => setOpen((shown) => !shown)}
         className={cn(
-          "relative flex size-9 shrink-0 items-center justify-center rounded-xl border transition-colors",
-          open ? "border-accent/30 bg-accent-soft text-accent" : "border-line text-ink-2 hover:bg-paper hover:text-ink",
+          "group relative flex size-9 shrink-0 items-center justify-center rounded-full transition-colors active:scale-95",
+          open ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-paper-2 hover:text-ink",
         )}
       >
-        <Bell className="size-4.5" />
+        <Bell className="size-4.5 origin-top transition-transform duration-300 group-hover:animate-bell" />
         {unread > 0 && (
           <span
             aria-hidden="true"
-            className="num absolute -end-1.5 -top-1.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-bad px-1 text-[0.6875rem] leading-none font-semibold text-white ring-2 ring-surface"
+            className="num absolute -end-0.5 -top-0.5 flex animate-pop-in h-4.5 min-w-4.5 items-center justify-center rounded-full bg-bad px-1 text-[0.6875rem] leading-none font-semibold text-white ring-2 ring-surface"
           >
             {unread > 99 ? "99+" : unread}
           </span>

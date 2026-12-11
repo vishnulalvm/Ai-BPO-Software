@@ -68,12 +68,13 @@ const MATCH: Record<Filter, (t: Task) => boolean> = {
   done: (t) => t.status === "completed",
 };
 
-const STATS: { id: Filter; label: string; icon: LucideIcon; tone: string; caption: (n: number) => string }[] = [
-  { id: "all", label: "All tasks", icon: Layers, tone: "#5d6b7e", caption: (n) => `${n} still open` },
-  { id: "running", label: "Running now", icon: Activity, tone: "#2f6bed", caption: () => "Agents at work" },
-  { id: "approval", label: "Needs you", icon: Hourglass, tone: "#c27400", caption: () => "Waiting for approval" },
-  { id: "failed", label: "Stopped", icon: CircleAlert, tone: "#c8372d", caption: () => "Need a look" },
-  { id: "done", label: "Completed", icon: CircleCheckBig, tone: "#1f8a4c", caption: (n) => `${n} today` },
+/** `motion`: how the icon moves when the card is pointed at (the icon motions in index.css). */
+const STATS: { id: Filter; label: string; icon: LucideIcon; motion: string; tone: string; caption: (n: number) => string }[] = [
+  { id: "all", label: "All tasks", icon: Layers, motion: "icon-lift", tone: "#5d6b7e", caption: (n) => `${n} still open` },
+  { id: "running", label: "Running now", icon: Activity, motion: "icon-draw", tone: "#2f6bed", caption: () => "Agents at work" },
+  { id: "approval", label: "Needs you", icon: Hourglass, motion: "icon-flip", tone: "#c27400", caption: () => "Waiting for approval" },
+  { id: "failed", label: "Stopped", icon: CircleAlert, motion: "icon-shake", tone: "#c8372d", caption: () => "Need a look" },
+  { id: "done", label: "Completed", icon: CircleCheckBig, motion: "icon-draw", tone: "#1f8a4c", caption: (n) => `${n} today` },
 ];
 
 type View = "board" | "list";
@@ -89,9 +90,9 @@ function readView(): View {
 
 /** Board or List, with a white pill that slides between them. */
 function ViewSwitch({ view, onChange }: { view: View; onChange: (v: View) => void }) {
-  const options: { id: View; label: string; icon: LucideIcon }[] = [
-    { id: "board", label: "Board", icon: Columns3 },
-    { id: "list", label: "List", icon: List },
+  const options: { id: View; label: string; icon: LucideIcon; motion: string }[] = [
+    { id: "board", label: "Board", icon: Columns3, motion: "icon-draw" },
+    { id: "list", label: "List", icon: List, motion: "icon-go" },
   ];
   return (
     <div role="group" aria-label="View" className="relative grid shrink-0 grid-cols-2 rounded-xl bg-paper-2 p-1">
@@ -100,7 +101,7 @@ function ViewSwitch({ view, onChange }: { view: View; onChange: (v: View) => voi
         className="absolute inset-y-1 start-1 w-[calc(50%-0.25rem)] rounded-lg bg-surface shadow-[0_1px_2px_rgb(20_24_31/0.08),0_0_0_1px_rgb(20_24_31/0.04)] transition-transform duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]"
         style={{ transform: view === "list" ? "translateX(100%)" : "translateX(0)" }}
       />
-      {options.map(({ id, label, icon: Icon }) => (
+      {options.map(({ id, label, icon: Icon, motion }) => (
         <button
           key={id}
           type="button"
@@ -111,7 +112,7 @@ function ViewSwitch({ view, onChange }: { view: View; onChange: (v: View) => voi
             view === id ? "text-ink" : "font-normal text-ink-2 hover:text-ink",
           )}
         >
-          <Icon className={cn("size-4", view === id && "text-accent")} />
+          <Icon className={cn(motion, "size-4", view === id && "text-accent")} />
           <span className="max-sm:sr-only">{label}</span>
         </button>
       ))}
@@ -240,7 +241,7 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
                   className="flex size-8 shrink-0 items-center justify-center rounded-lg"
                   style={{ background: `${stat.tone}14`, color: stat.tone }}
                 >
-                  <Icon className="size-4" />
+                  <Icon className={cn(stat.motion, "size-4")} />
                 </span>
                 <span className="min-w-0 flex-1 truncate text-label font-normal text-ink-2">{stat.label}</span>
                 <span key={value} className="tnum animate-pop-in text-[1.25rem] leading-none font-semibold tracking-tight text-ink">
@@ -276,7 +277,7 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
             title="Repeating tasks"
             className="flex h-9 items-center gap-1.5 rounded-xl bg-surface px-3 text-label font-normal text-ink-2 shadow-card transition-colors hover:text-ink"
           >
-            <CalendarClock className="size-4" />
+            <CalendarClock className="icon-wiggle size-4" />
             <span className="max-sm:hidden">Repeating</span>
             {scheduleCount > 0 && <span className="tnum rounded-md bg-accent-soft px-1.5 text-caption text-accent">{scheduleCount}</span>}
           </button>
@@ -285,7 +286,7 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
             <Button
               variant="primary"
               className="rounded-xl"
-              icon={<Plus className="size-4" />}
+              icon={<Plus className="icon-turn size-4" />}
               onClick={() => setAdding({})}
               aria-label="New task"
             >
@@ -573,7 +574,7 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
             </div>
             {canCreate && (
               <IconButton label={`Add task for ${agent.name}`} size="sm" onClick={onAddTask}>
-                <Plus className="size-4" />
+                <Plus className="icon-turn size-4" />
               </IconButton>
             )}
             <Menu

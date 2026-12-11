@@ -128,6 +128,18 @@ This document was written without the code at hand. Before building, the code wa
 - **The task drawer has a "Chat about this task" button** beside the task's reference.
 - **Every chat message in the API has one more field**, `aboutTaskId`.
 
+### Changed after the owner's first trial (11 December 2026)
+
+The owner found the open task overloaded: everything on one screen, side by side. It now has tabs (Overview, Steps, Files, Activity, Chat), and the chat about a task is its Chat tab, not a second drawer over the first:
+
+- **The "Chat about this task" button is gone.** The task's Chat tab shows the same conversation (`AgentConversation`, which `AgentChatDrawer` shows too), with "Ask about REF: title" ticked.
+- **A task's tab has a chat of its own** for the page load (`agentChatIds` under `agentId:taskId`), so the chat about one task does not go on in the chat about another. The agent's drawer keeps its own, under the agent's id.
+- **`openAgentChat` takes the agent only**, and `agentChat` no longer holds a task: the drawer is opened from an agent's menu, never from a task.
+- **Tests:** the Vitest test of the task checkbox and the Playwright test open the task's Chat tab.
+- **The Result has three actions.** "Copy" (the answer and what the agent noted), "Chat about it" (opens the task's Chat tab with the cursor in its box) and "Run again", for a completed or rejected task: the person writes what should be different, and, when the task went through several agents, says which one does it again. The server side is `POST /tasks/{id}/again`; the agent is told the note word for word, and still has what was found the first time.
+- **A hand-off's note reaches the agent.** Until now it was written in the task's log and nowhere else: the agent that took the task over was never told it.
+- **Add a task opens at the side**, so the board stays in view while the task is written.
+
 ### Not verified
 
 - **In a browser, by eye.** The drawer and the menus were tried through the tests (Vitest and Playwright in Chromium), not looked at on a phone or with a screen reader.

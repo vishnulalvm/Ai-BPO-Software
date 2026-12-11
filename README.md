@@ -196,7 +196,7 @@ An action, a message and a condition are each one question to the agent's model:
 
 In chat an agent answers a question, asks one, or creates a task for work it is asked to do; it never does the work inside the chat, so a chat can do nothing a task could not. It can look up the company's tasks and the approval requests that wait. The answer is saved as it is written and reaches every window you have open; you can stop it, and ask again for one that failed or that you stopped. Details: [`docs/roadmap/10-chat.md`](docs/roadmap/10-chat.md).
 
-A chat also opens beside the work, in a drawer on the right: "Chat with agent" in an agent's menu on the board or on the Agents page, or "Chat about this task" in a task. It is the same chat, and it is in the list on the Chat page. Opened from a task, a message can be about that task ("Ask about ACC-104: …", which you can untick): the agent is told which task it is and reads it before it answers. Details: [`docs/next-implementation-docs/22-agent-task-actions-and-chat-drawer.md`](docs/next-implementation-docs/22-agent-task-actions-and-chat-drawer.md).
+A chat also opens beside the work: "Chat with agent" in an agent's menu on the board or on the Agents page opens a drawer on the right, and an open task has a Chat tab. It is the same chat, and it is in the list on the Chat page. In a task's Chat tab, a message can be about that task ("Ask about ACC-104: …", which you can untick): the agent is told which task it is and reads it before it answers. Details: [`docs/next-implementation-docs/22-agent-task-actions-and-chat-drawer.md`](docs/next-implementation-docs/22-agent-task-actions-and-chat-drawer.md).
 
 ### What agents know about the company
 

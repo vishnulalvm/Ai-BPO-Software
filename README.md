@@ -74,6 +74,8 @@ Sign-in uses [Clerk](https://clerk.com). Clerk proves who a person is; companies
 
 Without step 5 you can still sign in: the app asks you to create a company.
 
+An owner deletes a company under Settings → Company profile → "Delete company", by typing the company's name. It goes at once and for good, for everyone in it: agents, tasks, chats, files, notes, connections (Google is told to forget what it gave) and the audit log. There is no waiting period and no copy is kept, so export the audit log first if you need it. People keep their sign-in and their other companies.
+
 Roles: **owner** (everything, including billing and deleting the company), **admin** (agents, integrations, settings, team, audit log), **manager** (approves), **operator** (creates and manages tasks), **viewer** (reads). The API enforces them; the web app hides what a role cannot use. Row-level security in PostgreSQL keeps each company's rows apart even if a query forgets its filter.
 
 | Command          | What it does                                                 |

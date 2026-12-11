@@ -7,6 +7,7 @@ import { useCan, useMembership, useSession } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import { CompanyForm } from "./CompanyForm";
 import { Logo } from "./Logo";
+import { NotificationBell } from "./NotificationBell";
 import { Menu, type MenuItem } from "./ui/Menu";
 import { Modal } from "./ui/Overlay";
 
@@ -205,6 +206,7 @@ export function Header({ page }: { page: PageId }) {
             {pending} waiting for you
           </a>
         )}
+        <NotificationBell />
         <a
           href={href("/settings")}
           aria-label="Settings"

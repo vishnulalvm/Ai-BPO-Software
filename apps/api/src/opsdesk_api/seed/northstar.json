@@ -115,7 +115,8 @@
       "approvals": true,
       "failures": true,
       "dailyDigest": true,
-      "integrationAlerts": false
+      "integrationAlerts": false,
+      "usage": true
     },
     "defaultProvider": "claude",
     "enabledProviders": {

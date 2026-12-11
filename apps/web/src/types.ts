@@ -370,7 +370,11 @@ export interface ApprovalRule {
 export interface Settings {
   statusLabels: Record<TaskStatus, string>;
   approvalRules: ApprovalRule[];
-  notifications: { approvals: boolean; failures: boolean; dailyDigest: boolean; integrationAlerts: boolean };
+  /**
+   * What people who have not chosen for themselves get by email. In Opsdesk everyone is told everything that
+   * concerns them, until they switch it off themselves.
+   */
+  notifications: { approvals: boolean; failures: boolean; dailyDigest: boolean; integrationAlerts: boolean; usage: boolean };
   defaultProvider: ModelProvider;
   enabledProviders: Record<ModelProvider, boolean>;
   billingMode: "byok" | "managed";
@@ -469,4 +473,47 @@ export interface Schedule {
   nextRunAt: string;
   lastRunAt?: string;
   runCount: number;
+}
+
+/** A kind of news a person can switch on and off. */
+export type NotificationGroup = "approvals" | "failures" | "integration_alerts" | "usage" | "daily_digest";
+
+/** One thing a person was told. It stays under the bell after it is read. */
+export interface Notification {
+  id: string;
+  kind:
+    | "approval_requested"
+    | "approval_reminder"
+    | "approval_escalated"
+    | "approval_second"
+    | "task_failed"
+    | "integration_attention"
+    | "usage"
+    | "step";
+  tone: EventTone;
+  title: string;
+  body?: string;
+  /** The task it is about, to open. Without one, the kind says where to look. */
+  taskId?: string;
+  createdAt: string;
+  /** Missing: not read yet. */
+  readAt?: string;
+}
+
+/** What one person gets of one kind of news. `app` missing: this kind is an email only. */
+export interface NotificationChoice {
+  group: NotificationGroup;
+  app?: boolean;
+  email: boolean;
+}
+
+/** A person's own choices in one company, for the kinds of news their role can get. */
+export interface NotificationChoices {
+  choices: NotificationChoice[];
+  /** False: Opsdesk has no mail server, so nothing goes out by email whatever is chosen. */
+  emailReady: boolean;
+  /** Where email goes: the address the person signs in with. */
+  address: string;
+  /** The hour of the day, where the company is, from which the day's summary is sent. */
+  digestHour: number;
 }

@@ -5,6 +5,7 @@ import { AuditPanel } from "../components/AuditPanel";
 import { StatusBadge } from "../components/Badges";
 import { ConfirmDialog, PageHeader } from "../components/Common";
 import { IntegrationsPanel } from "../components/IntegrationsPanel";
+import { NotificationSettings } from "../components/NotificationSettings";
 import { RuleDialog } from "../components/RuleDialog";
 import { TeamPanel } from "../components/TeamPanel";
 import { UsagePanel } from "../components/UsagePanel";
@@ -438,41 +439,6 @@ function RulesSection({ settings, update }: SectionProps) {
   );
 }
 
-function NotificationsSection({ settings, update }: SectionProps) {
-  const n = settings.notifications;
-  const set = (patch: Partial<typeof n>) => update({ notifications: { ...n, ...patch } });
-  return (
-    <SectionShell title="Notifications" summary="Choose what reaches your inbox. No email is sent yet.">
-      <ul className="divide-y divide-line">
-        <ToggleRow
-          label="Approval requests"
-          detail="As soon as an agent stops and needs a decision."
-          checked={n.approvals}
-          onChange={(approvals) => set({ approvals })}
-        />
-        <ToggleRow
-          label="Failed tasks"
-          detail="When a task stops after its retries run out."
-          checked={n.failures}
-          onChange={(failures) => set({ failures })}
-        />
-        <ToggleRow
-          label="Daily digest"
-          detail="A summary of the day's work at 6:00 PM."
-          checked={n.dailyDigest}
-          onChange={(dailyDigest) => set({ dailyDigest })}
-        />
-        <ToggleRow
-          label="Integration alerts"
-          detail="When a connection expires or stops syncing."
-          checked={n.integrationAlerts}
-          onChange={(integrationAlerts) => set({ integrationAlerts })}
-        />
-      </ul>
-    </SectionShell>
-  );
-}
-
 /**
  * The company's own API key for one provider. A saved key is never shown: the server keeps it encrypted and
  * sends back only its last characters. `inUse`: the company pays its providers itself, so this key is what
@@ -815,6 +781,13 @@ export function Settings({ section }: { section?: string | null }) {
             >
               <AuditPanel key={companyId} />
             </SectionShell>
+          ) : active === "notifications" ? (
+            <SectionShell
+              title="Notifications"
+              summary="What Opsdesk tells you about this company, and whether it also emails you. Everything you are told stays under the bell."
+            >
+              <NotificationSettings key={companyId} {...props} />
+            </SectionShell>
           ) : active === "integrations" ? (
             <SectionShell
               title="Integrations"
@@ -836,7 +809,6 @@ export function Settings({ section }: { section?: string | null }) {
                 {active === "agents" && <AgentsSection />}
                 {active === "statuses" && <StatusesSection {...props} />}
                 {active === "rules" && <RulesSection {...props} />}
-                {active === "notifications" && <NotificationsSection {...props} />}
                 {active === "files" && <FilesSection {...props} />}
                 {active === "providers" && <ProvidersSection {...props} />}
                 {active === "billing" && <BillingSection {...props} />}

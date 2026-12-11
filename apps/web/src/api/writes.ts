@@ -71,6 +71,14 @@ export const attachFiles = (taskId: string, fileIds: string[]) =>
 export const removeTaskFile = (taskId: string, fileId: string) =>
   unwrap(client.DELETE("/api/v1/tasks/{task_id}/files/{file_id}", { params: { path: { task_id: taskId, file_id: fileId } } }));
 
+// Notifications. They are the signed-in person's own: nobody else's change with these.
+
+/** Marks these as read, or all of them. Answers with how many are still unread. */
+export const readNotifications = (ids: string[] | null) => unwrap(client.POST("/api/v1/notifications/read", { body: { ids } }));
+
+/** Switches one kind of news on or off for the person, in Opsdesk or by email. Answers with all their choices. */
+export const chooseNotification = (body: Schemas["ChoiceIn"]) => unwrap(client.PUT("/api/v1/notifications/preferences", { body }));
+
 // Repeating tasks
 
 export const createSchedule = (body: Schemas["ScheduleCreate"]) =>

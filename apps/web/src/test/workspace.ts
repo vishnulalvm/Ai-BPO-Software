@@ -68,6 +68,9 @@ export const demoWorkspace = (): Workspace =>
     usage: demoUsage(),
     chats: [],
     schedules: [],
+    notifications: [],
+    olderNotifications: null,
+    unread: 0,
   });
 
 /** Puts the demo company in the store, as if it had just loaded from the API. Matches `signInAs`. */

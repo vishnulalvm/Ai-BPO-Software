@@ -16,6 +16,7 @@ import {
   toChatMessages,
   toCompany,
   toIntegration,
+  toNotification,
   toOffice,
   toProvider,
   toSchedule,
@@ -31,6 +32,7 @@ import {
   fetchCompany,
   fetchDevices,
   fetchIntegrations,
+  fetchNotifications,
   fetchProviders,
   fetchSchedules,
   fetchSettings,
@@ -122,6 +124,25 @@ const refreshUsage = () =>
     (usage) => store().receiveUsage(toUsage(usage)),
   );
 
+/**
+ * The person was told something, or something they were told is read (here, in another window, or because
+ * what it was about is settled). What is new since the last look is also said in a toast, once: an event that
+ * comes a second time finds it under the bell already.
+ */
+const refreshNotifications = () =>
+  fresh(
+    ["notifications"],
+    () => fetchNotifications(),
+    (page) => {
+      const known = new Set(store().notifications.map((notification) => notification.id));
+      const newest = store().notifications[0]?.createdAt ?? "";
+      const items = page.items.map(toNotification);
+      store().receiveNotifications({ items, older: page.nextCursor, unread: page.unread });
+      const arrived = items.filter((n) => !n.readAt && !known.has(n.id) && n.createdAt > newest);
+      for (const notification of arrived.slice(0, 2).reverse()) store().toast(notification.title, notification.tone);
+    },
+  );
+
 const refreshIntegrations = () =>
   fresh([], fetchIntegrations, (integrations) => store().receiveIntegrations(integrations.map(toIntegration)));
 
@@ -201,6 +222,7 @@ export function followCompany(position: number): () => void {
     } else if (family === "integration") refresh("integrations", refreshIntegrations);
     else if (family === "device") refresh("office", refreshOffice);
     else if (family === "usage") refresh("usage", refreshUsage);
+    else if (family === "notification") refresh("notifications", refreshNotifications);
     else if (family === "member" || family === "invitation") refresh(`team:${id ?? ""}`, refreshTeam(id ?? undefined));
     else if (type === "chat.deleted" && id) store().forgetChat(id);
     else if (type === "chat.delta") {

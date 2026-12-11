@@ -269,6 +269,7 @@ function ConfigField({ field, value, hint, onChange }: ConfigFieldProps) {
           </Select>
         ) : (
           <Select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+            {field.keepsOther && value && !field.options?.includes(value) && <option>{value}</option>}
             {field.options?.map((opt) => (
               <option key={opt}>{opt}</option>
             ))}

@@ -50,6 +50,26 @@ describe("fieldNote", () => {
     expect(fieldNote("trigger", "source", { source: "New email arrives" })).toEqual({});
   });
 
+  it("says whom a notification step tells and how it reaches them", () => {
+    const [to, via] = NODE_SPECS.notification.fields;
+    expect(to!.options).toEqual([
+      "Whoever started the task",
+      "Managers, admins and owners",
+      "Admins and owners",
+      "Owners",
+      "Everyone in the company",
+    ]);
+    for (const choice of to!.options!) expect(fieldNote("notification", "to", { to: choice }).hint, choice).toBeTruthy();
+    for (const choice of via!.options!) expect(fieldNote("notification", "via", { via: choice }).hint, choice).toBeTruthy();
+    expect(fieldNote("notification", "to", { to: "Whoever started the task" }).hint).toMatch(/started by itself.*tells nobody/);
+    // A workflow saved before there were choices names a job title. An empty one means the first choice.
+    expect(fieldNote("notification", "to", { to: "Operations manager" }).hint).toMatch(/job title, name or email address/);
+    expect(fieldNote("notification", "to", { to: "" }).hint).toBe(fieldNote("notification", "to", { to: "Whoever started the task" }).hint);
+    expect(fieldNote("notification", "via", { via: "WhatsApp" }).hint).toMatch(/cannot send WhatsApp messages yet/);
+    expect(fieldNote("notification", "via", { via: "Email" }).hint).toMatch(/address each person signs in with/);
+    expect(build().nodes.at(-1)!.config).toEqual({ to: "Whoever started the task", via: "In-app" });
+  });
+
   it("says what each way of sending does", () => {
     const sending = NODE_SPECS.message.fields.find((field) => field.key === "send")!.options!;
     for (const send of sending) {

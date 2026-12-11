@@ -7,12 +7,14 @@ import { Header } from "./components/Header";
 import { TaskDetailDrawer } from "./components/TaskDetailDrawer";
 import { Toaster } from "./components/ui/Toaster";
 import { cn } from "./lib/format";
-import { useRoute, type PageId, type Route } from "./lib/route";
+import { href, useRoute, type PageId, type Route } from "./lib/route";
 import { AgentBuilder } from "./pages/AgentBuilder";
 import { Agents } from "./pages/Agents";
 import { Board } from "./pages/Board";
 import { ChatPage } from "./pages/Chat";
 import { Settings } from "./pages/Settings";
+import { useSession } from "./store/useSession";
+import { useStore } from "./store/useStore";
 
 const TITLES: Record<PageId, string> = {
   chat: "Chat",
@@ -21,8 +23,47 @@ const TITLES: Record<PageId, string> = {
   settings: "Settings",
 };
 
+/**
+ * A link from an email names its company, and often a task: `#/board?company=…&task=…`. The company is
+ * switched to before its data loads; the task opens once it has. Then both leave the address, so that closing
+ * the task or reloading the page does not open it again.
+ */
+function useLinkedCompany(route: Route) {
+  const linked = route.query.get("company");
+  const member = useSession((s) => s.memberships.some((m) => m.company.id === linked));
+  const current = useSession((s) => s.companyId);
+  const switchCompany = useSession((s) => s.switchCompany);
+  useEffect(() => {
+    if (linked && member && linked !== current) switchCompany(linked);
+  }, [linked, member, current, switchCompany]);
+}
+
+/** Runs inside the gate: the company on screen is loaded. */
+function useLinkedTask(route: Route) {
+  const company = route.query.get("company");
+  const task = route.query.get("task");
+  const loaded = useStore((s) => s.workspaceId);
+  const member = useSession((s) => s.memberships.some((m) => m.company.id === company));
+  const openTask = useStore((s) => s.openTask);
+  const toast = useStore((s) => s.toast);
+  useEffect(() => {
+    if (!company && !task) return;
+    // The link's company is being switched to: this runs again when it has loaded.
+    if (company && company !== loaded && member) return;
+    if (company && !member) toast("That link is for a company you are not a member of.", "failure");
+    else if (task) openTask(task);
+    const rest = new URLSearchParams(route.query);
+    rest.delete("company");
+    rest.delete("task");
+    const path = [route.page, route.param].filter(Boolean).join("/");
+    const query = rest.toString();
+    window.location.replace(href(query ? `/${path}?${query}` : `/${path}`));
+  }, [company, task, loaded, member, openTask, toast, route]);
+}
+
 /** The screens, shown once the company's data has loaded. */
 function Workspace({ route }: { route: Route }) {
+  useLinkedTask(route);
   return (
     <>
       {route.page === "chat" && <ChatPage chatId={route.param} />}
@@ -38,6 +79,7 @@ function Workspace({ route }: { route: Route }) {
 
 export default function App() {
   const route = useRoute();
+  useLinkedCompany(route);
 
   useEffect(() => {
     document.title = `${TITLES[route.page]} | Opsdesk`;

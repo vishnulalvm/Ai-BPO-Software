@@ -5,6 +5,7 @@ import {
   toChat,
   toChatMessages,
   toIntegration,
+  toNotification,
   toProvider,
   toSchedule,
   toSettings,
@@ -12,7 +13,7 @@ import {
   toTaskDetail,
 } from "../api/adapt";
 import type { StreamStatus } from "../api/stream";
-import { fetchClosedTasks, searchTasks } from "../api/workspace";
+import { fetchClosedTasks, fetchNotifications, searchTasks } from "../api/workspace";
 import * as api from "../api/writes";
 import { ApiError, errorMessage, type Schemas } from "../lib/api";
 import { uid } from "../lib/format";
@@ -30,6 +31,7 @@ import type {
   Department,
   EventTone,
   Integration,
+  Notification,
   OfficeComputer,
   PairingCode,
   ModelProvider,
@@ -75,6 +77,19 @@ export interface Workspace {
   usage: Usage;
   chats: Chat[];
   schedules: Schedule[];
+  /** What the signed-in person was told, the newest first: the newest page, and older ones that were asked for. */
+  notifications: Notification[];
+  /** Where their list continues on the server. Null when all of it is loaded. */
+  olderNotifications: string | null;
+  /** How many they have not read, also among those that are not loaded. */
+  unread: number;
+}
+
+/** The newest page of a person's notifications, as it was read a moment ago. */
+export interface NotificationsRead {
+  items: Notification[];
+  older: string | null;
+  unread: number;
 }
 
 export type TaskAction = "pause" | "resume" | "retry" | "cancel";
@@ -186,6 +201,11 @@ interface Actions {
   /** Removes the office computer. Tally and the local folders read "Not connected" after it. */
   removeOffice: () => Promise<Saved>;
 
+  /** Marks these notifications as read, or every one of the person's when no ids are given. */
+  readNotifications: (ids?: string[]) => Promise<void>;
+  /** Loads the next page of older notifications. */
+  loadOlderNotifications: () => Promise<Saved>;
+
   /*
    * What live updates bring in: fresh copies, from the server, of things that changed elsewhere (another
    * person, another window, the server itself). `api/live.ts` fetches them and waits for this browser's own
@@ -204,6 +224,8 @@ interface Actions {
   receiveOffice: (office: OfficeComputer | null) => void;
   receiveProviders: (providers: ProviderStatus[]) => void;
   receiveUsage: (usage: Usage) => void;
+  /** The newest page, read again. Older ones that were loaded stay. */
+  receiveNotifications: (read: NotificationsRead) => void;
   receiveActivity: (event: ActivityEvent) => void;
   /** A chat with its messages. */
   receiveChat: (chat: Chat) => void;
@@ -286,7 +308,7 @@ export const emptyWorkspace = (): Workspace => ({
   settings: {
     statusLabels: DEFAULT_STATUS_LABELS,
     approvalRules: [],
-    notifications: { approvals: true, failures: true, dailyDigest: false, integrationAlerts: true },
+    notifications: { approvals: true, failures: true, dailyDigest: false, integrationAlerts: true, usage: true },
     defaultProvider: "claude",
     enabledProviders: { claude: true, openai: false, gemini: false },
     billingMode: "managed",
@@ -314,6 +336,9 @@ export const emptyWorkspace = (): Workspace => ({
   },
   chats: [],
   schedules: [],
+  notifications: [],
+  olderNotifications: null,
+  unread: 0,
 });
 
 const nowIso = () => new Date().toISOString();
@@ -1106,6 +1131,68 @@ export const useStore = create<State>()((set, get) => {
     receiveOffice: (office) => set({ office }),
     receiveProviders: (providers) => set({ providers }),
     receiveUsage: (usage) => set({ usage }),
+
+    receiveNotifications: ({ items, older, unread }) =>
+      set((s) => {
+        const fresh = new Set(items.map((n) => n.id));
+        const last = items.at(-1);
+        // Pages the person asked for further down. With nothing unread on the server, they are read too.
+        const below = last
+          ? s.notifications
+              .filter((n) => !fresh.has(n.id) && n.createdAt <= last.createdAt)
+              .map((n) => (unread === 0 && !n.readAt ? { ...n, readAt: nowIso() } : n))
+          : [];
+        return {
+          notifications: [...items, ...below],
+          olderNotifications: below.length > 0 ? s.olderNotifications : older,
+          unread,
+        };
+      }),
+
+    readNotifications: (ids) => {
+      const wanted = ids ? new Set(ids) : null;
+      const reading = get().notifications.filter((n) => !n.readAt && (!wanted || wanted.has(n.id)));
+      if (wanted && reading.length === 0) return Promise.resolve();
+      const at = nowIso();
+      const marked = new Set(reading.map((n) => n.id));
+      set((s) => ({
+        notifications: s.notifications.map((n) => (marked.has(n.id) ? { ...n, readAt: at } : n)),
+        unread: wanted ? Math.max(0, s.unread - marked.size) : 0,
+      }));
+      return inOrder("notifications", async () => {
+        const { workspaceId } = get();
+        try {
+          const { unread } = await api.readNotifications(ids ?? null);
+          if (waiting.get("notifications") === 1 && get().workspaceId === workspaceId) set({ unread });
+        } catch (error) {
+          failed(error);
+          // What is read and what is not is the server's to say: show its list again.
+          try {
+            const page = await fetchNotifications();
+            if (get().workspaceId !== workspaceId) return;
+            get().receiveNotifications({ items: page.items.map(toNotification), older: page.nextCursor, unread: page.unread });
+          } catch {
+            // Not now. The next thing the person is told reads the list again.
+          }
+        }
+      });
+    },
+
+    loadOlderNotifications: async () => {
+      const { olderNotifications: cursor, workspaceId } = get();
+      if (!cursor) return ok(undefined);
+      try {
+        const page = await fetchNotifications(cursor);
+        if (get().olderNotifications !== cursor || get().workspaceId !== workspaceId) return ok(undefined);
+        set((s) => ({
+          notifications: [...s.notifications, ...missing(s.notifications, page.items.map(toNotification))],
+          olderNotifications: page.nextCursor,
+        }));
+        return ok(undefined);
+      } catch (error) {
+        return failed(error);
+      }
+    },
 
     receiveActivity: (event) => set((s) => ({ activity: [event, ...s.activity.filter((e) => e.id !== event.id)].slice(0, ACTIVITY_KEPT) })),
 

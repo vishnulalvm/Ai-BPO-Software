@@ -7,6 +7,8 @@ import type { WorkspaceReplies } from "./adapt";
 const PAGE_SIZE = 100;
 /** A ceiling on what one browser loads of one list: 2,000 rows. */
 const MAX_PAGES = 20;
+/** How many notifications the bell loads at a time. */
+const NOTIFICATIONS_SHOWN = 30;
 
 interface Page<T> {
   items: T[];
@@ -62,6 +64,10 @@ export async function fetchTaskWhole(taskId: string, signal?: AbortSignal) {
 export const fetchActivity = async (signal?: AbortSignal) =>
   (await unwrap(client.GET("/api/v1/activity", { params: { query: { limit: PAGE_SIZE } }, signal }))).items;
 
+/** One page of what the signed-in person was told, the newest first, with how many they have not read. */
+export const fetchNotifications = (cursor?: string, signal?: AbortSignal) =>
+  unwrap(client.GET("/api/v1/notifications", { params: { query: { cursor, limit: NOTIFICATIONS_SHOWN } }, signal }));
+
 export const fetchTask = (taskId: string, signal?: AbortSignal) =>
   unwrap(client.GET("/api/v1/tasks/{task_id}", { params: { path: { task_id: taskId } }, signal }));
 
@@ -114,6 +120,7 @@ export async function fetchWorkspace(signal?: AbortSignal): Promise<WorkspaceRep
     usage,
     chats,
     schedules,
+    notifications,
   ] = await Promise.all([
     fetchCompany(signal),
     fetchSettings(signal),
@@ -129,6 +136,7 @@ export async function fetchWorkspace(signal?: AbortSignal): Promise<WorkspaceRep
     fetchUsage(undefined, signal),
     unwrap(client.GET("/api/v1/chats", { signal })),
     fetchSchedules(signal),
+    fetchNotifications(undefined, signal),
   ]);
   return {
     position,
@@ -149,6 +157,7 @@ export async function fetchWorkspace(signal?: AbortSignal): Promise<WorkspaceRep
     usage,
     chats,
     schedules,
+    notifications,
   };
 }
 

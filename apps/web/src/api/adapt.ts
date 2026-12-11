@@ -22,6 +22,8 @@ import type {
   ChatMessage,
   Company,
   Integration,
+  Notification,
+  NotificationChoices,
   OfficeComputer,
   ProviderStatus,
   Schedule,
@@ -360,6 +362,24 @@ export function toOffice(devices: Schemas["DeviceOut"][]): OfficeComputer | null
   };
 }
 
+export const toNotification = (notification: Schemas["NotificationOut"]): Notification => ({
+  id: notification.id,
+  kind: notification.kind,
+  tone: notification.tone,
+  title: notification.title,
+  body: optional(notification.body),
+  taskId: optional(notification.taskId),
+  createdAt: notification.createdAt,
+  readAt: optional(notification.readAt),
+});
+
+export const toNotificationChoices = (preferences: Schemas["PreferencesOut"]): NotificationChoices => ({
+  choices: preferences.choices.map((choice) => ({ group: choice.group, app: optional(choice.app), email: choice.email })),
+  emailReady: preferences.emailReady,
+  address: preferences.address,
+  digestHour: preferences.digestHour,
+});
+
 /** Everything `fetchWorkspace` returns, as the API sent it. */
 export interface WorkspaceReplies {
   /** Where the event stream stood just before the rest was read. Live updates start from here. */
@@ -380,6 +400,8 @@ export interface WorkspaceReplies {
   usage: Schemas["UsageOut"];
   chats: Schemas["ChatOut"][];
   schedules: Schemas["ScheduleOut"][];
+  /** The newest of what the person was told, with how many they have not read. */
+  notifications: Schemas["NotificationPage"];
 }
 
 /** Agents with their workflows, in the order the API lists them. */
@@ -404,6 +426,9 @@ export function toWorkspace(replies: WorkspaceReplies, user: SessionUser, member
     usage: toUsage(replies.usage),
     chats: replies.chats.map(toChat),
     schedules: replies.schedules.map(toSchedule),
+    notifications: replies.notifications.items.map(toNotification),
+    olderNotifications: replies.notifications.nextCursor,
+    unread: replies.notifications.unread,
   };
 }
 

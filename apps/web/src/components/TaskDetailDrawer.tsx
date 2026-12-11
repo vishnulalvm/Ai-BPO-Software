@@ -21,7 +21,7 @@ import { useUploads } from "../lib/useUploads";
 import { useCan } from "../store/useSession";
 import { APPROVER_WHO, approvalCount } from "../lib/approvals";
 import { cn, fullTime, money, pluralize, relative } from "../lib/format";
-import { useTaskLog } from "../api/details";
+import { useTask, useTaskLog } from "../api/details";
 import { href } from "../lib/route";
 import { taskRef } from "../lib/selectors";
 import { useStore } from "../store/useStore";
@@ -290,10 +290,28 @@ function HandoffHistory({ task }: { task: Task }) {
 
 export function TaskDetailDrawer() {
   const taskId = useStore((s) => s.drawerTaskId);
-  const task = useStore((s) => s.tasks.find((t) => t.id === taskId));
-  if (!task) return null;
+  if (!taskId) return null;
   // Keyed so focus handling and the comment box reset when another task opens.
-  return <DrawerBody key={task.id} task={task} />;
+  return <OpenedTask key={taskId} taskId={taskId} />;
+}
+
+/**
+ * Most tasks that are opened are on the board. One that a notification or a link from an email points at may
+ * have finished long ago: it is fetched first, and when it cannot be shown the person is told why.
+ */
+function OpenedTask({ taskId }: { taskId: string }) {
+  const { task, gone, error } = useTask(taskId);
+  const close = useStore((s) => s.openTask);
+  const toast = useStore((s) => s.toast);
+  const problem = gone ? "We couldn't find that task. It may belong to another company." : error;
+
+  useEffect(() => {
+    if (!problem) return;
+    toast(problem, "failure");
+    close(null);
+  }, [problem, toast, close]);
+
+  return task ? <DrawerBody task={task} /> : null;
 }
 
 function DrawerBody({ task }: { task: Task }) {

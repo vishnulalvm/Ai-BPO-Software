@@ -97,7 +97,7 @@ export const settings: Omit<Settings, "version" | "fileRetentionDays"> = {
       approvalsNeeded: 1,
     },
   ],
-  notifications: { approvals: true, failures: true, dailyDigest: true, integrationAlerts: false },
+  notifications: { approvals: true, failures: true, dailyDigest: true, integrationAlerts: false, usage: true },
   defaultProvider: "claude",
   enabledProviders: { claude: true, openai: true, gemini: false },
   billingMode: "managed",

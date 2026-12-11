@@ -8,6 +8,8 @@ export interface NodeField {
   type: "text" | "textarea" | "select" | "segmented" | "tool" | "agent";
   options?: string[];
   placeholder?: string;
+  /** A select whose saved value may be none of the options (it was typed before there were options): it stays a choice. */
+  keepsOther?: boolean;
 }
 
 export interface NodeSpec {
@@ -18,6 +20,8 @@ export interface NodeSpec {
   fields: NodeField[];
   defaults: Record<string, string>;
 }
+
+const TO_STARTER = "Whoever started the task";
 
 /** Library order is the order shown in the left panel. */
 export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
@@ -95,10 +99,18 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
     help: "Send an alert",
     icon: Bell,
     fields: [
-      { key: "to", label: "Notify", type: "text", placeholder: "Operations manager" },
+      {
+        key: "to",
+        label: "Notify",
+        type: "select",
+        // The server reads these words (`TO_STARTER` and `TO_ROLES` in
+        // `apps/api/src/opsdesk_api/modules/notifications/routing.py`): change both.
+        options: [TO_STARTER, "Managers, admins and owners", "Admins and owners", "Owners", "Everyone in the company"],
+        keepsOther: true,
+      },
       { key: "via", label: "Via", type: "select", options: ["In-app", "Email", "WhatsApp"] },
     ],
-    defaults: { to: "", via: "In-app" },
+    defaults: { to: TO_STARTER, via: "In-app" },
   },
   delay: {
     label: "Delay",
@@ -176,6 +188,21 @@ const NOBODY_ANSWERS: Record<string, string> = {
   "Reject after 1 day": "After a day the request is rejected and the task ends.",
 };
 
+const NOTIFY: Record<string, string> = {
+  [TO_STARTER]:
+    "The person who added the task, in the workspace or in chat. A task that started by itself (a repeating task, an email, a new row or file) tells nobody.",
+  "Managers, admins and owners": "Everyone in the company with one of these roles.",
+  "Admins and owners": "Everyone in the company with one of these roles.",
+  Owners: "The owners of the company.",
+  "Everyone in the company": "Every member, viewers too.",
+};
+
+const VIA: Record<string, string> = {
+  "In-app": "They see it under the bell in Opsdesk.",
+  Email: "Under the bell, and as an email to the address each person signs in with. While Opsdesk cannot send email, the step says so.",
+  WhatsApp: "Opsdesk cannot send WhatsApp messages yet. The step tells nobody and says so in the task.",
+};
+
 export function fieldNote(kind: NodeKind, key: string, config: Record<string, string>): FieldNote {
   if (kind === "trigger" && key === "detail") return TRIGGER_DETAIL[config.source ?? ""] ?? {};
   if (kind === "message" && key === "send") {
@@ -185,6 +212,13 @@ export function fieldNote(kind: NodeKind, key: string, config: Record<string, st
   // A workflow saved before these choices existed names a job title: the server takes it as the first choice.
   if (kind === "approval" && key === "approver") return { hint: APPROVER[config.approver ?? ""] ?? APPROVER["Anyone who may approve"] };
   if (kind === "approval" && key === "timeout") return { hint: NOBODY_ANSWERS[config.timeout ?? ""] ?? NOBODY_ANSWERS["Keep waiting"] };
+  if (kind === "notification" && key === "to") {
+    const to = config.to?.trim() ?? "";
+    // Typed before there were choices. The server still looks for the people it names.
+    const typed = `Everyone with this job title, name or email address. When there is nobody, whoever started the task.`;
+    return { hint: NOTIFY[to] ?? (to ? typed : NOTIFY[TO_STARTER]) };
+  }
+  if (kind === "notification" && key === "via") return { hint: VIA[config.via ?? ""] ?? VIA["In-app"] };
   return {};
 }
 
@@ -237,7 +271,7 @@ export function defaultWorkflow(
     config: { tool: firstTool, instruction: agent.description },
   });
   const save = makeNode("action", 640, 120, { title: "Save the result", config: { tool: lastTool, instruction: "" } });
-  const report = makeNode("notification", 960, 120, { title: "Report back", config: { to: "Operations manager", via: "In-app" } });
+  const report = makeNode("notification", 960, 120, { title: "Report back", config: { to: TO_STARTER, via: "In-app" } });
   return {
     nodes: [trigger, work, save, report],
     edges: [link(trigger.id, work.id), link(work.id, save.id), link(save.id, report.id)],

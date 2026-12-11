@@ -59,7 +59,7 @@ export const SETTINGS: Schemas["SettingsOut"] = {
       approvalsNeeded: 1,
     },
   ],
-  notifications: { approvals: true, failures: true, dailyDigest: false, integrationAlerts: true },
+  notifications: { approvals: true, failures: true, dailyDigest: false, integrationAlerts: true, usage: true },
   defaultProvider: "claude",
   enabledProviders: { claude: true, openai: false, gemini: false },
   billingMode: "managed",
@@ -296,6 +296,40 @@ export const USAGE: Schemas["UsageOut"] = {
   byConnection: [{ kind: "gmail", calls: 86 }],
 };
 
+/** Something the signed-in person was told: by default that the approval above waits, not read yet. */
+export const told = (id: string, more: Partial<Schemas["NotificationOut"]> = {}): Schemas["NotificationOut"] => ({
+  id,
+  kind: "approval_requested",
+  tone: "warning",
+  title: "Accounts Agent asks for approval: “Pay Sharma Traders”",
+  body: "Pay Sharma Traders. The amount is above the payment limit.",
+  taskId: TASK.id,
+  approvalId: APPROVAL.id,
+  integrationId: null,
+  createdAt: AT,
+  readAt: null,
+  ...more,
+});
+
+/** The bell's list as the server gives it: these, the newest first, and how many of them are not read. */
+export const bell = (items: Schemas["NotificationOut"][] = [], nextCursor: string | null = null): Schemas["NotificationPage"] => ({
+  items,
+  nextCursor,
+  unread: items.filter((item) => item.readAt === null).length,
+});
+
+/** What a manager may choose, as the server gives it before they chose anything. */
+export const PREFERENCES: Schemas["PreferencesOut"] = {
+  choices: [
+    { group: "approvals", app: true, email: true },
+    { group: "failures", app: true, email: true },
+    { group: "daily_digest", app: null, email: false },
+  ],
+  emailReady: true,
+  address: "asha@northstar.example",
+  digestHour: 18,
+};
+
 /** A company with one of everything. */
 export const replies = (): WorkspaceReplies =>
   structuredClone({
@@ -339,6 +373,7 @@ export const replies = (): WorkspaceReplies =>
         runCount: 0,
       },
     ],
+    notifications: bell(),
   });
 
 /** What a company created a minute ago has: itself, default settings and nothing else. */
@@ -372,6 +407,7 @@ export const emptyReplies = (): WorkspaceReplies => ({
   },
   chats: [],
   schedules: [],
+  notifications: bell(),
 });
 
 const page = <T>(items: T[]) => ({ items, nextCursor: null });
@@ -414,5 +450,6 @@ export function workspaceRoutes(data: WorkspaceReplies = replies()) {
     "GET /usage": { body: data.usage },
     "GET /chats": { body: data.chats },
     "GET /schedules": { body: data.schedules },
+    "GET /notifications": { body: data.notifications },
   };
 }

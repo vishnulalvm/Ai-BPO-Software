@@ -15,13 +15,22 @@ just install    # install dependencies and git hooks
 brew services start postgresql@15
 just db-create  # creates the opsdesk, opsdesk_test and opsdesk_e2e databases and the API's database role
 just migrate    # creates the tables
-just seed       # loads the Northstar Distribution demo company
 cp apps/api/.env.example apps/api/.env
 ```
 
-In `apps/api/.env`, remove the `#` in front of `OPSDESK_DEV_LOGIN_EMAIL=meera@northstar.example`. The API then treats every request as Meera Kulkarni, the demo company's owner, so you need no sign-in provider to start. It only works in local development.
+In `apps/api/.env`, remove the `#` in front of `OPSDESK_DEV_LOGIN_EMAIL` and `OPSDESK_DEV_LOGIN_NAME` and put your own address and name there. The API then treats every request as you, so you need no sign-in provider to start. It only works in local development, and for one person.
 
-Then, in two terminals:
+Then start everything in one terminal (it needs the Temporal CLI: `brew install temporal`):
+
+```bash
+just up         # Temporal, the API, the worker and the web app: http://localhost:5173. Ctrl-C stops them
+```
+
+Opsdesk asks for your company's name and opens an empty workspace: no agents, no tasks. Create an agent under Agents (it starts with a flow that does the task it is given and reports back), then give it a task on the board or ask it something in chat. Each part writes its log to `.logs/`. A part that is already running is left as it is.
+
+To look at a workspace that is already full, load the demo company instead: run `just seed` and set `OPSDESK_DEV_LOGIN_EMAIL=meera@northstar.example`, its owner. `just seed --remove` takes the demo company out again and leaves every other company alone.
+
+To start the parts one by one, in two terminals:
 
 ```bash
 just api        # API: http://localhost:8000, docs at /api/docs
@@ -69,6 +78,7 @@ Roles: **owner** (everything, including billing and deleting the company), **adm
 
 | Command          | What it does                                                 |
 | ---------------- | ------------------------------------------------------------ |
+| `just up`        | Start Temporal, the API, the worker and the web app in one terminal. Logs are in `.logs/` |
 | `just dev`       | Start the web app with hot reload                            |
 | `just api`       | Start the API with auto-reload                               |
 | `just temporal`  | Start a local Temporal server (needs `brew install temporal`). Its data is in `.temporal/` |
@@ -76,7 +86,7 @@ Roles: **owner** (everything, including billing and deleting the company), **adm
 | `just db-create` | Create the local databases (`opsdesk`, `opsdesk_test`, `opsdesk_e2e`) and the `opsdesk_app` role |
 | `just migrate`   | Apply database migrations                                    |
 | `just migration "<what changed>"` | Write a migration from model changes. Review it before committing |
-| `just seed`      | Load the demo company. `--reset` deletes it first; `--owner <email>` gives that sign-in access |
+| `just seed`      | Load the demo company. `--reset` deletes it first; `--owner <email>` gives that sign-in access; `--remove` deletes it and loads nothing |
 | `just seed-export` | Rewrite the API's seed file from `apps/web/src/data`       |
 | `just plan`      | Show every company's plan and what it used this month. `just plan northstar --actions 2000 --at-limit stop --name Starter` sets one |
 | `just contracts` | Regenerate the web app's API types (`packages/contracts`) after changing an endpoint or schema |
@@ -252,9 +262,9 @@ The app has not been built or run yet: nothing is on GitHub, so the workflow has
 
 ## What is mocked today
 
-- **Agents and tasks:** agents reach Gmail, Google Sheets and Excel when the company connected them, and Tally and shared folders when its office computer is paired. Nothing else outside Opsdesk: no CRM, no other accounting program. Loop steps and a notification step set to WhatsApp say "Not run".
+- **Agents and tasks:** agents reach Gmail, Google Sheets and Excel when the company connected them, and Tally and shared folders when its office computer is paired. Nothing else outside Opsdesk: no CRM, no other accounting program. The builder offers only what does something: no trigger on a schedule (add a repeating task instead), no loop step, no WhatsApp and no chat channel. A workflow that was saved with one of these keeps it, and the step says "Not run".
 - **Approvals:** the rules are checked on the server and the decision is saved; the run goes on or ends. An approved email is sent and an approved voucher is posted in Tally; nothing is paid. The people who may decide are told under the bell, and by email once a mail server is set up. There is no WhatsApp, and nothing is decided from an email.
-- **Integrations:** Gmail, Google Sheets, Excel, Tally and Local folders are real. In the demo company the others (the ERP and the CRM) are labels only.
+- **Integrations:** Gmail, Google Sheets, Excel, Tally and Local folders are real. In the demo company the others (the ERP and the CRM) are labels only; a company you create does not have them.
 - **Usage and billing:** what agents do is counted and a plan's limit is enforced, but nobody is charged. In the demo company the month's usage up to the day it was loaded is sample data: it has no model calls behind it.
 
 ## Roadmap

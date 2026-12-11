@@ -89,6 +89,7 @@ Roles: **owner** (everything, including billing and deleting the company), **adm
 | `just seed`      | Load the demo company. `--reset` deletes it first; `--owner <email>` gives that sign-in access; `--remove` deletes it and loads nothing |
 | `just seed-export` | Rewrite the API's seed file from `apps/web/src/data`       |
 | `just plan`      | Show every company's plan and what it used this month. `just plan northstar --actions 2000 --at-limit stop --name Starter` sets one |
+| `just feedback` | What companies' agents say Opsdesk itself lacks, from every company. `just feedback <number>` prints one as a Markdown brief; `--save` keeps it in `apps/api/.feedback/`, which is not committed |
 | `just contracts` | Regenerate the web app's API types (`packages/contracts`) after changing an endpoint or schema |
 | `just lint`      | ESLint, Prettier and Ruff checks                             |
 | `just fmt`       | Format every file                                            |
@@ -201,7 +202,7 @@ A task starts clean: an agent is told the task and what that task's earlier step
 
 ### What agents say should change
 
-An agent that keeps meeting the same obstacle reports it: its description does not cover a case, its steps lack one, the company has no rule for something, or Opsdesk cannot do what the work needs. The report changes nothing. It waits under Settings → Improvements, where an admin or owner accepts or rejects it. A suggestion for the agent's description shows the new text beside the one the agent has now, and accepting puts it in place; accepting any other kind only records the decision, and the screen says what to do next. No suggestion can change an agent's connections, its approval setting or the company's approval rules, and nothing here changes Opsdesk itself. Details: [`docs/next-implementation-docs/23-agent-feedback-and-controlled-product-evolution.md`](docs/next-implementation-docs/23-agent-feedback-and-controlled-product-evolution.md).
+An agent that keeps meeting the same obstacle reports it: its description does not cover a case, its steps lack one, the company has no rule for something, or Opsdesk cannot do what the work needs. The report changes nothing. It waits under Settings → Improvements, where an admin or owner accepts or rejects it. A suggestion for the agent's description shows the new text beside the one the agent has now, and accepting puts it in place; accepting any other kind only records the decision, and the screen says what to do next. No suggestion can change an agent's connections, its approval setting or the company's approval rules, and nothing here changes Opsdesk itself. What agents say Opsdesk lacks (a system they cannot reach, something chat cannot do) is read by whoever builds Opsdesk with `just feedback`: it lists those reports from every company, and `just feedback <number> --save` writes one as a Markdown brief to build from, in a folder that is not committed. Details: [`docs/next-implementation-docs/23-agent-feedback-and-controlled-product-evolution.md`](docs/next-implementation-docs/23-agent-feedback-and-controlled-product-evolution.md).
 
 ### A team of agents from a conversation
 

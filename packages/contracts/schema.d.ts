@@ -1321,6 +1321,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/team-plans/{plan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Plan
+         * @description A team the team designer proposed in a chat: how it understood the company, and the agents it proposes.
+         */
+        get: operations["get_plan_api_v1_team_plans__plan_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change Plan
+         * @description Change a proposed team before its agents are created. 409 ``stale-version`` when it changed since
+         *     you read it (the designer proposed again, or someone else edited it).
+         */
+        patch: operations["change_plan_api_v1_team_plans__plan_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/team-plans/{plan_id}/create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Team
+         * @description Approve the plan and create the agents it includes: all of them, or none when one cannot be created
+         *     (a name that is taken). Only the version you read is approved: 409 when the plan changed since.
+         */
+        post: operations["create_team_api_v1_team_plans__plan_id__create_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/usage": {
         parameters: {
             query?: never;
@@ -1819,6 +1865,8 @@ export interface components {
              * Format: date-time
              */
             at: string;
+            /** Designer */
+            designer: boolean;
             /** Files */
             files: components["schemas"]["FileOut"][];
             /**
@@ -1826,6 +1874,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Planid */
+            planId: string | null;
             /** Replyto */
             replyTo: string | null;
             role: components["schemas"]["ChatRole"];
@@ -1868,7 +1918,12 @@ export interface components {
         /** ChatSend */
         ChatSend: {
             /** Agentids */
-            agentIds: string[];
+            agentIds?: string[];
+            /**
+             * Designer
+             * @default false
+             */
+            designer: boolean;
             /** Files */
             files?: string[];
             /**
@@ -1993,6 +2048,16 @@ export interface components {
         ConnectOut: {
             /** Url */
             url: string;
+        };
+        /** CreatedAgent */
+        CreatedAgent: {
+            /**
+             * Agentid
+             * Format: uuid
+             */
+            agentId: string;
+            /** Name */
+            name: string;
         };
         /** DayUsageOut */
         DayUsageOut: {
@@ -2587,6 +2652,11 @@ export interface components {
             /** Name */
             name: string;
         };
+        /**
+         * PlanStatus
+         * @enum {string}
+         */
+        PlanStatus: "draft" | "created";
         /** PreferencesOut */
         PreferencesOut: {
             /** Address */
@@ -2603,6 +2673,52 @@ export interface components {
          * @enum {string}
          */
         Priority: "low" | "medium" | "high" | "urgent";
+        /** Proposal */
+        Proposal: {
+            /** Agents */
+            agents: components["schemas"]["ProposedAgent"][];
+            /** Assumptions */
+            assumptions?: string[];
+            /** Questions */
+            questions?: string[];
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+        };
+        /** ProposedAgent */
+        ProposedAgent: {
+            /** @default always */
+            approval: components["schemas"]["ApprovalPolicy"];
+            /** Connections */
+            connections?: components["schemas"]["IntegrationKind"][];
+            /** Department */
+            department: string;
+            /**
+             * Include
+             * @default true
+             */
+            include: boolean;
+            /** Job */
+            job: string;
+            /** Name */
+            name: string;
+            /** Passesto */
+            passesTo?: string | null;
+            /** Steps */
+            steps: components["schemas"]["ProposedStep"][];
+        };
+        /** ProposedStep */
+        ProposedStep: {
+            /**
+             * Instruction
+             * @default
+             */
+            instruction: string;
+            /** Title */
+            title: string;
+        };
         /** ProviderKeyIn */
         ProviderKeyIn: {
             /** Key */
@@ -3061,6 +3177,46 @@ export interface components {
             ok: boolean;
             /** Text */
             text: string;
+        };
+        /**
+         * TeamPlanApprove
+         * @description The version the person read. Its agents are created only if nothing changed since.
+         */
+        TeamPlanApprove: {
+            /** Version */
+            version: number;
+        };
+        /** TeamPlanOut */
+        TeamPlanOut: {
+            /** Chatid */
+            chatId: string | null;
+            /** Created */
+            created: components["schemas"]["CreatedAgent"][];
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            proposal: components["schemas"]["Proposal"];
+            status: components["schemas"]["PlanStatus"];
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            /** Version */
+            version: number;
+        };
+        /** TeamPlanUpdate */
+        TeamPlanUpdate: {
+            proposal: components["schemas"]["Proposal"];
+            /** Version */
+            version: number;
         };
         /** UnreadOut */
         UnreadOut: {
@@ -6001,6 +6157,118 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_plan_api_v1_team_plans__plan_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamPlanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_plan_api_v1_team_plans__plan_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamPlanUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamPlanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_team_api_v1_team_plans__plan_id__create_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A value you make up, unique to this action (a UUID). Send the same one when you retry. */
+                "Idempotency-Key"?: string | null;
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeamPlanApprove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamPlanOut"];
                 };
             };
             /** @description Validation Error */

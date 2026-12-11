@@ -235,6 +235,8 @@ async def test_each_agent_answers_for_itself(demo: Member, app: FastAPI, setting
         "agentId": None,
         "replyTo": None,
         "taskId": None,
+        "designer": False,
+        "planId": None,
     }
     for answer, agent in ((first, accounts), (second, purchase)):
         assert (answer["role"], answer["state"], answer["text"]) == ("agent", "writing", "")

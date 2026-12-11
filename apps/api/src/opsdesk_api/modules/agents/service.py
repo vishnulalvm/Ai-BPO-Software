@@ -210,6 +210,11 @@ class AgentService:
         )
         return AgentChange(await self._fresh(agent), workflow)
 
+    async def draw(self, agent: Agent, graph: WorkflowGraph) -> Workflow:
+        """Save the first workflow of an agent that was created without one, because the workflow names
+        agents that did not exist yet (a team that is created together)."""
+        return await self._save_workflow(agent, graph)
+
     async def update(self, agent_id: UUID, data: AgentUpdate) -> AgentChange:
         agent = await self.agents.lock(self.company_id, agent_id)
         if agent is None:

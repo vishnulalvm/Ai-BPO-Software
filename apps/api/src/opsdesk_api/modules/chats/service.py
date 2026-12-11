@@ -16,11 +16,12 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 
 from opsdesk_api.core.db import utcnow
-from opsdesk_api.core.errors import ConflictError, InvalidError, NotFoundError, TooManyError
+from opsdesk_api.core.errors import ConflictError, ForbiddenError, InvalidError, NotFoundError, TooManyError
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.agents.repository import AgentRepository
 from opsdesk_api.modules.files.service import attach, claim_files
 from opsdesk_api.modules.identity.context import CompanyContext
+from opsdesk_api.modules.identity.permissions import Permission
 from opsdesk_api.modules.system.outbox import emit
 
 from .enums import ChatRole, ChatState
@@ -98,14 +99,22 @@ class ChatService:
         agent_ids: Sequence[UUID],
         files: Sequence[UUID] = (),
         relay: bool = False,
+        designer: bool = False,
     ) -> ChatSent:
         """Add the message to the chat (a new one when ``chat_id`` is None), with an empty answer for every
         agent that will write one.
 
         ``relay``: the agents work one after another. Only the first answers; a task it creates goes on to
         the others. Otherwise each agent answers for itself.
+
+        ``designer``: the message is for the team designer, which answers alone. What it proposes becomes
+        agents, so only people who may add agents write to it.
         """
         company_id, user_id = self.context.company_id, self.context.user.id
+        if designer and not self.context.can(Permission.AGENTS_EDIT):
+            raise ForbiddenError(
+                "Only admins and owners can ask the team designer for a team.", permission=Permission.AGENTS_EDIT.value
+            )
         enabled = {agent.id: agent for agent in await AgentRepository(self.session).list(company_id) if agent.enabled}
         agents: list[Agent] = []
         for agent_id in dict.fromkeys(agent_ids):
@@ -113,7 +122,7 @@ class ChatService:
                 raise InvalidError("Every agent you message must exist and be switched on.", field="agentIds")
             agents.append(enabled[agent_id])
         relay = relay and len(agents) > 1
-        await self._room_for(1 if relay else len(agents))
+        await self._room_for(1 if relay or designer else len(agents))
         attached = await claim_files(self.session, company_id, user_id, files)
 
         if chat_id is None:
@@ -131,13 +140,16 @@ class ChatService:
             text=text.strip(),
             agent_ids=[agent.id for agent in agents],
             relay=relay,
+            designer=designer,
         )
         self.session.add(asked)
         await self.session.flush()
         attach(self.session, attached, message_id=asked.id)
         set_committed_value(asked, "files", attached)
         sent = ChatSent(chat, [asked])
-        for place, agent in enumerate(agents[:1] if relay else agents, start=1):
+        # The designer is no agent: its answer names none.
+        writers: Sequence[Agent | None] = [None] if designer else agents[:1] if relay else agents
+        for place, agent in enumerate(writers, start=1):
             answer = ChatMessage(
                 company_id=company_id,
                 chat_id=chat.id,
@@ -145,7 +157,8 @@ class ChatService:
                 at=now + timedelta(microseconds=place),
                 role=ChatRole.AGENT,
                 text="",
-                agent_id=agent.id,
+                agent_id=agent.id if agent else None,
+                designer=agent is None,
                 reply_to=asked.id,
                 state=ChatState.WRITING,
                 writing_since=now,
@@ -197,7 +210,7 @@ class ChatService:
             # Written again, the answer could create the same task a second time.
             raise ConflictError("This answer already created a task. Send a new message to ask for more.")
         agent = await AgentRepository(self.session).get(chat.company_id, message.agent_id) if message.agent_id else None
-        if agent is None or not agent.enabled:
+        if not message.designer and (agent is None or not agent.enabled):
             raise InvalidError("This agent no longer exists or is switched off. Send your message to another agent.")
         await self._room_for(1)
         now = utcnow()

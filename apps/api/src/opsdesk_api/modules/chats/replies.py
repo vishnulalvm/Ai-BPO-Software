@@ -58,6 +58,8 @@ BROKE = "Something went wrong while answering. Try again."
 INTERRUPTED = "The answer was interrupted before it was finished. Try again."
 AGENT_GONE = "This agent no longer exists or is switched off."
 NO_LONGER_A_MEMBER = "You are no longer a member of this company."
+# What an agent is told another answer in the chat came from, when the designer wrote it.
+DESIGNER_NAME = "the team designer"
 
 
 @dataclass(frozen=True)
@@ -153,24 +155,26 @@ class Replies:
                     if not still:
                         # Stopped by the person, or the chat was deleted.
                         await self._halt(writing)
-                        await self._end(*ids, ChatState.STOPPED, pad.text, pad.task_id, only_from=ChatState.STOPPED)
+                        await self._end(
+                            *ids, ChatState.STOPPED, pad.text, pad.task_id, pad.plan_id, only_from=ChatState.STOPPED
+                        )
                         return
                 if done:
                     break
         except asyncio.CancelledError:
             # This process is stopping.
             await self._halt(writing)
-            await asyncio.shield(self._end(*ids, ChatState.FAILED, INTERRUPTED, pad.task_id))
+            await asyncio.shield(self._end(*ids, ChatState.FAILED, INTERRUPTED, pad.task_id, pad.plan_id))
             raise
 
         try:
             writing.result()
         except NoAnswerError as error:
-            await self._end(*ids, ChatState.FAILED, str(error), pad.task_id)
+            await self._end(*ids, ChatState.FAILED, str(error), pad.task_id, pad.plan_id)
             return
-        if not await self._end(*ids, ChatState.DONE, pad.text, pad.task_id):
+        if not await self._end(*ids, ChatState.DONE, pad.text, pad.task_id, pad.plan_id):
             # Stopped in the moment the answer was complete: it stays stopped, with all of its text.
-            await self._end(*ids, ChatState.STOPPED, pad.text, pad.task_id, only_from=ChatState.STOPPED)
+            await self._end(*ids, ChatState.STOPPED, pad.text, pad.task_id, pad.plan_id, only_from=ChatState.STOPPED)
 
     @staticmethod
     async def _halt(writing: asyncio.Task[None]) -> None:
@@ -215,6 +219,7 @@ class Replies:
         state: ChatState,
         text: str,
         task_id: UUID | None = None,
+        plan_id: UUID | None = None,
         *,
         only_from: ChatState = ChatState.WRITING,
     ) -> bool:
@@ -229,6 +234,7 @@ class Replies:
                 return False
             message.state, message.text = state, text
             message.task_id = task_id or message.task_id
+            message.plan_id = plan_id or message.plan_id
             now = utcnow()
             await session.execute(sa.update(Chat).where(Chat.id == message.chat_id).values(updated_at=now))
             emit(session, company_id, "chat.message", only_user=user_id, id=str(message.chat_id))
@@ -262,9 +268,11 @@ class Replies:
         """What the agent needs to write this answer, or the reason it cannot be written."""
         company_id = answer.company_id
         agents = {agent.id: agent for agent in await AgentRepository(session).list(company_id)}
+        # None: the team designer writes this answer.
         agent = await AgentRepository(session).get(company_id, answer.agent_id) if answer.agent_id else None
-        if agent is None or not agent.enabled:
+        if not answer.designer and (agent is None or not agent.enabled):
             return AGENT_GONE
+        me = agent.id if agent else None
         user = await session.get(User, user_id)
         membership = await UserRepository(session).get_membership(user_id, company_id)
         if user is None or membership is None:
@@ -295,8 +303,11 @@ class Replies:
                 line = Line(
                     "person",
                     message.text,
-                    for_me=agent.id in message.agent_ids,
-                    others=[name(other) for other in message.agent_ids if other != agent.id],
+                    for_me=message.designer if me is None else me in message.agent_ids,
+                    others=[
+                        *(name(other) for other in message.agent_ids if other != me),
+                        *([DESIGNER_NAME] if message.designer and me is not None else []),
+                    ],
                     files=listed(message.files),
                 )
                 if message.id == answer.reply_to:
@@ -305,21 +316,23 @@ class Replies:
                 history.append(line)
             elif message.state in (ChatState.DONE, ChatState.STOPPED) and message.text.strip():
                 # Not the answers that failed (their text is the reason), nor those still being written.
-                mine = message.agent_id == agent.id
+                mine = message.designer if me is None else message.agent_id == me
+                theirs = DESIGNER_NAME if message.designer else name(message.agent_id) if message.agent_id else ""
                 history.append(
                     Line(
                         "me" if mine else "other",
                         message.text,
-                        name="" if mine or message.agent_id is None else name(message.agent_id),
+                        name="" if mine else theirs,
                         task_ref=refs.get(message.task_id) if message.task_id else None,
                         stopped=message.state is ChatState.STOPPED,
+                        proposed=mine and message.plan_id is not None,
                     )
                 )
         if question is None or asking is None:
             return BROKE  # the message it answers is gone
         then: list[Agent] = []
-        if asking.relay and agent.id in asking.agent_ids:
-            after = asking.agent_ids[asking.agent_ids.index(agent.id) + 1 :]
+        if asking.relay and me in asking.agent_ids:
+            after = asking.agent_ids[asking.agent_ids.index(me) + 1 :]
             then = [agents[other] for other in after if other in agents and agents[other].enabled]
         context = CompanyContext(user=user, company_id=company_id, role=membership.role)
         return Asked(context=context, agent=agent, history=history, message=question, then=then, chat_id=answer.chat_id)

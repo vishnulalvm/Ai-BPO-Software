@@ -25,6 +25,10 @@ class ChatMessageOut(ApiModel):
     agent_id: UUID | None
     reply_to: UUID | None
     task_id: UUID | None
+    # The team designer: a message written to it, or its answer. And the team it proposed with that answer
+    # (GET /team-plans/{id}).
+    designer: bool
+    plan_id: UUID | None
 
 
 class ChatOut(ApiModel):
@@ -42,7 +46,10 @@ class ChatDetail(ChatOut):
 class ChatSend(ApiInput):
     text: Annotated[str, StringConstraints(max_length=4000)] = ""
     # The agents the message is for. Each answers for itself.
-    agent_ids: list[UUID] = Field(min_length=1, max_length=8)
+    agent_ids: list[UUID] = Field(default_factory=list, max_length=8)
+    # True: the message is for the team designer, which proposes a team of agents from what it is told about
+    # the company. It is written to on its own, by people who may add agents.
+    designer: bool = False
     # Files the message comes with: ids from POST /files, uploaded by you and ready. The agents can read them.
     files: list[UUID] = Field(default_factory=list, max_length=10)
     # "each": every agent answers, and takes on its own task if the message asks for work. "relay": the first
@@ -53,6 +60,10 @@ class ChatSend(ApiInput):
     def says_something(self) -> Self:
         if not self.text and not self.files:
             raise ValueError("Write a message or attach a file.")
+        if self.designer and self.agent_ids:
+            raise ValueError("Write to the team designer on its own, without other agents.")
+        if not self.designer and not self.agent_ids:
+            raise ValueError("Choose at least one agent to write to.")
         return self
 
 

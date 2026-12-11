@@ -25,6 +25,7 @@ from opsdesk_api.modules.identity.permissions import Permission
 from opsdesk_api.modules.tasks.enums import TERMINAL_STATUSES, Priority, TaskStatus
 from opsdesk_api.modules.tasks.models import Task
 from opsdesk_api.modules.tasks.service import NewTask, TaskService
+from opsdesk_api.modules.teams.models import TeamPlan
 
 from .files import files_in_reach, listed, named
 from .tools import Args, Reach, Tool
@@ -38,6 +39,8 @@ class Made:
     """What an answer has done so far."""
 
     task: Task | None = None
+    # The team designer's answers: the team it proposed.
+    plan: TeamPlan | None = None
 
 
 def _short(text: str | None, limit: int) -> str:

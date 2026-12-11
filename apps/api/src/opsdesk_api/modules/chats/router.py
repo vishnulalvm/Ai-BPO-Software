@@ -44,6 +44,7 @@ async def _send(
             agent_ids=body.agent_ids,
             files=body.files,
             relay=body.mode == "relay",
+            designer=body.designer,
         )
         answers.extend(answer.id for answer in sent.answers)
         return ChatSentOut(

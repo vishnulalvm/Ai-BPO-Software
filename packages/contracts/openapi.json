@@ -1329,6 +1329,10 @@
             "title": "At",
             "type": "string"
           },
+          "designer": {
+            "title": "Designer",
+            "type": "boolean"
+          },
           "files": {
             "items": {
               "$ref": "#/components/schemas/FileOut"
@@ -1340,6 +1344,18 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "planId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planid"
           },
           "replyTo": {
             "anyOf": [
@@ -1386,7 +1402,9 @@
           "files",
           "agentId",
           "replyTo",
-          "taskId"
+          "taskId",
+          "designer",
+          "planId"
         ],
         "title": "ChatMessageOut",
         "type": "object"
@@ -1455,9 +1473,13 @@
               "type": "string"
             },
             "maxItems": 8,
-            "minItems": 1,
             "title": "Agentids",
             "type": "array"
+          },
+          "designer": {
+            "default": false,
+            "title": "Designer",
+            "type": "boolean"
           },
           "files": {
             "items": {
@@ -1484,9 +1506,6 @@
             "type": "string"
           }
         },
-        "required": [
-          "agentIds"
-        ],
         "title": "ChatSend",
         "type": "object"
       },
@@ -1793,6 +1812,25 @@
           "calls"
         ],
         "title": "ConnectionUsageOut",
+        "type": "object"
+      },
+      "CreatedAgent": {
+        "properties": {
+          "agentId": {
+            "format": "uuid",
+            "title": "Agentid",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "agentId"
+        ],
+        "title": "CreatedAgent",
         "type": "object"
       },
       "DayUsageOut": {
@@ -3403,6 +3441,14 @@
         "title": "PlanOut",
         "type": "object"
       },
+      "PlanStatus": {
+        "enum": [
+          "draft",
+          "created"
+        ],
+        "title": "PlanStatus",
+        "type": "string"
+      },
       "PreferencesOut": {
         "properties": {
           "address": {
@@ -3443,6 +3489,141 @@
         ],
         "title": "Priority",
         "type": "string"
+      },
+      "Proposal": {
+        "additionalProperties": false,
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/ProposedAgent"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Agents",
+            "type": "array"
+          },
+          "assumptions": {
+            "items": {
+              "maxLength": 300,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Assumptions",
+            "type": "array"
+          },
+          "questions": {
+            "items": {
+              "maxLength": 300,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Questions",
+            "type": "array"
+          },
+          "summary": {
+            "default": "",
+            "maxLength": 1500,
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agents"
+        ],
+        "title": "Proposal",
+        "type": "object"
+      },
+      "ProposedAgent": {
+        "additionalProperties": false,
+        "properties": {
+          "approval": {
+            "$ref": "#/components/schemas/ApprovalPolicy",
+            "default": "always"
+          },
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/IntegrationKind"
+            },
+            "maxItems": 7,
+            "title": "Connections",
+            "type": "array"
+          },
+          "department": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Department",
+            "type": "string"
+          },
+          "include": {
+            "default": true,
+            "title": "Include",
+            "type": "boolean"
+          },
+          "job": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Job",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 60,
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          },
+          "passesTo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passesto"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/ProposedStep"
+            },
+            "maxItems": 6,
+            "minItems": 1,
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "department",
+          "job",
+          "steps"
+        ],
+        "title": "ProposedAgent",
+        "type": "object"
+      },
+      "ProposedStep": {
+        "additionalProperties": false,
+        "properties": {
+          "instruction": {
+            "default": "",
+            "maxLength": 600,
+            "title": "Instruction",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 60,
+            "minLength": 2,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "ProposedStep",
+        "type": "object"
       },
       "ProviderKeyIn": {
         "additionalProperties": false,
@@ -4824,6 +5005,99 @@
           "text"
         ],
         "title": "TaskValidation",
+        "type": "object"
+      },
+      "TeamPlanApprove": {
+        "additionalProperties": false,
+        "description": "The version the person read. Its agents are created only if nothing changed since.",
+        "properties": {
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "TeamPlanApprove",
+        "type": "object"
+      },
+      "TeamPlanOut": {
+        "properties": {
+          "chatId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chatid"
+          },
+          "created": {
+            "items": {
+              "$ref": "#/components/schemas/CreatedAgent"
+            },
+            "title": "Created",
+            "type": "array"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "proposal": {
+            "$ref": "#/components/schemas/Proposal"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PlanStatus"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "proposal",
+          "version",
+          "chatId",
+          "createdAt",
+          "updatedAt",
+          "created"
+        ],
+        "title": "TeamPlanOut",
+        "type": "object"
+      },
+      "TeamPlanUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "proposal": {
+            "$ref": "#/components/schemas/Proposal"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "proposal"
+        ],
+        "title": "TeamPlanUpdate",
         "type": "object"
       },
       "UnreadOut": {
@@ -11096,6 +11370,248 @@
         "summary": "Hand Off Task",
         "tags": [
           "tasks"
+        ]
+      }
+    },
+    "/api/v1/team-plans/{plan_id}": {
+      "get": {
+        "description": "A team the team designer proposed in a chat: how it understood the company, and the agents it proposes.",
+        "operationId": "get_plan_api_v1_team_plans__plan_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamPlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Plan",
+        "tags": [
+          "team plans"
+        ]
+      },
+      "patch": {
+        "description": "Change a proposed team before its agents are created. 409 ``stale-version`` when it changed since\nyou read it (the designer proposed again, or someone else edited it).",
+        "operationId": "change_plan_api_v1_team_plans__plan_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamPlanUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamPlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change Plan",
+        "tags": [
+          "team plans"
+        ]
+      }
+    },
+    "/api/v1/team-plans/{plan_id}/create": {
+      "post": {
+        "description": "Approve the plan and create the agents it includes: all of them, or none when one cannot be created\n(a name that is taken). Only the version you read is approved: 409 when the plan changed since.",
+        "operationId": "create_team_api_v1_team_plans__plan_id__create_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          },
+          {
+            "description": "A value you make up, unique to this action (a UUID). Send the same one when you retry.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "minLength": 8,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A value you make up, unique to this action (a UUID). Send the same one when you retry.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamPlanApprove"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamPlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Team",
+        "tags": [
+          "team plans"
         ]
       }
     },

@@ -17,6 +17,7 @@ from opsdesk_api.modules.knowledge.router import router as knowledge_router
 from opsdesk_api.modules.notifications.router import router as notifications_router
 from opsdesk_api.modules.system.router import router as live_router
 from opsdesk_api.modules.tasks.router import router as tasks_router
+from opsdesk_api.modules.teams.router import router as teams_router
 from opsdesk_api.modules.usage.router import router as usage_router
 
 from . import health
@@ -34,6 +35,7 @@ router.include_router(integrations_router)
 router.include_router(devices_router)
 router.include_router(connector_router)
 router.include_router(knowledge_router)
+router.include_router(teams_router)
 router.include_router(notifications_router)
 router.include_router(usage_router)
 router.include_router(ai_router)

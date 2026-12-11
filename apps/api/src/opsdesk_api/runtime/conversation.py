@@ -24,6 +24,7 @@ import structlog
 
 from opsdesk_api.core.config import Settings
 from opsdesk_api.core.db import Database
+from opsdesk_api.modules.agents.enums import ModelProvider
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.ai.access import Access, NoAccess
 from opsdesk_api.modules.ai.enums import KeySource
@@ -45,6 +46,7 @@ from .chat import (
 )
 from .connectors import Hands, reach_words, tools_for
 from .conversation_tools import Made, conversation_tools
+from .designer import DESIGN_TOKENS, DESIGNER, designer_prompt, designer_tools, read_scene
 from .files import file_tools
 from .guard import MATERIAL, TASK, fenced
 from .invoices import CHECKS
@@ -82,14 +84,17 @@ class Line:
     name: str = ""
     task_ref: str | None = None
     stopped: bool = False
+    # The team designer's answer: whether it proposed a team with it.
+    proposed: bool = False
 
 
 @dataclass(frozen=True)
 class Asked:
     # The person who wrote, acting in their company. A task the agent creates is created as them.
     context: CompanyContext
-    # Loaded with its connections (``agent.tools``).
-    agent: Agent
+    # Loaded with its connections (``agent.tools``). None: the team designer answers (``runtime/designer.py``),
+    # which is no agent of the company.
+    agent: Agent | None
     # What was said before, oldest first.
     history: Sequence[Line]
     # The person's message to answer.
@@ -132,6 +137,10 @@ class Pad:
     def task_id(self) -> UUID | None:
         return self.made.task.id if self.made.task else None
 
+    @property
+    def plan_id(self) -> UUID | None:
+        return self.made.plan.id if self.made.plan else None
+
 
 class NoAnswerError(Exception):
     """No answer came. ``str()`` is for the person who asked: what happened, and what to do about it."""
@@ -146,6 +155,7 @@ def listed(names: Sequence[str]) -> str:
 
 def chat_prompt(asked: Asked, brief: Brief) -> str:
     agent, person = asked.agent, asked.context.user
+    assert agent is not None  # the designer has a prompt of its own
     role = " ".join(part.strip() for part in (agent.purpose, agent.description) if part.strip())
     outside = reach_words(brief.links, in_task=False)
     paragraphs = [
@@ -246,6 +256,8 @@ def turns_for(asked: Asked) -> list[Turn]:
                 turns.append(Turn("assistant", line.text))
             if line.task_ref:
                 say(f"Note from Opsdesk: with your answer above you created task {line.task_ref}.")
+            if line.proposed:
+                say("Note from Opsdesk: with your answer above you proposed a team. The person can open it.")
             if line.stopped:
                 say("Note from Opsdesk: the person stopped your answer above before it was finished.")
     return turns
@@ -275,9 +287,9 @@ class Conversation:
         stays created.
         """
         agent, company_id = asked.agent, asked.context.company_id
-        access = await self.router.access(company_id, agent.provider)
-        if isinstance(access, NoAccess):
-            raise NoAnswerError(f"{access.reason[:1].upper()}{access.reason[1:]}.")
+        if agent is None:
+            return await self._design(asked, pad)
+        access = await self._access(company_id, agent.provider)
         brief = await read_brief(self.db, company_id, agent, self.hands, about=asked.message.text)
         toolbox = Toolbox(
             [
@@ -302,6 +314,35 @@ class Conversation:
             effort="low",
         )
         trace = Trace(company_id, None, agent.id, None, "Chat answer", "chat", notes=brief.notes.ids)
+        await self._write(access, request, toolbox, trace, pad)
+
+    async def _design(self, asked: Asked, pad: Pad) -> None:
+        """The team designer's answer: it asks about the company, or proposes a team (``runtime/designer.py``)."""
+        company_id = asked.context.company_id
+        scene = await read_scene(self.db, company_id, asked.chat_id)
+        access = await self._access(company_id, scene.provider)
+        toolbox = Toolbox(
+            [*file_tools(self.storage), *designer_tools(asked.context, pad.made)],
+            Reach(self.db, company_id, chat_id=asked.chat_id),
+            # It proposes. Nothing it can call changes anything, in Opsdesk or outside.
+            may_change_things=False,
+        )
+        request = ChatRequest(
+            system=designer_prompt(asked, scene),
+            turns=turns_for(asked),
+            tools=toolbox.specs,
+            max_tokens=DESIGN_TOKENS,
+        )
+        await self._write(access, request, toolbox, Trace(company_id, None, None, None, DESIGNER, "chat"), pad)
+
+    async def _access(self, company_id: UUID, provider: ModelProvider) -> Access:
+        access = await self.router.access(company_id, provider)
+        if isinstance(access, NoAccess):
+            raise NoAnswerError(f"{access.reason[:1].upper()}{access.reason[1:]}.")
+        return access
+
+    async def _write(self, access: Access, request: ChatRequest, toolbox: Toolbox, trace: Trace, pad: Pad) -> None:
+        """Have the model write the answer onto the pad, and count what it used."""
         try:
             async with asyncio.timeout(REPLY_BUDGET):
                 await self._converse(access, request, toolbox, trace, pad)
@@ -313,10 +354,13 @@ class Conversation:
             trace.tools = toolbox.used
             await self.router.settle(trace)
         if not pad.text:
-            if pad.made.task is None:
+            # The model did something and then said nothing. What it did is said for it.
+            if pad.made.task is not None:
+                pad.piece(f"I created task {pad.made.task.ref} for this.")
+            elif pad.made.plan is not None:
+                pad.piece("I have proposed a team. Open it below to read it, change it and create the agents.")
+            else:
                 raise NoAnswerError(f"{PROVIDER_NAME[access.provider]} gave an empty answer. Try again.")
-            # The model created the task and then said nothing. What it did is said for it.
-            pad.piece(f"I created task {pad.made.task.ref} for this.")
             pad.next_call()
 
     async def _converse(self, access: Access, request: ChatRequest, toolbox: Toolbox, trace: Trace, pad: Pad) -> None:

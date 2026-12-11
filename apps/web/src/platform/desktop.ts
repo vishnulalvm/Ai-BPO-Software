@@ -55,62 +55,91 @@ async function inFront(): Promise<boolean> {
   return (await main.isVisible()) && (await main.isFocused());
 }
 
-/** Starts the desktop app's own behaviour and puts its shell in place. Answers with a function that ends it. */
+/**
+ * Starts the desktop app's own behaviour and puts its shell in place. Answers with a function that ends it.
+ *
+ * Each part stands alone: one that fails on some computer (a permission the window was not given, a tray
+ * the system does not have) is written to the console and leaves the others working.
+ */
 export async function startDesktop(): Promise<() => void> {
   const main = getCurrentWindow();
   const ending: (() => void)[] = [];
+  const part = async (name: string, start: () => Promise<void>) => {
+    try {
+      await start();
+    } catch (error) {
+      console.error(`Opsdesk on this computer, ${name}:`, error);
+    }
+  };
 
   // Closing the window leaves Opsdesk in the tray, where it goes on telling. "Quit Opsdesk" ends it.
-  ending.push(
-    await main.onCloseRequested((event) => {
-      event.preventDefault();
-      quietly(main.hide());
-    }),
-  );
+  // Without a tray there would be no way back, so the window closes as usual when the tray failed.
+  let inTray = false;
+  await part("the tray", async () => {
+    // A page that loaded again would otherwise leave its old icon behind.
+    await TrayIcon.removeById(TRAY).catch(() => {});
+    const menu = await Menu.new({
+      items: [
+        { id: "open", text: "Open Opsdesk", action: () => quietly(show()) },
+        { item: "Separator" },
+        { id: "quit", text: "Quit Opsdesk", action: () => quietly(exit(0)) },
+      ],
+    });
+    const tray = await TrayIcon.new({
+      id: TRAY,
+      icon: (await defaultWindowIcon()) ?? undefined,
+      tooltip: trayWords(0),
+      menu,
+      showMenuOnLeftClick: false,
+      action: (event) => {
+        if (event.type === "Click" && event.button === "Left" && event.buttonState === "Up") quietly(show());
+      },
+    });
+    inTray = true;
+    ending.push(() => quietly(TrayIcon.removeById(TRAY)));
 
-  // A page that loaded again would otherwise leave its old icon behind.
-  await TrayIcon.removeById(TRAY).catch(() => {});
-  const menu = await Menu.new({
-    items: [
-      { id: "open", text: "Open Opsdesk", action: () => quietly(show()) },
-      { item: "Separator" },
-      { id: "quit", text: "Quit Opsdesk", action: () => quietly(exit(0)) },
-    ],
+    let told = -1;
+    const count = () => {
+      const waiting = waitingNow();
+      if (waiting === told) return;
+      told = waiting;
+      quietly(tray.setTooltip(trayWords(waiting)));
+      // Beside the icon in the macOS menu bar, and on the icon in the Dock. Windows has neither.
+      quietly(tray.setTitle(waiting ? String(waiting) : null));
+      quietly(main.setBadgeCount(waiting || undefined));
+    };
+    count();
+    ending.push(useStore.subscribe(count), useSession.subscribe(count));
   });
-  const tray = await TrayIcon.new({
-    id: TRAY,
-    icon: (await defaultWindowIcon()) ?? undefined,
-    tooltip: trayWords(0),
-    menu,
-    showMenuOnLeftClick: false,
-    action: (event) => {
-      if (event.type === "Click" && event.button === "Left" && event.buttonState === "Up") quietly(show());
-    },
-  });
-  ending.push(() => quietly(TrayIcon.removeById(TRAY)));
 
-  let told = -1;
-  const count = () => {
-    const waiting = waitingNow();
-    if (waiting === told) return;
-    told = waiting;
-    quietly(tray.setTooltip(trayWords(waiting)));
-    // Beside the icon in the macOS menu bar, and on the icon in the Dock. Windows has neither.
-    quietly(tray.setTitle(waiting ? String(waiting) : null));
-    quietly(main.setBadgeCount(waiting || undefined));
-  };
-  count();
-  ending.push(useStore.subscribe(count), useSession.subscribe(count));
+  await part("closing the window", async () => {
+    if (!inTray) return;
+    ending.push(
+      await main.onCloseRequested((event) => {
+        event.preventDefault();
+        quietly(main.hide());
+      }),
+    );
+  });
+
+  // A web view puts a page to sleep some minutes after its window is hidden, and a sleeping page hears no
+  // news. macOS is told not to in the window's configuration (`backgroundThrottling`); Windows has no such
+  // setting, but leaves a page awake while it holds a lock. This one is held until the app's side ends.
+  if ("locks" in navigator) {
+    quietly(navigator.locks.request("opsdesk-desktop-awake", () => new Promise<void>((release) => ending.push(release))));
+  }
 
   // A click on a notification opens what it is about. The number is all a notification carries back.
   const shown = new Map<number, Notification>();
   let next = 1;
-  const heard = await onAction((event) => {
-    const notification = event.notification ? shown.get(event.notification.id) : undefined;
-    quietly(show());
-    if (notification) openNotification(notification);
+  await part("a click on a notification", async () => {
+    const heard = await onAction((event) => {
+      const notification = event.notification ? shown.get(event.notification.id) : undefined;
+      quietly(show());
+      if (notification) openNotification(notification);
+    });
+    ending.push(() => quietly(heard.unregister()));
   });
-  ending.push(() => quietly(heard.unregister()));
 
   let asked = false;
   async function allowed(): Promise<boolean> {
@@ -130,14 +159,16 @@ export async function startDesktop(): Promise<() => void> {
   }
 
   // opsdesk:// links: the one the app was started with, and those that arrive while it runs.
-  const follow = (links: string[] | null) => {
-    const place = (links ?? []).map(placeOf).find((found) => found !== null);
-    if (!place) return;
-    quietly(show());
-    navigate(place);
-  };
-  follow(await getCurrent().catch(() => null));
-  ending.push(await onOpenUrl(follow));
+  await part("links", async () => {
+    const follow = (links: string[] | null) => {
+      const place = (links ?? []).map(placeOf).find((found) => found !== null);
+      if (!place) return;
+      quietly(show());
+      navigate(place);
+    };
+    ending.push(await onOpenUrl(follow));
+    follow(await getCurrent());
+  });
 
   // A link to another site opens in the person's browser. The window shows Opsdesk and nothing else.
   const leave = (event: MouseEvent) => {

@@ -143,6 +143,45 @@ describe("the window", () => {
     expect(computer.now.window.visible).toBe(false);
     expect(computer.now.exited).toBeNull();
   });
+
+  it("is kept awake while it is hidden, by a lock it holds until the desktop side ends", async () => {
+    const held: string[] = [];
+    const request = (name: string, work: () => Promise<void>) => {
+      held.push(name);
+      return work().then(() => void held.splice(held.indexOf(name), 1));
+    };
+    vi.stubGlobal("navigator", { ...navigator, locks: { request } });
+
+    const stop = await startDesktop();
+    expect(held).toEqual(["opsdesk-desktop-awake"]);
+
+    stop();
+    await settled();
+    expect(held).toEqual([]);
+  });
+});
+
+describe("a computer that refuses something", () => {
+  it("keeps the rest working: without a tray the window closes as usual, and notifications and links still come", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { TrayIcon } = await import("@tauri-apps/api/tray");
+    vi.spyOn(TrayIcon, "new").mockRejectedValueOnce(new Error("tray.new not allowed"));
+    Object.assign(computer.now, { allowed: true, startedWith: ["opsdesk://board"] });
+
+    end = await startDesktop();
+    await settled();
+    computer.now.window.focused = false; // the link brought the window forward; the person then looks elsewhere
+    shell().announce(FAILED);
+    await settled();
+
+    expect(said).toHaveBeenCalledWith("Opsdesk on this computer, the tray:", expect.any(Error));
+    expect(computer.now.tray).toBeNull();
+    // Nothing would bring a hidden window back, so closing is left to the system.
+    expect(computer.now.closing).toEqual([]);
+    expect(computer.now.sent.map((sent) => sent.title)).toEqual([FAILED.title]);
+    expect(window.location.hash).toBe("#/board");
+    expect(shell().desktop).toBe(true);
+  });
 });
 
 describe("the tray", () => {

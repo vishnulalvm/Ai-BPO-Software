@@ -12,3 +12,7 @@ __pycache__
 .coverage
 .temporal
 .files
+# The desktop app: what a Rust build leaves, and the part of its configuration that a build writes
+apps/desktop/src-tauri/target
+apps/desktop/src-tauri/gen
+apps/desktop/src-tauri/tauri.build.json

@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "tauri": "tauri",
-    "configure": "node scripts/configure.mjs",
-    "test": "node --test scripts/"
+    "app": "tauri dev",
+    "bundle": "node scripts/configure.mjs && tauri build --config src-tauri/tauri.build.json",
+    "test": "node --test scripts/configure.test.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0"

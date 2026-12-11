@@ -1,0 +1,86 @@
+name: Desktop app
+
+# Builds Opsdesk for the desktop: a disk image for macOS (Apple Silicon) and an installer for Windows.
+# Run by hand (Actions, "Run workflow") or by pushing a tag `desktop-v<version>`. This is the only place the
+# app is built: the development computer has no Rust.
+#
+# The app talks to one API, named when it is built: the `api_url` asked for here, or the repository
+# variable OPSDESK_API_URL. OPSDESK_DESKTOP_ALSO names more sites its window may send to, separated by
+# spaces: the bucket that files are uploaded to.
+#
+# Nothing is signed. macOS says the app is from an unidentified developer and Windows asks before it runs
+# the installer. Signing, notarisation and updating by itself are not built yet
+# (see docs/roadmap/19-desktop-shell.md).
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: "The API the app talks to, like https://api.example.com (empty: the variable OPSDESK_API_URL)"
+        required: false
+  push:
+    tags: ["desktop-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Opsdesk for ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+            bundles: app,dmg
+            installer: apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
+          - name: Windows
+            os: windows-latest
+            bundles: nsis
+            installer: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+    env:
+      VITE_API_URL: ${{ inputs.api_url || vars.OPSDESK_API_URL }}
+      OPSDESK_DESKTOP_ALSO: ${{ vars.OPSDESK_DESKTOP_ALSO }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - run: pnpm install --frozen-lockfile
+
+      # The same tests as CI, here on the system the app is built for.
+      - name: Tests of the desktop side
+        run: |
+          pnpm --filter @opsdesk/desktop test
+          pnpm --filter @opsdesk/web exec vitest run src/platform
+
+      # Builds the web app for this API (VITE_API_URL), then the app around it.
+      - name: Build
+        run: pnpm --filter @opsdesk/desktop bundle --bundles ${{ matrix.bundles }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opsdesk-desktop-${{ matrix.name }}
+          path: ${{ matrix.installer }}
+          if-no-files-found: error
+
+      # The versions of every Rust package this build used. Commit the file from the first build as
+      # apps/desktop/src-tauri/Cargo.lock, so that later builds use the same ones.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cargo.lock-${{ matrix.name }}
+          path: apps/desktop/src-tauri/Cargo.lock
+          if-no-files-found: error

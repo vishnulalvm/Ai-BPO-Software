@@ -1,0 +1,27 @@
+[package]
+name = "opsdesk-desktop"
+version = "0.1.0"
+description = "Opsdesk as an app for the desktop"
+edition = "2021"
+rust-version = "1.92"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+# The JavaScript packages in apps/web (@tauri-apps/api and the plugins) are the same versions: raise both together.
+tauri = { version = "2.13", features = ["tray-icon"] }
+tauri-plugin-autostart = "2.7"
+tauri-plugin-deep-link = "2.6"
+# 2.8 is the first that reports a click on a notification on the desktop.
+tauri-plugin-notification = "2.8"
+tauri-plugin-opener = "2.7"
+tauri-plugin-single-instance = { version = "2.5", features = ["deep-link"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

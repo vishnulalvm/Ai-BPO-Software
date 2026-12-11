@@ -154,9 +154,13 @@ const NUMBERS =
  * - "What do you know …" is answered with the company's notes it was given, as they stand in its instructions.
  * - "… slowly …" is answered a word at a time, slowly enough for a test to stop it.
  * - anything else is answered at once.
+ *
+ * The team designer (its instructions begin with "You are the team designer") proposes a team of two agents
+ * when the message has "propose" in it, named after the number in the message, and asks a question otherwise.
  */
 function chatAnswer(body) {
   const opened = given(body);
+  if (systemOf(body).startsWith("You are the team designer")) return designerAnswer(body, opened);
   if (opened.asked) {
     // Its tools have run.
     const ref = /Created task (\S+)/.exec(opened.told)?.[1];
@@ -185,6 +189,47 @@ function chatAnswer(body) {
   }
   if (/slowly/i.test(asked)) return { text: NUMBERS, gap: 150 };
   return { text: `This is the **stand-in model** of the tests. You wrote: “${asked}”` };
+}
+
+function designerAnswer(body, opened) {
+  if (opened.asked) {
+    return opened.told.includes("Kept as a proposal")
+      ? { text: "I propose two agents: one takes the invoices in, the other prepares the payments. Open the proposal below." }
+      : { text: `The stand-in model's proposal was not kept: ${opened.told.trim()}` };
+  }
+  const last = String(body.messages.at(-1).content);
+  const asked = [...last.matchAll(/<task>\n([\s\S]*?)\n<\/task>/g)].at(-1)?.[1] ?? "";
+  if (!/propose/i.test(asked)) return { text: "Which work repeats every week in your company?" };
+  const mark = /\d{6,}/.exec(asked)?.[0] ?? "";
+  const agent = (name, more) => ({
+    name: `${name} ${mark}`.trim(),
+    department: "Finance",
+    job: `You are the ${name}. You do your steps and say what you found.`,
+    approval: "always",
+    connections: [],
+    passes_to: "",
+    ...more,
+  });
+  return {
+    tool: {
+      name: "propose_team",
+      input: {
+        summary: "Supplier invoices arrive, are checked against the order and are paid after approval.",
+        assumptions: ["An owner approves every payment."],
+        questions: ["Which bank is used for payments?"],
+        agents: [
+          agent("Invoice Intake Agent", {
+            steps: [{ title: "Check the invoice", instruction: "Compare it with the order." }],
+            passes_to: `Payment Agent ${mark}`.trim(),
+          }),
+          agent("Payment Agent", {
+            department: "Treasury",
+            steps: [{ title: "Prepare the payment", instruction: "List what is to be paid and when." }],
+          }),
+        ],
+      },
+    },
+  };
 }
 
 /** Sends an answer the way the Messages API streams one. */

@@ -93,6 +93,17 @@ export const decideNote = (noteId: string, approve: boolean) =>
 export const removeNote = (noteId: string) =>
   unwrap(client.DELETE("/api/v1/knowledge/{note_id}", { params: { path: { note_id: noteId } } }));
 
+// Teams the designer proposed
+
+export const updateTeamPlan = (planId: string, body: Schemas["TeamPlanUpdate"]) =>
+  unwrap(client.PATCH("/api/v1/team-plans/{plan_id}", { params: { path: { plan_id: planId } }, body }));
+
+/** Approves the version a person read: its agents are created. */
+export const createTeam = (planId: string, version: number) =>
+  once((params) =>
+    unwrap(client.POST("/api/v1/team-plans/{plan_id}/create", { params: { ...params, path: { plan_id: planId } }, body: { version } })),
+  );
+
 // Repeating tasks
 
 export const createSchedule = (body: Schemas["ScheduleCreate"]) =>

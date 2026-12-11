@@ -316,7 +316,7 @@ describe("sendChat", () => {
     const saved = await state().sendChat(null, message);
 
     expect(saved).toEqual({ ok: true, value: "chat-2" });
-    expect(calls[0]!.body).toEqual({ text: "Pay rent", agentIds: [AGENT.id], files: [], mode: "each" });
+    expect(calls[0]!.body).toEqual({ text: "Pay rent", agentIds: [AGENT.id], files: [], mode: "each", designer: false });
     expect(state().chats.map((c) => c.id)).toEqual(["chat-2", "chat-1"]);
     expect(state().chats[0]).toMatchObject({ messagesLoaded: true });
     expect(state().chats[0]!.messages.map((m) => [m.id, m.state, m.text])).toEqual([

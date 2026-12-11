@@ -29,6 +29,11 @@ export function useRoute(): Route {
   return useMemo(() => parse(hash), [hash]);
 }
 
+/** The second path segment of the page that shows a proposed team: `#/agents/team?plan=<id>`. */
+export const TEAM = "team";
+
+export const teamPlanPath = (planId: string) => `/agents/${TEAM}?plan=${planId}`;
+
 export function href(path: string) {
   return `#${path.startsWith("/") ? path : `/${path}`}`;
 }

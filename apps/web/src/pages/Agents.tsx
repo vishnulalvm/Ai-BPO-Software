@@ -1,4 +1,4 @@
-import { ArrowUpRight, Plus, Workflow } from "lucide-react";
+import { ArrowUpRight, Plus, Sparkles, Workflow } from "lucide-react";
 import { AGENT_ICONS } from "../components/Badges";
 import { ToolStack } from "../components/Tools";
 import { Button } from "../components/ui/Button";
@@ -29,9 +29,14 @@ export function Agents() {
             </p>
           </div>
           {canEdit && (
-            <Button variant="primary" className="rounded-xl" icon={<Plus className="size-4" />} onClick={() => navigate("/agents/new")}>
-              New agent
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button className="rounded-xl" icon={<Sparkles className="size-4" />} onClick={() => navigate("/chat?to=designer")}>
+                Design a team
+              </Button>
+              <Button variant="primary" className="rounded-xl" icon={<Plus className="size-4" />} onClick={() => navigate("/agents/new")}>
+                New agent
+              </Button>
+            </div>
           )}
         </div>
 

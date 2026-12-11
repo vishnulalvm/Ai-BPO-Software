@@ -26,11 +26,13 @@ import type {
   KnowledgeNote,
   NotificationChoices,
   OfficeComputer,
+  ProposedAgent,
   ProviderStatus,
   Schedule,
   Settings,
   Task,
   TaskEvent,
+  TeamPlan,
   Usage,
   Workflow,
 } from "../types";
@@ -320,8 +322,47 @@ export const toChatMessages = (messages: Schemas["ChatMessageOut"][]): ChatMessa
     agentIds: message.agentIds.length ? message.agentIds : undefined,
     agentId: optional(message.agentId),
     taskId: optional(message.taskId),
+    designer: message.designer || undefined,
+    planId: optional(message.planId),
     attachments: message.files.length ? message.files.map(toFile) : undefined,
   }));
+
+export function toTeamPlan(plan: Schemas["TeamPlanOut"]): TeamPlan {
+  const { proposal } = plan;
+  return {
+    id: plan.id,
+    status: plan.status,
+    version: plan.version,
+    chatId: optional(plan.chatId),
+    summary: proposal.summary ?? "",
+    assumptions: proposal.assumptions ?? [],
+    questions: proposal.questions ?? [],
+    agents: proposal.agents.map((agent) => ({
+      name: agent.name,
+      department: agent.department,
+      job: agent.job,
+      approval: agent.approval ?? "always",
+      connections: agent.connections ?? [],
+      steps: agent.steps.map((step) => ({ title: step.title, instruction: step.instruction ?? "" })),
+      passesTo: optional(agent.passesTo),
+      include: agent.include ?? true,
+    })),
+    created: plan.created,
+  };
+}
+
+/** A plan as the server takes it back. What the designer understood is not a person's to change here. */
+export const fromTeamPlan = (plan: TeamPlan, agents: ProposedAgent[]): Schemas["Proposal"] => ({
+  summary: plan.summary,
+  assumptions: plan.assumptions,
+  questions: plan.questions,
+  agents: agents.map((agent) => ({
+    ...agent,
+    name: agent.name.trim(),
+    department: agent.department.trim(),
+    passesTo: agent.passesTo ?? null,
+  })),
+});
 
 export function toSchedule(schedule: Schemas["ScheduleOut"]): Schedule {
   return {

@@ -150,10 +150,13 @@ interface Actions {
   /** Moves a task to another agent, who starts it from the top. */
   handoffTask: (taskId: string, toAgentId: string, options?: { note?: string }) => Promise<void>;
 
-  /** Sends a message to one or more agents. Starts a chat when chatId is null. Gives back the chat's id. */
+  /**
+   * Sends a message to one or more agents, or to the team designer (`designer`, with no agents). Starts a
+   * chat when chatId is null. Gives back the chat's id.
+   */
   sendChat: (
     chatId: string | null,
-    input: { text: string; agentIds: string[]; files: Attachment[]; mode?: "each" | "relay" },
+    input: { text: string; agentIds: string[]; files: Attachment[]; mode?: "each" | "relay"; designer?: boolean },
   ) => Promise<Saved<string>>;
   deleteChat: (chatId: string) => Promise<void>;
   renameChat: (chatId: string, title: string) => Promise<void>;
@@ -239,6 +242,8 @@ interface Actions {
   teamChanged: () => void;
   /** A note of the company's knowledge was added, changed, suggested, decided or removed. */
   knowledgeChanged: () => void;
+  /** A proposed team of agents changed, here or elsewhere: the page that shows one reads it again. */
+  teamPlanChanged: () => void;
   setLive: (status: LiveStatus) => void;
 
   /*
@@ -269,6 +274,7 @@ type State = Workspace & {
   teamChanges: number;
   /** Goes up when the company's knowledge changed elsewhere. The knowledge panel watches it. */
   knowledgeChanges: number;
+  teamPlanChanges: number;
   /** The live connection: changes made elsewhere arrive while it is `live`. `off` before a company has loaded. */
   live: LiveStatus;
   drawerTaskId: string | null;
@@ -548,6 +554,7 @@ export const useStore = create<State>()((set, get) => {
     reloads: 0,
     teamChanges: 0,
     knowledgeChanges: 0,
+    teamPlanChanges: 0,
     live: "off",
     drawerTaskId: null,
     handoffTaskId: null,
@@ -656,8 +663,8 @@ export const useStore = create<State>()((set, get) => {
         send: async () => toTaskDetail(await api.removeTaskFile(taskId, fileId)),
       }),
 
-    sendChat: async (chatId, { text, agentIds, files, mode = "each" }) => {
-      const body: Schemas["ChatSend"] = { text: text.trim(), agentIds, files: files.map((file) => file.id), mode };
+    sendChat: async (chatId, { text, agentIds, files, mode = "each", designer = false }) => {
+      const body: Schemas["ChatSend"] = { text: text.trim(), agentIds, files: files.map((file) => file.id), mode, designer };
       const pendingId = uid("pending");
       if (chatId) {
         // In a chat that is open, the message shows at once.
@@ -668,6 +675,7 @@ export const useStore = create<State>()((set, get) => {
           text: body.text,
           state: "done",
           agentIds,
+          designer: designer || undefined,
           attachments: files.length ? files : undefined,
           pending: true,
         };
@@ -1240,6 +1248,7 @@ export const useStore = create<State>()((set, get) => {
 
     teamChanged: () => set((s) => ({ teamChanges: s.teamChanges + 1 })),
     knowledgeChanged: () => set((s) => ({ knowledgeChanges: s.knowledgeChanges + 1 })),
+    teamPlanChanged: () => set((s) => ({ teamPlanChanges: s.teamPlanChanges + 1 })),
 
     setLive: (live) => set({ live }),
 

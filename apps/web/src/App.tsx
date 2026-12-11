@@ -7,12 +7,13 @@ import { Header } from "./components/Header";
 import { TaskDetailDrawer } from "./components/TaskDetailDrawer";
 import { Toaster } from "./components/ui/Toaster";
 import { cn } from "./lib/format";
-import { href, useRoute, type PageId, type Route } from "./lib/route";
+import { href, TEAM, useRoute, type PageId, type Route } from "./lib/route";
 import { AgentBuilder } from "./pages/AgentBuilder";
 import { Agents } from "./pages/Agents";
 import { Board } from "./pages/Board";
 import { ChatPage } from "./pages/Chat";
 import { Settings } from "./pages/Settings";
+import { TeamPlanPage } from "./pages/TeamPlan";
 import { useSession } from "./store/useSession";
 import { useStore } from "./store/useStore";
 
@@ -66,9 +67,11 @@ function Workspace({ route }: { route: Route }) {
   useLinkedTask(route);
   return (
     <>
-      {route.page === "chat" && <ChatPage chatId={route.param} />}
+      {route.page === "chat" && <ChatPage chatId={route.param} toDesigner={route.query.get("to") === "designer"} />}
       {route.page === "board" && <Board key={route.query.get("filter") ?? "all"} initialFilter={route.query.get("filter")} />}
+      {route.page === "agents" && route.param === TEAM && <TeamPlanPage key={route.query.get("plan")} planId={route.query.get("plan")} />}
       {route.page === "agents" &&
+        route.param !== TEAM &&
         (route.param ? <AgentBuilder key={route.param} agentId={route.param === "new" ? undefined : route.param} /> : <Agents />)}
       {route.page === "settings" && <Settings section={route.query.get("section")} />}
       <TaskDetailDrawer />
@@ -85,7 +88,7 @@ export default function App() {
     document.title = `${TITLES[route.page]} | Opsdesk`;
   }, [route.page]);
 
-  const building = route.page === "agents" && Boolean(route.param);
+  const building = route.page === "agents" && Boolean(route.param) && route.param !== TEAM;
   const fill = route.page === "chat" || route.page === "board" || building;
 
   return (

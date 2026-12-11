@@ -430,12 +430,53 @@ export interface ChatMessage {
   agentId?: ID;
   /** Agent replies: the task the agent created for the request. */
   taskId?: ID;
+  /** The team designer: a message written to it, or its answer. It is no agent of the company. */
+  designer?: boolean;
+  /** The designer's answers: the team it proposed with this answer. */
+  planId?: ID;
   /** Agent replies: where the answer is. While it is `writing`, `text` is what has arrived so far. */
   state: ChatState;
   /** Files sent with the message. */
   attachments?: Attachment[];
   /** Sent from this browser and not yet confirmed by the server. */
   pending?: boolean;
+}
+
+export interface ProposedStep {
+  title: string;
+  /** What the agent does at this step. Empty: it goes by its job. */
+  instruction: string;
+}
+
+/** An agent as the team designer proposed it, and as a person may change it before it is created. */
+export interface ProposedAgent {
+  name: string;
+  /** A department by name. One the company does not have is added when the agents are created. */
+  department: string;
+  /** What the agent is for: it becomes the agent's description. */
+  job: string;
+  approval: ApprovalPolicy;
+  connections: IntegrationKind[];
+  steps: ProposedStep[];
+  /** The agent of the same team that the finished task goes on to. */
+  passesTo?: string;
+  /** Whether to create it. */
+  include: boolean;
+}
+
+/** A team of agents the team designer proposed in a chat. Agents exist only once a person created them. */
+export interface TeamPlan {
+  id: ID;
+  status: "draft" | "created";
+  /** Goes up with every change. Sent back to change or approve the plan. */
+  version: number;
+  chatId?: ID;
+  summary: string;
+  assumptions: string[];
+  questions: string[];
+  agents: ProposedAgent[];
+  /** The agents that were created of it. */
+  created: { name: string; agentId: ID }[];
 }
 
 export interface Chat {

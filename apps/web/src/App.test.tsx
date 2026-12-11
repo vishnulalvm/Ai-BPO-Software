@@ -27,8 +27,9 @@ describe("App", () => {
 
     renderWithQueries(<App />);
 
-    expect(await screen.findByRole("heading", { name: "What should your agents work on?" })).toBeInTheDocument();
-    expect(screen.getByText(/You need an agent first/)).toBeInTheDocument();
+    // With no agent to write to, an owner is offered the team designer, which proposes the first ones.
+    expect(await screen.findByRole("heading", { name: "Which agents does your company need?" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message to the team designer" })).toBeInTheDocument();
 
     go("/board");
     expect(document.title).toBe("Board | Opsdesk");

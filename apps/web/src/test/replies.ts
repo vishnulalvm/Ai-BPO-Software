@@ -238,6 +238,8 @@ export const said = (id: string, text: string, more: Partial<ChatMessageOut> = {
   agentId: null,
   replyTo: null,
   taskId: null,
+  designer: false,
+  planId: null,
   ...more,
 });
 

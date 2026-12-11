@@ -344,6 +344,14 @@ describe("live updates", () => {
     await waitFor(() => expect(state().knowledgeChanges).toBe(1));
   });
 
+  it("tells the page of a proposed team to load again", async () => {
+    const { stream } = follow();
+
+    stream.send("team.updated", { id: "plan-1" });
+
+    await waitFor(() => expect(state().teamPlanChanges).toBe(1));
+  });
+
   it("ignores an event it does not know", async () => {
     const { stream, calls } = follow();
     await waitFor(() => expect(state().live).toBe("live"));

@@ -1,4 +1,5 @@
 import {
+  ArrowRight,
   ArrowUp,
   Bot,
   Check,
@@ -24,7 +25,7 @@ import { HUES, taskRef } from "../lib/selectors";
 import { Button, IconButton } from "../components/ui/Button";
 import { useDismiss } from "../components/ui/Menu";
 import { clock, cn, relative } from "../lib/format";
-import { href, navigate } from "../lib/route";
+import { href, navigate, teamPlanPath } from "../lib/route";
 import { useChatMessages, useTask } from "../api/details";
 import { FileCards, UploadTray } from "../components/Files";
 import { ACCEPT } from "../lib/files";
@@ -147,6 +148,23 @@ function ChatSidebar({ activeId, onNavigate, onClose }: { activeId?: string; onN
 
 /* ---------- Composer ---------- */
 
+/** The team designer's name, wherever it is shown. It is no agent of the company: it proposes agents. */
+const DESIGNER = "Team designer";
+
+function DesignerMark({ size = "md" }: { size?: "sm" | "md" }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "inline-flex shrink-0 items-center justify-center bg-accent-soft text-accent",
+        size === "sm" ? "size-6 rounded-[5px]" : "size-8 rounded-md",
+      )}
+    >
+      <Sparkles className={size === "sm" ? "size-3.5" : "size-4"} strokeWidth={2} />
+    </span>
+  );
+}
+
 function AgentPicker({
   agents,
   selected,
@@ -154,6 +172,8 @@ function AgentPicker({
   onAll,
   open,
   setOpen,
+  designer,
+  onDesigner,
 }: {
   agents: Agent[];
   selected: string[];
@@ -161,11 +181,16 @@ function AgentPicker({
   onAll: (all: boolean) => void;
   open: boolean;
   setOpen: (open: boolean) => void;
+  /** Whether the message goes to the team designer. */
+  designer: boolean;
+  /** Left out for people who may not add agents: they are not offered the designer. */
+  onDesigner?: () => void;
 }) {
   const ref = useDismiss(open, () => setOpen(false));
   const all = agents.length > 0 && selected.length === agents.length;
-  const label =
-    selected.length === 0
+  const label = designer
+    ? DESIGNER
+    : selected.length === 0
       ? "Choose agents"
       : selected.length === 1
         ? (agents.find((a) => a.id === selected[0])?.name ?? "1 agent")
@@ -180,10 +205,12 @@ function AgentPicker({
         onClick={() => setOpen(!open)}
         className={cn(
           "flex h-9 items-center gap-1.5 rounded-lg border px-3 text-label transition-colors",
-          selected.length ? "border-accent/30 bg-accent-soft text-accent" : "border-line-2 text-ink-2 hover:bg-paper hover:text-ink",
+          selected.length || designer
+            ? "border-accent/30 bg-accent-soft text-accent"
+            : "border-line-2 text-ink-2 hover:bg-paper hover:text-ink",
         )}
       >
-        <Bot className="size-4" />
+        {designer ? <Sparkles className="size-4" /> : <Bot className="size-4" />}
         <span className="max-w-40 truncate">{label}</span>
         <ChevronDown className="size-3.5" />
       </button>
@@ -191,10 +218,27 @@ function AgentPicker({
         <div className="absolute bottom-full start-0 z-(--z-dropdown) mb-2 w-72 animate-pop-in rounded-xl border border-line bg-surface p-1.5 shadow-pop">
           <div className="flex items-center justify-between px-2 pt-1 pb-2">
             <span className="text-caption text-ink-2">Send to</span>
-            <button type="button" onClick={() => onAll(!all)} className="text-caption font-medium text-accent hover:underline">
-              {all ? "Clear" : "Select all"}
-            </button>
+            {agents.length > 0 && (
+              <button type="button" onClick={() => onAll(!all)} className="text-caption font-medium text-accent hover:underline">
+                {all ? "Clear" : "Select all"}
+              </button>
+            )}
           </div>
+          {onDesigner && (
+            <button
+              type="button"
+              aria-pressed={designer}
+              onClick={onDesigner}
+              className="mb-1 flex w-full items-center gap-2.5 rounded-lg border-b border-line px-2 py-2 text-start hover:bg-paper"
+            >
+              <DesignerMark size="sm" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-label font-normal">{DESIGNER}</span>
+                <span className="block text-caption text-ink-2">Proposes agents for your company</span>
+              </span>
+              {designer && <Check className="size-4 text-accent" strokeWidth={3} />}
+            </button>
+          )}
           <ul role="listbox" aria-multiselectable="true" aria-label="Agents" className="quiet-scroll max-h-72 overflow-y-auto">
             {agents.map((agent) => {
               const checked = selected.includes(agent.id);
@@ -229,15 +273,24 @@ function AgentPicker({
 
 // Questions every company's agents can answer from the first day: they need no connection, only the tasks.
 const PROMPTS = ["What is waiting for my approval?", "Which tasks failed this week, and why?", "What did you finish today?"];
+// Ways to begin with the team designer. It asks for what it still needs.
+const DESIGN_PROMPTS = [
+  "Help me set up agents for my company.",
+  "Here is the work my team repeats every week. Which agents do we need?",
+  "Propose a team for how we handle supplier invoices.",
+];
 
 function Composer({
   chatId,
   initialAgents,
+  initialDesigner = false,
   onSent,
   quickPick,
 }: {
   chatId: string | null;
   initialAgents: string[];
+  /** Whether the message goes to the team designer, unless the person chooses otherwise. */
+  initialDesigner?: boolean;
   onSent: (chatId: string) => void;
   quickPick?: boolean;
 }) {
@@ -246,14 +299,32 @@ function Composer({
   const [text, setText] = useState("");
   const usable = (ids: string[]) => ids.filter((id) => agents.some((a) => a.id === id));
   const [selected, setSelected] = useState<string[]>(() => usable(initialAgents));
+  // The team designer proposes agents, so it is offered to the people who may add them.
+  const canDesign = useCan("agents.edit");
+  const [toDesigner, setToDesigner] = useState(initialDesigner);
+  const designer = canDesign && toDesigner;
   // A chat's earlier messages load after it opens. Once they are here, a follow-up goes to the agents
-  // of the last message, unless the person has already picked some.
-  const lastUsed = initialAgents.join(",");
+  // of the last message (or to the designer), unless the person has already picked some.
+  const lastUsed = `${initialAgents.join(",")}:${initialDesigner}`;
   const [seenLastUsed, setSeenLastUsed] = useState(lastUsed);
   if (lastUsed !== seenLastUsed) {
     setSeenLastUsed(lastUsed);
-    if (selected.length === 0) setSelected(usable(initialAgents));
+    if (selected.length === 0 && !toDesigner) {
+      setSelected(usable(initialAgents));
+      setToDesigner(initialDesigner);
+    }
   }
+  /** The designer is written to on its own: choosing it lets the agents go, and choosing an agent lets it go. */
+  const pickDesigner = (on: boolean) => {
+    setToDesigner(on);
+    if (on) setSelected([]);
+    setHint("");
+  };
+  const pickAgent = (id: string) => {
+    setToDesigner(false);
+    setSelected((s) => (s.includes(id) ? s.filter((a) => a !== id) : [...s, id]));
+    setHint("");
+  };
   const files = useUploads(MAX_FILES);
   const canAttach = useCan("files.add");
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -278,7 +349,7 @@ function Composer({
   // Asked to wait for the files: once they are there, there is nothing left to say.
   const hint = said === WAIT && !files.busy ? "" : said;
   const something = text.trim().length > 0 || files.ready.length > 0;
-  const canSend = something && selected.length > 0 && !sending && !files.busy && !files.failed;
+  const canSend = something && (designer || selected.length > 0) && !sending && !files.busy && !files.failed;
 
   const submit = async () => {
     if (sending || !something) return;
@@ -291,7 +362,7 @@ function Composer({
       setHint("One file was not attached. Dismiss it or attach it again, then send.");
       return;
     }
-    if (selected.length === 0) {
+    if (selected.length === 0 && !designer) {
       setHint("Choose at least one agent to send this to.");
       setPickerOpen(true);
       return;
@@ -301,7 +372,7 @@ function Composer({
     files.forget();
     setHint("");
     setSending(true);
-    const sent = await sendChat(chatId, { text: draft.text, agentIds: selected, files: draft.files, mode });
+    const sent = await sendChat(chatId, { text: draft.text, agentIds: designer ? [] : selected, files: draft.files, mode, designer });
     setSending(false);
     if (sent.ok) {
       onSent(sent.value);
@@ -347,6 +418,22 @@ function Composer({
           </div>
         )}
 
+        {designer && (
+          <div className="flex flex-wrap gap-1.5 px-2 pt-1.5 pb-1">
+            <span className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-paper-2 ps-1 pe-1 text-caption text-ink">
+              <DesignerMark size="sm" />
+              {DESIGNER}
+              <button
+                type="button"
+                aria-label={`Remove ${DESIGNER}`}
+                onClick={() => pickDesigner(false)}
+                className="flex size-5 items-center justify-center rounded-full text-ink-2 hover:bg-line hover:text-ink"
+              >
+                <X className="size-3" />
+              </button>
+            </span>
+          </div>
+        )}
         {selected.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-2 pt-1.5 pb-1">
             {selected.map((id) => {
@@ -380,8 +467,14 @@ function Composer({
             setHint("");
           }}
           onKeyDown={onKeyDown}
-          aria-label="Message to your agents"
-          placeholder={selected.length ? "Ask a question or describe the work…" : "Ask your agents something…"}
+          aria-label={designer ? "Message to the team designer" : "Message to your agents"}
+          placeholder={
+            designer
+              ? "Describe your company and the work that repeats…"
+              : selected.length
+                ? "Ask a question or describe the work…"
+                : "Ask your agents something…"
+          }
           className="block max-h-50 min-h-11 w-full resize-none bg-transparent px-3 py-2.5 text-[0.9375rem] text-ink placeholder:text-ink-3 focus:outline-none"
         />
 
@@ -407,11 +500,13 @@ function Composer({
             selected={selected}
             open={pickerOpen}
             setOpen={setPickerOpen}
-            onToggle={(id) => {
-              setSelected((s) => (s.includes(id) ? s.filter((a) => a !== id) : [...s, id]));
-              setHint("");
+            onToggle={pickAgent}
+            onAll={(all) => {
+              setToDesigner(false);
+              setSelected(all ? agents.map((a) => a.id) : []);
             }}
-            onAll={(all) => setSelected(all ? agents.map((a) => a.id) : [])}
+            designer={designer}
+            onDesigner={canDesign ? () => pickDesigner(!designer) : undefined}
           />
           {selected.length > 1 && (
             <div
@@ -450,7 +545,7 @@ function Composer({
             type="button"
             onClick={() => void submit()}
             aria-label="Send"
-            title={canSend ? "Send" : files.busy ? "Wait until your files are uploaded" : "Write a message and choose at least one agent"}
+            title={canSend ? "Send" : files.busy ? "Wait until your files are uploaded" : "Write a message and choose who it is for"}
             className={cn(
               "ms-auto flex size-9 items-center justify-center rounded-lg transition-all duration-200",
               canSend
@@ -474,10 +569,7 @@ function Composer({
                   key={agent.id}
                   type="button"
                   aria-pressed={on}
-                  onClick={() => {
-                    setSelected((s) => (s.includes(agent.id) ? s.filter((a) => a !== agent.id) : [...s, agent.id]));
-                    setHint("");
-                  }}
+                  onClick={() => pickAgent(agent.id)}
                   style={{
                     animationDelay: `${120 + i * 40}ms`,
                     ...(on ? { background: hue.bg, borderColor: hue.pastel, color: hue.fg } : {}),
@@ -494,9 +586,28 @@ function Composer({
                 </button>
               );
             })}
+            {canDesign && (
+              <button
+                type="button"
+                aria-pressed={designer}
+                onClick={() => pickDesigner(!designer)}
+                style={{ animationDelay: `${120 + agents.length * 40}ms` }}
+                className={cn(
+                  "flex h-9 animate-rise-in items-center gap-2 rounded-lg border ps-1 pe-3 text-label font-normal shadow-card transition-colors",
+                  designer
+                    ? "border-accent/30 bg-accent-soft text-accent"
+                    : "border-line bg-surface text-ink-2 hover:border-line-2 hover:text-ink",
+                )}
+              >
+                <span className="flex size-7 items-center justify-center rounded-full bg-accent-soft text-accent">
+                  {designer ? <Check className="size-3.5" strokeWidth={3} /> : <Sparkles className="size-3.5" />}
+                </span>
+                {DESIGNER}
+              </button>
+            )}
           </div>
           <div className="flex flex-col items-center gap-1.5">
-            {PROMPTS.map((prompt, i) => (
+            {(designer ? DESIGN_PROMPTS : agents.length ? PROMPTS : []).map((prompt, i) => (
               <button
                 key={prompt}
                 type="button"
@@ -518,7 +629,10 @@ function Composer({
         className={cn("mt-2 min-h-4 text-center text-caption", quickPick && !hint && "sr-only", hint ? "text-bad" : "text-ink-3")}
         aria-live="polite"
       >
-        {hint || "Agents answer here. Work you ask for becomes a task on the board."}
+        {hint ||
+          (designer
+            ? "The team designer proposes agents. Nothing is created until you approve it."
+            : "Agents answer here. Work you ask for becomes a task on the board.")}
       </p>
     </div>
   );
@@ -570,13 +684,14 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
         <p className="flex items-center gap-1.5 text-caption text-ink-3">
           To
           <span className="flex -space-x-1">
+            {message.designer && <DesignerMark size="sm" />}
             {to.map((a) => (
               <span key={a.id} title={a.name} className="rounded-[6px] ring-2 ring-surface">
                 <AgentMark agent={a} size="sm" />
               </span>
             ))}
           </span>
-          <span className="max-w-60 truncate">{to.length === 1 ? to[0]?.name : `${to.length} agents`}</span>
+          <span className="max-w-60 truncate">{message.designer ? DESIGNER : to.length === 1 ? to[0]?.name : `${to.length} agents`}</span>
           <span aria-hidden="true">·</span>
           <time dateTime={message.at}>{clock(message.at)}</time>
         </p>
@@ -585,7 +700,7 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
   }
 
   const agent = agents.find((a) => a.id === message.agentId);
-  const name = agent?.name ?? "Removed agent";
+  const name = message.designer ? DESIGNER : (agent?.name ?? "Removed agent");
   const { state } = message;
   // Written again, an answer could create its task a second time: the server refuses, so it is not offered.
   const canRetry = (state === "failed" || state === "stopped") && !message.taskId;
@@ -598,7 +713,7 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
 
   return (
     <div className="flex gap-3">
-      {agent ? <AgentMark agent={agent} /> : <span className="size-8" />}
+      {message.designer ? <DesignerMark /> : agent ? <AgentMark agent={agent} /> : <span className="size-8" />}
       <div className="min-w-0 flex-1">
         <p className="flex items-baseline gap-2">
           <span className="text-label">{name}</span>
@@ -623,6 +738,19 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
         </div>
         {state === "stopped" && <p className="mt-1 text-caption text-ink-3">You stopped this answer.</p>}
         {message.taskId && <TaskLink taskId={message.taskId} />}
+        {message.planId && state !== "writing" && (
+          <a
+            href={href(teamPlanPath(message.planId))}
+            className="mt-2.5 flex w-full max-w-md items-center gap-3 rounded-xl border border-line bg-surface p-3 text-start shadow-card transition-colors hover:border-line-2"
+          >
+            <DesignerMark />
+            <span className="min-w-0 flex-1">
+              <span className="block text-label">Review the proposed team</span>
+              <span className="mt-0.5 block text-caption text-ink-2">Read it, change what does not fit, then create the agents.</span>
+            </span>
+            <ArrowRight className="size-4 shrink-0 text-ink-3" aria-hidden="true" />
+          </a>
+        )}
         {state === "writing" && (
           <Button
             size="sm"
@@ -709,14 +837,18 @@ function Thread({ chat }: { chat: Chat }) {
 
 /* ---------- Page ---------- */
 
-export function ChatPage({ chatId }: { chatId?: string }) {
+export function ChatPage({ chatId, toDesigner = false }: { chatId?: string; toDesigner?: boolean }) {
   const chat = useStore((s) => s.chats.find((c) => c.id === chatId));
   const agents = useStore((s) => s.agents);
   const [listOpen, setListOpen] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
 
   /** Reuse the agents from the last message in this chat, so a follow-up goes to the same people. */
-  const lastAgents = useMemo(() => [...(chat?.messages ?? [])].reverse().find((m) => m.role === "user")?.agentIds ?? [], [chat]);
+  const lastAsked = useMemo(() => [...(chat?.messages ?? [])].reverse().find((m) => m.role === "user"), [chat]);
+  const lastAgents = useMemo(() => lastAsked?.agentIds ?? [], [lastAsked]);
   const enabledCount = agents.filter((a) => a.enabled).length;
+  const canDesign = useCan("agents.edit");
+  // With no agent to write to, the designer is who there is to talk to: it proposes the first ones.
+  const startWithDesigner = canDesign && (toDesigner || enabledCount === 0);
 
   const closeOnMobile = () => {
     if (!window.matchMedia("(min-width: 1024px)").matches) setListOpen(false);
@@ -754,7 +886,13 @@ export function ChatPage({ chatId }: { chatId?: string }) {
               <Thread chat={chat} />
             </div>
             <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-3">
-              <Composer key={chat.id} chatId={chat.id} initialAgents={lastAgents} onSent={() => undefined} />
+              <Composer
+                key={chat.id}
+                chatId={chat.id}
+                initialAgents={lastAgents}
+                initialDesigner={Boolean(lastAsked?.designer)}
+                onSent={() => undefined}
+              />
             </div>
           </>
         ) : (
@@ -768,13 +906,15 @@ export function ChatPage({ chatId }: { chatId?: string }) {
             />
             {chatId && <p className="mb-4 text-caption text-ink-2">That chat no longer exists. Start a new one below.</p>}
             <h1 className="relative mb-2 animate-rise-in text-center text-[1.875rem] leading-tight font-semibold tracking-tight text-ink">
-              What should your agents work on?
+              {startWithDesigner ? "Which agents does your company need?" : "What should your agents work on?"}
             </h1>
-            <p className="relative mb-8 animate-rise-in text-center text-body text-ink-2 [animation-delay:60ms]">
-              Pick one or more agents, then ask a question or describe the work. {enabledCount === 0 && "You need an agent first."}
+            <p className="relative mb-8 max-w-[65ch] animate-rise-in text-center text-body text-ink-2 [animation-delay:60ms]">
+              {startWithDesigner
+                ? "Tell the team designer what your company does and which work repeats. It asks what it needs, then proposes agents for you to review."
+                : `Pick one or more agents, then ask a question or describe the work. ${enabledCount === 0 ? "You need an agent first." : ""}`}
             </p>
             <div className="relative w-full max-w-3xl animate-rise-in [animation-delay:100ms]">
-              {enabledCount === 0 ? (
+              {enabledCount === 0 && !canDesign ? (
                 <a
                   href={href("/agents/new")}
                   className="mx-auto flex h-10 w-fit items-center gap-2 rounded-lg bg-accent px-4 text-label text-white hover:bg-accent-strong"
@@ -783,7 +923,14 @@ export function ChatPage({ chatId }: { chatId?: string }) {
                   Create an agent
                 </a>
               ) : (
-                <Composer key="new" chatId={null} initialAgents={[]} quickPick onSent={(id) => navigate(`/chat/${id}`)} />
+                <Composer
+                  key={startWithDesigner ? "design" : "new"}
+                  chatId={null}
+                  initialAgents={[]}
+                  initialDesigner={startWithDesigner}
+                  quickPick
+                  onSent={(id) => navigate(`/chat/${id}`)}
+                />
               )}
             </div>
             <RecentHint />

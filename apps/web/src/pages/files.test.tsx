@@ -123,7 +123,7 @@ describe("attaching files to a chat message", () => {
     await user.click(screen.getByRole("button", { name: "Send" }));
 
     await waitFor(() => expect(state().chats[0]!.messages.map((m) => m.id)).toContain("m10"));
-    expect(calls.at(-1)!.body).toEqual({ text: "Post this", agentIds: [AGENT.id], files: ["f1"], mode: "each" });
+    expect(calls.at(-1)!.body).toEqual({ text: "Post this", agentIds: [AGENT.id], files: ["f1"], mode: "each", designer: false });
     // The file is the message's now: it is shown there, and nothing takes it back.
     expect(screen.getByRole("button", { name: /invoice\.pdf.*1\spage, 2 KB/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove invoice.pdf" })).not.toBeInTheDocument();

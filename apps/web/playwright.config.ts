@@ -29,10 +29,11 @@ export default defineConfig({
   },
   // Chromium only: keeps local disk and RAM use low on the 8 GB dev machine.
   projects: [
-    { name: "chromium", use: CHROMIUM, testIgnore: /(engine|notifications|providers|connections|office|usage)\.spec\.ts/ },
+    { name: "chromium", use: CHROMIUM, testIgnore: /(engine|team|notifications|providers|connections|office|usage)\.spec\.ts/ },
     // Tasks that agents run make and close approval requests by themselves. They run after the tests that
     // count requests on screen, not next to them.
-    { name: "engine", use: CHROMIUM, testMatch: /engine\.spec\.ts/, dependencies: ["chromium"] },
+    // team.spec.ts adds agents to the company and lets them work: with these, not next to the tests that list agents.
+    { name: "engine", use: CHROMIUM, testMatch: /(engine|team)\.spec\.ts/, dependencies: ["chromium"] },
     // Changes how the whole company pays its AI providers, which every agent's work depends on: last, and alone.
     // Lets an agent ask for approval and reads the email about it: with the tests that let agents work, after them.
     { name: "notifications", use: CHROMIUM, testMatch: /notifications\.spec\.ts/, dependencies: ["engine"] },

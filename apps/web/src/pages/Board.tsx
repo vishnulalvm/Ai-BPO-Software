@@ -41,7 +41,7 @@ import {
 } from "@dnd-kit/core";
 import { horizontalListSortingStrategy, SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { useEffect, useMemo, useState, type PointerEventHandler, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type PointerEventHandler, type ReactNode } from "react";
 import { AGENT_ICONS } from "../components/Badges";
 import { EmptyState } from "../components/Common";
 import { NewTaskModal } from "../components/NewTaskModal";
@@ -50,7 +50,7 @@ import { TaskCard } from "../components/TaskCard";
 import { TaskList } from "../components/TaskList";
 import { Button, IconButton } from "../components/ui/Button";
 import { SearchInput } from "../components/ui/Fields";
-import { Menu } from "../components/ui/Menu";
+import { Menu, MenuAt, type MenuItem } from "../components/ui/Menu";
 import { cn, count, isToday, pluralize } from "../lib/format";
 import { navigate } from "../lib/route";
 import { byBoardOrder, CLOSED_STATUSES, HUES, isOpen, taskRef } from "../lib/selectors";
@@ -468,6 +468,37 @@ function isHandoffFrom(active: Active | null, agentId: string) {
   return data?.type === "task" && data.agentId !== agentId;
 }
 
+/** A four-pointed star around the middle of its own box. */
+const STAR = "M0-6C.9-2.1 2.1-.9 6 0 2.1.9.9 2.1 0 6-.9 2.1-2.1.9-6 0-2.1-.9-.9-2.1 0-6Z";
+
+/** An agent with nothing to do: a tick that is drawn once, in the agent's own colour. Decoration only. */
+function FreeAgent({ hue }: { hue: (typeof HUES)[keyof typeof HUES] }) {
+  return (
+    <svg viewBox="0 0 160 120" aria-hidden="true" className="h-27 w-36" fill="none">
+      <ellipse cx="80" cy="106" rx="46" ry="5" fill={hue.bg} />
+      <ellipse cx="80" cy="106" rx="24" ry="2.5" fill={hue.pastel} opacity="0.6" />
+      <circle cx="80" cy="58" r="44" fill={hue.bg} />
+      <circle cx="80" cy="58" r="24" fill="#fff" fillOpacity="0.7" stroke={hue.fg} strokeOpacity="0.7" strokeWidth="4" />
+      <path
+        className="free-tick"
+        d="M69 58l8 8 15-16"
+        stroke={hue.fg}
+        strokeWidth="5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        pathLength="1"
+      />
+      <path d="M113 19l4-9M121 28l9-5" stroke={hue.fg} strokeOpacity="0.7" strokeWidth="4" strokeLinecap="round" />
+      <g transform="translate(26 46) scale(1.35)">
+        <path className="free-star" d={STAR} fill={hue.pastel} />
+      </g>
+      <g transform="translate(136 70) scale(1.35)">
+        <path className="free-star" style={{ animationDelay: "1.6s" } as CSSProperties} d={STAR} fill={hue.pastel} />
+      </g>
+    </svg>
+  );
+}
+
 interface ColumnProps {
   onMove: (where: "first" | "left" | "right") => void;
   isFirst: boolean;
@@ -500,6 +531,8 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
   const canChat = useCan("chat.use");
   const toast = useStore((s) => s.toast);
   const [showFinished, setShowFinished] = useState(false);
+  /** Where the agent's options were asked for with a right click (a two-finger tap on a trackpad). */
+  const [optionsAt, setOptionsAt] = useState<{ x: number; y: number } | null>(null);
   const hue = HUES[agent.hue];
   const Icon = AGENT_ICONS[agent.icon];
 
@@ -508,6 +541,31 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
   const running = allTasks.filter((t) => t.status === "running").length;
   const queued = allTasks.filter((t) => t.status === "queued").length;
   const statusLine = agent.paused ? "Paused" : running ? `Working on ${running}` : queued ? `${queued} in queue` : "Idle";
+  const options: MenuItem[] = [
+    ...(canChat ? [{ label: "Chat with agent", icon: <MessageSquare />, onSelect: () => openAgentChat(agent.id) }] : []),
+    { label: "Edit workflow", icon: <Pencil />, onSelect: () => navigate(`/agents/${agent.id}`) },
+    { label: "Add task", icon: <Plus />, onSelect: onAddTask, disabled: !canCreate },
+    { label: "Move to first", icon: <ArrowLeftToLine />, onSelect: () => onMove("first"), disabled: isFirst },
+    { label: "Move left", icon: <ArrowLeft />, onSelect: () => onMove("left"), disabled: isFirst },
+    { label: "Move right", icon: <ArrowRight />, onSelect: () => onMove("right"), disabled: isLast },
+    agent.paused
+      ? {
+          label: "Resume agent",
+          icon: <Play />,
+          onSelect: () => {
+            updateAgent(agent.id, { paused: false });
+            toast(`${agent.name} resumed`, "info");
+          },
+        }
+      : {
+          label: "Pause agent",
+          icon: <Pause />,
+          onSelect: () => {
+            updateAgent(agent.id, { paused: true });
+            toast(`${agent.name} paused`, "info");
+          },
+        },
+  ];
 
   return (
     <div
@@ -518,6 +576,12 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
       <section
         ref={setDropRef}
         aria-label={agent.name}
+        // Anywhere on the column but on a task, which has a menu of its own.
+        onContextMenu={(e) => {
+          if ((e.target as HTMLElement).closest("article")) return;
+          e.preventDefault();
+          setOptionsAt({ x: e.clientX, y: e.clientY });
+        }}
         style={{
           animationDelay: `${index * 60}ms`,
           background: `linear-gradient(180deg, ${hue.soft} 0%, ${hue.soft} 120px, rgb(255 255 255 / 0.5) 100%)`,
@@ -583,31 +647,7 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
                   <Ellipsis className="size-4" />
                 </IconButton>
               )}
-              items={[
-                ...(canChat ? [{ label: "Chat with agent", icon: <MessageSquare />, onSelect: () => openAgentChat(agent.id) }] : []),
-                { label: "Edit workflow", icon: <Pencil />, onSelect: () => navigate(`/agents/${agent.id}`) },
-                { label: "Add task", icon: <Plus />, onSelect: onAddTask, disabled: !canCreate },
-                { label: "Move to first", icon: <ArrowLeftToLine />, onSelect: () => onMove("first"), disabled: isFirst },
-                { label: "Move left", icon: <ArrowLeft />, onSelect: () => onMove("left"), disabled: isFirst },
-                { label: "Move right", icon: <ArrowRight />, onSelect: () => onMove("right"), disabled: isLast },
-                agent.paused
-                  ? {
-                      label: "Resume agent",
-                      icon: <Play />,
-                      onSelect: () => {
-                        updateAgent(agent.id, { paused: false });
-                        toast(`${agent.name} resumed`, "info");
-                      },
-                    }
-                  : {
-                      label: "Pause agent",
-                      icon: <Pause />,
-                      onSelect: () => {
-                        updateAgent(agent.id, { paused: true });
-                        toast(`${agent.name} paused`, "info");
-                      },
-                    },
-              ]}
+              items={options}
             />
           </div>
         </header>
@@ -633,16 +673,16 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
 
           {open.length === 0 && !narrowed && (
             <div className="flex shrink-0 animate-rise-in flex-col items-center rounded-2xl bg-surface/70 px-4 pt-8 pb-6 text-center">
-              <span className="flex size-14 items-center justify-center rounded-2xl" style={{ background: hue.bg, color: hue.fg }}>
-                <Icon className="size-7" strokeWidth={1.75} />
-              </span>
-              <p className="mt-4 text-label text-ink">Nothing in progress</p>
+              <FreeAgent hue={hue} />
+              <p className="mt-3 text-[0.9375rem] font-semibold text-ink">{agent.paused ? "Paused" : "I’m free!"}</p>
+              <p className="mt-0.5 text-caption text-ink-2">No tasks at the moment.</p>
               {canCreate && (
                 <button
                   type="button"
                   onClick={onAddTask}
-                  className="mt-3 h-8 rounded-lg border border-line bg-surface px-3 text-label font-normal text-ink-2 shadow-card transition-colors hover:border-line-2 hover:text-ink"
+                  className="mt-4 flex min-h-8 items-center gap-1.5 rounded-lg border border-line bg-surface py-1 ps-2.5 pe-3 text-start text-label font-normal text-ink-2 shadow-card transition-colors hover:border-line-2 hover:text-ink"
                 >
+                  <Plus className="icon-turn size-4 shrink-0" />
                   Give {agent.name} a task
                 </button>
               )}
@@ -675,6 +715,16 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
           )}
         </div>
       </section>
+      {optionsAt && (
+        <MenuAt
+          key={`${optionsAt.x}:${optionsAt.y}`}
+          at={optionsAt}
+          label={`Options for ${agent.name}`}
+          heading={agent.name}
+          items={options}
+          onClose={() => setOptionsAt(null)}
+        />
+      )}
     </div>
   );
 }

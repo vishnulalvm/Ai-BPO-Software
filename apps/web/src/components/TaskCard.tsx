@@ -7,6 +7,7 @@ import {
   Clock3,
   Flag,
   ListChecks,
+  PanelRight,
   Paperclip,
   Pause,
   Play,
@@ -14,7 +15,7 @@ import {
   RotateCcw,
   Wrench,
 } from "lucide-react";
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { approvalCount } from "../lib/approvals";
 import { cn, money, relative } from "../lib/format";
 import type { TaskAction } from "../store/useStore";
@@ -24,7 +25,7 @@ import type { Agent, Approval, Priority, Task, TaskStatus } from "../types";
 import { ApprovalActions } from "./ApprovalActions";
 import { AGENT_ICONS } from "./Badges";
 import { TOOL_COLOR, TOOL_ICON, ToolStack } from "./Tools";
-import { Menu, type MenuItem } from "./ui/Menu";
+import { Menu, MenuAt, type MenuItem } from "./ui/Menu";
 
 const PRIORITY_STYLE: Record<Priority, string> = {
   urgent: "bg-bad-soft text-bad",
@@ -133,9 +134,11 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
   const stepText = finished ? "All steps done" : current ? current.label : done === 0 ? "Waiting to start" : "In progress";
   const pending = approval?.status === "pending";
   const muted = task.status === "cancelled" || task.status === "rejected";
+  const options = useTaskMenu(task);
 
   return (
     <article
+      onContextMenu={options.onContextMenu}
       // The whole card opens the task. Buttons inside it (the title, Approve, Reject) handle their own clicks.
       onClick={(e) => {
         if ((e.target as HTMLElement).closest("button, a")) return;
@@ -228,6 +231,7 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
           </span>
         </span>
       </div>
+      {options.menu}
     </article>
   );
 }
@@ -330,9 +334,55 @@ const ACTION_ITEM: Record<TaskAction, Omit<MenuItem, "onSelect">> = {
   cancel: { label: "Cancel task", icon: <Ban />, danger: true },
 };
 
-function StatusControl({ task, agent, label }: { task: Task; agent: Agent; label: string }) {
+/** What can be done with a task as it stands: pass it on, and what its status allows. */
+function useTaskChanges(task: Task): MenuItem[] {
   const run = useStore((s) => s.runTaskAction);
   const startHandoff = useStore((s) => s.startHandoff);
+  const actions = ACTIONS[task.status];
+  if (!actions) return [];
+  return [
+    ...(task.status === "waiting_approval"
+      ? []
+      : [{ label: "Hand off to…", icon: <ArrowRightLeft />, hint: "Pass it to another agent", onSelect: () => startHandoff(task.id) }]),
+    ...actions.map((action) => ({ ...ACTION_ITEM[action], onSelect: () => run(task.id, action) })),
+  ];
+}
+
+/**
+ * The menu of a task under a right click (a two-finger tap on a trackpad): open it, and what the status chip
+ * offers. Put `onContextMenu` on what shows the task and `menu` anywhere inside it.
+ */
+export function useTaskMenu(task: Task): { onContextMenu: (e: MouseEvent) => void; menu: ReactNode } {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  return {
+    onContextMenu: (e) => {
+      e.preventDefault();
+      setAt({ x: e.clientX, y: e.clientY });
+    },
+    menu: at && <TaskMenu key={`${at.x}:${at.y}`} task={task} at={at} onClose={() => setAt(null)} />,
+  };
+}
+
+/** A task's menu, open at a place on the screen. */
+export function TaskMenu({ task, at, onClose }: { task: Task; at: { x: number; y: number }; onClose: () => void }) {
+  const openTask = useStore((s) => s.openTask);
+  const changes = useTaskChanges(task);
+  return (
+    <MenuAt
+      at={at}
+      label={`Options for ${task.title}`}
+      heading={taskRef(task)}
+      items={[
+        { label: "Open task", icon: <PanelRight />, onSelect: () => openTask(task.id) },
+        ...changes.map((item, i) => (i === 0 ? { ...item, separated: true } : item)),
+      ]}
+      onClose={onClose}
+    />
+  );
+}
+
+function StatusControl({ task, agent, label }: { task: Task; agent: Agent; label: string }) {
+  const changes = useTaskChanges(task);
   const actions = ACTIONS[task.status];
   // Finished tasks have nothing to change, so their chip stays plain.
   if (!actions) return <StatusChip task={task} agent={agent} label={label} />;
@@ -350,12 +400,7 @@ function StatusControl({ task, agent, label }: { task: Task; agent: Agent; label
           <StatusChip task={task} agent={agent} label={label} />
         </button>
       )}
-      items={[
-        ...(task.status === "waiting_approval"
-          ? []
-          : [{ label: "Hand off to…", icon: <ArrowRightLeft />, hint: "Pass it to another agent", onSelect: () => startHandoff(task.id) }]),
-        ...actions.map((action) => ({ ...ACTION_ITEM[action], onSelect: () => run(task.id, action) })),
-      ]}
+      items={changes}
     />
   );
 }

@@ -5,7 +5,7 @@ import { byBoardOrder, PRIORITY_RANK, taskRef } from "../lib/selectors";
 import { useStore } from "../store/useStore";
 import type { Agent, Task } from "../types";
 import { AgentMark } from "./Badges";
-import { barColor, PriorityPill, StatusChip } from "./TaskCard";
+import { barColor, PriorityPill, StatusChip, TaskMenu } from "./TaskCard";
 import { ToolStack } from "./Tools";
 import { HUES } from "../lib/selectors";
 
@@ -32,6 +32,9 @@ export function TaskList({ tasks, agents }: { tasks: Task[]; agents: Agent[] }) 
   const drawerTaskId = useStore((s) => s.drawerTaskId);
   const labels = useStore((s) => s.settings.statusLabels);
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "status", dir: 1 });
+  /** The row whose menu was asked for with a right click (a two-finger tap on a trackpad), and where. */
+  const [asked, setAsked] = useState<{ id: string; x: number; y: number } | null>(null);
+  const askedTask = asked && tasks.find((t) => t.id === asked.id);
 
   const agentIndex = useMemo(() => new Map(agents.map((a, i) => [a.id, i])), [agents]);
 
@@ -89,6 +92,10 @@ export function TaskList({ tasks, agents }: { tasks: Task[]; agents: Agent[] }) 
                 onClick={(e) => {
                   if ((e.target as HTMLElement).closest("button, a")) return;
                   openTask(task.id);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setAsked({ id: task.id, x: e.clientX, y: e.clientY });
                 }}
                 style={{ animationDelay: `${Math.min(i, 14) * 18}ms` }}
                 className={cn(
@@ -166,6 +173,7 @@ export function TaskList({ tasks, agents }: { tasks: Task[]; agents: Agent[] }) 
           })}
         </tbody>
       </table>
+      {asked && askedTask && <TaskMenu key={`${asked.x}:${asked.y}`} task={askedTask} at={asked} onClose={() => setAsked(null)} />}
     </div>
   );
 }

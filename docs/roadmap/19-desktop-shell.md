@@ -88,13 +88,13 @@ The owner started this phase before Phases 17 and 18, and decided three things a
 
 ## 9. Outcome (as delivered)
 
-The code is written. **The app has never been built or run**: there is no Rust on the development computer and nothing is on GitHub, so the workflow that builds it has not run. The phase stays In progress until the steps below are done.
+The code is written. **The app has never been built or run**: there is no Rust on the development computer, and the workflow that builds it has not been run (the code is on GitHub since 12 December 2026). The phase stays In progress until the steps below are done.
 
 ### Before this phase is Done
 
 The first two steps are the owner's.
 
-1. Put the repository on GitHub (nothing has been pushed).
+1. Put the repository on GitHub. Done on 12 December 2026: `main` holds everything.
 2. Decide the app's identifier. It is `com.opsdesk.desktop` in `apps/desktop/src-tauri/tauri.conf.json`. The systems keep the app's settings, its permission for notifications and its start at login under it, so it should not change after people have installed the app.
 3. Run the "Desktop app" workflow with the API's address. This is the first time the Rust program is compiled: fix what the compiler says. Commit the `Cargo.lock` the workflow keeps as an artifact to `apps/desktop/src-tauri/`.
 4. Add `"tauri://localhost"` and `"http://tauri.localhost"` to that API's `OPSDESK_CORS_ORIGINS`.

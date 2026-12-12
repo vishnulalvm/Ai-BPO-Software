@@ -239,6 +239,9 @@ async def test_each_agent_answers_for_itself(demo: Member, app: FastAPI, setting
         "designer": False,
         "planId": None,
         "aboutTaskId": None,
+        "beganAt": mine["at"],
+        "doneAt": None,
+        "steps": [],
     }
     for answer, agent in ((first, accounts), (second, purchase)):
         assert (answer["role"], answer["state"], answer["text"]) == ("agent", "writing", "")
@@ -505,6 +508,15 @@ async def test_work_becomes_a_task_of_the_agent(demo: Member, app: FastAPI, sett
         "itself. The person sees the task under your answer and follows it on the board."
     )
     assert len((await demo.get(f"/chats/{chat_id}"))["messages"]) == 2
+    # How long it took, and each step: getting ready, the model asking for the tool, the tool, the words.
+    assert [(step["kind"], step["name"]) for step in answer["steps"]] == [
+        ("preparing", ""),
+        ("thinking", ""),
+        ("tool", "create_task"),
+        ("writing", ""),
+    ]
+    assert all(step["ms"] >= 0 for step in answer["steps"])
+    assert answer["beganAt"] <= answer["doneAt"]
 
 
 async def test_one_message_gets_one_task(demo: Member, app: FastAPI, settings: Settings) -> None:

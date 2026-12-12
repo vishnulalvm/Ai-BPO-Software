@@ -241,6 +241,9 @@ export const said = (id: string, text: string, more: Partial<ChatMessageOut> = {
   designer: false,
   planId: null,
   aboutTaskId: null,
+  beganAt: AT,
+  doneAt: null,
+  steps: [],
   ...more,
 });
 

@@ -1341,9 +1341,26 @@
             "title": "At",
             "type": "string"
           },
+          "beganAt": {
+            "format": "date-time",
+            "title": "Beganat",
+            "type": "string"
+          },
           "designer": {
             "title": "Designer",
             "type": "boolean"
+          },
+          "doneAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doneat"
           },
           "files": {
             "items": {
@@ -1387,6 +1404,13 @@
           "state": {
             "$ref": "#/components/schemas/ChatState"
           },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/ChatStepOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
           "taskId": {
             "anyOf": [
               {
@@ -1417,7 +1441,10 @@
           "taskId",
           "designer",
           "planId",
-          "aboutTaskId"
+          "aboutTaskId",
+          "beganAt",
+          "doneAt",
+          "steps"
         ],
         "title": "ChatMessageOut",
         "type": "object"
@@ -1564,6 +1591,35 @@
         ],
         "title": "ChatState",
         "type": "string"
+      },
+      "ChatStepOut": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "preparing",
+              "thinking",
+              "writing",
+              "tool"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "ms": {
+            "title": "Ms",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "ms"
+        ],
+        "title": "ChatStepOut",
+        "type": "object"
       },
       "ChoiceIn": {
         "additionalProperties": false,

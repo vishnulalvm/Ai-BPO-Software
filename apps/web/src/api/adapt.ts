@@ -326,6 +326,10 @@ export const toChatMessages = (messages: Schemas["ChatMessageOut"][]): ChatMessa
     designer: message.designer || undefined,
     planId: optional(message.planId),
     aboutTaskId: optional(message.aboutTaskId),
+    // An API older than these fields sends none of them: the answer then shows no time, and still opens.
+    beganAt: message.role === "agent" ? optional(message.beganAt) : undefined,
+    doneAt: optional(message.doneAt),
+    steps: message.steps?.length ? message.steps : undefined,
     attachments: message.files.length ? message.files.map(toFile) : undefined,
   }));
 

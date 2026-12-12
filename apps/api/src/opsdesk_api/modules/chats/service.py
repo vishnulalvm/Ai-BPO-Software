@@ -200,7 +200,7 @@ class ChatService:
         chat = await self._locked(chat_id)
         message = await self._answer(chat, message_id)
         if message.state is ChatState.WRITING and not message.lost:
-            message.state = ChatState.STOPPED
+            message.state, message.done_at = ChatState.STOPPED, utcnow()
             self._tell(chat)
             await self.session.flush()
         return message
@@ -223,6 +223,7 @@ class ChatService:
         now = utcnow()
         message.state, message.text = ChatState.WRITING, ""
         message.writing_since, message.claimed = now, False
+        message.done_at, message.steps = None, []
         chat.updated_at = now
         self._tell(chat)
         await self.session.flush()

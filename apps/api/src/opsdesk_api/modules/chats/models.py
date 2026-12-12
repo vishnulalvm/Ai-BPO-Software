@@ -1,8 +1,9 @@
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column, utcnow
@@ -59,6 +60,10 @@ class ChatMessage(IdMixin, TenantMixin, Base):
     )
     writing_since: Mapped[datetime | None]
     claimed: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
+    # Agent replies: when the answer ended (done, stopped or failed), and what the agent did while it wrote
+    # it, in order, each with how long it took ({"kind", "name", "ms"}; see ``runtime/conversation.Pad``).
+    done_at: Mapped[datetime | None]
+    steps: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'::jsonb"))
 
     # User messages: the files it came with, in the order they were attached.
     files: Mapped[list[File]] = relationship(
@@ -69,6 +74,11 @@ class ChatMessage(IdMixin, TenantMixin, Base):
     def lost(self) -> bool:
         """Whether this is an answer nobody is writing any more."""
         return self.state is ChatState.WRITING and (self.writing_since or self.at) < utcnow() - LOST_AFTER
+
+    @property
+    def began_at(self) -> datetime:
+        """When the person began to wait for this answer: when it was asked for, or asked for again."""
+        return self.writing_since or self.at
 
     @property
     def shown_state(self) -> ChatState:

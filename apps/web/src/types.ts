@@ -419,6 +419,14 @@ export interface Attachment {
 /** Where an agent's answer is. `stopped`: by the person, part way. `failed`: its text says why. */
 export type ChatState = "done" | "writing" | "stopped" | "failed";
 
+export interface ChatStep {
+  /** preparing: reading the company's notes and connections; thinking: the model worked without writing;
+   * writing: the model wrote part of the answer; tool: a tool ran (`name`). */
+  kind: "preparing" | "thinking" | "writing" | "tool";
+  name: string;
+  ms: number;
+}
+
 export interface ChatMessage {
   id: ID;
   at: string;
@@ -438,6 +446,12 @@ export interface ChatMessage {
   aboutTaskId?: ID;
   /** Agent replies: where the answer is. While it is `writing`, `text` is what has arrived so far. */
   state: ChatState;
+  /** Agent replies: when the person began to wait for it (asked, or asked again). */
+  beganAt?: string;
+  /** Agent replies: when it ended. Missing while it is written, and for answers older than this record. */
+  doneAt?: string;
+  /** Agent replies: what the agent did meanwhile, in order, with how long each step took. */
+  steps?: ChatStep[];
   /** Files sent with the message. */
   attachments?: Attachment[];
   /** Sent from this browser and not yet confirmed by the server. */

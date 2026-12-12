@@ -308,6 +308,40 @@ describe("a message's actions", () => {
   });
 });
 
+describe("how long an answer took", () => {
+  it("shows the total beside the time, and each step when pointed at", async () => {
+    const user = userEvent.setup();
+    await open({
+      text: "The rent is paid.",
+      beganAt: "2026-01-01T10:00:00.000Z",
+      doneAt: "2026-01-01T10:00:14.000Z",
+      steps: [
+        { kind: "preparing", name: "", ms: 400 },
+        { kind: "thinking", name: "", ms: 2100 },
+        { kind: "tool", name: "read_task", ms: 300 },
+        { kind: "writing", name: "", ms: 11_000 },
+      ],
+    });
+
+    const total = screen.getByRole("button", { name: "Took 14s" });
+    await user.hover(total);
+
+    const tip = screen.getByRole("tooltip");
+    expect(tip).toHaveTextContent("How the 14s went");
+    expect(tip).toHaveTextContent("Waiting to start0.2s");
+    expect(tip).toHaveTextContent("Getting ready0.4s");
+    expect(tip).toHaveTextContent("Thinking2.1s");
+    expect(tip).toHaveTextContent("Read a task0.3s");
+    expect(tip).toHaveTextContent("Writing11s");
+  });
+
+  it("shows no time for an answer written before Opsdesk kept it", async () => {
+    await open({ text: "The rent is paid." });
+
+    expect(screen.queryByRole("button", { name: /^Took/ })).not.toBeInTheDocument();
+  });
+});
+
 describe("the list of chats", () => {
   it("renames a chat in place", async () => {
     const user = userEvent.setup();

@@ -156,7 +156,13 @@ class Replies:
                         # Stopped by the person, or the chat was deleted.
                         await self._halt(writing)
                         await self._end(
-                            *ids, ChatState.STOPPED, pad.text, pad.task_id, pad.plan_id, only_from=ChatState.STOPPED
+                            *ids,
+                            ChatState.STOPPED,
+                            pad.text,
+                            pad.task_id,
+                            pad.plan_id,
+                            steps=pad.steps,
+                            only_from=ChatState.STOPPED,
                         )
                         return
                 if done:
@@ -164,17 +170,27 @@ class Replies:
         except asyncio.CancelledError:
             # This process is stopping.
             await self._halt(writing)
-            await asyncio.shield(self._end(*ids, ChatState.FAILED, INTERRUPTED, pad.task_id, pad.plan_id))
+            await asyncio.shield(
+                self._end(*ids, ChatState.FAILED, INTERRUPTED, pad.task_id, pad.plan_id, steps=pad.steps)
+            )
             raise
 
         try:
             writing.result()
         except NoAnswerError as error:
-            await self._end(*ids, ChatState.FAILED, str(error), pad.task_id, pad.plan_id)
+            await self._end(*ids, ChatState.FAILED, str(error), pad.task_id, pad.plan_id, steps=pad.steps)
             return
-        if not await self._end(*ids, ChatState.DONE, pad.text, pad.task_id, pad.plan_id):
+        if not await self._end(*ids, ChatState.DONE, pad.text, pad.task_id, pad.plan_id, steps=pad.steps):
             # Stopped in the moment the answer was complete: it stays stopped, with all of its text.
-            await self._end(*ids, ChatState.STOPPED, pad.text, pad.task_id, pad.plan_id, only_from=ChatState.STOPPED)
+            await self._end(
+                *ids,
+                ChatState.STOPPED,
+                pad.text,
+                pad.task_id,
+                pad.plan_id,
+                steps=pad.steps,
+                only_from=ChatState.STOPPED,
+            )
 
     @staticmethod
     async def _halt(writing: asyncio.Task[None]) -> None:
@@ -221,6 +237,7 @@ class Replies:
         task_id: UUID | None = None,
         plan_id: UUID | None = None,
         *,
+        steps: list[dict[str, str | int]] | None = None,
         only_from: ChatState = ChatState.WRITING,
     ) -> bool:
         """The answer's last write. False when the answer is not where it was thought to be (stopped, or gone)."""
@@ -236,6 +253,9 @@ class Replies:
             message.task_id = task_id or message.task_id
             message.plan_id = plan_id or message.plan_id
             now = utcnow()
+            # A person who stopped the answer stopped the clock then (``ChatService.stop``).
+            message.done_at = message.done_at or now
+            message.steps = list(steps or [])
             await session.execute(sa.update(Chat).where(Chat.id == message.chat_id).values(updated_at=now))
             emit(session, company_id, "chat.message", only_user=user_id, id=str(message.chat_id))
         return True
@@ -258,7 +278,7 @@ class Replies:
                 message.claimed = True
                 asked = await self._asked(session, user_id, message)
                 if isinstance(asked, str):
-                    message.state, message.text = ChatState.FAILED, asked
+                    message.state, message.text, message.done_at = ChatState.FAILED, asked, utcnow()
                     emit(session, company_id, "chat.message", only_user=user_id, id=str(message.chat_id))
                     return None
                 return Claimed(company_id, user_id, message.chat_id, message.id, asked)

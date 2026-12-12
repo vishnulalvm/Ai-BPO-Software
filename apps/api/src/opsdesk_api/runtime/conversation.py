@@ -15,6 +15,7 @@ answer. ``modules/chats/replies.py`` is that caller.
 
 import asyncio
 import dataclasses
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -114,12 +115,27 @@ class Pad:
     An answer can take several calls of the model (it says something, looks something up, goes on). Each
     call's text is a paragraph of the answer. A call that fails after it began to speak is dropped
     (``restart``): the router tries again and the paragraph is written anew.
+
+    ``steps`` is what the agent did, in order, with how long each took, for the person to see: getting ready
+    (reading the company's notes and connections), each call of the model (``thinking`` when it only asked for
+    tools, ``writing`` when it said something) and each tool it ran.
     """
 
     def __init__(self) -> None:
         self._said: list[str] = []
         self._now = ""
         self.made = Made()
+        self.steps: list[dict[str, str | int]] = []
+        self.born = time.monotonic()
+
+    def step(self, kind: str, since: float, name: str = "") -> None:
+        """Note a step that began at ``since`` (``time.monotonic()``) and ends now."""
+        self.steps.append({"kind": kind, "name": name, "ms": max(0, round((time.monotonic() - since) * 1000))})
+
+    @property
+    def speaking(self) -> bool:
+        """Whether the model's current call has said something."""
+        return bool(self._now.strip())
 
     def piece(self, text: str) -> None:
         self._now += text
@@ -365,6 +381,7 @@ class Conversation:
 
     async def _write(self, access: Access, request: ChatRequest, toolbox: Toolbox, trace: Trace, pad: Pad) -> None:
         """Have the model write the answer onto the pad, and count what it used."""
+        pad.step("preparing", pad.born)
         try:
             async with asyncio.timeout(REPLY_BUDGET):
                 await self._converse(access, request, toolbox, trace, pad)
@@ -391,12 +408,22 @@ class Conversation:
         turns = list(request.turns)
         for round_ in range(1, MAX_ROUNDS + 1):
             asked = dataclasses.replace(request, turns=tuple(turns))
-            reply = await self.router.complete(access, Tier.STANDARD, asked, trace, pad)
+            began = time.monotonic()
+            try:
+                reply = await self.router.complete(access, Tier.STANDARD, asked, trace, pad)
+            finally:
+                pad.step("writing" if pad.speaking else "thinking", began)
             pad.next_call()
             if not reply.calls or round_ == MAX_ROUNDS:
                 return
             turns.append(reply.turn())
-            results = [await toolbox.call(call) for call in reply.calls]
+            results = []
+            for call in reply.calls:
+                began = time.monotonic()
+                try:
+                    results.append(await toolbox.call(call))
+                finally:
+                    pad.step("tool", began, call.name)
             turns += tool_turns(results, LAST_ROUND if round_ == MAX_ROUNDS - 1 else "")
 
     @staticmethod

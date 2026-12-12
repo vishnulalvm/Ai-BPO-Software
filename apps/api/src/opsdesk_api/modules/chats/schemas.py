@@ -10,6 +10,14 @@ from opsdesk_api.modules.files.schemas import FileOut
 from .enums import ChatRole, ChatState
 
 
+class ChatStepOut(ApiModel):
+    # preparing: reading the company's notes and connections; thinking: the model worked without saying
+    # anything (it asked for tools); writing: the model wrote part of the answer; tool: a tool ran (``name``).
+    kind: Literal["preparing", "thinking", "writing", "tool"]
+    name: str
+    ms: int
+
+
 class ChatMessageOut(ApiModel):
     id: UUID
     at: datetime
@@ -31,6 +39,11 @@ class ChatMessageOut(ApiModel):
     plan_id: UUID | None
     # A person's message: the task they chose to write about.
     about_task_id: UUID | None
+    # Agent replies: when the person began to wait for it, when it ended (None while it is written, and for
+    # answers written before Opsdesk kept it), and what the agent did meanwhile, each with how long it took.
+    began_at: datetime
+    done_at: datetime | None
+    steps: list[ChatStepOut]
 
 
 class ChatOut(ApiModel):

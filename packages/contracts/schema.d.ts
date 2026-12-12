@@ -1953,8 +1953,15 @@ export interface components {
              * Format: date-time
              */
             at: string;
+            /**
+             * Beganat
+             * Format: date-time
+             */
+            beganAt: string;
             /** Designer */
             designer: boolean;
+            /** Doneat */
+            doneAt: string | null;
             /** Files */
             files: components["schemas"]["FileOut"][];
             /**
@@ -1968,6 +1975,8 @@ export interface components {
             replyTo: string | null;
             role: components["schemas"]["ChatRole"];
             state: components["schemas"]["ChatState"];
+            /** Steps */
+            steps: components["schemas"]["ChatStepOut"][];
             /** Taskid */
             taskId: string | null;
             /** Text */
@@ -2040,6 +2049,18 @@ export interface components {
          * @enum {string}
          */
         ChatState: "done" | "writing" | "stopped" | "failed";
+        /** ChatStepOut */
+        ChatStepOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "preparing" | "thinking" | "writing" | "tool";
+            /** Ms */
+            ms: number;
+            /** Name */
+            name: string;
+        };
         /** ChoiceIn */
         ChoiceIn: {
             channel: components["schemas"]["Channel"];

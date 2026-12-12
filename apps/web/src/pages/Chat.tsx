@@ -19,6 +19,7 @@ import {
   SquareCheck,
   SquarePen,
   Trash2,
+  Timer,
   TriangleAlert,
   Upload,
 } from "lucide-react";
@@ -36,7 +37,7 @@ import { ACCEPT } from "../lib/files";
 import { useUploads } from "../lib/useUploads";
 import { useStore } from "../store/useStore";
 import { useCan } from "../store/useSession";
-import type { Agent, Chat, ChatMessage, Task } from "../types";
+import type { Agent, Chat, ChatMessage, ChatStep, Task } from "../types";
 
 const MAX_FILES = 10;
 const TITLE_MAX = 80;
@@ -97,7 +98,7 @@ function ChatSidebar({ activeId, onNavigate, onClose }: { activeId?: string; onN
           onClick={onNavigate}
           className={cn(
             "group flex h-10 items-center gap-2.5 rounded-xl px-2.5 text-label transition-[background-color,box-shadow,transform] duration-200 active:scale-[0.98]",
-            !activeId ? "bg-surface text-ink shadow-card" : "text-ink hover:bg-surface hover:shadow-card",
+            !activeId ? "bg-surface text-ink shadow-card" : "text-ink hover:bg-paper-2/70",
           )}
         >
           <span className="flex size-6 items-center justify-center rounded-lg bg-accent-soft text-accent transition-transform duration-300 group-hover:scale-110">
@@ -123,7 +124,7 @@ function ChatSidebar({ activeId, onNavigate, onClose }: { activeId?: string; onN
                 aria-current={chat.id === activeId ? "page" : undefined}
                 className={cn(
                   "relative flex h-9 items-center rounded-xl ps-3 pe-3 text-label font-normal transition-[background-color,color,padding] duration-200 group-focus-within:pe-17 group-hover:pe-17 max-lg:pe-17",
-                  chat.id === activeId ? "bg-accent-soft font-medium text-accent" : "text-ink-2 hover:bg-surface hover:text-ink",
+                  chat.id === activeId ? "bg-accent-soft font-medium text-accent" : "text-ink-2 hover:bg-paper-2/70 hover:text-ink",
                 )}
               >
                 <span className="truncate">{chat.title}</span>
@@ -812,6 +813,102 @@ function editMessage(chatId: string, message: ChatMessage) {
   window.dispatchEvent(new CustomEvent<EditRequest>(EDIT_EVENT, { detail }));
 }
 
+/** How long something took, the way a stopwatch says it: "0.4s", "12s", "1m 05s". */
+function took(ms: number) {
+  if (ms < 10_000) return `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
+}
+
+/** What each of the agent's tools is, in the words of the person who waits. */
+const TOOL_WORDS: Record<string, string> = {
+  find_tasks: "Looked for tasks",
+  list_tasks: "Listed tasks",
+  read_task: "Read a task",
+  waiting_approvals: "Looked at the approvals",
+  create_task: "Created a task",
+  read_file: "Read a file",
+  check_invoice: "Checked an invoice",
+  suggest_note: "Suggested a note",
+  suggest_improvement: "Reported an improvement",
+  propose_team: "Proposed a team",
+  find_ledgers: "Looked in Tally's ledgers",
+  find_vouchers: "Looked in Tally's vouchers",
+  find_stock_items: "Looked in Tally's stock",
+  list_folder: "Looked in a shared folder",
+  fetch_folder_file: "Opened a file from a folder",
+  find_workbooks: "Looked for workbooks",
+};
+
+function stepWords(step: ChatStep) {
+  if (step.kind === "tool") {
+    const words = step.name.replaceAll("_", " ");
+    return TOOL_WORDS[step.name] ?? `Used ${words}`;
+  }
+  return { preparing: "Getting ready", thinking: "Thinking", writing: "Writing" }[step.kind];
+}
+
+/**
+ * How long an agent's answer took: counting while it is written, the total when it ended, and on pointing or
+ * focus each step the server recorded. Answers older than the record show nothing.
+ */
+function AnswerTime({ message }: { message: ChatMessage }) {
+  const writing = message.state === "writing";
+  const began = message.beganAt ?? message.at;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!writing) return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [writing]);
+
+  if (!writing && !message.doneAt) return null;
+  const total = Math.max(0, new Date(message.doneAt ?? now).getTime() - new Date(began).getTime());
+  const steps = message.steps ?? [];
+  // What the steps do not cover: the answer waited to be taken on, and its text was saved.
+  const rest = total - steps.reduce((sum, step) => sum + step.ms, 0);
+  const rows = [
+    ...(rest >= 100 ? [{ words: "Waiting to start", ms: rest }] : []),
+    ...steps.map((step) => ({ words: stepWords(step), ms: step.ms })),
+  ];
+
+  if (writing) {
+    return (
+      <span className="tnum inline-flex items-center gap-1 text-caption text-ink-3" aria-hidden="true">
+        <Timer className="size-3" />
+        {total < 60_000 ? `${Math.floor(total / 1000)}s` : took(total)}
+      </span>
+    );
+  }
+  return (
+    <span className="group/took relative inline-flex">
+      <button
+        type="button"
+        aria-label={`Took ${took(total)}`}
+        className="tnum inline-flex items-center gap-1 rounded text-caption text-ink-3 transition-colors hover:text-ink-2 focus-visible:text-ink-2"
+      >
+        <Timer className="icon-spin size-3" aria-hidden="true" />
+        {took(total)}
+      </button>
+      {rows.length > 0 && (
+        <span
+          role="tooltip"
+          className="pointer-events-none absolute start-0 top-full z-(--z-tooltip) mt-1.5 hidden w-60 animate-fade-in rounded-xl bg-ink px-3 py-2.5 text-caption text-paper shadow-pop group-focus-within/took:block group-hover/took:block"
+        >
+          <span className="mb-1.5 block font-medium">How the {took(total)} went</span>
+          {rows.map((row, i) => (
+            <span key={i} className="flex items-baseline justify-between gap-3 py-0.5">
+              <span className="truncate text-paper/80">{row.words}</span>
+              <span className="tnum shrink-0">{took(row.ms)}</span>
+            </span>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function Message({ chatId, message, agents }: { chatId: string; message: ChatMessage; agents: Agent[] }) {
   const retryAnswer = useStore((s) => s.retryAnswer);
   const [asking, setAsking] = useState(false);
@@ -865,6 +962,7 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
           <time dateTime={message.at} className="text-caption text-ink-3">
             {clock(message.at)}
           </time>
+          <AnswerTime message={message} />
         </p>
         <div className="mt-0.5">
           {state === "failed" ? (
@@ -1022,7 +1120,7 @@ export function ChatPage({ chatId, toDesigner = false }: { chatId?: string; toDe
           <div className="absolute inset-0 z-(--z-overlay) bg-ink/20 lg:hidden" onClick={() => setListOpen(false)} aria-hidden="true" />
           <aside
             aria-label="Chats"
-            className="z-(--z-overlay) w-64 shrink-0 animate-fade-in border-e border-line bg-paper/70 max-lg:absolute max-lg:bg-paper max-lg:inset-y-0 max-lg:start-0 max-lg:shadow-pop"
+            className="z-(--z-overlay) w-64 shrink-0 animate-fade-in border-e border-line max-lg:absolute max-lg:inset-y-0 max-lg:start-0 max-lg:bg-surface max-lg:shadow-pop"
           >
             <ChatSidebar activeId={chat?.id} onNavigate={closeOnMobile} onClose={() => setListOpen(false)} />
           </aside>
@@ -1059,13 +1157,6 @@ export function ChatPage({ chatId, toDesigner = false }: { chatId?: string; toDe
         ) : (
           <div className="quiet-scroll relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-[6vh]">
             <>
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 h-[60%] animate-fade-in"
-                style={{
-                  background: "radial-gradient(60% 70% at 50% 0%, rgb(47 107 237 / 0.09), rgb(161 73 214 / 0.05) 45%, transparent 75%)",
-                }}
-              />
               {chatId && <p className="mb-4 text-caption text-ink-2">That chat no longer exists. Start a new one below.</p>}
               <h1 className="relative mb-3 animate-rise-in text-center text-[2rem] leading-tight font-semibold tracking-tight text-ink">
                 {startWithDesigner ? "Which agents does your company need?" : "What should your agents work on?"}

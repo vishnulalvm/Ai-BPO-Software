@@ -190,7 +190,13 @@ export function Header({ page }: { page: PageId }) {
   const pending = useCan("approvals.decide") ? pendingCount : 0;
 
   return (
-    <header className="relative z-(--z-sticky) flex h-15 shrink-0 items-center gap-3 border-b border-line/70 bg-surface/85 px-4 backdrop-blur-md sm:gap-5 sm:px-6">
+    <header
+      className={cn(
+        "relative z-(--z-sticky) flex h-15 shrink-0 items-center gap-3 border-b px-4 sm:gap-5 sm:px-6",
+        // On the chat the page's light runs up behind the header, so it has no colour of its own there, only a thin line.
+        page === "chat" ? "border-line bg-transparent" : "border-line/70 bg-surface/85 backdrop-blur-md",
+      )}
+    >
       <a href={href("/chat")} className="group flex min-w-0 items-center gap-2.5 rounded-md" aria-label={`${company}, go to chat`}>
         <span className="transition-transform duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)] group-hover:-rotate-6 group-hover:scale-105 group-active:scale-95">
           <Logo />

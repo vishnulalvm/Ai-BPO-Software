@@ -95,7 +95,17 @@ export default function App() {
   const fill = route.page === "chat" || route.page === "board" || building;
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-surface">
+    <div className="relative flex h-dvh flex-col overflow-hidden bg-surface">
+      {route.page === "chat" && (
+        // The chat's soft light starts at the very top, behind the header, which is see-through there.
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[70vh] animate-fade-in"
+          style={{
+            background: "radial-gradient(65% 60% at 55% 0%, rgb(47 107 237 / 0.09), rgb(161 73 214 / 0.05) 45%, transparent 75%)",
+          }}
+        />
+      )}
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:absolute focus:start-3 focus:top-3 focus:z-(--z-tooltip) focus:rounded-md focus:bg-ink focus:px-3 focus:py-2 focus:text-label focus:text-paper"
@@ -109,7 +119,7 @@ export default function App() {
       <main
         id="main"
         tabIndex={-1}
-        className={cn("quiet-scroll min-h-0 flex-1 outline-none", fill ? "overflow-hidden" : "overflow-y-auto")}
+        className={cn("quiet-scroll relative min-h-0 flex-1 outline-none", fill ? "overflow-hidden" : "overflow-y-auto")}
       >
         <WorkspaceGate>
           <Workspace route={route} />

@@ -135,3 +135,36 @@ Other rules that were settled:
 - **Limits.** Nothing limits how many answers a company's people ask for at once, and an API process that stops loses the answers it was writing (they say so). Phase 15 for limits; a queue for answers only if deploys make this hurt.
 - **A window that was closed** gets no notification when an answer arrives (Phase 16).
 - **Smaller things:** a chat's title is its first line and is not rewritten by a model; a failed answer keeps only its last reason; an answer that was stopped and then asked for again loses the text it had.
+
+## 10. The Opsdesk assistant (added 12 December 2026)
+
+Asked for by the owner after the phase was done: to chat without choosing an agent, to get an overview, and to change things from the chat. It is not a phase of its own.
+
+### What the owner decided
+
+- **Nothing changes until the person confirms.** The assistant shows a card with what would change, as it is now and as it would be, and a Confirm button.
+- **It never approves or rejects a request, and never deletes anything.** It reads those and says where they are done.
+- **Managing people and changing approval rules are allowed**, and come in a second step together with settings, schedules and departments.
+- **First: reading everything, and changing agents and their steps, the company profile, apps, tasks and notes.**
+- **It is on every page**: a button in the header opens the same chat at the side.
+
+### What exists
+
+- **A third writer in the chat.** A message with no agent and not for the team designer is for the assistant (`chat_messages.assistant`). Opsdesk answers with the company's default provider, and the answer counts as one action of usage. Anyone who may chat may write to it.
+- **It reads the whole company.** Its instructions carry where the company stands (agents and their state, apps, task totals, waiting requests, the month's use, undecided notes and improvements); tools read tasks, an agent with its steps, the company's settings and members, usage, the activity feed, notes and attached files.
+- **It only proposes.** Every changing tool keeps a row in `chat_changes` (migration `0024_assistant_changes`) and tells the model that nothing was done. At most six proposals an answer.
+- **A person's click does the change**: `POST /chats/{chat}/changes/{change}/confirm`. The server checks the person's role for that kind of change again, refuses when what the proposal changes is no longer as it was (409 `stale-change`), and does it through the service the screen uses, as that person: the activity feed and the audit log name the person. `…/dismiss` says no. Confirming twice does it once.
+- **Twelve kinds of change:** add an agent, change an agent (name, job, department, approval setting, apps, working, paused or off), change an agent's steps (add after a step, change, take out), change the company profile, connect an app (the card's button starts the person's own sign-in; the server connects nothing), disconnect an app, give a task, pause, resume, retry or cancel a task, run a finished task again, write a note, change a note, decide a suggested note.
+- **A role gets only its tools.** An operator's assistant can propose tasks and nothing else; the model is not offered the rest and is told what the person may not do.
+- **Web app:** the composer's picker starts on "Opsdesk assistant"; cards under its answers with Confirm and Dismiss; "Ask Opsdesk" in the header of every page opens the chat at the side.
+- **Tests:** 37 pytest tests (`tests/test_assistant.py`), Vitest tests in `Chat.test.tsx` and `AgentChatDrawer.test.tsx`, and `e2e/assistant.spec.ts` against the stand-in model.
+
+### Not verified
+
+- **No real model has been the assistant.** How well one keeps to "propose, never claim it is done", names the right agent or step, and asks before it proposes is untested. There are no evals for it.
+
+### Left open
+
+- **The second step:** approval rules, managing people, settings, schedules and departments. Today the assistant says these are done under Settings.
+- **What needs the canvas:** decisions, lines between steps and what starts a workflow are changed in the builder; the assistant changes steps in a line.
+- **A proposal is its person's:** nobody else sees or confirms it, and one that is neither confirmed nor dismissed stays as it is.

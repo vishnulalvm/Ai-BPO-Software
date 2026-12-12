@@ -3,7 +3,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/format";
 
-/** Closes a popover on outside click or Escape. */
+/**
+ * Closes a popover on outside click or Escape. An open popover takes the Escape for itself: inside a dialog
+ * or a drawer, the key closes the list first and whatever is around it only when pressed again.
+ */
 export function useDismiss(open: boolean, onClose: () => void) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -12,13 +15,16 @@ export function useDismiss(open: boolean, onClose: () => void) {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      onClose();
     };
     document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
+    // On the way down, before the dialog's own listener hears it.
+    document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
     };
   }, [open, onClose]);
   return ref;

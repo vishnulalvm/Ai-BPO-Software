@@ -37,7 +37,7 @@ test("every screen opens with the company's data", async ({ page }) => {
   await expect(page.getByText(/actions used/)).toBeVisible();
 
   await page.goto("/#/chat");
-  await expect(page.getByRole("heading", { name: "What should your agents work on?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "How can Opsdesk help?" })).toBeVisible();
 });
 
 test("a failed load says what happened and recovers on the next try", async ({ page }) => {

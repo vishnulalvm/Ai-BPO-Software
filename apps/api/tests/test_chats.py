@@ -238,6 +238,8 @@ async def test_each_agent_answers_for_itself(demo: Member, app: FastAPI, setting
         "taskId": None,
         "designer": False,
         "planId": None,
+        "assistant": False,
+        "changes": [],
         "aboutTaskId": None,
         "beganAt": mine["at"],
         "doneAt": None,
@@ -414,7 +416,7 @@ async def test_a_message_sent_twice_with_one_key_is_answered_once(
 @pytest.mark.parametrize(
     "body",
     [
-        {"text": "Pay rent", "agentIds": []},
+        {"text": "   ", "agentIds": []},
         {"text": "   ", "agentIds": ["{agent}"]},  # nothing said and nothing attached
         {"text": "x" * 4001, "agentIds": ["{agent}"]},
         {"text": "Pay rent", "agentIds": ["{agent}"], "mode": "broadcast"},

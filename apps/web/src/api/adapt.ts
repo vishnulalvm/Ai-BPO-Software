@@ -19,6 +19,7 @@ import type {
   Attachment,
   AuditEntry,
   Chat,
+  ChatChange,
   ChatMessage,
   Company,
   Integration,
@@ -313,6 +314,17 @@ export const toChat = (chat: Schemas["ChatOut"]): Chat => ({
   messagesLoaded: false,
 });
 
+export const toChatChange = (change: Schemas["ChatChangeOut"]): ChatChange => ({
+  id: change.id,
+  kind: change.kind,
+  status: change.status,
+  title: change.title,
+  lines: change.lines,
+  targetKind: optional(change.targetKind),
+  targetId: optional(change.targetId),
+  result: optional(change.result),
+});
+
 export const toChatMessages = (messages: Schemas["ChatMessageOut"][]): ChatMessage[] =>
   messages.map((message) => ({
     id: message.id,
@@ -325,6 +337,8 @@ export const toChatMessages = (messages: Schemas["ChatMessageOut"][]): ChatMessa
     taskId: optional(message.taskId),
     designer: message.designer || undefined,
     planId: optional(message.planId),
+    assistant: message.assistant || undefined,
+    changes: message.changes?.length ? message.changes.map(toChatChange) : undefined,
     aboutTaskId: optional(message.aboutTaskId),
     // An API older than these fields sends none of them: the answer then shows no time, and still opens.
     beganAt: message.role === "agent" ? optional(message.beganAt) : undefined,

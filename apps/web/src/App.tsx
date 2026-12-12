@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { WorkspaceGate } from "./api/WorkspaceGate";
-import { AgentChatDrawer } from "./components/AgentChatDrawer";
+import { AgentChatDrawer, AssistantChatDrawer } from "./components/AgentChatDrawer";
 import { EngineNotice } from "./components/EngineNotice";
 import { UsageNotice } from "./components/UsageNotice";
 import { HandoffModal } from "./components/HandoffModal";
@@ -78,6 +78,7 @@ function Workspace({ route }: { route: Route }) {
       <TaskDetailDrawer />
       {/* After the task: opened from one, the chat lies over it. */}
       <AgentChatDrawer />
+      <AssistantChatDrawer />
       <HandoffModal />
     </>
   );

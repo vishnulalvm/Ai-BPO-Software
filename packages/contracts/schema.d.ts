@@ -303,6 +303,48 @@ export interface paths {
         patch: operations["rename_chat_api_v1_chats__chat_id__patch"];
         trace?: never;
     };
+    "/api/v1/chats/{chat_id}/changes/{change_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Change
+         * @description Do a change the Opsdesk assistant proposed in one of your chats, as you. 403 when your role does not
+         *     allow the change, 409 ``stale-change`` when what it is about changed since it was proposed, and whatever
+         *     the change itself is refused with. Confirming a change that is done answers with it and does nothing.
+         */
+        post: operations["confirm_change_api_v1_chats__chat_id__changes__change_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chats/{chat_id}/changes/{change_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Change
+         * @description Say no to a proposed change. It can no longer be confirmed. A change that is done stays done.
+         */
+        post: operations["dismiss_change_api_v1_chats__chat_id__changes__change_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chats/{chat_id}/messages": {
         parameters: {
             query?: never;
@@ -1914,10 +1956,60 @@ export interface components {
          */
         BillingMode: "byok" | "managed";
         /**
+         * ChangeKind
+         * @description What a proposed change would do. Each kind is prepared and applied in ``changes.py``.
+         * @enum {string}
+         */
+        ChangeKind: "agent.create" | "agent.update" | "agent.workflow" | "company.update" | "connection.connect" | "connection.disconnect" | "task.create" | "task.act" | "task.again" | "note.create" | "note.update" | "note.decide";
+        /** ChangeLine */
+        ChangeLine: {
+            /** After */
+            after: string;
+            /** Before */
+            before: string;
+            /** Label */
+            label: string;
+        };
+        /**
+         * ChangeStatus
+         * @enum {string}
+         */
+        ChangeStatus: "proposed" | "done" | "dismissed";
+        /**
          * Channel
          * @enum {string}
          */
         Channel: "app" | "email";
+        /**
+         * ChatChangeOut
+         * @description A change the Opsdesk assistant proposed with an answer. Nothing has changed while it is ``proposed``.
+         */
+        ChatChangeOut: {
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Decidedat */
+            decidedAt: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            kind: components["schemas"]["ChangeKind"];
+            /** Lines */
+            lines: components["schemas"]["ChangeLine"][];
+            /** Result */
+            result: string | null;
+            status: components["schemas"]["ChangeStatus"];
+            /** Targetid */
+            targetId: string | null;
+            /** Targetkind */
+            targetKind: ("agent" | "task" | "integration" | "note" | "company") | null;
+            /** Title */
+            title: string;
+        };
         /** ChatDetail */
         ChatDetail: {
             /**
@@ -1948,6 +2040,8 @@ export interface components {
             agentId: string | null;
             /** Agentids */
             agentIds: string[];
+            /** Assistant */
+            assistant: boolean;
             /**
              * At
              * Format: date-time
@@ -1958,6 +2052,8 @@ export interface components {
              * Format: date-time
              */
             beganAt: string;
+            /** Changes */
+            changes: components["schemas"]["ChatChangeOut"][];
             /** Designer */
             designer: boolean;
             /** Doneat */
@@ -4248,6 +4344,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_change_api_v1_chats__chat_id__changes__change_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                change_id: string;
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChangeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_change_api_v1_chats__chat_id__changes__change_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                change_id: string;
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatChangeOut"];
                 };
             };
             /** @description Validation Error */

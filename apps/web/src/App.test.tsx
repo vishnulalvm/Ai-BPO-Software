@@ -93,7 +93,7 @@ describe("App", () => {
     });
 
     renderWithQueries(<App />);
-    await screen.findByRole("heading", { name: "What should your agents work on?" });
+    await screen.findByRole("heading", { name: "How can Opsdesk help?" });
     const loads = () => calls.filter((call) => call.method === "GET" && call.path === "/approvals").length;
     expect(loads()).toBe(1);
 

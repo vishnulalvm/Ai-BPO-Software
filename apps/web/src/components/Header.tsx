@@ -1,4 +1,4 @@
-import { Bot, Building2, Columns3, LogOut, MessageSquare, Plus, Settings, UserRound, type LucideIcon } from "lucide-react";
+import { Bot, Building2, Columns3, LogOut, MessageSquare, Plus, Settings, Sparkle, UserRound, type LucideIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { cn, initials } from "../lib/format";
 import { ROLE_LABEL } from "../lib/permissions";
@@ -188,6 +188,9 @@ export function Header({ page }: { page: PageId }) {
   const pendingCount = useStore((s) => s.approvals.filter((a) => a.status === "pending").length) * (loaded ? 1 : 0);
   // "Waiting for you" is only true for people who can decide.
   const pending = useCan("approvals.decide") ? pendingCount : 0;
+  // The assistant is asked from any page. On the Chat page it is the page itself.
+  const canChat = useCan("chat.use");
+  const askAssistant = useStore((s) => s.openAssistantChat);
 
   return (
     <header
@@ -216,6 +219,18 @@ export function Header({ page }: { page: PageId }) {
           >
             {pending} waiting for you
           </a>
+        )}
+        {canChat && loaded && page !== "chat" && (
+          <button
+            type="button"
+            onClick={askAssistant}
+            aria-label="Ask Opsdesk"
+            title="Ask the Opsdesk assistant about your company, or have it change something"
+            className="group flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-label text-ink-2 transition-colors hover:border-line-2 hover:text-ink active:scale-[0.97] max-lg:size-9 max-lg:justify-center max-lg:px-0"
+          >
+            <Sparkle className="icon-pop size-4 text-accent" aria-hidden="true" />
+            <span className="max-lg:hidden">Ask Opsdesk</span>
+          </button>
         )}
         <NotificationBell />
         <a

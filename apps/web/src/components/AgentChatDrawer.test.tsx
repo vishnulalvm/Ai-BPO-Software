@@ -10,7 +10,8 @@ import { ASHA, mockApi, signInAs } from "../test/api";
 import { renderWithQueries } from "../test/render";
 import { AGENT, CHAT, TASK, WORKFLOW, answered, replies, said } from "../test/replies";
 import { showTab } from "../test/task";
-import { AgentChatDrawer } from "./AgentChatDrawer";
+import { AgentChatDrawer, AssistantChatDrawer } from "./AgentChatDrawer";
+import { Header } from "./Header";
 import { TaskDetailDrawer } from "./TaskDetailDrawer";
 
 const state = () => useStore.getState();
@@ -61,7 +62,7 @@ describe("the chat beside the work", () => {
     // The page behind is still the list of agents. The message can only go to this agent.
     expect(screen.getByRole("heading", { name: "Agents" })).toBeInTheDocument();
     expect(drawer().getByText(/Ask Accounts agent a question, or describe work for it\./)).toBeInTheDocument();
-    expect(drawer().queryByRole("button", { name: /Choose agents/ })).not.toBeInTheDocument();
+    expect(drawer().queryByRole("button", { name: /Opsdesk assistant/ })).not.toBeInTheDocument();
     await user.type(drawer().getByRole("textbox", { name: `Message to ${AGENT.name}` }), "Is the rent paid?{Enter}");
 
     expect(await drawer().findByRole("status", { name: `${AGENT.name} is replying` })).toBeInTheDocument();
@@ -201,5 +202,60 @@ describe("the chat beside the work", () => {
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(state().agentChatIds).toEqual({});
+  });
+});
+
+describe("the Opsdesk assistant beside the work", () => {
+  const side = () => within(screen.getByRole("dialog", { name: "Chat with the Opsdesk assistant" }));
+
+  it("opens from the header on any page, and goes on in one chat", async () => {
+    const user = userEvent.setup();
+    const toAssistant = { agentIds: [], assistant: true };
+    const calls = mockApi({
+      "POST /chats": {
+        status: 201,
+        body: {
+          chat: { ...CHAT, id: "chat-9", title: "What failed?" },
+          messages: [
+            said("chat-9-q", "What failed?", toAssistant),
+            answered("chat-9-a", "", { agentId: null, assistant: true, state: "writing", replyTo: "chat-9-q" }),
+          ],
+        },
+      },
+    });
+    renderWithQueries(
+      <>
+        <Header page="agents" />
+        <Agents />
+        <AssistantChatDrawer />
+      </>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Ask Opsdesk" }));
+
+    // The page behind stays. A message is for the assistant unless the person chooses agents.
+    expect(screen.getByRole("heading", { name: "Agents" })).toBeInTheDocument();
+    expect(side().getByText(/nothing happens until you confirm/)).toBeInTheDocument();
+    await user.type(side().getByRole("textbox", { name: "Message to the Opsdesk assistant" }), "What failed?{Enter}");
+
+    expect(await side().findByRole("status", { name: "Opsdesk assistant is replying" })).toBeInTheDocument();
+    expect(calls.at(-1)!.body).toEqual({ text: "What failed?", agentIds: [], files: [], mode: "each", designer: false });
+    expect(state().agentChatIds).toEqual({ assistant: "chat-9" });
+
+    // Closed and opened again, the conversation is still there.
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Ask Opsdesk" }));
+    expect(side().getByText("What failed?")).toBeInTheDocument();
+  });
+
+  it("is not offered on the Chat page, nor to someone who may not chat", () => {
+    const { unmount } = renderWithQueries(<Header page="chat" />);
+    expect(screen.queryByRole("button", { name: "Ask Opsdesk" })).not.toBeInTheDocument();
+    unmount();
+
+    enter("viewer");
+    renderWithQueries(<Header page="board" />);
+    expect(screen.queryByRole("button", { name: "Ask Opsdesk" })).not.toBeInTheDocument();
   });
 });

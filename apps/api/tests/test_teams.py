@@ -147,9 +147,8 @@ async def test_only_people_who_may_add_agents_write_to_the_designer(demo: Member
     assert refused["detail"] == "Only admins and owners can ask the team designer for a team."
     assert refused["permission"] == "agents.edit"
     await demo.as_("nina").post("/chats", {"text": "Design a team.", "designer": True}, expect=201)
-    # It is written to on its own, and a message is for someone.
+    # It is written to on its own.
     await demo.post("/chats", {"text": "Hello", "designer": True, "agentIds": [accounts["id"]]}, expect=422)
-    await demo.post("/chats", {"text": "Hello"}, expect=422)
 
 
 async def test_the_designer_reads_a_procedure_that_is_attached(demo: Member, app: FastAPI, settings: Settings) -> None:

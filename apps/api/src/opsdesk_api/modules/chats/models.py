@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column, utcnow
+from opsdesk_api.modules.assistant.models import ChatChange
 from opsdesk_api.modules.files.models import Attachment, File
 
 from .enums import ChatRole, ChatState
@@ -45,6 +46,10 @@ class ChatMessage(IdMixin, TenantMixin, Base):
     # Whether the team designer is in it: a person's message written to the designer, or the designer's
     # answer. The designer is no agent of the company (``agent_id`` is NULL): it proposes agents.
     designer: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
+    # Whether the Opsdesk assistant is in it: a person's message written to no agent, or the assistant's
+    # answer. It is no agent of the company either (``agent_id`` is NULL): it answers about the whole
+    # company, and what it would change it proposes for the person to confirm (``changes``).
+    assistant: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
     # The designer's answers: the team it proposed with this answer.
     plan_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("team_plans.id", ondelete="SET NULL"))
     # User messages: the task the person was looking at and chose to write about. The agents are told which.
@@ -68,6 +73,11 @@ class ChatMessage(IdMixin, TenantMixin, Base):
     # User messages: the files it came with, in the order they were attached.
     files: Mapped[list[File]] = relationship(
         secondary=Attachment.__table__, viewonly=True, lazy="raise", order_by=(Attachment.at, Attachment.id)
+    )
+
+    # The assistant's answers: the changes it proposed with this answer, in the order it proposed them.
+    changes: Mapped[list[ChatChange]] = relationship(
+        viewonly=True, lazy="raise", order_by=(ChatChange.created_at, ChatChange.id)
     )
 
     @property

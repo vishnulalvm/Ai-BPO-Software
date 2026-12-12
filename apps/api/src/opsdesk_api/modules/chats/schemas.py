@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import Field, StringConstraints, model_validator
 
 from opsdesk_api.core.schemas import ApiInput, ApiModel
+from opsdesk_api.modules.assistant.schemas import ChatChangeOut
 from opsdesk_api.modules.files.schemas import FileOut
 
 from .enums import ChatRole, ChatState
@@ -37,6 +38,10 @@ class ChatMessageOut(ApiModel):
     # (GET /team-plans/{id}).
     designer: bool
     plan_id: UUID | None
+    # The Opsdesk assistant: a message written to no agent, or its answer. And the changes it proposed with
+    # that answer, for the person to confirm (POST /chats/{id}/changes/{id}/confirm) or dismiss.
+    assistant: bool
+    changes: list[ChatChangeOut]
     # A person's message: the task they chose to write about.
     about_task_id: UUID | None
     # Agent replies: when the person began to wait for it, when it ended (None while it is written, and for
@@ -60,7 +65,8 @@ class ChatDetail(ChatOut):
 
 class ChatSend(ApiInput):
     text: Annotated[str, StringConstraints(max_length=4000)] = ""
-    # The agents the message is for. Each answers for itself.
+    # The agents the message is for. Each answers for itself. None, and not for the team designer: the
+    # Opsdesk assistant answers, which knows the whole company and proposes changes for you to confirm.
     agent_ids: list[UUID] = Field(default_factory=list, max_length=8)
     # True: the message is for the team designer, which proposes a team of agents from what it is told about
     # the company. It is written to on its own, by people who may add agents.
@@ -82,9 +88,12 @@ class ChatSend(ApiInput):
             raise ValueError("Write to the team designer on its own, without other agents.")
         if self.designer and self.task_id:
             raise ValueError("The team designer is not asked about a task. Write to the task's agent.")
-        if not self.designer and not self.agent_ids:
-            raise ValueError("Choose at least one agent to write to.")
         return self
+
+    @property
+    def assistant(self) -> bool:
+        """Whether the message is for the Opsdesk assistant: it names no agent and is not for the designer."""
+        return not self.designer and not self.agent_ids
 
 
 class ChatSentOut(ApiModel):

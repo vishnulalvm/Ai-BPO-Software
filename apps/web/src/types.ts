@@ -427,6 +427,32 @@ export interface ChatStep {
   ms: number;
 }
 
+/** One line of a proposed change: what it is about, how it is now and how it would be. */
+export interface ChangeLine {
+  label: string;
+  /** Empty when something new is added. */
+  before: string;
+  /** Empty when something is taken away. */
+  after: string;
+}
+
+/**
+ * A change the Opsdesk assistant proposed with an answer. Nothing changes until the person who asked
+ * confirms it; then the server does it as that person.
+ */
+export interface ChatChange {
+  id: ID;
+  kind: string;
+  status: "proposed" | "done" | "dismissed";
+  title: string;
+  lines: ChangeLine[];
+  /** What the change is about, or what it made once it is done. */
+  targetKind?: "agent" | "task" | "integration" | "note" | "company";
+  targetId?: ID;
+  /** Done: what was done, in a sentence. */
+  result?: string;
+}
+
 export interface ChatMessage {
   id: ID;
   at: string;
@@ -442,6 +468,10 @@ export interface ChatMessage {
   designer?: boolean;
   /** The designer's answers: the team it proposed with this answer. */
   planId?: ID;
+  /** The Opsdesk assistant: a message written to no agent, or its answer. It is no agent of the company. */
+  assistant?: boolean;
+  /** The assistant's answers: the changes it proposed with this answer. */
+  changes?: ChatChange[];
   /** User messages: the task the person chose to write about. */
   aboutTaskId?: ID;
   /** Agent replies: where the answer is. While it is `writing`, `text` is what has arrived so far. */

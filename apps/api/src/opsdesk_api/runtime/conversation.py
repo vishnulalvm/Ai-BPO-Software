@@ -34,6 +34,7 @@ from opsdesk_api.modules.files.storage import Storage, storage_from
 from opsdesk_api.modules.identity.context import CompanyContext
 
 from .agent import Brief, read_brief
+from .assistant import ASSIST_ROUNDS, ASSIST_TOKENS, ASSISTANT, assistant_prompt, assistant_tools
 from .chat import (
     BadRequestError,
     BusyError,
@@ -46,11 +47,12 @@ from .chat import (
     tool_turns,
 )
 from .connectors import Hands, reach_words, tools_for
-from .conversation_tools import Made, conversation_tools
+from .conversation_tools import Made, conversation_tools, waiting_tool
 from .designer import DESIGN_TOKENS, DESIGNER, designer_prompt, designer_tools, read_scene
 from .files import file_tools
 from .guard import MATERIAL, TASK, fenced
 from .improving import IMPROVING, improvement_tools
+from .insight import INSIGHT, read_overview
 from .invoices import CHECKS
 from .knowledge import NOTES_RULE, SUGGESTING, knowledge_tools, notes_block
 from .registry import Tier
@@ -90,14 +92,16 @@ class Line:
     proposed: bool = False
     # A person's message: the task they chose to write about, as its reference and its title.
     about: tuple[str, str] | None = None
+    # The Opsdesk assistant's answer: the changes it proposed with it, each with what became of it.
+    changes: Sequence[str] = ()
 
 
 @dataclass(frozen=True)
 class Asked:
     # The person who wrote, acting in their company. A task the agent creates is created as them.
     context: CompanyContext
-    # Loaded with its connections (``agent.tools``). None: the team designer answers (``runtime/designer.py``),
-    # which is no agent of the company.
+    # Loaded with its connections (``agent.tools``). None: the team designer answers (``runtime/designer.py``)
+    # or the Opsdesk assistant (``assistant``, ``runtime/assistant.py``). Neither is an agent of the company.
     agent: Agent | None
     # What was said before, oldest first.
     history: Sequence[Line]
@@ -107,6 +111,10 @@ class Asked:
     then: Sequence[Agent] = ()
     # The chat. Its files are the ones the agent can open.
     chat_id: UUID | None = None
+    # The message named no agent: the Opsdesk assistant answers.
+    assistant: bool = False
+    # The answer that is being written. What the assistant proposes is kept with it.
+    answer_id: UUID | None = None
 
 
 class Pad:
@@ -295,6 +303,12 @@ def turns_for(asked: Asked) -> list[Turn]:
                 say(f"Note from Opsdesk: with your answer above you created task {line.task_ref}.")
             if line.proposed:
                 say("Note from Opsdesk: with your answer above you proposed a team. The person can open it.")
+            if line.changes:
+                # The titles are the assistant's own words about the company's things: content.
+                say(
+                    "Note from Opsdesk: with your answer above you proposed these changes. This is where each "
+                    "stands now:\n" + fenced(MATERIAL, "\n".join(f"- {change}" for change in line.changes))
+                )
             if line.stopped:
                 say("Note from Opsdesk: the person stopped your answer above before it was finished.")
     return turns
@@ -325,7 +339,7 @@ class Conversation:
         """
         agent, company_id = asked.agent, asked.context.company_id
         if agent is None:
-            return await self._design(asked, pad)
+            return await (self._assist(asked, pad) if asked.assistant else self._design(asked, pad))
         access = await self._access(company_id, agent.provider)
         brief = await read_brief(self.db, company_id, agent, self.hands, about=asked.message.text)
         toolbox = Toolbox(
@@ -373,18 +387,54 @@ class Conversation:
         )
         await self._write(access, request, toolbox, Trace(company_id, None, None, None, DESIGNER, "chat"), pad)
 
+    async def _assist(self, asked: Asked, pad: Pad) -> None:
+        """The Opsdesk assistant's answer: it says where the company stands, or proposes what the person
+        asked to have changed (``runtime/assistant.py``)."""
+        company_id = asked.context.company_id
+        overview = await read_overview(self.db, company_id)
+        access = await self._access(company_id, overview.provider)
+        toolbox = Toolbox(
+            [
+                *LOOKUPS,
+                *INSIGHT,
+                waiting_tool(asked.context, overview.currency),
+                *file_tools(self.storage),
+                *assistant_tools(asked.context, pad.made, asked.answer_id),
+            ],
+            Reach(self.db, company_id, chat_id=asked.chat_id),
+            # It reads and it proposes. Nothing it can call changes anything, in Opsdesk or outside.
+            may_change_things=False,
+        )
+        request = ChatRequest(
+            system=assistant_prompt(asked, overview),
+            turns=turns_for(asked),
+            tools=toolbox.specs,
+            max_tokens=ASSIST_TOKENS,
+        )
+        trace = Trace(company_id, None, None, None, ASSISTANT, "chat")
+        await self._write(access, request, toolbox, trace, pad, rounds=ASSIST_ROUNDS)
+
     async def _access(self, company_id: UUID, provider: ModelProvider) -> Access:
         access = await self.router.access(company_id, provider)
         if isinstance(access, NoAccess):
             raise NoAnswerError(f"{access.reason[:1].upper()}{access.reason[1:]}.")
         return access
 
-    async def _write(self, access: Access, request: ChatRequest, toolbox: Toolbox, trace: Trace, pad: Pad) -> None:
+    async def _write(
+        self,
+        access: Access,
+        request: ChatRequest,
+        toolbox: Toolbox,
+        trace: Trace,
+        pad: Pad,
+        *,
+        rounds: int = MAX_ROUNDS,
+    ) -> None:
         """Have the model write the answer onto the pad, and count what it used."""
         pad.step("preparing", pad.born)
         try:
             async with asyncio.timeout(REPLY_BUDGET):
-                await self._converse(access, request, toolbox, trace, pad)
+                await self._converse(access, request, toolbox, trace, pad, rounds)
         except TimeoutError:
             raise NoAnswerError("The answer took longer than 3 minutes. Try again.") from None
         except ModelError as error:
@@ -398,15 +448,19 @@ class Conversation:
                 pad.piece(f"I created task {pad.made.task.ref} for this.")
             elif pad.made.plan is not None:
                 pad.piece("I have proposed a team. Open it below to read it, change it and create the agents.")
+            elif pad.made.changes:
+                pad.piece("Here is what I propose. Nothing changes until you confirm it below.")
             else:
                 raise NoAnswerError(f"{PROVIDER_NAME[access.provider]} gave an empty answer. Try again.")
             pad.next_call()
 
-    async def _converse(self, access: Access, request: ChatRequest, toolbox: Toolbox, trace: Trace, pad: Pad) -> None:
-        """Call the model until it has answered: run the tools it asks for and call again. The conversation
-        only grows: models sign their thinking for the turns before it."""
+    async def _converse(
+        self, access: Access, request: ChatRequest, toolbox: Toolbox, trace: Trace, pad: Pad, rounds: int = MAX_ROUNDS
+    ) -> None:
+        """Call the model until it has answered: run the tools it asks for and call again, ``rounds`` times
+        at most. The conversation only grows: models sign their thinking for the turns before it."""
         turns = list(request.turns)
-        for round_ in range(1, MAX_ROUNDS + 1):
+        for round_ in range(1, rounds + 1):
             asked = dataclasses.replace(request, turns=tuple(turns))
             began = time.monotonic()
             try:
@@ -414,7 +468,7 @@ class Conversation:
             finally:
                 pad.step("writing" if pad.speaking else "thinking", began)
             pad.next_call()
-            if not reply.calls or round_ == MAX_ROUNDS:
+            if not reply.calls or round_ == rounds:
                 return
             turns.append(reply.turn())
             results = []
@@ -424,7 +478,7 @@ class Conversation:
                     results.append(await toolbox.call(call))
                 finally:
                     pad.step("tool", began, call.name)
-            turns += tool_turns(results, LAST_ROUND if round_ == MAX_ROUNDS - 1 else "")
+            turns += tool_turns(results, LAST_ROUND if round_ == rounds - 1 else "")
 
     @staticmethod
     def _why(access: Access, error: ModelError) -> str:

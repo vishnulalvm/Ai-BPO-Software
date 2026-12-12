@@ -162,10 +162,16 @@ const NUMBERS =
  *
  * The team designer (its instructions begin with "You are the team designer") proposes a team of two agents
  * when the message has "propose" in it, named after the number in the message, and asks a question otherwise.
+ *
+ * The Opsdesk assistant (its instructions begin with "You are the Opsdesk assistant") proposes to change the
+ * company's location for "Move the company to <place>", says the first lines of what it was told about the
+ * company for a message with "overview" in it, and says who it is otherwise. It only proposes: the person
+ * confirms the change on the card under its answer.
  */
 function chatAnswer(body) {
   const opened = given(body);
   if (systemOf(body).startsWith("You are the team designer")) return designerAnswer(body, opened);
+  if (systemOf(body).startsWith("You are the Opsdesk assistant")) return assistantAnswer(body, opened);
   if (opened.asked) {
     // Its tools have run.
     const ref = /Created task (\S+)/.exec(opened.told)?.[1];
@@ -206,6 +212,24 @@ function chatAnswer(body) {
   }
   if (/slowly/i.test(asked)) return { text: NUMBERS, gap: 150 };
   return { text: `This is the **stand-in model** of the tests. You wrote: “${asked}”` };
+}
+
+function assistantAnswer(body, opened) {
+  if (opened.asked) {
+    return opened.told.includes("Proposed, not done")
+      ? { text: "I propose that change. Nothing happens until you confirm it below." }
+      : { text: `The stand-in model's proposal was not kept: ${opened.told.replace(/<\/?material>/g, "").trim()}` };
+  }
+  const last = String(body.messages.at(-1).content);
+  const asked = [...last.matchAll(/<task>\n([\s\S]*?)\n<\/task>/g)].at(-1)?.[1] ?? "";
+  const place = /^move the company to (.+?)\.?$/i.exec(asked)?.[1];
+  if (place) return { tool: { name: "change_company", input: { name: null, industry: null, location: place, timezone: null } } };
+  if (/overview/i.test(asked)) {
+    const told = /The company as it stands now\n<material>\n([\s\S]*?)\n<\/material>/.exec(systemOf(body))?.[1] ?? "";
+    const lines = told.split("\n").filter((line) => /^(Company|Tasks in all|Approval requests that wait)/.test(line));
+    return { text: `The stand-in model was told this about the company:\n\n${lines.map((line) => `- ${line}`).join("\n")}` };
+  }
+  return { text: `This is the **stand-in model** of the tests, as the Opsdesk assistant. You wrote: “${asked}”` };
 }
 
 function designerAnswer(body, opened) {

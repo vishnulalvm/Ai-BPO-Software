@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toWorkspace } from "../api/adapt";
 import type { Schemas } from "../lib/api";
 import { useStore } from "../store/useStore";
@@ -245,6 +245,191 @@ describe("the team designer", () => {
   });
 });
 
+describe("the Opsdesk assistant", () => {
+  type Change = Schemas["ChatChangeOut"];
+  const change = (more: Partial<Change> = {}): Change => ({
+    id: "change-1",
+    kind: "company.update",
+    status: "proposed",
+    title: "Change the company profile",
+    lines: [{ label: "Location", before: "Pune, Maharashtra", after: "Kochi, Kerala" }],
+    targetKind: "company",
+    targetId: null,
+    result: null,
+    createdAt: "2026-01-01T10:00:00.000Z",
+    decidedAt: null,
+    ...more,
+  });
+  /** A chat in which the assistant proposed these changes. */
+  const proposed = async (changes: Change[], routes: Parameters<typeof mockApi>[0] = {}) => {
+    const messages = [
+      said("m1", "Move us to Kochi.", { agentIds: [], assistant: true }),
+      answered("m2", "I propose to change the location.", { agentId: null, assistant: true, replyTo: "m1", changes }),
+    ];
+    const calls = mockApi({ "GET /chats/chat-1": { body: { ...CHAT, messages } }, ...routes });
+    renderWithQueries(<ChatPage chatId="chat-1" />);
+    await screen.findByText("I propose to change the location.");
+    return calls;
+  };
+  const card = (title = "Change the company profile") => within(screen.getByRole("article", { name: title }));
+
+  it("is who a message is for when no agent is chosen", async () => {
+    const user = userEvent.setup();
+    const sent: Schemas["ChatSentOut"] = {
+      chat: { ...CHAT, id: "chat-2", title: "What is waiting?" },
+      messages: [
+        said("m10", "What is waiting?", { agentIds: [], assistant: true }),
+        answered("m11", "", { agentId: null, assistant: true, state: "writing", replyTo: "m10" }),
+      ],
+    };
+    const calls = mockApi({ "POST /chats": { status: 201, body: sent } });
+    renderWithQueries(<ChatPage />);
+
+    expect(screen.getByRole("heading", { name: "How can Opsdesk help?" })).toBeInTheDocument();
+    expect(picker()).toHaveTextContent("Opsdesk assistant");
+    expect(screen.getByRole("button", { name: "Give me an overview of how the company is doing." })).toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: "Message to the Opsdesk assistant" }), "What is waiting?{Enter}");
+
+    await waitFor(() =>
+      expect(calls.find((call) => call.method === "POST")?.body).toEqual({
+        text: "What is waiting?",
+        agentIds: [],
+        files: [],
+        mode: "each",
+        designer: false,
+      }),
+    );
+  });
+
+  it("is let go when an agent is chosen, and chosen again from the list", async () => {
+    const user = userEvent.setup();
+    mockApi({});
+    renderWithQueries(<ChatPage />);
+    await user.click(picker());
+    const assistant = () => screen.getByRole("button", { name: /Knows the whole company/ });
+    expect(assistant()).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(within(agentOption(AGENT.name)).getByRole("button"));
+    expect(assistant()).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("textbox", { name: "Message to your agents" })).toBeInTheDocument();
+
+    await user.click(assistant());
+    expect(agentOption(AGENT.name)).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByRole("textbox", { name: "Message to the Opsdesk assistant" })).toBeInTheDocument();
+    expect(
+      screen.getByText("The Opsdesk assistant answers for the whole company. Nothing changes until you confirm it."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows what it proposes, and the change is done when the person confirms", async () => {
+    const user = userEvent.setup();
+    const done = change({ status: "done", result: "Changed the company profile.", decidedAt: "2026-01-01T10:01:00.000Z" });
+    const calls = await proposed([change()], { "POST /chats/chat-1/changes/change-1/confirm": { body: done } });
+
+    // Its answer is under its own name, and a follow-up goes to it again.
+    expect(screen.getAllByText("Opsdesk assistant").length).toBeGreaterThan(1);
+    expect(screen.queryByText("Removed agent")).not.toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: "Message to the Opsdesk assistant" })).toBeInTheDocument();
+    // The card says what is so now and what it would become. Nothing was asked of the server yet.
+    expect(card().getByText("Location")).toBeInTheDocument();
+    expect(card().getByText("Pune, Maharashtra").closest("del")).not.toBeNull();
+    expect(card().getByText("Kochi, Kerala").closest("ins")).not.toBeNull();
+    expect(card().getByText("Nothing changes until you confirm.")).toBeInTheDocument();
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+
+    await user.click(card().getByRole("button", { name: "Confirm" }));
+
+    expect(await card().findByText("Changed the company profile.")).toBeInTheDocument();
+    expect(card().queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+    expect(card().queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+    expect(card().getByRole("link", { name: "Open the company profile" })).toHaveAttribute("href", "#/settings?section=company");
+    expect(answer().changes?.[0]).toMatchObject({ status: "done", result: "Changed the company profile." });
+  });
+
+  it("says why a change was not done, and leaves the chat as it is", async () => {
+    const user = userEvent.setup();
+    const reason = "The company profile changed after this was proposed. Ask the assistant again.";
+    await proposed([change()], { "POST /chats/chat-1/changes/change-1/confirm": problem(409, "stale-change", reason) });
+    const reloads = state().reloads;
+
+    await user.click(card().getByRole("button", { name: "Confirm" }));
+
+    expect(await card().findByRole("alert")).toHaveTextContent(`Not done. ${reason}`);
+    // It can be dismissed or tried again, and the chat was not read anew: its messages are still there.
+    expect(card().getByRole("button", { name: "Confirm" })).toBeEnabled();
+    expect(state().reloads).toBe(reloads);
+    expect(state().toasts).toEqual([]);
+    expect(screen.getByText("I propose to change the location.")).toBeInTheDocument();
+  });
+
+  it("drops a change the person dismisses", async () => {
+    const user = userEvent.setup();
+    const gone = change({ status: "dismissed", decidedAt: "2026-01-01T10:01:00.000Z" });
+    await proposed([change()], { "POST /chats/chat-1/changes/change-1/dismiss": { body: gone } });
+
+    await user.click(card().getByRole("button", { name: "Dismiss" }));
+
+    expect(await card().findByText("Dismissed. Nothing was changed.")).toBeInTheDocument();
+    expect(card().queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+  });
+
+  it("links a task it created, and shows no cards while the answer is written", async () => {
+    const user = userEvent.setup();
+    const made = change({
+      kind: "task.create",
+      title: "Give Accounts agent a task",
+      status: "done",
+      result: "Created task ACC-7843. It is in its agent's queue and starts by itself.",
+      targetKind: "task",
+      targetId: TASK.id,
+    });
+    await proposed([made]);
+
+    await user.click(card("Give Accounts agent a task").getByRole("button", { name: "Open the task" }));
+    expect(state().drawerTaskId).toBe(TASK.id);
+
+    act(() =>
+      useStore.setState((s) => ({ chats: s.chats.map((c) => ({ ...c, messages: c.messages.map((m) => ({ ...m, state: "writing" })) })) })),
+    );
+    expect(screen.queryByRole("list", { name: "Proposed changes" })).not.toBeInTheDocument();
+  });
+
+  it("starts the person's own sign-in for an app, and says when it is connected", async () => {
+    const user = userEvent.setup();
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, hash: window.location.hash, assign });
+    const connect = change({
+      kind: "connection.connect",
+      title: "Connect Gmail",
+      lines: [{ label: "Gmail", before: "Not connected", after: "Connected, once you have signed in there and allowed Opsdesk" }],
+      targetKind: "integration",
+      targetId: "int-gmail",
+    });
+    const calls = await proposed([connect], {
+      "POST /integrations/int-gmail/connect": { body: { url: "https://accounts.google.test/consent?state=sealed" } },
+    });
+
+    // No Confirm: nothing on the server connects for a person.
+    expect(card("Connect Gmail").queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+    await user.click(card("Connect Gmail").getByRole("button", { name: "Connect Gmail" }));
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://accounts.google.test/consent?state=sealed"));
+    expect(calls.some((call) => call.path.includes("/changes/"))).toBe(false);
+
+    // Back from the provider, the app is connected and the card says so.
+    act(() =>
+      useStore.setState((s) => ({
+        integrations: s.integrations.map((one) =>
+          one.id === "int-gmail" ? { ...one, status: "connected", account: "accounts@northstar.example" } : one,
+        ),
+      })),
+    );
+    expect(card("Connect Gmail").getByRole("status")).toHaveTextContent("Connected as accounts@northstar.example.");
+    expect(card("Connect Gmail").queryByRole("button", { name: "Connect Gmail" })).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+});
+
 describe("a new chat", () => {
   it("shows the send button once there is something to send, and keeps the welcome", async () => {
     const user = userEvent.setup();
@@ -257,7 +442,7 @@ describe("a new chat", () => {
     await user.click(within(agentOption(AGENT.name)).getByRole("button"));
     // The agent is named once, in the picker.
     expect(picker()).toHaveTextContent(AGENT.name);
-    expect(screen.getByRole("heading", { name: "What should your agents work on?" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "How can Opsdesk help?" })).toBeInTheDocument();
     // Nothing to send yet, so there is no send button.
     expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
 
@@ -265,7 +450,7 @@ describe("a new chat", () => {
 
     expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
     // The welcome and the suggestions stay while the person writes.
-    expect(screen.getByRole("heading", { name: "What should your agents work on?" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "How can Opsdesk help?" })).toBeInTheDocument();
     expect(screen.getByRole("list", { name: "Suggestions" })).toBeInTheDocument();
 
     // Emptied again, there is nothing to send.

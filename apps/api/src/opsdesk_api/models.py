@@ -10,6 +10,7 @@ from .modules.activity.models import ActivityEvent
 from .modules.agents.models import Agent, AgentTool
 from .modules.ai.models import ModelCall, ProviderKey
 from .modules.approvals.models import Approval, ApprovalDecision, ApprovalRule, Counterparty
+from .modules.assistant.models import ChatChange
 from .modules.audit.models import AuditEntry
 from .modules.chats.models import Chat, ChatMessage
 from .modules.companies.models import Company, CompanySettings, Department
@@ -50,6 +51,7 @@ __all__ = [
     "AuditEntry",
     "Base",
     "Chat",
+    "ChatChange",
     "ChatMessage",
     "Company",
     "CompanySettings",

@@ -19,6 +19,8 @@ from opsdesk_api.core.db import utcnow
 from opsdesk_api.core.errors import ConflictError, ForbiddenError, InvalidError, NotFoundError, TooManyError
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.agents.repository import AgentRepository
+from opsdesk_api.modules.assistant.enums import ChangeStatus
+from opsdesk_api.modules.assistant.models import ChatChange
 from opsdesk_api.modules.files.service import attach, claim_files
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.permissions import Permission
@@ -101,6 +103,7 @@ class ChatService:
         files: Sequence[UUID] = (),
         relay: bool = False,
         designer: bool = False,
+        assistant: bool = False,
         about_task: UUID | None = None,
     ) -> ChatSent:
         """Add the message to the chat (a new one when ``chat_id`` is None), with an empty answer for every
@@ -111,6 +114,10 @@ class ChatService:
 
         ``designer``: the message is for the team designer, which answers alone. What it proposes becomes
         agents, so only people who may add agents write to it.
+
+        ``assistant``: the message names no agent, so the Opsdesk assistant answers, alone. Everyone who may
+        chat may write to it: what it reads every member may read, and what it proposes is done only when
+        the person confirms it and their role allows it.
 
         ``about_task``: the task the person chose to write about. Everyone in a company may read its tasks.
         """
@@ -126,7 +133,7 @@ class ChatService:
                 raise InvalidError("Every agent you message must exist and be switched on.", field="agentIds")
             agents.append(enabled[agent_id])
         relay = relay and len(agents) > 1
-        await self._room_for(1 if relay or designer else len(agents))
+        await self._room_for(1 if relay or designer or assistant else len(agents))
         if about_task is not None and await TaskRepository(self.session).get(company_id, about_task) is None:
             raise InvalidError("That task no longer exists. Send your message without it.", field="taskId")
         attached = await claim_files(self.session, company_id, user_id, files)
@@ -147,15 +154,17 @@ class ChatService:
             agent_ids=[agent.id for agent in agents],
             relay=relay,
             designer=designer,
+            assistant=assistant,
             about_task_id=about_task,
         )
         self.session.add(asked)
         await self.session.flush()
         attach(self.session, attached, message_id=asked.id)
         set_committed_value(asked, "files", attached)
+        set_committed_value(asked, "changes", [])
         sent = ChatSent(chat, [asked])
-        # The designer is no agent: its answer names none.
-        writers: Sequence[Agent | None] = [None] if designer else agents[:1] if relay else agents
+        # The designer and the assistant are no agents: their answer names none.
+        writers: Sequence[Agent | None] = [None] if designer or assistant else agents[:1] if relay else agents
         for place, agent in enumerate(writers, start=1):
             answer = ChatMessage(
                 company_id=company_id,
@@ -165,13 +174,15 @@ class ChatService:
                 role=ChatRole.AGENT,
                 text="",
                 agent_id=agent.id if agent else None,
-                designer=agent is None,
+                designer=designer and agent is None,
+                assistant=assistant and agent is None,
                 reply_to=asked.id,
                 state=ChatState.WRITING,
                 writing_since=now,
             )
             self.session.add(answer)
             set_committed_value(answer, "files", [])
+            set_committed_value(answer, "changes", [])
             sent.messages.append(answer)
 
         chat.updated_at = now
@@ -188,7 +199,8 @@ class ChatService:
                 ChatMessage.id == message_id,
                 ChatMessage.role == ChatRole.AGENT,
             )
-            .options(selectinload(ChatMessage.files))
+            .options(selectinload(ChatMessage.files), selectinload(ChatMessage.changes))
+            .execution_options(populate_existing=True)
         )
         if message is None:
             raise NotFoundError("This answer does not exist.")
@@ -217,9 +229,17 @@ class ChatService:
             # Written again, the answer could create the same task a second time.
             raise ConflictError("This answer already created a task. Send a new message to ask for more.")
         agent = await AgentRepository(self.session).get(chat.company_id, message.agent_id) if message.agent_id else None
-        if not message.designer and (agent is None or not agent.enabled):
+        if not (message.designer or message.assistant) and (agent is None or not agent.enabled):
             raise InvalidError("This agent no longer exists or is switched off. Send your message to another agent.")
         await self._room_for(1)
+        # Written again, the assistant proposes anew: what it proposed before and nobody answered goes.
+        await self.session.execute(
+            sa.delete(ChatChange).where(
+                ChatChange.company_id == chat.company_id,
+                ChatChange.message_id == message.id,
+                ChatChange.status == ChangeStatus.PROPOSED,
+            )
+        )
         now = utcnow()
         message.state, message.text = ChatState.WRITING, ""
         message.writing_since, message.claimed = now, False
@@ -227,7 +247,7 @@ class ChatService:
         chat.updated_at = now
         self._tell(chat)
         await self.session.flush()
-        return message
+        return await self._answer(chat, message.id)
 
     async def rename(self, chat_id: UUID, title: str) -> Chat:
         chat = await self._locked(chat_id)

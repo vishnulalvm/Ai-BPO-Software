@@ -32,6 +32,8 @@ from opsdesk_api.core.config import Settings
 from opsdesk_api.core.db import Database, utcnow
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.agents.repository import AgentRepository
+from opsdesk_api.modules.assistant.enums import ChangeStatus
+from opsdesk_api.modules.assistant.models import ChatChange
 from opsdesk_api.modules.files.storage import Storage
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.models import User
@@ -60,6 +62,16 @@ AGENT_GONE = "This agent no longer exists or is switched off."
 NO_LONGER_A_MEMBER = "You are no longer a member of this company."
 # What an agent is told another answer in the chat came from, when the designer wrote it.
 DESIGNER_NAME = "the team designer"
+ASSISTANT_NAME = "the Opsdesk assistant"
+
+
+def standing(change: ChatChange) -> str:
+    """A change the assistant proposed earlier in the chat, and what became of it, as the assistant is told."""
+    if change.status is ChangeStatus.DONE:
+        return f"“{change.title}”: the person confirmed it and it was done. {change.result or ''}".strip()
+    if change.status is ChangeStatus.DISMISSED:
+        return f"“{change.title}”: the person dismissed it. Nothing was changed."
+    return f"“{change.title}”: the person has not confirmed it yet. Nothing was changed."
 
 
 @dataclass(frozen=True)
@@ -288,11 +300,24 @@ class Replies:
         """What the agent needs to write this answer, or the reason it cannot be written."""
         company_id = answer.company_id
         agents = {agent.id: agent for agent in await AgentRepository(session).list(company_id)}
-        # None: the team designer writes this answer.
+        # None: the team designer or the Opsdesk assistant writes this answer.
         agent = await AgentRepository(session).get(company_id, answer.agent_id) if answer.agent_id else None
-        if not answer.designer and (agent is None or not agent.enabled):
+        if not (answer.designer or answer.assistant) and (agent is None or not agent.enabled):
             return AGENT_GONE
         me = agent.id if agent else None
+
+        def to_me(message: ChatMessage) -> bool:
+            """Whether a person's message was written to whoever writes this answer."""
+            if answer.designer:
+                return message.designer
+            return message.assistant if answer.assistant else me in message.agent_ids
+
+        def by_me(message: ChatMessage) -> bool:
+            """Whether an answer is one of whoever writes this answer."""
+            if answer.designer:
+                return message.designer
+            return message.assistant if answer.assistant else message.agent_id == me and me is not None
+
         user = await session.get(User, user_id)
         membership = await UserRepository(session).get_membership(user_id, company_id)
         if user is None or membership is None:
@@ -302,7 +327,7 @@ class Replies:
             await session.scalars(
                 sa.select(ChatMessage)
                 .where(ChatMessage.company_id == company_id, ChatMessage.chat_id == answer.chat_id)
-                .options(selectinload(ChatMessage.files))
+                .options(selectinload(ChatMessage.files), selectinload(ChatMessage.changes))
                 .order_by(ChatMessage.at, ChatMessage.id)
             )
         ).all()
@@ -329,10 +354,11 @@ class Replies:
                 line = Line(
                     "person",
                     message.text,
-                    for_me=message.designer if me is None else me in message.agent_ids,
+                    for_me=to_me(message),
                     others=[
                         *(name(other) for other in message.agent_ids if other != me),
-                        *([DESIGNER_NAME] if message.designer and me is not None else []),
+                        *([DESIGNER_NAME] if message.designer and not answer.designer else []),
+                        *([ASSISTANT_NAME] if message.assistant and not answer.assistant else []),
                     ],
                     files=listed(message.files),
                     about=about(message),
@@ -343,8 +369,16 @@ class Replies:
                 history.append(line)
             elif message.state in (ChatState.DONE, ChatState.STOPPED) and message.text.strip():
                 # Not the answers that failed (their text is the reason), nor those still being written.
-                mine = message.designer if me is None else message.agent_id == me
-                theirs = DESIGNER_NAME if message.designer else name(message.agent_id) if message.agent_id else ""
+                mine = by_me(message)
+                theirs = (
+                    DESIGNER_NAME
+                    if message.designer
+                    else ASSISTANT_NAME
+                    if message.assistant
+                    else name(message.agent_id)
+                    if message.agent_id
+                    else ""
+                )
                 history.append(
                     Line(
                         "me" if mine else "other",
@@ -353,6 +387,7 @@ class Replies:
                         task_ref=refs.get(message.task_id) if message.task_id else None,
                         stopped=message.state is ChatState.STOPPED,
                         proposed=mine and message.plan_id is not None,
+                        changes=[standing(change) for change in message.changes] if mine else [],
                     )
                 )
         if question is None or asking is None:
@@ -362,4 +397,13 @@ class Replies:
             after = asking.agent_ids[asking.agent_ids.index(me) + 1 :]
             then = [agents[other] for other in after if other in agents and agents[other].enabled]
         context = CompanyContext(user=user, company_id=company_id, role=membership.role)
-        return Asked(context=context, agent=agent, history=history, message=question, then=then, chat_id=answer.chat_id)
+        return Asked(
+            context=context,
+            agent=agent,
+            history=history,
+            message=question,
+            then=then,
+            chat_id=answer.chat_id,
+            assistant=answer.assistant,
+            answer_id=answer.id,
+        )

@@ -3,6 +3,7 @@ import {
   toAgent,
   toApproval,
   toChat,
+  toChatChange,
   toChatMessages,
   toIntegration,
   toNotification,
@@ -127,6 +128,9 @@ interface Actions {
   /** Opens the chat beside the work with one agent. */
   openAgentChat: (agentId: string) => void;
   closeAgentChat: () => void;
+  /** Opens the chat beside the work with the Opsdesk assistant, from any page. */
+  openAssistantChat: () => void;
+  closeAssistantChat: () => void;
   /** Remembers the chat an agent's drawer, or a task's Chat tab, is in. Null: its next message starts a new chat. */
   setAgentChat: (slot: string, chatId: string | null) => void;
   toast: (message: string, tone?: EventTone) => void;
@@ -174,6 +178,12 @@ interface Actions {
   stopAnswer: (chatId: string, messageId: string) => Promise<void>;
   /** Asks again for an answer that failed or was stopped. It is written anew in the same place. */
   retryAnswer: (chatId: string, messageId: string) => Promise<void>;
+  /**
+   * Confirms a change the assistant proposed with an answer, or dismisses it. The server does a confirmed
+   * change as the person; what it changed arrives like any change made elsewhere. A refusal is given back
+   * as its sentence, for the card to show: nothing is toasted.
+   */
+  decideChange: (chatId: string, messageId: string, changeId: string, decision: "confirm" | "dismiss") => Promise<Saved>;
 
   addSchedule: (input: {
     title: string;
@@ -294,6 +304,8 @@ type State = Workspace & {
   drawerTaskId: string | null;
   /** The chat beside the work: the agent it is with. Null: closed. */
   agentChat: { agentId: string } | null;
+  /** Whether the chat beside the work with the Opsdesk assistant is open. Its chat is `agentChatIds.assistant`. */
+  assistantChat: boolean;
   /**
    * The chat each agent's drawer goes on in, for as long as this page is open. A task's Chat tab has one of
    * its own, under the agent's and the task's ids together.
@@ -580,13 +592,16 @@ export const useStore = create<State>()((set, get) => {
     live: "off",
     drawerTaskId: null,
     agentChat: null,
+    assistantChat: false,
     agentChatIds: {},
     handoffTaskId: null,
     toasts: [],
 
     openTask: (taskId) => set({ drawerTaskId: taskId }),
-    openAgentChat: (agentId) => set({ agentChat: { agentId } }),
+    openAgentChat: (agentId) => set({ agentChat: { agentId }, assistantChat: false }),
     closeAgentChat: () => set({ agentChat: null }),
+    openAssistantChat: () => set({ assistantChat: true, agentChat: null }),
+    closeAssistantChat: () => set({ assistantChat: false }),
     setAgentChat: (slot, chatId) =>
       set((s) => {
         const { [slot]: _before, ...others } = s.agentChatIds;
@@ -708,6 +723,8 @@ export const useStore = create<State>()((set, get) => {
           state: "done",
           agentIds,
           designer: designer || undefined,
+          // Written to nobody in particular, it is for the Opsdesk assistant.
+          assistant: (!designer && agentIds.length === 0) || undefined,
           aboutTaskId: taskId,
           attachments: files.length ? files : undefined,
           pending: true,
@@ -794,6 +811,21 @@ export const useStore = create<State>()((set, get) => {
         if (stored) patchMessage(chatId, messageId, stored);
       } catch (error) {
         failed(error);
+      }
+    },
+
+    decideChange: async (chatId, messageId, changeId, decision) => {
+      try {
+        const send = decision === "confirm" ? api.confirmChatChange : api.dismissChatChange;
+        const stored = toChatChange(await inOrder(`chat:${chatId}`, () => send(chatId, changeId)));
+        const shown = get()
+          .chats.find((c) => c.id === chatId)
+          ?.messages.find((m) => m.id === messageId);
+        if (shown?.changes) patchMessage(chatId, messageId, { changes: shown.changes.map((c) => (c.id === changeId ? stored : c)) });
+        return ok(undefined);
+      } catch (error) {
+        // No reload: what is out of date is what the assistant read, not this screen. The card says why.
+        return { ok: false, message: errorMessage(error), error };
       }
     },
 
@@ -1305,7 +1337,9 @@ export const useStore = create<State>()((set, get) => {
         ...workspace,
         workspaceId,
         // Loading the same company again keeps the person where they were: the open task stays open.
-        ...(s.workspaceId === workspaceId ? {} : { drawerTaskId: null, handoffTaskId: null, agentChat: null, agentChatIds: {} }),
+        ...(s.workspaceId === workspaceId
+          ? {}
+          : { drawerTaskId: null, handoffTaskId: null, agentChat: null, assistantChat: false, agentChatIds: {} }),
       })),
 
     reload: () => set((s) => ({ reloads: s.reloads + 1 })),

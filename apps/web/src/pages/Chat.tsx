@@ -6,7 +6,6 @@ import {
   Receipt,
   Repeat,
   ArrowUp,
-  Bot,
   Check,
   Copy,
   Sparkles,
@@ -37,7 +36,7 @@ import { ACCEPT } from "../lib/files";
 import { useUploads } from "../lib/useUploads";
 import { useStore } from "../store/useStore";
 import { useCan } from "../store/useSession";
-import type { Agent, Chat, ChatMessage, ChatStep, Task } from "../types";
+import type { Agent, Chat, ChatChange, ChatMessage, ChatStep, Task } from "../types";
 
 const MAX_FILES = 10;
 const TITLE_MAX = 80;
@@ -172,6 +171,37 @@ function DesignerMark({ size = "md" }: { size?: "sm" | "md" }) {
   );
 }
 
+/**
+ * The Opsdesk assistant's name, wherever it is shown. It is no agent of the company: a message that is for no
+ * agent goes to it. It reads the whole company and proposes changes, and changes nothing itself.
+ */
+export const ASSISTANT = "Opsdesk assistant";
+
+/** Opsdesk's own mark, small: the assistant speaks for the app. */
+export function AssistantMark({ size = "md" }: { size?: "sm" | "md" }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "inline-flex shrink-0 items-center justify-center bg-linear-to-br from-[#4f7ff5] to-[#2a5bd8]",
+        size === "sm" ? "size-6 rounded-[5px]" : "size-8 rounded-md",
+      )}
+    >
+      <svg viewBox="0 0 32 32" className="size-full">
+        <path
+          d="M9 21V11h6.5a3.5 3.5 0 0 1 0 7H13"
+          fill="none"
+          stroke="#fff"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <circle cx="22" cy="20.5" r="1.9" fill="#fff" />
+      </svg>
+    </span>
+  );
+}
+
 /** One line about an agent, for the picker: the first sentence of its description. */
 function aboutAgent(agent: Agent) {
   const text = agent.description.trim();
@@ -197,11 +227,14 @@ function AgentPicker({
   onAll,
   open,
   setOpen,
+  assistant,
+  onAssistant,
   designer,
   onDesigner,
   mode,
   onMode,
   below = false,
+  compact = false,
 }: {
   agents: Agent[];
   selected: string[];
@@ -209,6 +242,9 @@ function AgentPicker({
   onAll: (all: boolean) => void;
   open: boolean;
   setOpen: (open: boolean) => void;
+  /** Whether the message goes to the Opsdesk assistant: no agent is chosen, and not the designer. */
+  assistant: boolean;
+  onAssistant: () => void;
   /** Whether the message goes to the team designer. */
   designer: boolean;
   /** Left out for people who may not add agents: they are not offered the designer. */
@@ -218,13 +254,15 @@ function AgentPicker({
   onMode: (mode: Mode) => void;
   /** Open the list under the button: where the composer is high on the page, with room below it. */
   below?: boolean;
+  /** Where the box is narrow: the button shows who it is for by their marks, and the names are in its title. */
+  compact?: boolean;
 }) {
   const ref = useDismiss(open, () => setOpen(false));
   const all = agents.length > 0 && selected.length === agents.length;
   const chosen = selected.map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => Boolean(a));
   // The picker is the one place that says who the message is for, so it names them.
   const [first] = chosen;
-  const label = designer ? DESIGNER : !first ? "Choose agents" : chosen.length === 1 ? first.name : `${first.name} +${chosen.length - 1}`;
+  const label = designer ? DESIGNER : !first ? ASSISTANT : chosen.length === 1 ? first.name : `${first.name} +${chosen.length - 1}`;
 
   return (
     <div ref={ref} className="relative flex h-10 min-w-0 shrink items-center">
@@ -232,12 +270,13 @@ function AgentPicker({
         type="button"
         aria-expanded={open}
         aria-haspopup="listbox"
-        title={chosen.length > 1 ? chosen.map((a) => a.name).join(", ") : undefined}
+        title={
+          compact || chosen.length > 1
+            ? `For ${chosen.length ? chosen.map((a) => a.name).join(", ") : label}`
+            : "Choose who the message is for"
+        }
         onClick={() => setOpen(!open)}
-        className={cn(
-          "flex h-9 max-w-full items-center gap-2 rounded-full ps-2.5 pe-2 text-label transition-colors hover:bg-paper-2",
-          designer || first ? "text-ink" : "text-ink-2",
-        )}
+        className="flex h-9 max-w-full items-center gap-2 rounded-full ps-2.5 pe-2 text-label text-ink transition-colors hover:bg-paper-2"
       >
         {designer ? (
           <DesignerMark size="sm" />
@@ -250,16 +289,18 @@ function AgentPicker({
             ))}
           </span>
         ) : (
-          <Bot className="icon-tilt size-4" />
+          <AssistantMark size="sm" />
         )}
-        <span className="max-w-44 min-w-0 truncate">{label}</span>
+        <span className={compact ? "sr-only" : "max-w-44 min-w-0 truncate max-sm:sr-only"}>{label}</span>
         <ChevronDown className={cn("size-4 shrink-0 text-ink-3 transition-transform duration-200", open ? "rotate-180" : "icon-drop")} />
       </button>
       {open && (
         <div
           className={cn(
-            "absolute end-0 z-(--z-dropdown) w-84 max-w-[calc(100vw-2rem)] animate-pop-in rounded-2xl border border-line bg-surface p-1.5 shadow-pop",
-            below ? "top-full mt-3" : "bottom-full mb-3",
+            "absolute end-0 z-(--z-dropdown) flex w-84 max-w-[calc(100vw-2rem)] animate-pop-in flex-col rounded-2xl border border-line bg-surface p-1.5 shadow-pop",
+            // It stays inside the window, and the agents scroll within it: a list that ran past the edge would make
+            // the page scroll, and closing it would then move the page under the pointer.
+            below ? "top-full mt-3 max-h-[42dvh]" : "bottom-full mb-3 max-h-[min(34rem,70dvh)]",
           )}
         >
           <div className="flex items-center justify-between px-2.5 pt-1.5 pb-2">
@@ -270,7 +311,25 @@ function AgentPicker({
               </button>
             )}
           </div>
-          <ul role="listbox" aria-multiselectable="true" aria-label="Agents" className="quiet-scroll max-h-80 overflow-y-auto">
+          <button
+            type="button"
+            aria-pressed={assistant}
+            onClick={onAssistant}
+            className={cn(
+              "flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-start transition-colors hover:bg-paper",
+              agents.length > 0 && "mb-1",
+              assistant && "bg-accent-soft/50",
+            )}
+          >
+            <AssistantMark />
+            <span className="min-w-0 flex-1">
+              <span className="block text-label font-medium text-ink">{ASSISTANT}</span>
+              <span className="block truncate text-caption text-ink-2">Knows the whole company. Changes wait for your Confirm</span>
+            </span>
+            {assistant && <Check className="size-4 shrink-0 text-accent" strokeWidth={3} />}
+          </button>
+          {agents.length > 0 && <p className="border-t border-line px-2.5 pt-2.5 pb-1.5 text-caption font-medium text-ink-2">Agents</p>}
+          <ul role="listbox" aria-multiselectable="true" aria-label="Agents" className="quiet-scroll min-h-16 flex-1 overflow-y-auto">
             {agents.map((agent) => {
               const checked = selected.includes(agent.id);
               const about = aboutAgent(agent);
@@ -313,7 +372,6 @@ function AgentPicker({
               onClick={onDesigner}
               className={cn(
                 "mt-1 flex w-full items-center gap-3 rounded-xl border-t border-line px-2.5 py-2 text-start transition-colors hover:bg-paper",
-                agents.length === 0 && "border-t-0",
                 designer && "bg-accent-soft/50",
               )}
             >
@@ -364,6 +422,12 @@ const PROMPTS = [
   { text: "Which tasks failed this week, and why?", icon: TriangleAlert, motion: "icon-shake" },
   { text: "What did you finish today?", icon: CircleCheck, motion: "icon-draw" },
 ];
+// What the Opsdesk assistant answers from the first day: it reads the whole company.
+const ASSIST_PROMPTS = [
+  { text: "Give me an overview of how the company is doing.", icon: Building2, motion: "icon-lift" },
+  { text: "What is waiting for my approval?", icon: Hourglass, motion: "icon-flip" },
+  { text: "Which tasks failed this week, and why?", icon: TriangleAlert, motion: "icon-shake" },
+];
 // Ways to begin with the team designer. It asks for what it still needs.
 const DESIGN_PROMPTS = [
   { text: "Help me set up agents for my company.", icon: Building2, motion: "icon-lift" },
@@ -379,6 +443,7 @@ export function Composer({
   quickPick,
   only,
   about,
+  compact = false,
 }: {
   chatId: string | null;
   initialAgents: string[];
@@ -390,6 +455,8 @@ export function Composer({
   only?: Agent;
   /** The task the chat was opened from. The person chooses whether a message is about it. */
   about?: Task;
+  /** In a narrow place (the drawer at the side): shorter words in the box, and who it is for is said under it. */
+  compact?: boolean;
 }) {
   const allAgents = useStore((s) => s.agents);
   const agents = useMemo(() => allAgents.filter((a) => a.enabled), [allAgents]);
@@ -408,6 +475,8 @@ export function Composer({
   const [aboutTask, setAboutTask] = useState(true);
   /** Who the message goes to. */
   const to = only ? [only.id] : selected;
+  // A message for no agent is for the Opsdesk assistant, so there is always someone to write to.
+  const assistant = !designer && to.length === 0;
   // A chat's earlier messages load after it opens. Once they are here, a follow-up goes to the agents
   // of the last message (or to the designer), unless the person has already picked some.
   const lastUsed = `${initialAgents.join(",")}:${initialDesigner}`;
@@ -423,6 +492,11 @@ export function Composer({
   const pickDesigner = (on: boolean) => {
     setToDesigner(on);
     if (on) setSelected([]);
+    setHint("");
+  };
+  const pickAssistant = () => {
+    setToDesigner(false);
+    setSelected([]);
     setHint("");
   };
   const pickAgent = (id: string) => {
@@ -452,6 +526,12 @@ export function Composer({
   const tintAgent = only ?? (designer ? undefined : allAgents.find((a) => a.id === selected[0]));
   const tint = tintAgent ? HUES[tintAgent.hue].fg : "var(--color-accent)";
 
+  /** The agents the message is for, by name. */
+  const forNames = to
+    .map((id) => allAgents.find((a) => a.id === id)?.name)
+    .filter(Boolean)
+    .join(", ");
+
   // The send button shows once there is something to send.
   const started = text.trim().length > 0 || files.uploads.length > 0 || sending;
 
@@ -465,6 +545,9 @@ export function Composer({
       if (!only) {
         if (asked.designer && canDesign) {
           setToDesigner(true);
+          setSelected([]);
+        } else if (asked.assistant) {
+          setToDesigner(false);
           setSelected([]);
         } else if (asked.agentIds.length) {
           const still = asked.agentIds.filter((id) => agents.some((a) => a.id === id));
@@ -486,7 +569,8 @@ export function Composer({
   }, [chatId, only, canDesign, agents]);
 
   /** Who is writing, in words for the stop button. */
-  const writerName = (m: ChatMessage) => (m.designer ? DESIGNER : (allAgents.find((a) => a.id === m.agentId)?.name ?? "the agent"));
+  const writerName = (m: ChatMessage) =>
+    m.designer ? DESIGNER : m.assistant ? ASSISTANT : (allAgents.find((a) => a.id === m.agentId)?.name ?? "the agent");
   const [first] = writing;
   const stopLabel = writing.length === 1 && first ? `Stop ${writerName(first)}'s answer` : "Stop the answers";
   const stop = () => {
@@ -500,7 +584,7 @@ export function Composer({
   // Asked to wait for the files: once they are there, there is nothing left to say.
   const hint = said === WAIT && !files.busy ? "" : said;
   const something = text.trim().length > 0 || files.ready.length > 0;
-  const canSend = something && (designer || to.length > 0) && !sending && !files.busy && !files.failed;
+  const canSend = something && !sending && !files.busy && !files.failed;
 
   const submit = async () => {
     if (sending || !something) return;
@@ -511,11 +595,6 @@ export function Composer({
     if (files.failed) {
       // Sent now, the message would go without a file the person meant to send.
       setHint("One file was not attached. Dismiss it or attach it again, then send.");
-      return;
-    }
-    if (to.length === 0 && !designer) {
-      setHint("Choose at least one agent to send this to.");
-      setPickerOpen(true);
       return;
     }
     const draft = { text, uploads: files.uploads, files: files.ready };
@@ -620,13 +699,23 @@ export function Composer({
               setHint("");
             }}
             onKeyDown={onKeyDown}
-            aria-label={designer ? "Message to the team designer" : only ? `Message to ${only.name}` : "Message to your agents"}
+            aria-label={
+              designer
+                ? "Message to the team designer"
+                : only
+                  ? `Message to ${only.name}`
+                  : assistant
+                    ? "Message to the Opsdesk assistant"
+                    : "Message to your agents"
+            }
             placeholder={
               designer
                 ? "Describe your company and the work that repeats"
-                : to.length
-                  ? "Ask a question or describe the work"
-                  : "Ask your agents something"
+                : assistant
+                  ? compact
+                    ? "Ask, or say what to change"
+                    : "Ask anything, or say what to change"
+                  : "Ask a question or describe the work"
             }
             className={cn(
               "quiet-scroll block max-h-60 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-[0.9375rem] leading-[1.6] text-ink placeholder:text-ink-3 focus:outline-none",
@@ -640,6 +729,8 @@ export function Composer({
               open={pickerOpen}
               setOpen={setPickerOpen}
               onToggle={pickAgent}
+              assistant={assistant}
+              onAssistant={pickAssistant}
               onAll={(all) => {
                 setToDesigner(false);
                 setSelected(all ? agents.map((a) => a.id) : []);
@@ -649,6 +740,7 @@ export function Composer({
               mode={mode}
               onMode={setMode}
               below={quickPick}
+              compact={compact}
             />
           )}
           {!started && writing.length > 0 && (
@@ -668,7 +760,7 @@ export function Composer({
               type="button"
               onClick={() => void submit()}
               aria-label="Send"
-              title={canSend ? "Send" : files.busy ? "Wait until your files are uploaded" : "Choose who it is for"}
+              title={files.busy ? "Wait until your files are uploaded" : files.failed ? "One file was not attached" : "Send"}
               className={cn(
                 "flex size-10 shrink-0 animate-pop-in items-center justify-center rounded-full transition-colors duration-200",
                 canSend
@@ -683,7 +775,7 @@ export function Composer({
       </div>
       {quickPick && (
         <ul aria-label="Suggestions" className="mt-6 flex flex-col items-start gap-0.5 ps-2">
-          {(designer ? DESIGN_PROMPTS : agents.length ? PROMPTS : []).map((prompt, i) => (
+          {(designer ? DESIGN_PROMPTS : assistant ? ASSIST_PROMPTS : PROMPTS).map((prompt, i) => (
             <li key={prompt.text}>
               <button
                 type="button"
@@ -711,7 +803,9 @@ export function Composer({
         {hint ||
           (designer
             ? "The team designer proposes agents. Nothing is created until you approve it."
-            : "Agents answer here. Work you ask for becomes a task on the board.")}
+            : assistant
+              ? "The Opsdesk assistant answers for the whole company. Nothing changes until you confirm it."
+              : `${compact ? `For ${forNames}. ` : "Agents answer here. "}Work you ask for becomes a task on the board.`)}
       </p>
     </div>
   );
@@ -807,9 +901,15 @@ function MessageActions({ message, chatId, align }: { message: ChatMessage; chat
 
 /** Asks the chat's composer to take a sent message's words back, to change them and send them again. */
 const EDIT_EVENT = "opsdesk:edit-message";
-type EditRequest = { chatId: string; text: string; agentIds: string[]; designer: boolean };
+type EditRequest = { chatId: string; text: string; agentIds: string[]; designer: boolean; assistant: boolean };
 function editMessage(chatId: string, message: ChatMessage) {
-  const detail: EditRequest = { chatId, text: message.text, agentIds: message.agentIds ?? [], designer: Boolean(message.designer) };
+  const detail: EditRequest = {
+    chatId,
+    text: message.text,
+    agentIds: message.agentIds ?? [],
+    designer: Boolean(message.designer),
+    assistant: Boolean(message.assistant),
+  };
   window.dispatchEvent(new CustomEvent<EditRequest>(EDIT_EVENT, { detail }));
 }
 
@@ -833,6 +933,22 @@ const TOOL_WORDS: Record<string, string> = {
   suggest_note: "Suggested a note",
   suggest_improvement: "Reported an improvement",
   propose_team: "Proposed a team",
+  read_agent: "Read an agent and its steps",
+  read_company: "Read the company's settings",
+  read_usage: "Looked at this month's use",
+  recent_activity: "Read what happened lately",
+  list_notes: "Read what agents are told",
+  add_agent: "Proposed a new agent",
+  change_agent: "Proposed a change to an agent",
+  change_agent_steps: "Proposed a change to an agent's steps",
+  change_company: "Proposed a change to the company profile",
+  connect_app: "Proposed to connect an app",
+  disconnect_app: "Proposed to disconnect an app",
+  give_task: "Proposed a task",
+  change_task: "Proposed a change to a task",
+  write_note: "Proposed a note",
+  change_note: "Proposed a change to a note",
+  decide_note: "Proposed a decision on a note",
   find_ledgers: "Looked in Tally's ledgers",
   find_vouchers: "Looked in Tally's vouchers",
   find_stock_items: "Looked in Tally's stock",
@@ -909,6 +1025,156 @@ function AnswerTime({ message }: { message: ChatMessage }) {
   );
 }
 
+/** Where a change that was done can be looked at. */
+function ChangeTarget({ change }: { change: ChatChange }) {
+  const openTask = useStore((s) => s.openTask);
+  // Asked beside the work, the drawer makes room for what the person goes to look at.
+  const leave = useStore((s) => s.closeAssistantChat);
+  const { targetKind: kind, targetId: id } = change;
+  const look = "inline-flex shrink-0 items-center gap-1 text-caption font-medium text-accent hover:underline";
+  if (kind === "task" && id) {
+    return (
+      <button
+        type="button"
+        className={look}
+        onClick={() => {
+          leave();
+          openTask(id);
+        }}
+      >
+        Open the task
+        <ArrowRight className="size-3.5" aria-hidden="true" />
+      </button>
+    );
+  }
+  const to =
+    kind === "agent" && id
+      ? { path: `/agents/${id}`, words: "Open the agent" }
+      : kind === "note"
+        ? { path: "/settings?section=knowledge", words: "Open what agents know" }
+        : kind === "integration"
+          ? { path: "/settings?section=integrations", words: "Open the integrations" }
+          : kind === "company"
+            ? { path: "/settings?section=company", words: "Open the company profile" }
+            : null;
+  if (!to) return null;
+  return (
+    <a href={href(to.path)} className={look} onClick={leave}>
+      {to.words}
+      <ArrowRight className="size-3.5" aria-hidden="true" />
+    </a>
+  );
+}
+
+/**
+ * A change the assistant proposed: what it is, line by line as it is now and as it would be, and the button
+ * that does it. Nothing has changed while the card offers Confirm; the server does the change as the person,
+ * and refuses it when what the assistant read is no longer so.
+ */
+function ChangeCard({ chatId, messageId, change }: { chatId: string; messageId: string; change: ChatChange }) {
+  const decide = useStore((s) => s.decideChange);
+  const connect = useStore((s) => s.connectIntegration);
+  // Connecting is the person's own sign-in at the provider: the card starts it, like every Connect button.
+  const signIn = change.kind === "connection.connect";
+  const app = useStore((s) => (signIn ? s.integrations.find((one) => one.id === change.targetId) : undefined));
+  const [busy, setBusy] = useState<"confirm" | "dismiss" | "connect" | null>(null);
+  const [problem, setProblem] = useState("");
+  const connected = signIn && app?.status === "connected";
+  const done = change.status === "done" || connected;
+  const open = change.status === "proposed" && !connected;
+
+  const answer = async (decision: "confirm" | "dismiss") => {
+    setBusy(decision);
+    setProblem("");
+    const saved = await decide(chatId, messageId, change.id, decision);
+    setBusy(null);
+    if (!saved.ok) setProblem(saved.message);
+  };
+  const begin = async () => {
+    if (!change.targetId) return;
+    setBusy("connect");
+    const saved = await connect(change.targetId);
+    // The provider's own sign-in page. The person comes back to Settings, which says how it went.
+    if (saved.ok) window.location.assign(saved.value);
+    else setBusy(null);
+  };
+
+  return (
+    <article aria-label={change.title} className="max-w-xl rounded-xl border border-line bg-surface shadow-card">
+      <div className="px-3.5 pt-3 pb-3.5">
+        <h3 className="text-label text-ink">{change.title}</h3>
+        <dl className="mt-2.5 space-y-2.5">
+          {change.lines.map((line, i) => (
+            <div key={i}>
+              <dt className="text-caption text-ink-2">{line.label}</dt>
+              <dd className="mt-0.5 text-body">
+                {line.before && (
+                  <del
+                    title={line.before}
+                    className={cn("line-clamp-2 break-words whitespace-pre-wrap text-ink-3", line.after ? "decoration-ink-3/60" : "")}
+                  >
+                    <span className="sr-only">Now: </span>
+                    {line.before}
+                  </del>
+                )}
+                {line.after && (
+                  <ins className="quiet-scroll block max-h-48 overflow-y-auto break-words whitespace-pre-wrap text-ink no-underline">
+                    {line.before && <span className="sr-only">Becomes: </span>}
+                    {line.after}
+                  </ins>
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-line px-3.5 py-2.5">
+        {open && (
+          <>
+            {signIn ? (
+              <Button variant="primary" size="sm" disabled={busy !== null} onClick={() => void begin()}>
+                {busy === "connect" ? "Opening sign-in…" : `Connect ${app?.name ?? "it"}`}
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                size="sm"
+                icon={<Check className="size-3.5" strokeWidth={2.5} aria-hidden="true" />}
+                disabled={busy !== null}
+                onClick={() => void answer("confirm")}
+              >
+                {busy === "confirm" ? "Doing it…" : "Confirm"}
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void answer("dismiss")}>
+              Dismiss
+            </Button>
+            <span className="text-caption text-ink-3">
+              {signIn ? "You sign in at the provider and allow Opsdesk." : "Nothing changes until you confirm."}
+            </span>
+          </>
+        )}
+        {done && (
+          <>
+            <p role="status" className="me-auto flex max-w-full items-start gap-1.5 text-caption text-ok">
+              <CircleCheck className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+              <span>{connected ? `Connected${app?.account ? ` as ${app.account}` : ""}.` : (change.result ?? "Done.")}</span>
+            </p>
+            <ChangeTarget change={change} />
+          </>
+        )}
+        {change.status === "dismissed" && !connected && <p className="text-caption text-ink-3">Dismissed. Nothing was changed.</p>}
+      </div>
+      {problem && (
+        <p role="alert" className="flex items-start gap-1.5 border-t border-line px-3.5 py-2.5 text-caption text-bad">
+          <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+          <span>Not done. {problem}</span>
+        </p>
+      )}
+    </article>
+  );
+}
+
 function Message({ chatId, message, agents }: { chatId: string; message: ChatMessage; agents: Agent[] }) {
   const retryAnswer = useStore((s) => s.retryAnswer);
   const [asking, setAsking] = useState(false);
@@ -927,13 +1193,16 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
           To
           <span className="flex -space-x-1">
             {message.designer && <DesignerMark size="sm" />}
+            {message.assistant && <AssistantMark size="sm" />}
             {to.map((a) => (
               <span key={a.id} title={a.name} className="rounded-[6px] ring-2 ring-surface">
                 <AgentMark agent={a} size="sm" />
               </span>
             ))}
           </span>
-          <span className="max-w-60 truncate">{message.designer ? DESIGNER : to.length === 1 ? to[0]?.name : `${to.length} agents`}</span>
+          <span className="max-w-60 truncate">
+            {message.designer ? DESIGNER : message.assistant ? ASSISTANT : to.length === 1 ? to[0]?.name : `${to.length} agents`}
+          </span>
           <span aria-hidden="true">·</span>
           <time dateTime={message.at}>{clock(message.at)}</time>
         </div>
@@ -942,7 +1211,7 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
   }
 
   const agent = agents.find((a) => a.id === message.agentId);
-  const name = message.designer ? DESIGNER : (agent?.name ?? "Removed agent");
+  const name = message.designer ? DESIGNER : message.assistant ? ASSISTANT : (agent?.name ?? "Removed agent");
   const { state } = message;
   // Written again, an answer could create its task a second time: the server refuses, so it is not offered.
   const canRetry = (state === "failed" || state === "stopped") && !message.taskId;
@@ -955,7 +1224,15 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
 
   return (
     <div className="group/message flex gap-3">
-      {message.designer ? <DesignerMark /> : agent ? <AgentMark agent={agent} /> : <span className="size-8" />}
+      {message.designer ? (
+        <DesignerMark />
+      ) : message.assistant ? (
+        <AssistantMark />
+      ) : agent ? (
+        <AgentMark agent={agent} />
+      ) : (
+        <span className="size-8" />
+      )}
       <div className="min-w-0 flex-1">
         <p className="flex items-baseline gap-2">
           <span className="text-label">{name}</span>
@@ -998,6 +1275,15 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
             </span>
             <ArrowRight className="icon-go size-4 shrink-0 text-ink-3" aria-hidden="true" />
           </a>
+        )}
+        {message.changes && state !== "writing" && (
+          <ul aria-label="Proposed changes" className="mt-3 space-y-2.5">
+            {message.changes.map((change) => (
+              <li key={change.id}>
+                <ChangeCard chatId={chatId} messageId={message.id} change={change} />
+              </li>
+            ))}
+          </ul>
         )}
         {canRetry && (
           <Button
@@ -1104,6 +1390,7 @@ export function ChatPage({ chatId, toDesigner = false }: { chatId?: string; toDe
   /** Reuse the agents from the last message in this chat, so a follow-up goes to the same people. */
   const lastAsked = useMemo(() => [...(chat?.messages ?? [])].reverse().find((m) => m.role === "user"), [chat]);
   const lastAgents = useMemo(() => lastAsked?.agentIds ?? [], [lastAsked]);
+  const company = useStore((s) => s.company.name);
   const enabledCount = agents.filter((a) => a.enabled).length;
   const canDesign = useCan("agents.edit");
   // With no agent to write to, the designer is who there is to talk to: it proposes the first ones.
@@ -1159,36 +1446,23 @@ export function ChatPage({ chatId, toDesigner = false }: { chatId?: string; toDe
             <>
               {chatId && <p className="mb-4 text-caption text-ink-2">That chat no longer exists. Start a new one below.</p>}
               <h1 className="relative mb-3 animate-rise-in text-center text-[2rem] leading-tight font-semibold tracking-tight text-ink">
-                {startWithDesigner ? "Which agents does your company need?" : "What should your agents work on?"}
+                {startWithDesigner ? "Which agents does your company need?" : "How can Opsdesk help?"}
               </h1>
-              {startWithDesigner ? (
-                <p className="relative mb-10 max-w-[60ch] animate-rise-in text-center text-body text-pretty text-ink-2 [animation-delay:60ms]">
-                  Tell the team designer what your company does and which work repeats. It asks what it needs, then proposes agents for you
-                  to review.
-                </p>
-              ) : (
-                <div className="mb-8" />
-              )}
+              <p className="relative mb-10 max-w-[60ch] animate-rise-in text-center text-body text-pretty text-ink-2 [animation-delay:60ms]">
+                {startWithDesigner
+                  ? "Tell the team designer what your company does and which work repeats. It asks what it needs, then proposes agents for you to review."
+                  : `Ask about anything in ${company}, or say what to change: you confirm each change before it happens. To give work to an agent, choose it in the box.`}
+              </p>
             </>
             <div className="relative w-full max-w-3xl animate-rise-in [animation-delay:100ms]">
-              {enabledCount === 0 && !canDesign ? (
-                <a
-                  href={href("/agents/new")}
-                  className="mx-auto flex h-10 w-fit items-center gap-2 rounded-lg bg-accent px-4 text-label text-white hover:bg-accent-strong"
-                >
-                  <Plus className="icon-turn size-4" />
-                  Create an agent
-                </a>
-              ) : (
-                <Composer
-                  key={startWithDesigner ? "design" : "new"}
-                  chatId={null}
-                  initialAgents={[]}
-                  initialDesigner={startWithDesigner}
-                  quickPick
-                  onSent={(id) => navigate(`/chat/${id}`)}
-                />
-              )}
+              <Composer
+                key={startWithDesigner ? "design" : "new"}
+                chatId={null}
+                initialAgents={[]}
+                initialDesigner={startWithDesigner}
+                quickPick
+                onSent={(id) => navigate(`/chat/${id}`)}
+              />
             </div>
           </div>
         )}

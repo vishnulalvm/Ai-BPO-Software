@@ -7,7 +7,7 @@ board, the activity feed and the engine see nothing new.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 from uuid import UUID
 
@@ -41,6 +41,8 @@ class Made:
     task: Task | None = None
     # The team designer's answers: the team it proposed.
     plan: TeamPlan | None = None
+    # The Opsdesk assistant's answers: the changes it proposed, by their titles.
+    changes: list[str] = field(default_factory=list)
 
 
 def _short(text: str | None, limit: int) -> str:
@@ -84,6 +86,43 @@ WHICH: dict[str, Sequence[TaskStatus]] = {
     "failed": [TaskStatus.FAILED],
     "finished": sorted(TERMINAL_STATUSES - {TaskStatus.FAILED}),
 }
+
+
+def waiting_tool(context: CompanyContext, currency: str = "INR") -> Tool:
+    """The tool that lists the approval requests that wait, for one answer to ``context.user``."""
+
+    async def waiting_approvals(reach: Reach, args: WaitingApprovals) -> str:
+        query = (
+            sa.select(Approval, Task.ref, Task.title, Agent.name)
+            .join(Task, Task.id == Approval.task_id)
+            .join(Agent, Agent.id == Approval.agent_id)
+            .where(Approval.company_id == reach.company_id, Approval.status == ApprovalStatus.PENDING)
+        )
+        async with reach.db.acting_for(reach.company_id) as session:
+            rows = (await session.execute(query.order_by(Approval.requested_at).limit(LISTED_AT_MOST + 1))).all()
+        if not rows:
+            return "No approval request is waiting for a decision."
+        lines = [
+            f"{approval.ref} | task {ref} “{_short(title, 80)}” | {_short(approval.action, 120)}"
+            + (f" | {rupees(approval.amount_minor, currency)}" if approval.amount_minor is not None else "")
+            + f" | asked by {name} | waiting since {approval.requested_at:%Y-%m-%d}"
+            for approval, ref, title, name in rows[:LISTED_AT_MOST]
+        ]
+        if len(rows) > LISTED_AT_MOST:
+            lines.append(f"There are more. These are the {LISTED_AT_MOST} that have waited longest.")
+        if context.can(Permission.APPROVALS_DECIDE):
+            lines.append("The person you are talking to may decide these, on the Approvals page.")
+        else:
+            lines.append("The person you are talking to may not decide these: their role does not allow it.")
+        return "\n".join(lines)
+
+    return Tool(
+        "waiting_approvals",
+        "List the approval requests that wait for a person's decision, the longest wait first: reference, "
+        "task, what is to be approved, amount, agent, date. Use it for questions such as what is waiting.",
+        WaitingApprovals,
+        waiting_approvals,
+    )
 
 
 def conversation_tools(
@@ -165,31 +204,6 @@ def conversation_tools(
             lines.append(f"There are more. These are the newest {LISTED_AT_MOST}.")
         return "\n".join(lines)
 
-    async def waiting_approvals(reach: Reach, args: WaitingApprovals) -> str:
-        query = (
-            sa.select(Approval, Task.ref, Task.title, Agent.name)
-            .join(Task, Task.id == Approval.task_id)
-            .join(Agent, Agent.id == Approval.agent_id)
-            .where(Approval.company_id == reach.company_id, Approval.status == ApprovalStatus.PENDING)
-        )
-        async with reach.db.acting_for(reach.company_id) as session:
-            rows = (await session.execute(query.order_by(Approval.requested_at).limit(LISTED_AT_MOST + 1))).all()
-        if not rows:
-            return "No approval request is waiting for a decision."
-        lines = [
-            f"{approval.ref} | task {ref} “{_short(title, 80)}” | {_short(approval.action, 120)}"
-            + (f" | {rupees(approval.amount_minor, currency)}" if approval.amount_minor is not None else "")
-            + f" | asked by {name} | waiting since {approval.requested_at:%Y-%m-%d}"
-            for approval, ref, title, name in rows[:LISTED_AT_MOST]
-        ]
-        if len(rows) > LISTED_AT_MOST:
-            lines.append(f"There are more. These are the {LISTED_AT_MOST} that have waited longest.")
-        if context.can(Permission.APPROVALS_DECIDE):
-            lines.append("The person you are talking to may decide these, on the Approvals page.")
-        else:
-            lines.append("The person you are talking to may not decide these: their role does not allow it.")
-        return "\n".join(lines)
-
     return [
         Tool(
             "create_task",
@@ -205,11 +219,5 @@ def conversation_tools(
             ListTasks,
             list_tasks,
         ),
-        Tool(
-            "waiting_approvals",
-            "List the approval requests that wait for a person's decision, the longest wait first: reference, "
-            "task, what is to be approved, amount, agent, date. Use it for questions such as what is waiting.",
-            WaitingApprovals,
-            waiting_approvals,
-        ),
+        waiting_tool(context, currency),
     ]

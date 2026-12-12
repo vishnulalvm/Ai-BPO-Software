@@ -1255,6 +1255,57 @@
         "title": "BillingMode",
         "type": "string"
       },
+      "ChangeKind": {
+        "description": "What a proposed change would do. Each kind is prepared and applied in ``changes.py``.",
+        "enum": [
+          "agent.create",
+          "agent.update",
+          "agent.workflow",
+          "company.update",
+          "connection.connect",
+          "connection.disconnect",
+          "task.create",
+          "task.act",
+          "task.again",
+          "note.create",
+          "note.update",
+          "note.decide"
+        ],
+        "title": "ChangeKind",
+        "type": "string"
+      },
+      "ChangeLine": {
+        "properties": {
+          "after": {
+            "title": "After",
+            "type": "string"
+          },
+          "before": {
+            "title": "Before",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "before",
+          "after"
+        ],
+        "title": "ChangeLine",
+        "type": "object"
+      },
+      "ChangeStatus": {
+        "enum": [
+          "proposed",
+          "done",
+          "dismissed"
+        ],
+        "title": "ChangeStatus",
+        "type": "string"
+      },
       "Channel": {
         "enum": [
           "app",
@@ -1262,6 +1313,105 @@
         ],
         "title": "Channel",
         "type": "string"
+      },
+      "ChatChangeOut": {
+        "description": "A change the Opsdesk assistant proposed with an answer. Nothing has changed while it is ``proposed``.",
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "decidedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decidedat"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ChangeKind"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ChangeStatus"
+          },
+          "targetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targetid"
+          },
+          "targetKind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agent",
+                  "task",
+                  "integration",
+                  "note",
+                  "company"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targetkind"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "title",
+          "lines",
+          "targetKind",
+          "targetId",
+          "result",
+          "createdAt",
+          "decidedAt"
+        ],
+        "title": "ChatChangeOut",
+        "type": "object"
       },
       "ChatDetail": {
         "properties": {
@@ -1336,6 +1486,10 @@
             "title": "Agentids",
             "type": "array"
           },
+          "assistant": {
+            "title": "Assistant",
+            "type": "boolean"
+          },
           "at": {
             "format": "date-time",
             "title": "At",
@@ -1345,6 +1499,13 @@
             "format": "date-time",
             "title": "Beganat",
             "type": "string"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ChatChangeOut"
+            },
+            "title": "Changes",
+            "type": "array"
           },
           "designer": {
             "title": "Designer",
@@ -1441,6 +1602,8 @@
           "taskId",
           "designer",
           "planId",
+          "assistant",
+          "changes",
           "aboutTaskId",
           "beganAt",
           "doneAt",
@@ -7477,6 +7640,162 @@
           }
         ],
         "summary": "Rename Chat",
+        "tags": [
+          "chats"
+        ]
+      }
+    },
+    "/api/v1/chats/{chat_id}/changes/{change_id}/confirm": {
+      "post": {
+        "description": "Do a change the Opsdesk assistant proposed in one of your chats, as you. 403 when your role does not\nallow the change, 409 ``stale-change`` when what it is about changed since it was proposed, and whatever\nthe change itself is refused with. Confirming a change that is done answers with it and does nothing.",
+        "operationId": "confirm_change_api_v1_chats__chat_id__changes__change_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Change Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm Change",
+        "tags": [
+          "chats"
+        ]
+      }
+    },
+    "/api/v1/chats/{chat_id}/changes/{change_id}/dismiss": {
+      "post": {
+        "description": "Say no to a proposed change. It can no longer be confirmed. A change that is done stays done.",
+        "operationId": "dismiss_change_api_v1_chats__chat_id__changes__change_id__dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Change Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Dismiss Change",
         "tags": [
           "chats"
         ]

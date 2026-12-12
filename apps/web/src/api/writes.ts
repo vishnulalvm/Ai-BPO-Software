@@ -156,6 +156,16 @@ export const stopChatAnswer = (chatId: string, messageId: string) =>
 export const retryChatAnswer = (chatId: string, messageId: string) =>
   unwrap(client.POST("/api/v1/chats/{chat_id}/messages/{message_id}/retry", answer(chatId, messageId)));
 
+const change = (chatId: string, changeId: string) => ({ params: { path: { chat_id: chatId, change_id: changeId } } });
+
+/** Does a change the assistant proposed, as the person who confirms it. Confirming twice does it once. */
+export const confirmChatChange = (chatId: string, changeId: string) =>
+  unwrap(client.POST("/api/v1/chats/{chat_id}/changes/{change_id}/confirm", change(chatId, changeId)));
+
+/** Says no to a proposed change. Nothing was changed, and nothing will be. */
+export const dismissChatChange = (chatId: string, changeId: string) =>
+  unwrap(client.POST("/api/v1/chats/{chat_id}/changes/{change_id}/dismiss", change(chatId, changeId)));
+
 // Agents
 
 export const createAgent = (body: Schemas["AgentCreate"]) => once((params) => unwrap(client.POST("/api/v1/agents", { params, body })));

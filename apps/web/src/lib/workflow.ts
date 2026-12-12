@@ -12,10 +12,26 @@ export interface NodeField {
   keepsOther?: boolean;
 }
 
+/** What a step's own text (`description`) is called on the screen, and what becomes of it. */
+export interface StepNote {
+  label: string;
+  hint: string;
+  placeholder?: string;
+  /**
+   * Where the step's panel asks for it. `first`: before everything else, because the step does little
+   * without it. `inline`: after the step's other fields. `more`: folded away under "More options".
+   */
+  place: "first" | "inline" | "more";
+}
+
 export interface NodeSpec {
   label: string;
-  /** One line under the label in the library. */
+  /** One line under the label in the list of steps. */
   help: string;
+  /** What this kind of step does, in a sentence or two, at the top of the step's panel. */
+  about: string;
+  /** The server decides what a step's `description` is for (`runtime/agent.py`, `engine/executors.py`): keep these true. */
+  note: StepNote;
   icon: LucideIcon;
   fields: NodeField[];
   defaults: Record<string, string>;
@@ -23,11 +39,16 @@ export interface NodeSpec {
 
 const TO_STARTER = "Whoever started the task";
 
+/** A step whose text no agent reads. */
+const FOR_PEOPLE: StepNote = { label: "Note for your team", hint: "Only people read this. The agent does not.", place: "more" };
+
 /** Library order is the order shown in the left panel. */
 export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
   trigger: {
-    label: "Trigger",
-    help: "Start the workflow",
+    label: "Start",
+    help: "When the agent begins",
+    about: "Every workflow has one start. It says what makes the agent begin: a task someone gives it, or something new arriving.",
+    note: FOR_PEOPLE,
     icon: Zap,
     fields: [
       {
@@ -43,35 +64,45 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
     defaults: { source: "Started by hand", detail: "" },
   },
   action: {
-    label: "Action",
-    help: "Do a step with a tool",
+    label: "Work",
+    help: "The agent does one part of the job",
+    about: "The agent does one part of the job: it reads, checks, works something out or writes. Say what in plain words.",
+    note: {
+      label: "Anything else it should know",
+      hint: "The agent reads this together with what you wrote above.",
+      place: "more",
+    },
     icon: Play,
     fields: [
-      { key: "tool", label: "Tool", type: "tool" },
       {
         key: "instruction",
-        label: "Instruction",
+        label: "What the agent should do",
         type: "textarea",
         placeholder: "Read the invoice and pull out the vendor, amount and due date.",
       },
+      { key: "tool", label: "App to use", type: "tool" },
     ],
     defaults: { tool: "", instruction: "" },
   },
   condition: {
-    label: "Condition",
-    help: "Branch the workflow",
+    label: "Decision",
+    help: "Take one path or another",
+    about: "The agent answers a question, and the workflow goes on along the line of that answer.",
+    note: { label: "How to decide", hint: "The agent reads this together with the question.", place: "more" },
     icon: Split,
-    fields: [{ key: "rule", label: "Check", type: "text", placeholder: "Amount is above ₹50,000" }],
+    fields: [{ key: "rule", label: "Question to decide", type: "text", placeholder: "Is the amount above ₹50,000?" }],
     defaults: { rule: "" },
   },
   approval: {
     label: "Approval",
-    help: "Wait for a person",
+    help: "Wait for a person to say yes",
+    about: "The work stops here until a person approves or rejects it. Nothing after this step happens before that.",
+    note: FOR_PEOPLE,
     icon: CircleCheckBig,
     fields: [
       {
         key: "approver",
-        label: "Approver",
+        label: "Who approves",
         type: "select",
         // The server reads these words (`APPROVERS` in `apps/api/src/opsdesk_api/engine/plan.py`): change both.
         options: ["Anyone who may approve", "An admin or the owner", "The owner"],
@@ -87,35 +118,53 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
     defaults: { approver: "Anyone who may approve", timeout: "Remind after 4 hours" },
   },
   message: {
-    label: "Message",
-    help: "Draft an email or reply",
+    label: "Email",
+    help: "The agent writes an email",
+    about: "The agent writes an email to the person the task names. You choose whether it is only saved as a draft or sent.",
+    note: {
+      label: "What the email is for",
+      hint: "The agent writes the email from this and from the work done in the steps before.",
+      placeholder: "Tell the vendor that the invoice is booked and when it will be paid.",
+      place: "first",
+    },
     icon: MessageSquare,
     // Email is the one channel Opsdesk can send on, so there is nothing to choose: `channel` stays in the
     // step for the server, which reads it.
-    fields: [{ key: "send", label: "Sending", type: "select", options: ["Save as draft", "Send after approval", "Send right away"] }],
+    fields: [
+      { key: "send", label: "After it is written", type: "select", options: ["Save as draft", "Send after approval", "Send right away"] },
+    ],
     defaults: { channel: "Email", send: "Save as draft" },
   },
   notification: {
     label: "Notification",
-    help: "Send an alert",
+    help: "Tell people where the work stands",
+    about: "People are told where the task stands, under the bell in Opsdesk and by email if you choose.",
+    note: {
+      label: "What to tell them",
+      hint: "Leave empty to tell them the result of the work so far.",
+      placeholder: "The evening briefing is ready.",
+      place: "inline",
+    },
     icon: Bell,
     fields: [
       {
         key: "to",
-        label: "Notify",
+        label: "Who to tell",
         type: "select",
         // The server reads these words (`TO_STARTER` and `TO_ROLES` in
         // `apps/api/src/opsdesk_api/modules/notifications/routing.py`): change both.
         options: [TO_STARTER, "Managers, admins and owners", "Admins and owners", "Owners", "Everyone in the company"],
         keepsOther: true,
       },
-      { key: "via", label: "Via", type: "select", options: ["In-app", "Email"], keepsOther: true },
+      { key: "via", label: "How", type: "select", options: ["In-app", "Email"], keepsOther: true },
     ],
     defaults: { to: TO_STARTER, via: "In-app" },
   },
   delay: {
-    label: "Delay",
-    help: "Pause the workflow",
+    label: "Wait",
+    help: "Pause before the next step",
+    about: "The work pauses here for the time you set, then goes on with the next step.",
+    note: FOR_PEOPLE,
     icon: Clock,
     fields: [
       { key: "amount", label: "Wait for", type: "text", placeholder: "2" },
@@ -126,6 +175,8 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
   loop: {
     label: "Loop",
     help: "Repeat for each item",
+    about: "Opsdesk cannot repeat steps yet. A task goes past this step and says that it was not run.",
+    note: FOR_PEOPLE,
     icon: Repeat,
     fields: [{ key: "over", label: "For each", type: "text", placeholder: "Attachment in the email" }],
     defaults: { over: "" },
@@ -133,10 +184,17 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
   handoff: {
     label: "Hand off",
     help: "Pass the task to another agent",
+    about: "This agent's part ends here. The task moves to another agent, which starts its own workflow from the top.",
+    note: FOR_PEOPLE,
     icon: ArrowRightLeft,
     fields: [
-      { key: "agent", label: "Hand off to", type: "agent" },
-      { key: "note", label: "Handover note", type: "textarea", placeholder: "Invoice is posted. Raise the payment for the vendor." },
+      { key: "agent", label: "Pass the task to", type: "agent" },
+      {
+        key: "note",
+        label: "Note for the next agent",
+        type: "textarea",
+        placeholder: "Invoice is posted. Raise the payment for the vendor.",
+      },
     ],
     defaults: { agent: "", note: "" },
   },
@@ -153,17 +211,17 @@ const TRIGGER_DETAIL: Record<string, FieldNote> = {
   "New email arrives": {
     label: "Only email that matches",
     placeholder: "from:vendor.com has:attachment",
-    hint: "Words from Gmail's search box. Leave empty to start for every new email in the inbox. Needs Gmail connected and among this agent's tools. Opsdesk looks about once a minute.",
+    hint: "Words from Gmail's search box. Leave empty to start for every new email in the inbox. Needs Gmail connected and ticked under this agent's apps. Opsdesk looks about once a minute.",
   },
   "New row in a sheet": {
     label: "Sheet link",
     placeholder: "https://docs.google.com/spreadsheets/d/…",
-    hint: "Open the tab in Google Sheets and paste its address. The first row is read as headings. Needs Google Sheets connected and among this agent's tools.",
+    hint: "Open the tab in Google Sheets and paste its address. The first row is read as headings. Needs Google Sheets connected and ticked under this agent's apps.",
   },
   "New file in folder": {
     label: "Folder name",
     placeholder: "Invoices",
-    hint: "The name the folder was shared under on the office computer. Leave empty to start for a new file in any shared folder. Needs Local folders connected and among this agent's tools. Files that are in the folder already start nothing.",
+    hint: "The name the folder was shared under on the office computer. Leave empty to start for a new file in any shared folder. Needs Local folders connected and ticked under this agent's apps. Files that are in the folder already start nothing.",
   },
   // No longer offered. A workflow that was saved with it still says why nothing starts.
   "On a schedule": {
@@ -173,7 +231,7 @@ const TRIGGER_DETAIL: Record<string, FieldNote> = {
 };
 
 const SENDING: Record<string, string> = {
-  "Save as draft": "Saved in Gmail's Drafts when this agent has Gmail. Nothing is sent.",
+  "Save as draft": "Saved in Gmail's Drafts when Gmail is among this agent's apps. Nothing is sent.",
   "Send after approval": "A person reads the draft and approves it. Then it is sent from the connected Gmail.",
   "Send right away":
     "Sent without asking by an agent that works on its own. An agent that asks before every change waits for approval, and so does one that asks when a rule matches while the company has a rule about emails.",
@@ -231,7 +289,61 @@ export function fieldNote(kind: NodeKind, key: string, config: Record<string, st
   return {};
 }
 
-/** What the library offers. A loop step does no work (the engine says "Not run"), so it is not offered; one that
+const STARTS: Record<string, string> = {
+  "New email arrives": "When a new email arrives",
+  "New file in folder": "When a new file is put in the folder",
+  "New row in a sheet": "When a row is added to the sheet",
+  "Started by hand": "When someone gives it a task",
+};
+
+const WAITS_FOR: Record<string, string> = {
+  "An admin or the owner": "Waits for an admin or the owner to approve",
+  "The owner": "Waits for the owner to approve",
+};
+
+/** The names a step's summary needs: its values are ids. */
+export interface StepNames {
+  agent: (id: string) => string | undefined;
+}
+
+/**
+ * What a step will do, in one line, for its card on the canvas. It says what the step's settings say and
+ * no more: an empty instruction is not an empty step, because the agent then goes by its own description
+ * and by what the task asks.
+ */
+export function stepSummary(step: Pick<WorkflowNode, "kind" | "config">, names: StepNames): string {
+  const config = step.config;
+  const said = (key: string) => config[key]?.trim() ?? "";
+  switch (step.kind) {
+    case "trigger":
+      return STARTS[said("source")] ?? said("source");
+    case "action":
+      return said("instruction") || "Goes by the agent's job description and what the task asks";
+    case "condition":
+      return said("rule") || "No question yet";
+    case "approval":
+      return WAITS_FOR[said("approver")] ?? "Waits for a manager, an admin or the owner to approve";
+    case "message":
+      return config.channel === "Chat" ? "Writes a draft into the task's result" : `Writes an email. ${said("send") || "Save as draft"}.`;
+    case "notification": {
+      const to = said("to") || TO_STARTER;
+      const offered = NODE_SPECS.notification.fields[0]?.options?.includes(to);
+      const whom = offered ? `${to.charAt(0).toLowerCase()}${to.slice(1)}` : to;
+      return `Tells ${whom}${said("via") === "Email" ? ", by email too" : ""}`;
+    }
+    case "delay": {
+      const amount = said("amount");
+      const unit = (said("unit") || "Hours").toLowerCase();
+      return amount ? `Waits ${amount} ${amount === "1" ? unit.replace(/s$/, "") : unit}` : "No waiting time yet";
+    }
+    case "loop":
+      return "Not run: Opsdesk cannot repeat steps yet";
+    case "handoff":
+      return `Passes the task to ${names.agent(said("agent")) ?? "an agent you have not chosen yet"}`;
+  }
+}
+
+/** What the list of steps offers. A loop step does no work (the engine says "Not run"), so it is not offered; one that
  * was saved is still drawn, from its entry in `NODE_SPECS`. */
 export const NODE_KINDS = (Object.keys(NODE_SPECS) as NodeKind[]).filter((kind) => kind !== "loop");
 
@@ -248,6 +360,40 @@ export function makeNode(kind: NodeKind, x: number, y: number, patch: Partial<Wo
     branches: kind === "condition" ? ["Yes", "No"] : undefined,
     ...patch,
   };
+}
+
+/**
+ * The steps that come after `from` along the lines, `from` itself included. When a step is put in before
+ * `from`, these are the ones that make room for it. `except` is never among them, even where a line leads
+ * back to it.
+ */
+export function stepsFrom(edges: Pick<Workflow["edges"][number], "source" | "target">[], from: string, except?: string): Set<string> {
+  const found = new Set<string>();
+  const waiting = [from];
+  while (waiting.length > 0) {
+    const id = waiting.pop()!;
+    if (id === except || found.has(id)) continue;
+    found.add(id);
+    for (const edge of edges) if (edge.source === id) waiting.push(edge.target);
+  }
+  return found;
+}
+
+/**
+ * Where a scroll bar's thumb stands. `content` is where the steps begin and end and `view` the part of the
+ * canvas on screen, both in the canvas's own measure. The bar stands for everything from `low` to `high`:
+ * the steps, and the part on screen where that lies beyond them. `at` and `size` are parts of the bar's
+ * length, from 0 to 1. Nothing when all of it is on screen: there is nowhere to scroll to.
+ */
+export function scrollThumb(
+  content: [number, number],
+  view: [number, number],
+): { at: number; size: number; low: number; high: number } | null {
+  const low = Math.min(content[0], view[0]);
+  const high = Math.max(content[1], view[1]);
+  const size = (view[1] - view[0]) / (high - low);
+  if (!(size > 0) || size > 0.995) return null;
+  return { at: (view[0] - low) / (high - low), size, low, high };
 }
 
 const TRIGGER_BY_TOOL: Record<string, string> = {

@@ -46,22 +46,19 @@ def check_graph(graph: WorkflowGraph, *, agent_ids: Collection[UUID], own_id: UU
     if len(nodes) != len(graph.nodes):
         problems.append(GraphProblem("Two steps share the same id. Reload the builder and try again."))
     if any(edge.source not in nodes or edge.target not in nodes for edge in graph.edges):
-        problems.append(
-            GraphProblem("A connection leads to a step that is not there. Reload the builder and try again.")
-        )
+        problems.append(GraphProblem("A line leads to a step that is not there. Reload the builder and try again."))
 
     triggers = [node for node in graph.nodes if node.kind == "trigger"]
     if not triggers:
-        problems.append(GraphProblem("Add a trigger, so the workflow knows when to start."))
+        problems.append(GraphProblem("Add a Start step, so the agent knows when to begin."))
     problems.extend(
-        GraphProblem("A workflow starts from one trigger. Remove this one.", extra.id) for extra in triggers[1:]
+        GraphProblem("A workflow starts from one place. Remove this Start step.", extra.id) for extra in triggers[1:]
     )
     if len(triggers) == 1 and len(graph.nodes) == 1:
         # Saved like this, every task of the agent would end at once with nothing done.
         problems.append(
             GraphProblem(
-                "This workflow only starts: the agent would do nothing. Add a step after the trigger, such as an "
-                "Action.",
+                "This workflow only starts: the agent would do nothing. Add a step after the start, such as Work.",
                 triggers[0].id,
             )
         )
@@ -72,13 +69,15 @@ def check_graph(graph: WorkflowGraph, *, agent_ids: Collection[UUID], own_id: UU
 
     for node in graph.nodes:
         if node.kind != "trigger" and not incoming[node.id]:
-            problems.append(GraphProblem("Connect this step to the one before it, or remove it.", node.id))
+            problems.append(
+                GraphProblem("No line leads to this step. Join it to the step before it, or remove it.", node.id)
+            )
         if node.kind == "condition":
             branches = node.branches or []
             if len(branches) < 2:
-                problems.append(GraphProblem("A condition needs at least two branches.", node.id))
+                problems.append(GraphProblem("A decision needs at least two answers.", node.id))
             problems.extend(
-                GraphProblem(f"Connect the “{branch}” branch to a step.", node.id)
+                GraphProblem(f"Draw a line from the answer “{branch}” to the step that comes next.", node.id)
                 for index, branch in enumerate(branches)
                 if (node.id, f"b{index}") not in handles
             )
@@ -101,7 +100,7 @@ def check_graph(graph: WorkflowGraph, *, agent_ids: Collection[UUID], own_id: UU
         if node.id in loops_back:
             problems.append(
                 GraphProblem(
-                    "This step leads back to an earlier one. A workflow runs each step once: remove that connection.",
+                    "This step leads back to an earlier one. A workflow runs each step once: remove that line.",
                     node.id,
                 )
             )

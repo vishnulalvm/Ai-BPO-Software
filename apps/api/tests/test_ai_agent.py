@@ -234,7 +234,7 @@ async def test_an_agent_without_connections_is_told_so(desk: Any, demo: Member) 
     assert "Nothing outside Opsdesk is connected for you." in at.asked.system
     assert "Your job: do the tasks you are given." in at.asked.system
     assert "No earlier step has found anything yet." in at.said
-    assert "The step to do now: “Action”\n\nAnswer with a JSON object:" in at.said
+    assert "The step to do now: “Work”\n\nAnswer with a JSON object:" in at.said
 
 
 async def test_a_step_that_names_a_connection_is_told_it_cannot_use_it(desk: Any, demo: Member) -> None:

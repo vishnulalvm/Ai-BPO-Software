@@ -262,8 +262,8 @@ async def test_a_workflow_with_mistakes_is_not_saved_and_says_where(demo: Member
     assert problem["type"] == "/problems/invalid-workflow"
     assert problem["detail"] == "This workflow cannot be saved yet: 3 things need fixing."
     assert problem["errors"] == [
-        {"nodeId": "lost", "message": "Connect this step to the one before it, or remove it."},
-        {"nodeId": "c", "message": "Connect the “No” branch to a step."},
+        {"nodeId": "lost", "message": "No line leads to this step. Join it to the step before it, or remove it."},
+        {"nodeId": "c", "message": "Draw a line from the answer “No” to the step that comes next."},
         {"nodeId": "h", "message": "An agent cannot hand off to itself. Choose another agent."},
     ]
     # Nothing was saved: not the name, not the version.
@@ -293,19 +293,22 @@ def test_workflow_rules() -> None:
     )
     assert problems(good, {other}) == []
     # A trigger alone would end every task at once with nothing done.
-    alone = "This workflow only starts: the agent would do nothing. Add a step after the trigger, such as an Action."
+    alone = "This workflow only starts: the agent would do nothing. Add a step after the start, such as Work."
     assert problems(graph(TRIGGER)) == [("t", alone)]
     assert problems(graph(TRIGGER, ACTION, edges=[("t", "a")])) == []
 
-    assert problems({"nodes": [], "edges": []}) == [(None, "Add a trigger, so the workflow knows when to start.")]
+    assert problems({"nodes": [], "edges": []}) == [(None, "Add a Start step, so the agent knows when to begin.")]
     assert problems(graph(TRIGGER, {"id": "t2", "kind": "trigger"}, edges=[])) == [
-        ("t2", "A workflow starts from one trigger. Remove this one.")
+        ("t2", "A workflow starts from one place. Remove this Start step.")
     ]
     assert problems(graph(TRIGGER, ACTION, edges=[("a", "a")])) == [
-        ("a", "Connect this step to the one before it, or remove it.")  # a step joined only to itself
+        (
+            "a",
+            "No line leads to this step. Join it to the step before it, or remove it.",
+        )  # a step joined only to itself
     ]
     assert problems(graph(TRIGGER, ACTION, edges=[("t", "a"), ("a", "gone")])) == [
-        (None, "A connection leads to a step that is not there. Reload the builder and try again.")
+        (None, "A line leads to a step that is not there. Reload the builder and try again.")
     ]
     assert problems(graph(TRIGGER, ACTION, ACTION)) == [
         (None, "Two steps share the same id. Reload the builder and try again.")
@@ -313,13 +316,13 @@ def test_workflow_rules() -> None:
     one_branch = graph(
         TRIGGER, {"id": "c", "kind": "condition", "branches": ["Yes"]}, ACTION, edges=[("t", "c"), ("c", "a", "b0")]
     )
-    assert problems(one_branch) == [("c", "A condition needs at least two branches.")]
+    assert problems(one_branch) == [("c", "A decision needs at least two answers.")]
     unconnected = graph(
         TRIGGER, {"id": "c", "kind": "condition", "branches": ["Yes", "No"]}, ACTION, edges=[("t", "c"), ("c", "a")]
     )
     assert problems(unconnected) == [
-        ("c", "Connect the “Yes” branch to a step."),
-        ("c", "Connect the “No” branch to a step."),
+        ("c", "Draw a line from the answer “Yes” to the step that comes next."),
+        ("c", "Draw a line from the answer “No” to the step that comes next."),
     ]
 
     def handoff_to(agent: str) -> dict[str, Any]:
@@ -340,7 +343,7 @@ def test_workflow_rules() -> None:
     assert problems(waiting("")) == problems(waiting("soon")) == problems(waiting("366", "Days")) == [how_long]
 
     # The engine runs each step once, so a connection back to an earlier step would never be followed.
-    once = "This step leads back to an earlier one. A workflow runs each step once: remove that connection."
+    once = "This step leads back to an earlier one. A workflow runs each step once: remove that line."
     second = {"id": "b", "kind": "action"}
     third = {"id": "c", "kind": "action"}
     circle = graph(TRIGGER, ACTION, second, third, edges=[("t", "a"), ("a", "b"), ("b", "c"), ("c", "a"), ("a", "c")])

@@ -125,7 +125,7 @@ def test_a_circle_stops_where_it_would_start_again() -> None:
 def test_what_a_step_is_called() -> None:
     assert Node("t", "trigger", "New email arrives").label == "Task received"
     assert Node("a", "action", "  Post the invoice ").label == "Post the invoice"
-    assert Node("a", "delay").label == "Delay"
+    assert Node("a", "delay").label == "Wait"
     assert Node("a", "something new").label == "Step"
     assert compile_plan({"nodes": [{"id": "a"}]}).nodes["a"].kind == ACTION  # a step saved without its kind
 

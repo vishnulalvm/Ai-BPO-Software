@@ -238,6 +238,12 @@
   scrollbar-color: var(--color-line-2) transparent;
 }
 
+/* A scroll bar that is meant to be seen: where people must find out that there is more below. */
+.plain-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-ink-3) transparent;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -259,10 +265,37 @@
   --xy-attribution-background-color: transparent;
   font-family: var(--font-sans);
 }
+/* The dots that lines start from and end at. Small to look at, easy to catch: the area that takes the
+   pointer is 28px across. */
 .react-flow__handle {
-  width: 9px;
-  height: 9px;
-  border-width: 1.5px;
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease,
+    box-shadow 120ms ease;
+}
+.react-flow__handle::after {
+  content: "";
+  position: absolute;
+  inset: -10px;
+  border-radius: 9999px;
+}
+.react-flow__handle.connectionindicator:hover,
+.react-flow__handle.connectingfrom,
+.react-flow__handle.connectingto {
+  border-color: var(--color-accent);
+  background-color: var(--color-accent);
+  box-shadow: 0 0 0 4px rgb(47 107 237 / 0.18);
+}
+/* While a line is being drawn: where it can end. */
+.react-flow__handle.step-dot-open {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 4px rgb(47 107 237 / 0.18);
+}
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke-width: 2.5;
 }
 .react-flow__node:focus-visible {
   outline: none;
@@ -504,5 +537,41 @@ button {
   }
   to {
     stroke-dashoffset: 0;
+  }
+}
+
+/* An agent with nothing to do (the board's empty column): the tick is drawn once, the stars keep twinkling. */
+.free-tick {
+  stroke-dasharray: 1;
+  animation: free-tick 520ms 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.free-star {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: free-star 3.2s ease-in-out infinite;
+}
+@keyframes free-tick {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes free-star {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .free-tick,
+  .free-star {
+    animation: none;
   }
 }

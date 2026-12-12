@@ -17,14 +17,16 @@ MESSAGE, NOTIFICATION, DELAY, LOOP, HANDOFF = "message", "notification", "delay"
 # A step of a task that was listed before the engine existed: it has a label and nothing else.
 STEP = "step"
 
+# What a step with no name of its own is called in a task's list of steps: the builder's word for its kind
+# (`NODE_SPECS` in `apps/web/src/lib/workflow.ts`).
 KIND_LABEL = {
     TRIGGER: "Task received",
-    ACTION: "Action",
-    CONDITION: "Condition",
+    ACTION: "Work",
+    CONDITION: "Decision",
     APPROVAL: "Approval",
-    MESSAGE: "Message",
+    MESSAGE: "Email",
     NOTIFICATION: "Notification",
-    DELAY: "Delay",
+    DELAY: "Wait",
     LOOP: "Loop",
     HANDOFF: "Hand off",
     STEP: "Step",

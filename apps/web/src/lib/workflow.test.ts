@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Workflow } from "../types";
-import { defaultWorkflow, fieldNote, NODE_KINDS, NODE_SPECS, starterWorkflow } from "./workflow";
+import { defaultWorkflow, fieldNote, NODE_KINDS, NODE_SPECS, scrollThumb, starterWorkflow, stepsFrom, stepSummary } from "./workflow";
 
 const build = (tools = ["gmail", "tally"]) => defaultWorkflow({ description: "Post invoices", tools });
 
@@ -56,6 +56,103 @@ describe("NODE_KINDS", () => {
     expect(NODE_KINDS).not.toContain("loop");
     expect(NODE_KINDS).toContain("handoff");
     expect(NODE_SPECS.loop.label).toBe("Loop");
+  });
+});
+
+describe("NODE_SPECS", () => {
+  it("says of every kind of step what it does, and what becomes of the step's own text", () => {
+    for (const [kind, spec] of Object.entries(NODE_SPECS)) {
+      expect(spec.about, kind).toMatch(/\.$/);
+      expect(spec.note.label, kind).toBeTruthy();
+      expect(spec.note.hint, kind).toMatch(/\.$/);
+    }
+    // The server gives a step's text to the model for these, so the screen asks for it by what it is for.
+    expect(NODE_SPECS.message.note).toMatchObject({ label: "What the email is for", place: "first" });
+    expect(NODE_SPECS.notification.note).toMatchObject({ label: "What to tell them", place: "inline" });
+    expect(NODE_SPECS.action.note.hint).toMatch(/The agent reads this/);
+    // For these no agent reads it.
+    for (const kind of ["trigger", "approval", "delay", "handoff"] as const) {
+      expect(NODE_SPECS[kind].note, kind).toMatchObject({ label: "Note for your team", place: "more" });
+    }
+  });
+
+  it("asks a work step first what the agent should do, then which app it is for", () => {
+    expect(NODE_SPECS.action.fields.map((field) => [field.key, field.label])).toEqual([
+      ["instruction", "What the agent should do"],
+      ["tool", "App to use"],
+    ]);
+  });
+});
+
+describe("stepSummary", () => {
+  const names = { agent: (id: string) => (id === "agent-pay" ? "Payments Agent" : undefined) };
+  const says = (kind: keyof typeof NODE_SPECS, config: Record<string, string>) => stepSummary({ kind, config }, names);
+
+  it("says in one line what each kind of step will do", () => {
+    expect(says("trigger", { source: "Started by hand" })).toBe("When someone gives it a task");
+    expect(says("trigger", { source: "New email arrives" })).toBe("When a new email arrives");
+    expect(says("action", { instruction: " Read the invoice. " })).toBe("Read the invoice.");
+    expect(says("condition", { rule: "Is the amount above ₹50,000?" })).toBe("Is the amount above ₹50,000?");
+    expect(says("approval", { approver: "The owner" })).toBe("Waits for the owner to approve");
+    expect(says("message", { channel: "Email", send: "Send after approval" })).toBe("Writes an email. Send after approval.");
+    expect(says("notification", { to: "Admins and owners", via: "Email" })).toBe("Tells admins and owners, by email too");
+    expect(says("delay", { amount: "1", unit: "Hours" })).toBe("Waits 1 hour");
+    expect(says("delay", { amount: "3", unit: "Days" })).toBe("Waits 3 days");
+    expect(says("handoff", { agent: "agent-pay" })).toBe("Passes the task to Payments Agent");
+    expect(says("loop", { over: "" })).toMatch(/^Not run/);
+  });
+
+  it("says what happens where nothing was filled in, and keeps what an older workflow says", () => {
+    // An empty instruction is not an empty step: the agent goes by its description and by the task.
+    expect(says("action", { instruction: "" })).toBe("Goes by the agent's job description and what the task asks");
+    expect(says("condition", {})).toBe("No question yet");
+    expect(says("approval", { approver: "Finance head" })).toBe("Waits for a manager, an admin or the owner to approve");
+    expect(says("notification", {})).toBe("Tells whoever started the task");
+    // A name that was typed keeps its capital.
+    expect(says("notification", { to: "Operations manager" })).toBe("Tells Operations manager");
+    expect(says("delay", { amount: "" })).toBe("No waiting time yet");
+    expect(says("handoff", { agent: "" })).toBe("Passes the task to an agent you have not chosen yet");
+    expect(says("trigger", { source: "On a schedule" })).toBe("On a schedule");
+    expect(says("message", { channel: "Chat", send: "Send right away" })).toBe("Writes a draft into the task's result");
+  });
+});
+
+describe("stepsFrom", () => {
+  const edges = [
+    { source: "a", target: "b" },
+    { source: "b", target: "c" },
+    { source: "b", target: "d" },
+    { source: "x", target: "y" },
+  ];
+
+  it("gives a step and everything that comes after it along the lines", () => {
+    expect([...stepsFrom(edges, "b")].sort()).toEqual(["b", "c", "d"]);
+    expect([...stepsFrom(edges, "c")]).toEqual(["c"]);
+  });
+
+  it("ends where a line leads back, and never includes the step that is named as the exception", () => {
+    const round = [...edges, { source: "d", target: "a" }];
+    expect([...stepsFrom(round, "b")].sort()).toEqual(["a", "b", "c", "d"]);
+    expect([...stepsFrom(round, "b", "a")].sort()).toEqual(["b", "c", "d"]);
+  });
+});
+
+describe("scrollThumb", () => {
+  it("is not there while every step is on screen", () => {
+    expect(scrollThumb([0, 800], [-100, 900])).toBeNull();
+    expect(scrollThumb([0, 800], [0, 800])).toBeNull();
+    // A canvas that has no size yet.
+    expect(scrollThumb([0, 800], [0, 0])).toBeNull();
+  });
+
+  it("stands where the part on screen lies among the steps, and is as long as that part", () => {
+    expect(scrollThumb([0, 2000], [0, 500])).toEqual({ at: 0, size: 0.25, low: 0, high: 2000 });
+    expect(scrollThumb([0, 2000], [1500, 2000])).toEqual({ at: 0.75, size: 0.25, low: 0, high: 2000 });
+  });
+
+  it("reaches as far as the part on screen when that lies beyond the steps", () => {
+    expect(scrollThumb([0, 1000], [-1000, -500])).toEqual({ at: 0, size: 0.25, low: -1000, high: 1000 });
+    expect(scrollThumb([0, 1000], [1500, 2000])).toEqual({ at: 0.75, size: 0.25, low: 0, high: 2000 });
   });
 });
 

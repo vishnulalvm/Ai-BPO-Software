@@ -179,6 +179,62 @@ function PairDialog({ office, onClose }: { office: OfficeComputer | null; onClos
   );
 }
 
+/**
+ * Setting up an app that the office computer brings (Tally, local folders), wherever the app is shown:
+ * pairing starts here, and what is left to do at the computer is said with its command. For people who
+ * may manage connections.
+ */
+export function OfficeSetup({ app }: { app: Integration }) {
+  const office = useStore((s) => s.office);
+  const [pairing, setPairing] = useState(false);
+  if (app.status === "connected") return null;
+  const tally = app.kind === "tally";
+
+  return (
+    <>
+      {/* First, and so in the same place whether a computer is paired or not: the dialog stays open while one pairs. */}
+      {pairing && <PairDialog office={office} onClose={() => setPairing(false)} />}
+      {!office ? (
+        <>
+          <p className="text-caption text-ink-2">
+            {app.name} {tally ? "is" : "are"} reached through a computer at your office. Pair it once, and Tally and local folders both come
+            through it.
+          </p>
+          <Button size="sm" variant="primary" className="self-start" onClick={() => setPairing(true)}>
+            Set up {app.name}
+          </Button>
+        </>
+      ) : (
+        <>
+          {!office.online && (
+            <p className="text-caption text-warn">
+              {office.name} is offline. Check that it is switched on and that Opsdesk Connector is running on it.
+            </p>
+          )}
+          {app.note && <p className="text-caption text-warn">{app.note}</p>}
+          {app.status === "not_connected" && (
+            <div>
+              <p className="text-caption text-ink-2">
+                {tally
+                  ? `Tally is not set up on ${office.name} yet. Run this at that computer:`
+                  : `No folder is shared on ${office.name} yet. Run this at that computer, with a name for the folder and where it is:`}
+              </p>
+              <Command text={tally ? "opsdesk-connector tally" : "opsdesk-connector folder add NAME PATH"} label="Copy the command" />
+            </div>
+          )}
+          <button
+            type="button"
+            className="self-start text-caption font-medium text-accent hover:underline"
+            onClick={() => setPairing(true)}
+          >
+            Pair another computer
+          </button>
+        </>
+      )}
+    </>
+  );
+}
+
 /** The office computer: whether one is paired, how it is, and pairing or removing it. */
 function OfficeCard({ canManage }: { canManage: boolean }) {
   const office = useStore((s) => s.office);

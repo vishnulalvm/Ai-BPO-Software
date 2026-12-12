@@ -107,8 +107,8 @@ def tell_people(*, mail_ready: bool) -> Executor:
     """A notification step: the people the step names are told where the task stands, in Opsdesk, and by
     email when the step says so. ``mail_ready``: whether this server can send email at all.
 
-    Whom "Notify" means is ``notifications.routing.named``. Done again after a crash, the step tells nobody
-    twice: the doing's name is the notification's key.
+    Whom the step's "Who to tell" means is ``notifications.routing.named``. Done again after a crash, the step
+    tells nobody twice: the doing's name is the notification's key.
     """
 
     async def run(job: Job) -> Outcome:

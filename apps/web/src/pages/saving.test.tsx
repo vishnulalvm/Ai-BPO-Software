@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toWorkspace } from "../api/adapt";
 import { NewTaskModal } from "../components/NewTaskModal";
 import type { Role } from "../lib/permissions";
@@ -204,6 +204,45 @@ describe("settings", () => {
     await waitFor(() => expect(state().settings.version).toBe(2));
     expect(calls.find((call) => call.method === "PATCH")!.body).toMatchObject({ billingMode: "byok", version: 1 });
     expect(screen.queryByText("Only an owner can change the billing mode.")).not.toBeInTheDocument();
+  });
+});
+
+describe("open models on the person's own computer", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("are announced, not offered, and this computer can be checked", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      deviceMemory: 8,
+      hardwareConcurrency: 4,
+      gpu: { requestAdapter: () => Promise.resolve({}) },
+    });
+    load("owner");
+    renderWithQueries(<Settings section="providers" />);
+
+    const card = within(screen.getByRole("region", { name: "Open models on your own computer" }));
+    expect(card.getByText("Coming soon")).toBeInTheDocument();
+    expect(card.getByText(/It is not available yet/)).toBeInTheDocument();
+    // Nothing to switch on, nothing to download.
+    expect(card.queryByRole("switch")).not.toBeInTheDocument();
+    expect(card.queryByRole("button", { name: /download/i })).not.toBeInTheDocument();
+
+    await user.click(card.getByRole("button", { name: "Check this computer" }));
+
+    const report = within(await card.findByRole("status"));
+    expect(report.getByText("This computer could run a small open model, slowly.")).toBeInTheDocument();
+    expect(report.getByText("8 GB or more", { exact: false })).toBeInTheDocument();
+    expect(report.getByText("4 cores", { exact: false })).toBeInTheDocument();
+    expect(report.getByText(/You are in a browser/)).toBeInTheDocument();
+    expect(card.getByRole("button", { name: "Check again" })).toBeInTheDocument();
+  });
+
+  it("says which model does which work", () => {
+    load("owner");
+    renderWithQueries(<Settings section="providers" />);
+
+    expect(screen.getByText(/The smaller model answers questions in a chat/)).toBeInTheDocument();
   });
 });
 

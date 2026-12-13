@@ -9,6 +9,7 @@ import { DeleteCompany } from "../components/DeleteCompany";
 import { ImprovementsPanel } from "../components/ImprovementsPanel";
 import { KnowledgePanel } from "../components/KnowledgePanel";
 import { NotificationSettings } from "../components/NotificationSettings";
+import { OpenModels } from "../components/OpenModels";
 import { RuleDialog } from "../components/RuleDialog";
 import { TeamPanel } from "../components/TeamPanel";
 import { UsagePanel } from "../components/UsagePanel";
@@ -631,6 +632,17 @@ function ProvidersSection({ settings, update }: SectionProps) {
           );
         })}
       </ul>
+      {/* Keep these words true to what the server does: apps/api, runtime/economy.py. */}
+      <div className="mt-6 border-t border-line pt-4">
+        <h3 className="text-label">Which model does the work</h3>
+        <p className="mt-1 max-w-[65ch] text-caption text-ink-2">
+          Each provider has a smaller model that costs much less and a larger one. Opsdesk chooses for each piece of work. The smaller model
+          answers questions in a chat, takes the yes-or-no decisions of a workflow, and does the steps of an agent that has no apps on a
+          task with no files. The larger model does everything else: work you ask for in a chat, changes, files, and every step that can
+          reach one of your apps.
+        </p>
+      </div>
+      <OpenModels />
     </SectionShell>
   );
 }

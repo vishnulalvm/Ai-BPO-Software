@@ -114,6 +114,12 @@ class Settings(BaseSettings):
     chat_answers_at_once: int = Field(
         default=8, ge=1, description="Chat answers that may be written for one company at the same time."
     )
+    ai_economy: bool = Field(
+        default=True,
+        description="Whether simple work goes to a provider's smaller model: questions in a chat, and steps "
+        "of an agent that has no apps on a task with no files (runtime/economy.py). False: only a "
+        "workflow's decisions do.",
+    )
     ai_usd_inr: float = Field(
         default=90,
         gt=0,

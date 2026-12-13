@@ -425,6 +425,10 @@ export interface ChatStep {
   kind: "preparing" | "thinking" | "writing" | "tool";
   name: string;
   ms: number;
+  /** What a call of the model used, as its provider counted it: all it read (`tokensIn`) and all it wrote,
+   * its thinking included (`tokensOut`). Missing or 0 for the other steps and for older answers. */
+  tokensIn?: number;
+  tokensOut?: number;
 }
 
 /** One line of a proposed change: what it is about, how it is now and how it would be. */

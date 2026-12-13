@@ -28,7 +28,7 @@ import { Markdown } from "../components/Markdown";
 import { HUES, taskRef } from "../lib/selectors";
 import { Button, IconButton } from "../components/ui/Button";
 import { useDismiss } from "../components/ui/Menu";
-import { clock, cn } from "../lib/format";
+import { brief, clock, cn, count, pluralize } from "../lib/format";
 import { href, navigate, teamPlanPath } from "../lib/route";
 import { useChatMessages, useTask } from "../api/details";
 import { FileCards, UploadTray } from "../components/Files";
@@ -303,33 +303,56 @@ function AgentPicker({
             below ? "top-full mt-3 max-h-[42dvh]" : "bottom-full mb-3 max-h-[min(34rem,70dvh)]",
           )}
         >
-          <div className="flex items-center justify-between px-2.5 pt-1.5 pb-2">
-            <span className="text-caption font-medium text-ink-2">Send to</span>
-            {agents.length > 0 && (
-              <button type="button" onClick={() => onAll(!all)} className="text-caption font-medium text-accent hover:underline">
-                {all ? "Clear" : "Select all"}
-              </button>
-            )}
-          </div>
+          {/* First who is always there, Opsdesk itself and the designer; then the company's own agents. */}
+          <p className="px-2.5 pt-1.5 pb-2 text-caption font-medium text-ink-2">Send to</p>
           <button
             type="button"
             aria-pressed={assistant}
             onClick={onAssistant}
             className={cn(
-              "flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-start transition-colors hover:bg-paper",
-              agents.length > 0 && "mb-1",
+              "flex w-full shrink-0 items-center gap-3 rounded-xl px-2.5 py-2 text-start transition-colors hover:bg-paper",
               assistant && "bg-accent-soft/50",
             )}
           >
             <AssistantMark />
             <span className="min-w-0 flex-1">
               <span className="block text-label font-medium text-ink">{ASSISTANT}</span>
-              <span className="block truncate text-caption text-ink-2">Knows the whole company. Changes wait for your Confirm</span>
+              <span className="block truncate text-caption text-ink-2">Knows and can change the company</span>
             </span>
             {assistant && <Check className="size-4 shrink-0 text-accent" strokeWidth={3} />}
           </button>
-          {agents.length > 0 && <p className="border-t border-line px-2.5 pt-2.5 pb-1.5 text-caption font-medium text-ink-2">Agents</p>}
-          <ul role="listbox" aria-multiselectable="true" aria-label="Agents" className="quiet-scroll min-h-16 flex-1 overflow-y-auto">
+          {onDesigner && (
+            <button
+              type="button"
+              aria-pressed={designer}
+              onClick={onDesigner}
+              className={cn(
+                "flex w-full shrink-0 items-center gap-3 rounded-xl px-2.5 py-2 text-start transition-colors hover:bg-paper",
+                designer && "bg-accent-soft/50",
+              )}
+            >
+              <DesignerMark />
+              <span className="min-w-0 flex-1">
+                <span className="block text-label font-medium text-ink">{DESIGNER}</span>
+                <span className="block truncate text-caption text-ink-2">Proposes new agents for your company</span>
+              </span>
+              {designer && <Check className="size-4 shrink-0 text-accent" strokeWidth={3} />}
+            </button>
+          )}
+          {agents.length > 0 && (
+            <div className="mt-1.5 flex items-center justify-between border-t border-line px-2.5 pt-2.5 pb-1.5">
+              <span className="text-caption font-medium text-ink-2">Agents</span>
+              <button type="button" onClick={() => onAll(!all)} className="text-caption font-medium text-accent hover:underline">
+                {all ? "Clear" : "Select all"}
+              </button>
+            </div>
+          )}
+          <ul
+            role="listbox"
+            aria-multiselectable="true"
+            aria-label="Agents"
+            className={cn("quiet-scroll flex-1 overflow-y-auto", agents.length > 0 && "min-h-16")}
+          >
             {agents.map((agent) => {
               const checked = selected.includes(agent.id);
               const about = aboutAgent(agent);
@@ -365,24 +388,6 @@ function AgentPicker({
               );
             })}
           </ul>
-          {onDesigner && (
-            <button
-              type="button"
-              aria-pressed={designer}
-              onClick={onDesigner}
-              className={cn(
-                "mt-1 flex w-full items-center gap-3 rounded-xl border-t border-line px-2.5 py-2 text-start transition-colors hover:bg-paper",
-                designer && "bg-accent-soft/50",
-              )}
-            >
-              <DesignerMark />
-              <span className="min-w-0 flex-1">
-                <span className="block text-label font-medium text-ink">{DESIGNER}</span>
-                <span className="block truncate text-caption text-ink-2">Proposes new agents for your company</span>
-              </span>
-              {designer && <Check className="size-4 shrink-0 text-accent" strokeWidth={3} />}
-            </button>
-          )}
           {chosen.length > 1 && (
             <div className="mt-1 flex items-center justify-between gap-2 border-t border-line px-2.5 pt-2.5 pb-1">
               <span className="text-caption whitespace-nowrap text-ink-2">Several agents</span>
@@ -923,6 +928,7 @@ function took(ms: number) {
 
 /** What each of the agent's tools is, in the words of the person who waits. */
 const TOOL_WORDS: Record<string, string> = {
+  hand_over: "Passed it to the larger model",
   find_tasks: "Looked for tasks",
   list_tasks: "Listed tasks",
   read_task: "Read a task",
@@ -967,7 +973,9 @@ function stepWords(step: ChatStep) {
 
 /**
  * How long an agent's answer took: counting while it is written, the total when it ended, and on pointing or
- * focus each step the server recorded. Answers older than the record show nothing.
+ * focus each step the server recorded. Beside it, the tokens the answer used, once it has ended: what the
+ * model read and wrote over all its calls, as the provider counted them. Answers older than the record show
+ * nothing.
  */
 function AnswerTime({ message }: { message: ChatMessage }) {
   const writing = message.state === "writing";
@@ -988,6 +996,9 @@ function AnswerTime({ message }: { message: ChatMessage }) {
     ...(rest >= 100 ? [{ words: "Waiting to start", ms: rest }] : []),
     ...steps.map((step) => ({ words: stepWords(step), ms: step.ms })),
   ];
+  const read = steps.reduce((sum, step) => sum + (step.tokensIn ?? 0), 0);
+  const written = steps.reduce((sum, step) => sum + (step.tokensOut ?? 0), 0);
+  const tokens = read + written;
 
   if (writing) {
     return (
@@ -1001,16 +1012,24 @@ function AnswerTime({ message }: { message: ChatMessage }) {
     <span className="group/took relative inline-flex">
       <button
         type="button"
-        aria-label={`Took ${took(total)}`}
+        aria-label={tokens > 0 ? `Took ${took(total)} and ${pluralize(tokens, "token")}` : `Took ${took(total)}`}
         className="tnum inline-flex items-center gap-1 rounded text-caption text-ink-3 transition-colors hover:text-ink-2 focus-visible:text-ink-2"
       >
         <Timer className="icon-spin size-3" aria-hidden="true" />
         {took(total)}
+        {tokens > 0 && (
+          <>
+            <span aria-hidden="true" className="px-0.5">
+              ·
+            </span>
+            {tokens < 1000 ? pluralize(tokens, "token") : `${brief(tokens)}\u00A0tokens`}
+          </>
+        )}
       </button>
-      {rows.length > 0 && (
+      {(rows.length > 0 || tokens > 0) && (
         <span
           role="tooltip"
-          className="pointer-events-none absolute start-0 top-full z-(--z-tooltip) mt-1.5 hidden w-60 animate-fade-in rounded-xl bg-ink px-3 py-2.5 text-caption text-paper shadow-pop group-focus-within/took:block group-hover/took:block"
+          className="pointer-events-none absolute start-0 bottom-full z-(--z-tooltip) mb-1.5 hidden w-60 animate-fade-in rounded-xl bg-ink px-3 py-2.5 text-caption text-paper shadow-pop group-focus-within/took:block group-hover/took:block"
         >
           <span className="mb-1.5 block font-medium">How the {took(total)} went</span>
           {rows.map((row, i) => (
@@ -1019,6 +1038,18 @@ function AnswerTime({ message }: { message: ChatMessage }) {
               <span className="tnum shrink-0">{took(row.ms)}</span>
             </span>
           ))}
+          {tokens > 0 && (
+            <span className="mt-1.5 block border-t border-paper/20 pt-1.5">
+              <span className="flex items-baseline justify-between gap-3 py-0.5">
+                <span className="text-paper/80">Tokens read</span>
+                <span className="tnum shrink-0">{count(read)}</span>
+              </span>
+              <span className="flex items-baseline justify-between gap-3 py-0.5">
+                <span className="text-paper/80">Tokens written</span>
+                <span className="tnum shrink-0">{count(written)}</span>
+              </span>
+            </span>
+          )}
         </span>
       )}
     </span>
@@ -1234,13 +1265,7 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
         <span className="size-8" />
       )}
       <div className="min-w-0 flex-1">
-        <p className="flex items-baseline gap-2">
-          <span className="text-label">{name}</span>
-          <time dateTime={message.at} className="text-caption text-ink-3">
-            {clock(message.at)}
-          </time>
-          <AnswerTime message={message} />
-        </p>
+        <p className="text-label">{name}</p>
         <div className="mt-0.5">
           {state === "failed" ? (
             <p className="flex items-start gap-2 text-[0.9375rem] text-bad">
@@ -1297,7 +1322,10 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
             Try again
           </Button>
         )}
-        <div className="mt-1.5 -ms-1.5">
+        {/* When it was written and how long it took come last, under everything the answer brought. */}
+        <div className="mt-2 flex min-h-7 items-center gap-2 text-caption text-ink-3">
+          <time dateTime={message.at}>{clock(message.at)}</time>
+          <AnswerTime message={message} />
           <MessageActions message={message} chatId={chatId} align="start" />
         </div>
       </div>

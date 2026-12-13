@@ -2156,6 +2156,16 @@ export interface components {
             ms: number;
             /** Name */
             name: string;
+            /**
+             * Tokensin
+             * @default 0
+             */
+            tokensIn: number;
+            /**
+             * Tokensout
+             * @default 0
+             */
+            tokensOut: number;
         };
         /** ChoiceIn */
         ChoiceIn: {

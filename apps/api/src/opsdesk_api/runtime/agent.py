@@ -68,6 +68,7 @@ from .chat import (
     tool_turns,
 )
 from .connectors import Hands, Link, links, reach_words, tools_for
+from .economy import step_tier
 from .files import file_tools, listed
 from .gate import Gate, Hold
 from .guard import MATERIAL, TASK, fenced
@@ -441,6 +442,7 @@ class AgentRuntime:
         hands: Hands | None = None,
     ) -> None:
         self.db = db
+        self.settings = settings
         self.router = router or ModelRouter(db, settings)
         self.storage = storage or storage_from(settings)
         # What the agents' connections work with. None: no agent reaches anything outside Opsdesk.
@@ -459,9 +461,9 @@ class AgentRuntime:
         brief = await self._brief(job)
         named = self._connection(job, brief)
         gate = Gate(self.db, job, brief.currency)
-        answer = await self._ask(
-            job, access, Tier.STANDARD, brief, action_ask(job, brief, named), ActionAnswer, gate=gate
-        )
+        # A step that reaches nothing outside and has no document to read is the smaller model's.
+        tier = step_tier(job.agent, job.task) if self.settings.ai_economy else Tier.STANDARD
+        answer = await self._ask(job, access, tier, brief, action_ask(job, brief, named), ActionAnswer, gate=gate)
         if gate.held:
             # Something it was about to do waits for a person. Nothing the step found is kept yet: the step
             # runs again when the request is approved, and reports then.

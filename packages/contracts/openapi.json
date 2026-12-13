@@ -1774,6 +1774,16 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "tokensIn": {
+            "default": 0,
+            "title": "Tokensin",
+            "type": "integer"
+          },
+          "tokensOut": {
+            "default": 0,
+            "title": "Tokensout",
+            "type": "integer"
           }
         },
         "required": [

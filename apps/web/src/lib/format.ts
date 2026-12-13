@@ -15,6 +15,15 @@ const plural = new Intl.PluralRules("en");
 export const money = (value: number) => inr.format(value);
 export const count = (value: number) => num.format(value);
 
+/** A count at a glance: 950, 8.3k, 12k, 1.2M. Below 1,000 it is the number itself. */
+export function brief(value: number) {
+  const one = (n: number) => (n < 10 ? n.toFixed(1).replace(/\.0$/, "") : String(Math.round(n)));
+  if (value < 1000) return count(value);
+  const k = value / 1000;
+  if (Number(one(k)) < 1000) return `${one(k)}k`;
+  return `${one(value / 1_000_000)}M`;
+}
+
 export function pluralize(n: number, one: string, many = `${one}s`) {
   return `${count(n)}\u00A0${plural.select(n) === "one" ? one : many}`;
 }

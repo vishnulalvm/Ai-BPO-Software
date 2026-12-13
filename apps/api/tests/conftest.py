@@ -108,6 +108,9 @@ def settings(database_url: str, app_database_url: str, tmp_path: Path) -> Settin
         database_url=app_database_url,
         database_admin_url=database_url,
         auth_issuer=ISSUER,
+        # One model does everything, as the scripts of most tests are written. The tests of the smaller
+        # model's share switch it on (``tests/test_economy.py``).
+        ai_economy=False,
         _env_file=None,
         **NO_KEYS,
     )

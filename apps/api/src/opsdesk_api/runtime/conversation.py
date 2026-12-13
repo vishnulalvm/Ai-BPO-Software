@@ -16,8 +16,8 @@ answer. ``modules/chats/replies.py`` is that caller.
 import asyncio
 import dataclasses
 import time
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from typing import Literal
 from uuid import UUID
 
@@ -49,15 +49,16 @@ from .chat import (
 from .connectors import Hands, reach_words, tools_for
 from .conversation_tools import Made, conversation_tools, waiting_tool
 from .designer import DESIGN_TOKENS, DESIGNER, designer_prompt, designer_tools, read_scene
+from .economy import FIRST_READER, first_reader
 from .files import file_tools
 from .guard import MATERIAL, TASK, fenced
 from .improving import IMPROVING, improvement_tools
 from .insight import INSIGHT, read_overview
 from .invoices import CHECKS
 from .knowledge import NOTES_RULE, SUGGESTING, knowledge_tools, notes_block
-from .registry import Tier
+from .registry import Spent, Tier
 from .router import ModelRouter, Trace
-from .tools import LOOKUPS, Reach, Toolbox
+from .tools import LOOKUPS, Reach, Tool, Toolbox
 
 log = structlog.get_logger("opsdesk.ai")
 
@@ -126,7 +127,9 @@ class Pad:
 
     ``steps`` is what the agent did, in order, with how long each took, for the person to see: getting ready
     (reading the company's notes and connections), each call of the model (``thinking`` when it only asked for
-    tools, ``writing`` when it said something) and each tool it ran.
+    tools, ``writing`` when it said something) and each tool it ran. A call of the model also says how many
+    tokens the provider counted for it, read (``tokens_in``, what came from its cache included) and written
+    (``tokens_out``, thinking included).
     """
 
     def __init__(self) -> None:
@@ -136,9 +139,17 @@ class Pad:
         self.steps: list[dict[str, str | int]] = []
         self.born = time.monotonic()
 
-    def step(self, kind: str, since: float, name: str = "") -> None:
-        """Note a step that began at ``since`` (``time.monotonic()``) and ends now."""
-        self.steps.append({"kind": kind, "name": name, "ms": max(0, round((time.monotonic() - since) * 1000))})
+    def step(self, kind: str, since: float, name: str = "", spent: Spent | None = None) -> None:
+        """Note a step that began at ``since`` (``time.monotonic()``) and ends now. ``spent``: what a call of
+        the model used; a call that failed is not known to have used anything."""
+        step: dict[str, str | int] = {
+            "kind": kind,
+            "name": name,
+            "ms": max(0, round((time.monotonic() - since) * 1000)),
+        }
+        if spent is not None:
+            step |= {"tokens_in": spent.all_in, "tokens_out": spent.tokens_out}
+        self.steps.append(step)
 
     @property
     def speaking(self) -> bool:
@@ -149,6 +160,11 @@ class Pad:
         self._now += text
 
     def restart(self) -> None:
+        self._now = ""
+
+    def clear(self) -> None:
+        """Drop everything said so far: another model writes the answer from the start."""
+        self._said.clear()
         self._now = ""
 
     def next_call(self) -> None:
@@ -167,6 +183,14 @@ class Pad:
     @property
     def plan_id(self) -> UUID | None:
         return self.made.plan.id if self.made.plan else None
+
+
+@dataclass(frozen=True)
+class First:
+    """A chat answer's request as the model that reads first gets it (``Conversation._first``)."""
+
+    request: ChatRequest
+    toolbox: Toolbox
 
 
 class NoAnswerError(Exception):
@@ -324,12 +348,24 @@ class Conversation:
         hands: Hands | None = None,
     ) -> None:
         self.db = db
+        self.settings = settings
         self.router = router or ModelRouter(db, settings)
         self.storage = storage or storage_from(settings)
         self.hands = hands
 
     async def close(self) -> None:
         await self.router.close()
+
+    def _first(
+        self, asked: Asked, request: ChatRequest, toolbox: Toolbox, pad: Pad, besides: Sequence[Tool] = ()
+    ) -> "First | None":
+        """The same request for the model that reads a message first: the smaller one, with the tools that
+        look things up and ``hand_over`` (``runtime/economy.py``). None when the larger model answers at
+        once: a message that came with a file is work."""
+        if not self.settings.ai_economy or asked.message.files:
+            return None
+        light = Toolbox(first_reader(toolbox.tools, pad.made, besides), toolbox.reach, may_change_things=False)
+        return First(replace(request, system=f"{request.system}\n\n{FIRST_READER}", tools=light.specs), light)
 
     async def answer(self, asked: Asked, pad: Pad) -> None:
         """Write the agent's answer onto the pad. Raises ``NoAnswerError`` when none comes.
@@ -366,7 +402,7 @@ class Conversation:
             effort="low",
         )
         trace = Trace(company_id, None, agent.id, None, "Chat answer", "chat", notes=brief.notes.ids)
-        await self._write(access, request, toolbox, trace, pad)
+        await self._write(access, request, toolbox, trace, pad, first=self._first(asked, request, toolbox, pad))
 
     async def _design(self, asked: Asked, pad: Pad) -> None:
         """The team designer's answer: it asks about the company, or proposes a team (``runtime/designer.py``)."""
@@ -393,13 +429,14 @@ class Conversation:
         company_id = asked.context.company_id
         overview = await read_overview(self.db, company_id)
         access = await self._access(company_id, overview.provider)
+        proposing = assistant_tools(asked.context, pad.made, asked.answer_id)
         toolbox = Toolbox(
             [
                 *LOOKUPS,
                 *INSIGHT,
                 waiting_tool(asked.context, overview.currency),
                 *file_tools(self.storage),
-                *assistant_tools(asked.context, pad.made, asked.answer_id),
+                *proposing,
             ],
             Reach(self.db, company_id, chat_id=asked.chat_id),
             # It reads and it proposes. Nothing it can call changes anything, in Opsdesk or outside.
@@ -412,7 +449,8 @@ class Conversation:
             max_tokens=ASSIST_TOKENS,
         )
         trace = Trace(company_id, None, None, None, ASSISTANT, "chat")
-        await self._write(access, request, toolbox, trace, pad, rounds=ASSIST_ROUNDS)
+        first = self._first(asked, request, toolbox, pad, proposing)
+        await self._write(access, request, toolbox, trace, pad, rounds=ASSIST_ROUNDS, first=first)
 
     async def _access(self, company_id: UUID, provider: ModelProvider) -> Access:
         access = await self.router.access(company_id, provider)
@@ -429,18 +467,29 @@ class Conversation:
         pad: Pad,
         *,
         rounds: int = MAX_ROUNDS,
+        first: "First | None" = None,
     ) -> None:
-        """Have the model write the answer onto the pad, and count what it used."""
+        """Have the model write the answer onto the pad, and count what it used. ``first``: the smaller
+        model reads the message before, and the larger one writes only what it hands over."""
         pad.step("preparing", pad.born)
         try:
             async with asyncio.timeout(REPLY_BUDGET):
-                await self._converse(access, request, toolbox, trace, pad, rounds)
+                if first is not None:
+                    await self._converse(
+                        access, Tier.FAST, first.request, first.toolbox, trace, pad, rounds, lambda: pad.made.handed
+                    )
+                # An answer of no words is no answer: the larger model writes it then, too.
+                if first is None or pad.made.handed or not pad.text:
+                    pad.clear()
+                    await self._converse(access, Tier.STANDARD, request, toolbox, trace, pad, rounds)
         except TimeoutError:
             raise NoAnswerError("The answer took longer than 3 minutes. Try again.") from None
         except ModelError as error:
             raise NoAnswerError(self._why(access, error)) from error
         finally:
-            trace.tools = toolbox.used
+            trace.tools = dict(toolbox.used)
+            for connection, times in (first.toolbox.used if first is not None else {}).items():
+                trace.tools[connection] = trace.tools.get(connection, 0) + times
             await self.router.settle(trace)
         if not pad.text:
             # The model did something and then said nothing. What it did is said for it.
@@ -455,18 +504,29 @@ class Conversation:
             pad.next_call()
 
     async def _converse(
-        self, access: Access, request: ChatRequest, toolbox: Toolbox, trace: Trace, pad: Pad, rounds: int = MAX_ROUNDS
+        self,
+        access: Access,
+        tier: Tier,
+        request: ChatRequest,
+        toolbox: Toolbox,
+        trace: Trace,
+        pad: Pad,
+        rounds: int = MAX_ROUNDS,
+        over: Callable[[], bool] | None = None,
     ) -> None:
         """Call the model until it has answered: run the tools it asks for and call again, ``rounds`` times
-        at most. The conversation only grows: models sign their thinking for the turns before it."""
+        at most. The conversation only grows: models sign their thinking for the turns before it.
+        ``over``: asked after the tools of a call have run; true ends it there (the answer was handed over)."""
         turns = list(request.turns)
         for round_ in range(1, rounds + 1):
             asked = dataclasses.replace(request, turns=tuple(turns))
             began = time.monotonic()
+            spent: Spent | None = None
             try:
-                reply = await self.router.complete(access, Tier.STANDARD, asked, trace, pad)
+                reply = await self.router.complete(access, tier, asked, trace, pad)
+                spent = reply.spent
             finally:
-                pad.step("writing" if pad.speaking else "thinking", began)
+                pad.step("writing" if pad.speaking else "thinking", began, spent=spent)
             pad.next_call()
             if not reply.calls or round_ == rounds:
                 return
@@ -478,6 +538,8 @@ class Conversation:
                     results.append(await toolbox.call(call))
                 finally:
                     pad.step("tool", began, call.name)
+            if over is not None and over():
+                return
             turns += tool_turns(results, LAST_ROUND if round_ == rounds - 1 else "")
 
     @staticmethod

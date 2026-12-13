@@ -17,6 +17,11 @@ class ChatStepOut(ApiModel):
     kind: Literal["preparing", "thinking", "writing", "tool"]
     name: str
     ms: int
+    # What a call of the model (thinking, writing) used, as the provider counted it: everything it read, what
+    # came from its cache included, and everything it wrote, its thinking included. 0 for the other steps, for
+    # a call that failed, and for answers written before this was kept.
+    tokens_in: int = 0
+    tokens_out: int = 0
 
 
 class ChatMessageOut(ApiModel):

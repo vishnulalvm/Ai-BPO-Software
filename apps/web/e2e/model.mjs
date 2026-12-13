@@ -167,8 +167,19 @@ const NUMBERS =
  * company's location for "Move the company to <place>", says the first lines of what it was told about the
  * company for a message with "overview" in it, and says who it is otherwise. It only proposes: the person
  * confirms the change on the card under its answer.
+ *
+ * A message is read first by the provider's smaller model, which is given the tools that look things up and
+ * `hand_over` (apps/api: runtime/economy.py). The stand-in is both models: as the first reader it answers what
+ * it can with the tools it was given, and hands over whatever needs a tool it was not given.
  */
 function chatAnswer(body) {
+  const answer = chatAnswerWithEveryTool(body);
+  const mine = (body.tools ?? []).map((tool) => tool.name);
+  const handsOver = mine.includes("hand_over") && answer.tool && !mine.includes(answer.tool.name);
+  return handsOver ? { tool: { name: "hand_over", input: {} } } : answer;
+}
+
+function chatAnswerWithEveryTool(body) {
   const opened = given(body);
   if (systemOf(body).startsWith("You are the team designer")) return designerAnswer(body, opened);
   if (systemOf(body).startsWith("You are the Opsdesk assistant")) return assistantAnswer(body, opened);

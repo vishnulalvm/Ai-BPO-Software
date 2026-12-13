@@ -9,12 +9,21 @@ What this adapter knows about the current models (Claude Sonnet 5.5, Claude Haik
 - An assistant turn goes back exactly as it came: its thinking blocks are signed for the conversation they
   were made in.
 - Streamed, the same request gives the same message: the SDK puts it together from the events.
+- A request may hold only so many tools whose arguments Claude guarantees (``strict``), and only so many
+  either-or fields in them: ``held_to_schema`` says which tools get the guarantee when there are more.
+- Under those numbers Claude can still refuse the tools together as too much to guarantee, and no count of
+  ours says when. Such a request is sent once more with the same tools and no guarantee, and the next
+  request with those tools goes that way from the start (``TOO_MUCH``).
 """
 
 import base64
+import hashlib
+import json
+from collections.abc import Sequence
 from typing import Any
 
 import anthropic
+import structlog
 
 from opsdesk_api.modules.agents.enums import ModelProvider
 from opsdesk_api.runtime.chat import (
@@ -29,9 +38,12 @@ from opsdesk_api.runtime.chat import (
     Seen,
     Stop,
     ToolCall,
+    ToolSpec,
     Turn,
 )
 from opsdesk_api.runtime.registry import Spent
+
+log = structlog.get_logger("opsdesk.ai")
 
 PROVIDER = ModelProvider.CLAUDE
 STOPS: dict[str | None, Stop] = {"tool_use": "tools", "max_tokens": "length", "refusal": "refused"}
@@ -39,6 +51,60 @@ STOPS: dict[str | None, Stop] = {"tool_use": "tools", "max_tokens": "length", "r
 # type says what happened.
 STREAM_BUSY = frozenset({"overloaded_error", "api_error", "rate_limit_error", "timeout_error"})
 STREAM_KEY = frozenset({"authentication_error", "permission_error", "billing_error"})
+
+
+# What one request may hold of schemas Claude guarantees ("Schema complexity limits" in Anthropic's page on
+# structured outputs): past either number the whole request is refused with a 400.
+STRICT_TOOLS = 20
+STRICT_UNIONS = 16
+
+
+def _unions(schema: Any) -> int:
+    """How many fields of a schema are either-or (``anyOf``, or a list of types)."""
+    if isinstance(schema, list):
+        return sum(_unions(item) for item in schema)
+    if not isinstance(schema, dict):
+        return 0
+    here = 1 if "anyOf" in schema or isinstance(schema.get("type"), list) else 0
+    return here + sum(_unions(value) for value in schema.values())
+
+
+def held_to_schema(tools: Sequence[ToolSpec], answer: dict[str, Any] | None = None) -> frozenset[str]:
+    """The names of the tools whose arguments Claude is to guarantee: all of them when the request's limits
+    allow, else those with the most to get wrong (the longest schemas first), as many as fit.
+
+    A tool left out is still described to the model with its schema, and what the model gives it is checked
+    like every tool's before it runs (``Toolbox``): it loses the guarantee, not the check. The answer's own
+    schema counts toward the either-or fields. The same tools always give the same choice, so the request
+    stays the same from call to call and is read from the cache.
+    """
+    unions = _unions(answer) if answer is not None else 0
+    held: set[str] = set()
+    for tool in sorted(tools, key=lambda tool: (-len(json.dumps(tool.schema, sort_keys=True)), tool.name)):
+        more = _unions(tool.schema)
+        if len(held) < STRICT_TOOLS and unions + more <= STRICT_UNIONS:
+            held.add(tool.name)
+            unions += more
+    return frozenset(held)
+
+
+# The sets of tools Claude refused to guarantee together, by ``_together``: kept for as long as the process
+# runs, so only the first request with such a set is sent twice.
+TOO_MUCH: set[str] = set()
+REMEMBERED = 500
+
+
+def _together(tools: Sequence[ToolSpec], answer: dict[str, Any] | None) -> str:
+    """One word for these tools and this answer's shape, the same whenever they are the same."""
+    said = json.dumps([[tool.name, tool.schema] for tool in tools] + [answer], sort_keys=True)
+    return hashlib.sha256(said.encode()).hexdigest()
+
+
+def _tool(tool: ToolSpec, strict: bool) -> dict[str, Any]:
+    described: dict[str, Any] = {"name": tool.name, "description": tool.description, "input_schema": tool.schema}
+    if strict:
+        described["strict"] = True
+    return described
 
 
 def _retry_after(error: anthropic.APIStatusError) -> float | None:
@@ -104,22 +170,25 @@ class ClaudeModel:
             # tools calls several times: from the second call on they are read from the cache.
             "cache_control": {"type": "ephemeral"},
         }
+        together = _together(request.tools, request.answer)
+        held = frozenset() if together in TOO_MUCH else held_to_schema(request.tools, request.answer)
         if request.tools:
-            params["tools"] = [
-                {"name": tool.name, "description": tool.description, "input_schema": tool.schema, "strict": True}
-                for tool in request.tools
-            ]
-        request_id: str | None
+            params["tools"] = [_tool(tool, tool.name in held) for tool in request.tools]
         try:
-            if hear is None:
-                message: anthropic.types.Message = await self.client.messages.create(**params)
-                request_id = getattr(message, "_request_id", None)
-            else:
-                async with self.client.messages.stream(**params) as stream:
-                    async for text in stream.text_stream:
-                        hear(text)
-                    message = await stream.get_final_message()
-                    request_id = stream.request_id
+            try:
+                message, request_id = await self._send(params, hear)
+            except anthropic.BadRequestError as error:
+                if not held:
+                    raise
+                # Refused before a word was written. What Claude most often refuses here is the guarantee
+                # itself; without it the tools are the same, and what the model gives one is checked before
+                # it runs. A request that is wrong in another way is refused again, and that is what is told.
+                params["tools"] = [_tool(tool, False) for tool in request.tools]
+                message, request_id = await self._send(params, hear)
+                if len(TOO_MUCH) >= REMEMBERED:
+                    TOO_MUCH.clear()
+                TOO_MUCH.add(together)
+                log.warning("tools_not_guaranteed", provider=PROVIDER.value, tools=len(request.tools), error=str(error))
         except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as error:
             raise KeyRejectedError(PROVIDER, str(error)) from error
         except anthropic.NotFoundError as error:
@@ -149,6 +218,15 @@ class ClaudeModel:
             request_id=request_id,
             native=message.content,
         )
+
+    async def _send(self, params: dict[str, Any], hear: Hear | None) -> tuple[anthropic.types.Message, str | None]:
+        if hear is None:
+            message: anthropic.types.Message = await self.client.messages.create(**params)
+            return message, getattr(message, "_request_id", None)
+        async with self.client.messages.stream(**params) as stream:
+            async for text in stream.text_stream:
+                hear(text)
+            return await stream.get_final_message(), stream.request_id
 
     @staticmethod
     def _status_error(error: anthropic.APIStatusError) -> ModelError:

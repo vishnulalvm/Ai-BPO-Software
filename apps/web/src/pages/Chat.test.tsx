@@ -306,7 +306,7 @@ describe("the Opsdesk assistant", () => {
     mockApi({});
     renderWithQueries(<ChatPage />);
     await user.click(picker());
-    const assistant = () => screen.getByRole("button", { name: /Knows the whole company/ });
+    const assistant = () => screen.getByRole("button", { name: /Knows and can change the company/ });
     expect(assistant()).toHaveAttribute("aria-pressed", "true");
 
     await user.click(within(agentOption(AGENT.name)).getByRole("button"));
@@ -501,10 +501,10 @@ describe("how long an answer took", () => {
       beganAt: "2026-01-01T10:00:00.000Z",
       doneAt: "2026-01-01T10:00:14.000Z",
       steps: [
-        { kind: "preparing", name: "", ms: 400 },
-        { kind: "thinking", name: "", ms: 2100 },
-        { kind: "tool", name: "read_task", ms: 300 },
-        { kind: "writing", name: "", ms: 11_000 },
+        { kind: "preparing", name: "", ms: 400, tokensIn: 0, tokensOut: 0 },
+        { kind: "thinking", name: "", ms: 2100, tokensIn: 0, tokensOut: 0 },
+        { kind: "tool", name: "read_task", ms: 300, tokensIn: 0, tokensOut: 0 },
+        { kind: "writing", name: "", ms: 11_000, tokensIn: 0, tokensOut: 0 },
       ],
     });
 
@@ -518,6 +518,40 @@ describe("how long an answer took", () => {
     expect(tip).toHaveTextContent("Thinking2.1s");
     expect(tip).toHaveTextContent("Read a task0.3s");
     expect(tip).toHaveTextContent("Writing11s");
+  });
+
+  it("shows the tokens the answer used beside the time, and what was read and written when pointed at", async () => {
+    const user = userEvent.setup();
+    await open({
+      text: "The rent is paid.",
+      beganAt: "2026-01-01T10:00:00.000Z",
+      doneAt: "2026-01-01T10:00:14.000Z",
+      steps: [
+        { kind: "preparing", name: "", ms: 400, tokensIn: 0, tokensOut: 0 },
+        { kind: "thinking", name: "", ms: 2100, tokensIn: 11_200, tokensOut: 90 },
+        { kind: "tool", name: "read_task", ms: 300, tokensIn: 0, tokensOut: 0 },
+        { kind: "writing", name: "", ms: 11_000, tokensIn: 11_950, tokensOut: 310 },
+      ],
+    });
+
+    const total = screen.getByRole("button", { name: /^Took 14s and 23,550.tokens$/ });
+    expect(total).toHaveTextContent(/14s·24k.tokens/);
+    await user.hover(total);
+
+    const tip = screen.getByRole("tooltip");
+    expect(tip).toHaveTextContent("Tokens read23,150");
+    expect(tip).toHaveTextContent("Tokens written400");
+  });
+
+  it("says nothing of tokens for an answer written before Opsdesk kept them", async () => {
+    await open({
+      text: "The rent is paid.",
+      beganAt: "2026-01-01T10:00:00.000Z",
+      doneAt: "2026-01-01T10:00:14.000Z",
+      steps: [{ kind: "writing", name: "", ms: 11_000, tokensIn: 0, tokensOut: 0 }],
+    });
+
+    expect(screen.getByRole("button", { name: "Took 14s" })).not.toHaveTextContent(/token/);
   });
 
   it("shows no time for an answer written before Opsdesk kept it", async () => {

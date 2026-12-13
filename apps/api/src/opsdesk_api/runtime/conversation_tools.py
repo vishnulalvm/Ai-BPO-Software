@@ -43,6 +43,8 @@ class Made:
     plan: TeamPlan | None = None
     # The Opsdesk assistant's answers: the changes it proposed, by their titles.
     changes: list[str] = field(default_factory=list)
+    # The model that read the message first gave it to the larger one (``runtime/economy.py``).
+    handed: bool = False
 
 
 def _short(text: str | None, limit: int) -> str:

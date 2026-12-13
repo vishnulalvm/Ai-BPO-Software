@@ -32,10 +32,14 @@ test("an agent answers a question, and the answer is still there after the page 
   // A question is answered: nobody made a task of it.
   await expect(page.getByRole("button", { name: /Ask .* again/ })).toBeHidden();
 
+  // Under the answer: how long it took and the tokens it used, as the stand-in counted them (1,200 read, 150 written).
+  await expect(page.getByRole("button", { name: /^Took .+ and 1,350.tokens$/ })).toBeVisible();
+
   await page.reload();
 
   await expect(page.getByText(`You wrote: “${text}”`)).toBeVisible();
   await expect(page.getByText(text).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Took .+ and 1,350.tokens$/ })).toBeVisible();
 });
 
 test("an answer can be stopped while it is written, and asked for again", async ({ page }) => {

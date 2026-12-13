@@ -519,6 +519,13 @@ async def test_work_becomes_a_task_of_the_agent(demo: Member, app: FastAPI, sett
     ]
     assert all(step["ms"] >= 0 for step in answer["steps"])
     assert answer["beganAt"] <= answer["doneAt"]
+    # And what each call of the model used, as the provider counted it; the other steps used nothing.
+    assert [(step["tokensIn"], step["tokensOut"]) for step in answer["steps"]] == [
+        (0, 0),
+        (1000, 50),
+        (0, 0),
+        (1000, 200),
+    ]
 
 
 async def test_one_message_gets_one_task(demo: Member, app: FastAPI, settings: Settings) -> None:

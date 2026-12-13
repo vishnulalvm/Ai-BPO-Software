@@ -147,6 +147,10 @@ class Toolbox:
         self.used: dict[str, int] = {}
 
     @property
+    def tools(self) -> list[Tool]:
+        return list(self._tools.values())
+
+    @property
     def specs(self) -> list[ToolSpec]:
         return [tool.spec for tool in self._tools.values()]
 

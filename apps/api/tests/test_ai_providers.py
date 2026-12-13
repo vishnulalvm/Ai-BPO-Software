@@ -6,6 +6,7 @@ the SDK would have sent and answers with a response in the provider's own format
 
 import base64
 import json
+from collections.abc import Iterator
 from typing import Any
 
 import anthropic
@@ -28,7 +29,7 @@ from opsdesk_api.runtime.chat import (
     ToolSpec,
     Turn,
 )
-from opsdesk_api.runtime.providers import make_model
+from opsdesk_api.runtime.providers import claude, make_model
 from opsdesk_api.runtime.registry import Spent
 
 Answer = tuple[int, dict[str, Any]] | tuple[int, dict[str, Any], dict[str, str]] | Exception | httpx2.Response
@@ -159,6 +160,116 @@ async def test_claude_is_asked_in_the_form_its_current_models_take() -> None:
             }
         ],
     }  # and nothing else: these models refuse sampling settings, a thinking budget and a forced tool
+
+
+def lookup(name: str, fields: int = 1, either: int = 0) -> ToolSpec:
+    """A tool with so many fields, of which so many are either a word or nothing."""
+    properties: dict[str, Any] = {f"field_{n}": {"type": "string"} for n in range(fields)}
+    properties |= {f"maybe_{n}": {"anyOf": [{"type": "string"}, {"type": "null"}]} for n in range(either)}
+    schema = {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
+    return ToolSpec(name, f"Look up {name}.", schema)
+
+
+async def test_claude_guarantees_the_arguments_of_as_many_tools_as_a_request_may_hold() -> None:
+    # Claude refuses a request with more than 20 guaranteed tools outright. The assistant has 21.
+    tools = [lookup(f"tool_{n:02}", fields=1 + n) for n in range(23)]
+    wire = Wire((200, claude_message({"type": "text", "text": "Hello"})))
+    asked = ChatRequest(
+        model="claude-sonnet-5-5",
+        system="You are Opsdesk.",
+        turns=(Turn("user", "Hello"),),
+        tools=tuple(tools),
+        max_tokens=4000,
+    )
+
+    await model_on(ModelProvider.CLAUDE, wire).complete(asked)
+
+    sent = wire.sent()["tools"]
+    assert [tool["name"] for tool in sent] == [tool.name for tool in tools]  # every tool is still offered, in order
+    assert all(tool["input_schema"] == spec.schema for tool, spec in zip(sent, tools, strict=True))
+    guaranteed = [tool["name"] for tool in sent if tool.get("strict")]
+    assert len(guaranteed) == claude.STRICT_TOOLS
+    # The three left out are the ones with the least to get wrong, and they say nothing about it.
+    assert [tool["name"] for tool in sent if "strict" not in tool] == ["tool_00", "tool_01", "tool_02"]
+
+
+def test_claudes_guarantee_also_stops_at_the_either_or_fields_a_request_may_hold() -> None:
+    few = [lookup("find", fields=2), lookup("change", fields=3, either=5)]
+    assert claude.held_to_schema(few) == {"find", "change"}
+
+    # 5 + 5 + 5 fit under 16; a fourth such tool does not, and a plain one after it still does.
+    many = [lookup(f"change_{n}", fields=9 - n, either=5) for n in range(4)] + [lookup("find")]
+    assert claude.held_to_schema(many) == {"change_0", "change_1", "change_2", "find"}
+
+    # The answer's own shape counts: with 12 such fields of its own it leaves room for no tool that has 5.
+    answer = lookup("answer", either=12).schema
+    assert claude.held_to_schema(many, answer) == {"find"}
+    assert claude.held_to_schema(many) == claude.held_to_schema(list(reversed(many)))  # whatever the order
+
+
+TOO_LARGE = {
+    "type": "error",
+    "error": {"type": "invalid_request_error", "message": "The compiled grammar is too large."},
+}
+
+
+@pytest.fixture(autouse=True)
+def nothing_remembered() -> Iterator[None]:
+    """What Claude refused to guarantee in one test is not known in the next."""
+    claude.TOO_MUCH.clear()
+    yield
+    claude.TOO_MUCH.clear()
+
+
+@pytest.mark.parametrize("heard", [False, True])
+async def test_tools_claude_will_not_guarantee_together_are_sent_again_without_the_guarantee(heard: bool) -> None:
+    # Under every limit that can be counted, Claude still refused the assistant's tools: too much to guarantee.
+    hello = claude_message({"type": "text", "text": "Hello"})
+    again = streamed(*claude_stream({"type": "text", "text": "Hello"})) if heard else (200, hello)
+    later = streamed(*claude_stream({"type": "text", "text": "Hello"})) if heard else (200, hello)
+    wire = Wire((400, TOO_LARGE), again, later)
+    model = model_on(ModelProvider.CLAUDE, wire)
+    asked = request("claude-sonnet-5-5", answer=False)
+    words: list[str] = []
+    hear = words.append if heard else None
+
+    reply = await model.complete(asked, hear)
+
+    assert reply.text == "Hello"
+    first, second = wire.sent(0), wire.sent(1)
+    assert first["tools"][0]["strict"] is True
+    assert second["tools"] == [
+        {"name": "find_tasks", "description": "Search the company's tasks.", "input_schema": LOOKUP.schema}
+    ]
+    assert {key: value for key, value in first.items() if key != "tools"} == {
+        key: value for key, value in second.items() if key != "tools"
+    }  # nothing else about the request changed
+
+    # The next request with these tools is not refused first: it goes without the guarantee from the start.
+    await model.complete(asked, hear)
+    assert len(wire.requests) == 3
+    assert "strict" not in wire.sent(2)["tools"][0]
+    assert "".join(words) == ("HelloHello" if heard else "")  # nothing of the refused request was heard
+
+
+async def test_a_request_claude_refuses_either_way_is_refused_and_nothing_is_remembered() -> None:
+    wire = Wire((400, claude_error("invalid_request_error")), (400, claude_error("invalid_request_error")))
+    model = model_on(ModelProvider.CLAUDE, wire)
+
+    with pytest.raises(BadRequestError):
+        await model.complete(request("claude-sonnet-5-5"))
+
+    assert len(wire.requests) == 2
+    assert not claude.TOO_MUCH
+
+
+async def test_a_request_with_no_guaranteed_tool_is_refused_at_once() -> None:
+    wire = Wire((400, claude_error("invalid_request_error")))
+
+    with pytest.raises(BadRequestError):
+        await model_on(ModelProvider.CLAUDE, wire).complete(request("claude-sonnet-5-5", tools=False))
+
+    assert len(wire.requests) == 1
 
 
 async def test_claude_free_text_without_tools_sends_neither() -> None:
@@ -337,7 +448,8 @@ async def test_what_claude_refuses(status: int, kind: str, error: type[ModelErro
     wire = Wire((status, claude_error(kind)))
 
     with pytest.raises(error) as raised:
-        await model_on(ModelProvider.CLAUDE, wire).complete(request("claude-sonnet-5-5"))
+        # Without tools: a 400 for a request with guaranteed tools is tried once more without the guarantee.
+        await model_on(ModelProvider.CLAUDE, wire).complete(request("claude-sonnet-5-5", tools=False))
 
     assert raised.value.provider is ModelProvider.CLAUDE
     assert len(wire.requests) == 1  # the SDK does not try again by itself: the router does, and counts

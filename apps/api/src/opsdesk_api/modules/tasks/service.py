@@ -26,8 +26,9 @@ from opsdesk_api.modules.approvals.enums import ApprovalStatus
 from opsdesk_api.modules.approvals.models import Approval
 from opsdesk_api.modules.approvals.repository import ApprovalRepository
 from opsdesk_api.modules.companies.repository import CompanyRepository
-from opsdesk_api.modules.files.models import Attachment, File
-from opsdesk_api.modules.files.service import attach, claim_files, drop_if_unattached
+from opsdesk_api.modules.files.enums import FileStatus
+from opsdesk_api.modules.files.models import File
+from opsdesk_api.modules.files.service import attach, claim_files, take_off
 from opsdesk_api.modules.identity.context import Acting, CompanyContext
 from opsdesk_api.modules.notifications.enums import NotificationKind
 from opsdesk_api.modules.notifications.service import Notifier
@@ -307,16 +308,58 @@ class TaskService:
         await self._files_changed(task, f"File attached to “{task.title}”: “{file.name}”")
         return await self.tasks.reload(task)
 
+    async def hand_over(self, task_id: UUID, file: File) -> Task:
+        """Put a file on the task that its agent created. One that an agent created under this name before
+        goes: the new one takes its place."""
+        task = await self.locked(task_id)
+        if task.status in TERMINAL_STATUSES:
+            raise ConflictError(f"“{task.title}” is {task.status.value}. A task that is over takes no more files.")
+        before = [old for old in task.files if old.made and old.name.casefold() == file.name.casefold()]
+        if len(task.files) - len(before) >= TASK_FILES_MAX:
+            raise InvalidError(f"A task holds at most {TASK_FILES_MAX} files.", field="fileIds")
+        for old in before:
+            await take_off(self.session, old, task_id=task.id)
+        attach(self.session, [file], task_id=task.id)
+        self.log(
+            task, f"{self.journal.who} {'wrote' if before else 'created'} “{file.name}”{' again' if before else ''}"
+        )
+        await self._files_changed(task, f"File created for “{task.title}”: “{file.name}”")
+        return await self.tasks.reload(task)
+
+    async def pass_up(self, part: Task) -> None:
+        """A part of a split task is done: the files that were created for it go onto the task it is a part
+        of, where the lead reads them and can send them on. The caller holds the part's lock."""
+        made = [file for file in part.files if file.made and file.status is FileStatus.READY]
+        if part.parent_id is None or not made:
+            return
+        # Not the lock of ``locked``: parts that end at the same moment all hold a share of this row, and
+        # would wait for each other to let go of it.
+        await self.session.execute(sa.select(Task.id).where(Task.id == part.parent_id).with_for_update(key_share=True))
+        whole = await self.tasks.get(self.company_id, part.parent_id)
+        if whole is None or whole.status in TERMINAL_STATUSES:
+            return
+        whole = await self.tasks.reload(whole)
+        for file in made:
+            # A part that was sent back brings its file again.
+            for old in [old for old in whole.files if old.agent_id == file.agent_id and old.name == file.name]:
+                if old.id != file.id:
+                    await take_off(self.session, old, task_id=whole.id)
+        whole = await self.tasks.reload(whole)
+        have = {file.id for file in whole.files}
+        new = [file for file in made if file.id not in have][: max(TASK_FILES_MAX - len(have), 0)]
+        if new:
+            attach(self.session, new, task_id=whole.id)
+            names = ", ".join(f"“{file.name}”" for file in new)
+            self.log(whole, f"{names} came with the report of {part.ref}")
+            whole.updated_at = self.now()
+
     async def detach(self, task_id: UUID, file_id: UUID) -> Task:
         """Take a file off the task. A file that is on nothing else is no longer kept."""
         task = await self.locked(task_id)
         file = next((file for file in task.files if file.id == file_id), None)
         if file is None:
             raise NotFoundError("This file is not attached to the task.")
-        await self.session.execute(
-            sa.delete(Attachment).where(Attachment.task_id == task.id, Attachment.file_id == file.id)
-        )
-        await drop_if_unattached(self.session, file)
+        await take_off(self.session, file, task_id=task.id)
         self.log(task, f"{self.journal.who} removed “{file.name}”")
         await self._files_changed(task, f"File removed from “{task.title}”: “{file.name}”")
         return await self.tasks.reload(task)

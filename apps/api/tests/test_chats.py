@@ -290,7 +290,7 @@ async def test_what_the_agent_is_told(demo: Member, app: FastAPI, settings: Sett
         "suggest_note",
         "suggest_improvement",
     ]
-    assert (request.effort, request.max_tokens, request.answer) == ("low", 4000, None)
+    assert (request.effort, request.max_tokens, request.answer) == ("low", 16000, None)
     assert model.streamed == [True, True]
 
     # The calls are on record, and each answer is one action of the company's usage.
@@ -834,7 +834,7 @@ async def test_an_answer_that_takes_too_long_is_given_up(
 
     _, (_, answer) = await ask(demo, app, "Is the rent paid?", accounts)
 
-    assert (answer["state"], answer["text"]) == ("failed", "The answer took longer than 3 minutes. Try again.")
+    assert (answer["state"], answer["text"]) == ("failed", "The answer took longer than 4 minutes. Try again.")
     assert not model.go.is_set()
 
 

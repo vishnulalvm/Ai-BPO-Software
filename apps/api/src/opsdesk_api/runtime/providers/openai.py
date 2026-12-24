@@ -66,6 +66,16 @@ def _items(turn: Turn) -> list[Any]:
     return items
 
 
+def _arguments(text: str | None) -> dict[str, Any]:
+    """What a tool is called with. An answer that was cut off ends in the middle of it: such a call is not
+    run (``chat.cut_off``), and it must not break the answer either."""
+    try:
+        found = json.loads(text or "{}")
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
 class OpenAIModel:
     def __init__(self, key: str, *, timeout: float, base_url: str | None = None, http_client: Any = None) -> None:
         self.client = openai.AsyncOpenAI(
@@ -131,7 +141,7 @@ class OpenAIModel:
         refused = False
         for item in response.output:
             if item.type == "function_call":
-                calls.append(ToolCall(item.call_id, item.name, json.loads(item.arguments or "{}")))
+                calls.append(ToolCall(item.call_id, item.name, _arguments(item.arguments)))
             elif item.type == "message":
                 for part in item.content:
                     if part.type == "output_text":

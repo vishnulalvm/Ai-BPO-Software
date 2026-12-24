@@ -53,6 +53,14 @@ def registered(settings: Settings, **more: Any) -> Settings:
     )
 
 
+def carried(message: EmailMessage) -> list[tuple[str | None, str, bytes]]:
+    """The files that went with a message: the name, the type and the bytes of each."""
+    return [
+        (part.get_filename(), part.get_content_type(), bytes(part.get_payload(decode=True) or b""))
+        for part in message.iter_attachments()
+    ]
+
+
 def b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode().rstrip("=")
 
@@ -266,7 +274,7 @@ class FakeGoogle:
         return [
             f"{request.method} {request.url.path}"
             for request in self.requests
-            if request.url.path.startswith(("/gmail/", "/v4/")) and method in ("", request.method)
+            if request.url.path.startswith(("/gmail/", "/upload/gmail/", "/v4/")) and method in ("", request.method)
         ]
 
     def mail(
@@ -341,6 +349,29 @@ class FakeGoogle:
             )
         return api_error(404, "Requested entity was not found.", "NOT_FOUND")
 
+    def _keep(self, message: EmailMessage, thread: str | None) -> httpx.Response:
+        """Save a draft, as ``users.drafts.create`` answers."""
+        draft_id = f"draft{len(self.drafts) + len(self.sent) + 1}"
+        self.drafts[draft_id] = (message, thread)
+        made = {"id": f"m-{draft_id}", "threadId": thread or f"t-{draft_id}", "labelIds": ["DRAFT"]}
+        return httpx.Response(200, json={"id": draft_id, "message": made})
+
+    def _upload(self, request: httpx.Request, path: str) -> httpx.Response:
+        """A "multipart upload" of a draft: two parts, what is known about it as JSON and then the message
+        (https://developers.google.com/workspace/gmail/api/guides/uploads)."""
+        kind = request.headers.get("Content-Type", "")
+        if path != "/drafts" or request.method != "POST":
+            return api_error(404, "Requested entity was not found.", "NOT_FOUND")
+        if request.url.params.get("uploadType") != "multipart" or not kind.startswith("multipart/related"):
+            return api_error(400, "Bad Request", "INVALID_ARGUMENT")
+        whole = message_from_bytes(f"Content-Type: {kind}\r\n\r\n".encode() + request.content, policy=policy.default)
+        parts = list(whole.iter_parts())
+        types = [part.get_content_type() for part in parts]
+        if types != ["application/json", "message/rfc822"]:
+            return api_error(400, "Bad Request", "INVALID_ARGUMENT")
+        about = json.loads(bytes(parts[0].get_payload(decode=True) or b""))
+        return self._keep(parts[1].get_content(), about.get("message", {}).get("threadId"))
+
     def _gmail(self, request: httpx.Request, path: str) -> httpx.Response:
         query = parse_qs(request.url.query.decode())
         parts = path.strip("/").split("/")
@@ -370,10 +401,7 @@ class FakeGoogle:
             sent = json.loads(request.content)["message"]
             raw = sent["raw"]
             message = message_from_bytes(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)), policy=policy.default)
-            draft_id = f"draft{len(self.drafts) + len(self.sent) + 1}"
-            self.drafts[draft_id] = (message, sent.get("threadId"))
-            made = {"id": f"m-{draft_id}", "threadId": sent.get("threadId") or f"t-{draft_id}", "labelIds": ["DRAFT"]}
-            return httpx.Response(200, json={"id": draft_id, "message": made})
+            return self._keep(message, sent.get("threadId"))
         if parts == ["drafts", "send"] and request.method == "POST":
             draft_id = json.loads(request.content)["id"]
             if draft_id not in self.drafts:
@@ -407,7 +435,8 @@ class FakeGoogle:
         if self.down is not None:
             return httpx.Response(self.down, text="Service unavailable")
         path = request.url.path
-        form = {name: values[0] for name, values in parse_qs(request.content.decode()).items()}
+        uploads = path.startswith("/upload/")
+        form = {} if uploads else {name: values[0] for name, values in parse_qs(request.content.decode()).items()}
         if path == "/token":
             if (form.get("client_id"), form.get("client_secret")) != ("opsdesk-client", "opsdesk-client-secret"):
                 return httpx.Response(401, json={"error": "invalid_client"})
@@ -431,7 +460,7 @@ class FakeGoogle:
             if request.headers["Authorization"].removeprefix("Bearer ") not in self.access_tokens:
                 return httpx.Response(401, json={"error": "invalid_token"})
             return httpx.Response(200, json={"sub": "1077", "email": self.email, "email_verified": True})
-        if path.startswith(("/gmail/v1/users/me/", "/v4/spreadsheets")):
+        if path.startswith(("/gmail/v1/users/me/", "/upload/gmail/v1/users/me/", "/v4/spreadsheets")):
             if self.instead:
                 instead = self.instead.pop(0)
                 if isinstance(instead, Exception):
@@ -439,6 +468,8 @@ class FakeGoogle:
                 return instead
             if request.headers.get("Authorization", "").removeprefix("Bearer ") not in self.access_tokens:
                 return api_error(401, "Request had invalid authentication credentials.", "UNAUTHENTICATED")
+            if uploads:
+                return self._upload(request, path.removeprefix("/upload/gmail/v1/users/me"))
             if path.startswith("/gmail/"):
                 return self._gmail(request, path.removeprefix("/gmail/v1/users/me"))
             return self._sheets(request, path.removeprefix("/v4/spreadsheets"))

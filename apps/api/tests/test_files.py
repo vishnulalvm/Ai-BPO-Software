@@ -78,6 +78,8 @@ async def test_a_file_is_uploaded_checked_and_opened(demo: Member, admin_db: Dat
         "pages": None,
         "problem": None,
         "createdAt": file["createdAt"],
+        "made": False,
+        "agentId": None,
     }
     assert ticket["url"].startswith("http://test/api/v1/storage/")
     assert ticket["headers"] == {"Content-Type": "application/pdf"}

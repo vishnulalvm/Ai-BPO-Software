@@ -33,7 +33,17 @@ from .tools import Args, Reach, Tool
 HAND_OVER = "hand_over"
 
 # The tools of a chat that do something or open a document. The model that reads first does not get them.
-WORK = frozenset({"create_task", "read_file", "check_invoice", "suggest_note", "suggest_improvement"})
+WORK = frozenset(
+    {
+        "create_task",
+        "read_file",
+        "check_invoice",
+        "create_document",
+        "create_spreadsheet",
+        "suggest_note",
+        "suggest_improvement",
+    }
+)
 
 FIRST_READER = (
     "How this answer works\n"

@@ -113,6 +113,8 @@ class GoogleAddresses:
     revoke: str = "https://oauth2.googleapis.com/revoke"
     userinfo: str = "https://openidconnect.googleapis.com/v1/userinfo"
     gmail: str = "https://gmail.googleapis.com/gmail/v1"
+    # Where a message with files goes: the same API, for bodies too large for its JSON.
+    gmail_upload: str = "https://gmail.googleapis.com/upload/gmail/v1"
     sheets: str = "https://sheets.googleapis.com/v4/spreadsheets"
 
     @classmethod
@@ -128,6 +130,7 @@ class GoogleAddresses:
             revoke=f"{base}/revoke",
             userinfo=f"{base}/v1/userinfo",
             gmail=f"{base}/gmail/v1",
+            gmail_upload=f"{base}/upload/gmail/v1",
             sheets=f"{base}/v4/spreadsheets",
         )
 

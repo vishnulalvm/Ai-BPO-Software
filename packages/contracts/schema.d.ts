@@ -679,6 +679,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/files/{file_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * File Preview
+         * @description What a workbook, a CSV file, a Word document, a text file or an email holds, to be shown on a screen.
+         *     You may look at the files you may open. 409 when the file is not ready or no longer kept; 422
+         *     ``no-preview`` for a PDF or an image, which a browser shows itself.
+         */
+        get: operations["file_preview_api_v1_files__file_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health/live": {
         parameters: {
             query?: never;
@@ -2009,6 +2031,22 @@ export interface components {
          * @enum {string}
          */
         BillingMode: "byok" | "managed";
+        /** BlockPreview */
+        BlockPreview: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "heading" | "paragraph" | "item" | "table";
+            /** Level */
+            level: number;
+            /** Ordered */
+            ordered: boolean;
+            /** Rows */
+            rows: string[][];
+            /** Runs */
+            runs: components["schemas"]["RunPreview"][];
+        };
         /**
          * ChangeKind
          * @description What a proposed change would do. Each kind is prepared and applied in ``changes.py``.
@@ -2455,6 +2493,8 @@ export interface components {
         };
         /** FileOut */
         FileOut: {
+            /** Agentid */
+            agentId: string | null;
             /**
              * Createdat
              * Format: date-time
@@ -2466,6 +2506,8 @@ export interface components {
              */
             id: string;
             kind: components["schemas"]["FileKind"] | null;
+            /** Made */
+            made: boolean;
             /** Name */
             name: string;
             /** Pages */
@@ -2475,6 +2517,22 @@ export interface components {
             /** Size */
             size: number;
             status: components["schemas"]["FileStatus"];
+        };
+        /** FilePreview */
+        FilePreview: {
+            /** Blocks */
+            blocks: components["schemas"]["BlockPreview"][];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "sheet" | "document" | "text";
+            /** More */
+            more: boolean;
+            /** Sheets */
+            sheets: components["schemas"]["SheetPreview"][];
+            /** Text */
+            text: string | null;
         };
         /** FileStart */
         FileStart: {
@@ -3230,6 +3288,15 @@ export interface components {
          * @enum {string}
          */
         Role: "owner" | "admin" | "manager" | "operator" | "viewer";
+        /** RunPreview */
+        RunPreview: {
+            /** Bold */
+            bold: boolean;
+            /** Italic */
+            italic: boolean;
+            /** Text */
+            text: string;
+        };
         /** ScheduleCreate */
         ScheduleCreate: {
             /**
@@ -3348,6 +3415,21 @@ export interface components {
             } | null;
             /** Version */
             version: number;
+        };
+        /** SheetPreview */
+        SheetPreview: {
+            /** Header */
+            header: number;
+            /** More */
+            more: boolean;
+            /** Name */
+            name: string;
+            /** Numeric */
+            numeric: number[];
+            /** Rows */
+            rows: string[][];
+            /** Total */
+            total: boolean;
         };
         /**
          * StepState
@@ -5204,6 +5286,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileLink"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    file_preview_api_v1_files__file_id__preview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilePreview"];
                 };
             };
             /** @description Validation Error */

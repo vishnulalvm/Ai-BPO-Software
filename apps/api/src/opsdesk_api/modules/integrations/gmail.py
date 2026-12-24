@@ -6,10 +6,13 @@ Plain calls of the Gmail API through ``Outside``. Nothing here decides whether a
 
 import base64
 import binascii
+import json
 import re
+import secrets
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from email import policy
 from email.message import EmailMessage
 from email.utils import getaddresses, parseaddr
 from typing import Any
@@ -78,6 +81,15 @@ class Mail:
     def answer_to(self) -> str:
         """Where a reply goes."""
         return self.reply_to or self.sender
+
+
+@dataclass(frozen=True)
+class Enclosed:
+    """A file that goes out with a message."""
+
+    name: str
+    media_type: str
+    data: bytes = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -178,7 +190,9 @@ def _mail(raw: Mapping[str, Any], *, full: bool) -> Mail:
 class Gmail:
     def __init__(self, outside: Outside, settings: Settings) -> None:
         self.outside = outside
-        self.base = f"{GoogleAddresses.of(settings).gmail}/users/me"
+        google = GoogleAddresses.of(settings)
+        self.base = f"{google.gmail}/users/me"
+        self.upload = f"{google.gmail_upload}/users/me"
 
     async def _call(self, company_id: UUID, method: str, path: str, **more: Any) -> Any:
         return await self.outside.call(company_id, GMAIL, method, f"{self.base}{path}", **more)
@@ -228,8 +242,10 @@ class Gmail:
         subject: str,
         body: str,
         answers: Mail | None = None,
+        files: Sequence[Enclosed] = (),
     ) -> Draft:
-        """Save a draft in the mailbox. ``answers``: the message it replies to, so it lands in that thread."""
+        """Save a draft in the mailbox. ``answers``: the message it replies to, so it lands in that thread.
+        ``files``: what is attached to it. The caller keeps them to a size Gmail sends."""
         message = EmailMessage()
         if to:
             message["To"] = ", ".join(to)
@@ -238,14 +254,49 @@ class Gmail:
             message["In-Reply-To"] = answers.message_id
             message["References"] = f"{answers.references} {answers.message_id}".strip()
         message.set_content(body)
-        raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
-        sent: dict[str, Any] = {"message": {"raw": raw}}
-        if answers is not None and answers.thread:
-            sent["message"]["threadId"] = answers.thread
-        made = await self._call(company_id, "POST", "/drafts", json=sent)
+        for file in files:
+            maintype, _, subtype = file.media_type.partition("/")
+            # What Opsdesk writes as text is UTF-8. A mail program that is not told shows ₹ as three other signs.
+            told = {"charset": "utf-8"} if maintype == "text" else {}
+            message.add_attachment(file.data, maintype=maintype, subtype=subtype, filename=file.name, params=told)
+        about: dict[str, Any] = {"threadId": answers.thread} if answers is not None and answers.thread else {}
+        if files:
+            made = await self._upload(company_id, "/drafts", {"message": about}, message)
+        else:
+            raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
+            made = await self._call(company_id, "POST", "/drafts", json={"message": {"raw": raw} | about})
         inner = made.get("message") or {}
         return Draft(
             id=str(made.get("id", "")), message=str(inner.get("id", "")), thread=str(inner.get("threadId", ""))
+        )
+
+    async def _upload(self, company_id: UUID, path: str, about: Mapping[str, Any], message: EmailMessage) -> Any:
+        """Send a message as Gmail takes large ones: a "multipart upload", what is known about it as JSON and
+        then the message itself (https://developers.google.com/workspace/gmail/api/guides/uploads). How much the
+        JSON address takes is written nowhere; for this one it is (``runtime.enclosures.ATTACHED_BYTES``)."""
+        line = f"opsdesk-{secrets.token_hex(16)}"
+        body = b"\r\n".join(
+            [
+                f"--{line}".encode(),
+                b"Content-Type: application/json; charset=UTF-8",
+                b"",
+                json.dumps(about).encode(),
+                f"--{line}".encode(),
+                b"Content-Type: message/rfc822",
+                b"",
+                message.as_bytes(policy=policy.SMTP),
+                f"--{line}--".encode(),
+                b"",
+            ]
+        )
+        return await self.outside.call(
+            company_id,
+            GMAIL,
+            "POST",
+            f"{self.upload}{path}",
+            params={"uploadType": "multipart"},
+            content=body,
+            content_type=f"multipart/related; boundary={line}",
         )
 
     async def has_draft(self, company_id: UUID, draft_id: str) -> bool:

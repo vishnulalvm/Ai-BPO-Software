@@ -361,15 +361,14 @@ class CheckFailedError(Exception):
 TOO_LONG = "took too long to read. If it is very large, split it into smaller files."
 
 
-async def read_apart(path: Path, name: str, view: Path, *, seconds: float) -> Found:
-    """``read`` in a process of its own, ended when it takes longer than ``seconds``."""
+async def apart(module: str, *args: str, seconds: float) -> bytes | None:
+    """What a module of ours prints, run on a file in a process of its own. None: it took longer than
+    ``seconds`` or needed more than it may have, and was ended. Raises ``CheckFailedError``."""
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
-        __name__,
-        str(path),
-        name,
-        str(view),
+        module,
+        *args,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -378,17 +377,36 @@ async def read_apart(path: Path, name: str, view: Path, *, seconds: float) -> Fo
         async with asyncio.timeout(seconds):
             out, err = await process.communicate()
     except TimeoutError:
-        return Found(problem=TOO_LONG)
+        return None
     finally:
         if process.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 process.kill()
             await process.wait()
     code = process.returncode or 0
+    if code < 0:  # ended by a signal: out of processor time or memory
+        return None
     if code != 0:
-        if code < 0:  # ended by a signal: out of processor time or memory
-            return Found(problem=TOO_LONG)
         raise CheckFailedError(err.decode(errors="replace")[-2000:])
+    return out
+
+
+def held_back() -> None:  # pragma: no cover (runs in the process of its own)
+    """Limits for a process that opens a file: a parser that goes in circles is ended by the system,
+    whatever the caller's clock says."""
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_CPU, (120, 120))
+    if sys.platform == "linux":
+        resource.setrlimit(resource.RLIMIT_AS, (2 * 1024**3, 2 * 1024**3))
+    sys.setrecursionlimit(2000)
+
+
+async def read_apart(path: Path, name: str, view: Path, *, seconds: float) -> Found:
+    """``read`` in a process of its own, ended when it takes longer than ``seconds``."""
+    out = await apart(__name__, str(path), name, str(view), seconds=seconds)
+    if out is None:
+        return Found(problem=TOO_LONG)
     try:
         return Found(**json.loads(out))
     except (ValueError, TypeError) as error:
@@ -396,14 +414,8 @@ async def read_apart(path: Path, name: str, view: Path, *, seconds: float) -> Fo
 
 
 def main(argv: list[str]) -> int:  # pragma: no cover (runs in the reader's own process; ``read`` is tested)
-    import resource
-
     path, name, view = Path(argv[1]), argv[2], Path(argv[3])
-    # A parser that goes in circles is ended by the system, whatever the caller's clock says.
-    resource.setrlimit(resource.RLIMIT_CPU, (120, 120))
-    if sys.platform == "linux":
-        resource.setrlimit(resource.RLIMIT_AS, (2 * 1024**3, 2 * 1024**3))
-    sys.setrecursionlimit(2000)
+    held_back()
     found = read(path, name, view)
     json.dump(asdict(found), sys.stdout)
     return 0

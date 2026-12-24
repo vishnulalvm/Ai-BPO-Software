@@ -51,6 +51,7 @@ from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.permissions import Permission
 
 from .conversation_tools import Made
+from .documents import CREATING
 from .files import files_in_reach, listed, named
 from .guard import MATERIAL, TASK, fenced
 from .insight import Overview
@@ -62,7 +63,6 @@ if TYPE_CHECKING:
 # What its answers are filed under in the company's usage.
 ASSISTANT = "Opsdesk assistant"
 # An answer may carry a whole job description or a list of steps.
-ASSIST_TOKENS = 6000
 # Reading a thing, proposing a change to it and saying so takes more calls than a chat answer.
 ASSIST_ROUNDS = 8
 
@@ -137,6 +137,8 @@ def assistant_prompt(asked: "Asked", overview: Overview) -> str:
         "Do not put agents under someone only to fill the chart: one that shares no work with the others stays "
         "alone. If the company has no agents yet, or needs many new ones, the Team designer proposes them with "
         "their hierarchy.",
+        "Files\n" + CREATING + " Take what it holds from the company as it stands and from your tools. A file "
+        "changes nothing in the company, so it needs no proposal.",
         "What you cannot do, and where the person does it\n"
         "- Approving or rejecting an approval request: the person opens the task on the board and decides "
         "there. You can list what waits and say what each request is about.\n"

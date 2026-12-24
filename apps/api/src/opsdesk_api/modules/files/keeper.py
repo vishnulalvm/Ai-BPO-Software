@@ -14,13 +14,16 @@ import structlog
 from opsdesk_api.core.db import Database, utcnow
 from opsdesk_api.core.errors import AppError
 from opsdesk_api.core.ids import uuid7
+from opsdesk_api.modules.agents.models import Agent
+from opsdesk_api.modules.chats.enums import ChatState
+from opsdesk_api.modules.chats.models import ChatMessage
 from opsdesk_api.modules.identity.context import EngineContext
 from opsdesk_api.modules.tasks.service import TaskService
 
 from .enums import FileStatus
 from .kinds import ACCEPTED, clean_name, extension_of, format_of, size_words
 from .models import Attachment, File
-from .service import Intake
+from .service import Intake, attach, take_off
 from .storage import Storage, key_for
 
 log = structlog.get_logger("opsdesk.files")
@@ -48,9 +51,21 @@ class Keeper:
             return f"“{name}” is {size_words(size)}. The largest file Opsdesk keeps is {most} MB."
         return None
 
-    async def bring(self, company_id: UUID, name: str, data: bytes) -> File:
+    async def bring(
+        self,
+        company_id: UUID,
+        name: str,
+        data: bytes,
+        *,
+        made: bool = False,
+        agent_id: UUID | None = None,
+        owner: UUID | None = None,
+    ) -> File:
         """Check the file and keep it, on nothing yet. The caller puts it on a task (``NewTask.found``) or
-        drops it (``drop``). Raises ``NotKeptError``."""
+        drops it (``drop``). Raises ``NotKeptError``.
+
+        ``made``: an agent created it (``agent_id``), or the Opsdesk assistant. ``owner``: the person it was
+        created for in a chat, who may then use it like a file they uploaded."""
         name = clean_name(name) or "attachment"
         refusal = self.refusal(name, len(data))
         if refusal is not None:
@@ -67,7 +82,9 @@ class Keeper:
                 name=name,
                 size=len(data),
                 status=FileStatus.UPLOADING,
-                uploaded_by=None,
+                uploaded_by=owner,
+                made=made,
+                agent_id=agent_id,
                 created_at=now,
             )
             file.storage_key = key_for(company_id, file.id, name, now)
@@ -150,3 +167,58 @@ class Keeper:
                 return None
             session.expunge(file)
             return file
+
+    # Files that agents create
+
+    async def make_for_task(self, company_id: UUID, task_id: UUID, name: str, data: bytes, agent: Agent) -> File:
+        """Put a file that ``agent`` created on the task. One an agent created there under this name before
+        is replaced, so a step that runs again, or corrects its work, leaves one file. A person's file is
+        never replaced: this one then gets a name of its own. Raises ``NotKeptError``."""
+        on_task = sa.select(File).join(Attachment, Attachment.file_id == File.id).where(Attachment.task_id == task_id)
+        name = await self._free_name(company_id, on_task, name)
+        file = await self.bring(company_id, name, data, made=True, agent_id=agent.id)
+        try:
+            async with self.db.acting_for(company_id) as session:
+                await TaskService(session, EngineContext(company_id, agent.name)).hand_over(task_id, file)
+        except AppError as error:
+            await self.drop(company_id, [file.id])
+            raise NotKeptError(f"“{file.name}” was not kept: {error.detail}") from error
+        return file
+
+    async def make_for_answer(
+        self, company_id: UUID, message_id: UUID, name: str, data: bytes, *, agent_id: UUID | None, owner: UUID
+    ) -> File:
+        """Put a file that was created for a chat answer with that answer. One of this name that is with the
+        answer already is replaced. Raises ``NotKeptError``."""
+        with_answer = (
+            sa.select(File).join(Attachment, Attachment.file_id == File.id).where(Attachment.message_id == message_id)
+        )
+        file = await self.bring(company_id, name, data, made=True, agent_id=agent_id, owner=owner)
+        async with self.db.acting_for(company_id) as session:
+            answer = await session.scalar(
+                sa.select(ChatMessage)
+                .where(ChatMessage.company_id == company_id, ChatMessage.id == message_id)
+                .with_for_update()
+            )
+            stands = answer is not None and answer.state is ChatState.WRITING
+            if stands:
+                before = await session.scalars(with_answer.where(File.company_id == company_id))
+                for old in [old for old in before if old.name.casefold() == file.name.casefold()]:
+                    await take_off(session, old, message_id=message_id)
+                attach(session, [file], message_id=message_id)
+        if not stands:
+            await self.drop(company_id, [file.id])
+            raise NotKeptError(f"“{file.name}” was not kept: the answer was stopped.")
+        return file
+
+    async def _free_name(self, company_id: UUID, among: "sa.Select[File]", name: str) -> str:
+        """``name``, or “name (2)” where a person's file has it."""
+        name = clean_name(name) or "file"
+        async with self.db.acting_for(company_id) as session:
+            files = (await session.scalars(among.where(File.company_id == company_id, ~File.made))).all()
+            theirs = {file.name.casefold() for file in files}
+        ending = extension_of(name)
+        stem, free, again = name.removesuffix(ending) if ending else name, name, 2
+        while free.casefold() in theirs:
+            free, again = f"{stem} ({again}){ending}", again + 1
+        return free

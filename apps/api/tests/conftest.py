@@ -28,6 +28,7 @@ from opsdesk_api.engine.messages import TASK_QUEUE
 from opsdesk_api.main import create_app
 from opsdesk_api.models import Membership, User
 from opsdesk_api.modules.files import service as files_service
+from opsdesk_api.modules.files.preview import view
 from opsdesk_api.modules.files.reader import Found, read
 from opsdesk_api.modules.identity.enums import Role
 from opsdesk_api.seed.loader import grant_demo_access, seed_demo_company
@@ -167,7 +168,11 @@ def reader_in_this_process(request: pytest.FixtureRequest, monkeypatch: pytest.M
     async def read_here(path: Path, name: str, view: Path, *, seconds: float) -> Found:
         return await asyncio.to_thread(read, path, name, view)
 
+    async def view_here(path: Path, name: str, *, seconds: float) -> dict[str, Any] | None:
+        return await asyncio.to_thread(view, path, name)
+
     monkeypatch.setattr(files_service, "read_apart", read_here)
+    monkeypatch.setattr(files_service, "view_apart", view_here)
 
 
 @pytest.fixture(scope="session")

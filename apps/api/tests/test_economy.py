@@ -20,6 +20,7 @@ from opsdesk_api.core.db import Database
 from opsdesk_api.models import UsageRecord
 from opsdesk_api.modules.agents.enums import ModelProvider
 from opsdesk_api.runtime.chat import ChatRequest
+from opsdesk_api.runtime.connectors import Hands
 from opsdesk_api.runtime.economy import FIRST_READER, HAND_OVER, WORK, step_tier
 from opsdesk_api.runtime.registry import Registry, Tier
 
@@ -80,7 +81,9 @@ async def test_work_is_handed_to_the_larger_model_which_answers_from_the_start(
     demo: Member, app: FastAPI, sparing: Settings, admin_db: Database
 ) -> None:
     script = Scripted(hands_over("I will post it."), says("Which invoice do you mean?"))
-    model = answer_with(app, sparing, script)
+    # With what the connections work with: files are created through it, and are the larger model's too.
+    hands = Hands.of(app.state.db, sparing, app.state.storage)
+    model = answer_with(app, sparing, script, hands)
     accounts = (await agents_by_name(demo))["Accounts Agent"]
     before = {record.id for record in await usage(admin_db)}
 
@@ -110,6 +113,7 @@ async def test_work_is_handed_to_the_larger_model_which_answers_from_the_start(
     [record] = [record for record in await usage(admin_db) if record.id not in before]
     assert (record.actions, record.calls, record.model) == (1, 2, LARGER)
     assert (record.tokens_in, record.tokens_out) == (2000, 250)
+    await hands.close()
 
 
 async def test_an_answer_of_no_words_is_the_larger_models_too(demo: Member, app: FastAPI, sparing: Settings) -> None:

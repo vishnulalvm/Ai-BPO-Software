@@ -8,7 +8,7 @@ from opsdesk_api.deps import CompanyContextDep, SessionDep, require
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.permissions import Permission
 
-from .schemas import FileLink, FileOut, FileStart, FileStarted, UploadOut
+from .schemas import FileLink, FileOut, FilePreview, FileStart, FileStarted, UploadOut
 from .service import FileService, Intake
 
 router = APIRouter(tags=["files"])
@@ -65,6 +65,20 @@ async def file_link(
     file you uploaded, a file on a task, and a file in a chat of yours."""
     link = await files.link(file_id, view=view)
     return FileLink(url=absolute(request, link.url), expires_at=link.expires_at)
+
+
+@router.get("/files/{file_id}/preview")
+async def file_preview(request: Request, file_id: UUID, session: SessionDep, files: Files) -> FilePreview:
+    """What a workbook, a CSV file, a Word document, a text file or an email holds, to be shown on a screen.
+    You may look at the files you may open. 409 when the file is not ready or no longer kept; 422
+    ``no-preview`` for a PDF or an image, which a browser shows itself."""
+    file = await files.openable(file_id)
+    session.expunge(file)
+    # Opening the file takes a moment. The connection goes back first.
+    await session.commit()
+    await session.close()
+    intake: Intake = request.app.state.intake
+    return FilePreview.model_validate(await intake.preview(file))
 
 
 @router.delete("/files/{file_id}", status_code=status.HTTP_204_NO_CONTENT)

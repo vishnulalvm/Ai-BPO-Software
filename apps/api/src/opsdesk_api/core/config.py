@@ -105,7 +105,9 @@ class Settings(BaseSettings):
         description="Where to reach a provider (claude, openai, gemini) in place of its own address: a gateway "
         "in front of it. Every call to that provider goes there, with the key.",
     )
-    ai_timeout_seconds: float = Field(default=120, gt=0, description="How long one model call may take.")
+    ai_timeout_seconds: float = Field(
+        default=240, gt=0, description="How long one model call may take. Writing a long file takes minutes."
+    )
     ai_attempts: int = Field(default=3, ge=1, description="Tries per model when the provider is busy or down.")
     ai_max_concurrent: int = Field(default=4, ge=1, description="Model calls one worker makes at the same time.")
     ai_company_concurrent: int = Field(

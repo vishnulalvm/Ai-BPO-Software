@@ -33,10 +33,12 @@ def voucher(rupees: int, party: str = "Sharma Traders", kind: ActionKind = Actio
     return Risk(kind, f"Post a voucher for {party}", rupees * 100, (party,))
 
 
-def mail(*to: str) -> Risk:
-    return Risk(ActionKind.EMAIL, f"Send “Reply” to {', '.join(to)}", parties=to)
+def mail(*to: str, files: tuple[str, ...] = ()) -> Risk:
+    return Risk(ActionKind.EMAIL, f"Send “Reply” to {', '.join(to)}", parties=to, files=files)
 
 
+QUOTE = mail("a@customer.example", files=("quote.pdf",))
+PRICES = mail("a@customer.example", files=("quote.pdf", "prices.xlsx"))
 ROWS = Risk(ActionKind.SHEET, "Add 2 rows to the tab “Orders” in Google Sheets")
 
 
@@ -230,6 +232,15 @@ def test_a_reason_can_be_put_first() -> None:
         ((Covered(ActionKind.EMAIL, None, "a@customer.example"),), mail("a@customer.example"), True),
         ((Covered(ActionKind.EMAIL, None, "a@customer.example"),), mail("b@elsewhere.example"), False),
         # With no amount and no party, the words tell actions apart.
+        # A yes to an email is a yes to it with the files it named: not with others, more or none.
+        ((Covered(ActionKind.EMAIL, None, "a@customer.example", QUOTE.summary),), QUOTE, True),
+        ((Covered(ActionKind.EMAIL, None, "a@customer.example", QUOTE.summary),), PRICES, False),
+        ((Covered(ActionKind.EMAIL, None, "a@customer.example", QUOTE.summary),), mail("a@customer.example"), False),
+        (
+            (Covered(ActionKind.EMAIL, None, "a@customer.example", mail("a@customer.example").summary),),
+            QUOTE,
+            False,
+        ),
         ((Covered(ActionKind.SHEET, None, None, ROWS.summary),), ROWS, True),
         (
             (Covered(ActionKind.SHEET, None, None, ROWS.summary),),
@@ -259,6 +270,14 @@ def test_an_action_is_one_readable_line() -> None:
     assert risk.parties == ("Sharma Traders",)
     assert risk.counterparty == "Sharma Traders"
     assert Risk(ActionKind.SHEET, "Add rows").counterparty is None
+
+
+def test_the_files_of_an_email_are_always_named_in_full() -> None:
+    assert QUOTE.summary == "Send “Reply” to a@customer.example, with “quote.pdf”"
+    assert PRICES.summary.endswith(", with “quote.pdf” and “prices.xlsx”")
+    # However many addresses it goes to, what leaves with it is not what gets cut.
+    many = mail(*(f"person{n}@customer.example" for n in range(30)), files=("quote.pdf",))
+    assert many.summary.endswith("…, with “quote.pdf”")
 
 
 def test_who_is_above_whom_and_what_the_builder_calls_them() -> None:

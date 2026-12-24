@@ -282,6 +282,7 @@ class RunService:
 
     async def _complete(self, task: Task, agent: Agent) -> None:
         self.tasks.set_status(task, transition(task.status, Command.COMPLETE))
+        await self.tasks.pass_up(task)
         task.progress, task.eta_minutes, task.route = 100, None, []
         if task.output is None and any((step.detail or "").startswith(NOT_RUN) for step in task.steps):
             task.output = SKIPPED_WORK

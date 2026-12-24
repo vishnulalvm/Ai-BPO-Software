@@ -66,12 +66,18 @@ class Risk:
     amount_minor: int | None = None
     # The other side: the vendor or customer of an entry, the addresses an email goes to.
     parties: tuple[str, ...] = ()
+    # The names of the files that go with it. The summary ends with them.
+    files: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         # One line of a readable length, whatever names the model put in: it is shown to a person, stored
         # with the request, and compared when the step runs again.
         words = " ".join(self.summary.split())
-        object.__setattr__(self, "summary", words if len(words) <= SUMMARY_CHARS else f"{words[: SUMMARY_CHARS - 1]}…")
+        words = words if len(words) <= SUMMARY_CHARS else f"{words[: SUMMARY_CHARS - 1]}…"
+        if self.files:
+            # Never cut: a person must see every file that would leave, and ``covers`` compares them.
+            words = f"{words}, with {quoted(self.files)}"
+        object.__setattr__(self, "summary", words)
         object.__setattr__(self, "parties", tuple(" ".join(name.split()) for name in self.parties if name.strip()))
 
     @property
@@ -209,14 +215,16 @@ def covers(approved: Iterable[Covered], risk: Risk) -> bool:
     """Whether one of the approved requests is about this action: the same kind of thing, for the same
     party, and not for more money. A yes to ₹50,000 is not a yes to ₹5,00,000. An action with no amount and
     no party (rows in a sheet, a file in a folder) is told apart by its words: a yes to adding rows to one
-    tab is not a yes to changing cells in another."""
+    tab is not a yes to changing cells in another. So is an email, whose words name the files that go with
+    it: a yes to sending the quote is not a yes to sending the price list, to the same address or not."""
     for one in approved:
         if one.kind is None:
             return True  # a yes to the step as a whole
         if one.kind is not risk.kind or party_key(one.counterparty or "") != party_key(risk.counterparty or ""):
             continue
         if risk.amount_minor is None:
-            if risk.parties or one.action is None or one.action == risk.summary:
+            by_party = bool(risk.parties) and risk.kind is not ActionKind.EMAIL
+            if by_party or one.action is None or one.action == risk.summary:
                 return True
         elif one.amount_minor is not None and risk.amount_minor <= one.amount_minor:
             return True

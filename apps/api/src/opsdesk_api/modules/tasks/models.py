@@ -154,6 +154,8 @@ class MessageDraft(IdMixin, TenantMixin, Base):
     recipients: Mapped[list[str]] = mapped_column(JSONB, default=list)
     subject: Mapped[str | None]
     body: Mapped[str]
+    # The files that go with it: ones that agents created on this task.
+    file_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), default=list, server_default="{}")
     # The agent's line about it, for the task's list of steps.
     note: Mapped[str] = mapped_column(default="")
     # The mailbox its draft is saved in, and the draft's id there.

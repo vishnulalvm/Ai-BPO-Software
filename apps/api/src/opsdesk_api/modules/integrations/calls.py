@@ -80,15 +80,24 @@ class Outside:
         *,
         params: Mapping[str, Any] | list[tuple[str, Any]] | None = None,
         json: Any = None,
+        content: bytes | None = None,
+        content_type: str | None = None,
     ) -> Any:
-        """The answer's JSON. Raises ``NotConnectedError``, ``ConnectionBusyError`` or ``ApiError``."""
+        """The answer's JSON. ``content`` with its ``content_type`` is a body that is not JSON.
+        Raises ``NotConnectedError``, ``ConnectionBusyError`` or ``ApiError``."""
         reads = method == "GET"
         token = await self.connections.token(company_id, kind)
         renewed = False
+        described = {"Content-Type": content_type} if content_type else {}
         for attempt in range(TRIES):
             try:
                 response = await self.http.request(
-                    method, url, params=params, json=json, headers={"Authorization": f"Bearer {token}"}
+                    method,
+                    url,
+                    params=params,
+                    json=json,
+                    content=content,
+                    headers={"Authorization": f"Bearer {token}"} | described,
                 )
             except httpx.TransportError as error:
                 # Whether a call that changes something arrived is not known: it is not made twice.

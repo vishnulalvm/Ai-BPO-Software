@@ -61,6 +61,20 @@ class Turn:
     native: Any = field(default=None, repr=False, compare=False)
 
 
+def cut_off(calls: Sequence[ToolCall]) -> list[ToolResult]:
+    """What the model hears when its answer ended at the length limit while it was asking for tools. None of
+    them runs: the last call is not whole, and half a list of rows can still look like a list of rows."""
+    return [
+        ToolResult(
+            call,
+            "Not done: what you wrote was longer than one answer can be and was cut off, so nothing was saved. "
+            "Do it again with less: a shorter text or fewer rows, and say what you left out.",
+            failed=True,
+        )
+        for call in calls
+    ]
+
+
 def tool_turns(results: Sequence[ToolResult], note: str = "") -> list[Turn]:
     """What follows a model's tool calls: the results and then, as a message of ours, the files the
     tools opened and ``note``. Only a message of ours can carry a file to every provider."""

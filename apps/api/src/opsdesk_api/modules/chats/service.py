@@ -21,7 +21,8 @@ from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.agents.repository import AgentRepository
 from opsdesk_api.modules.assistant.enums import ChangeStatus
 from opsdesk_api.modules.assistant.models import ChatChange
-from opsdesk_api.modules.files.service import attach, claim_files
+from opsdesk_api.modules.files.models import Attachment, File
+from opsdesk_api.modules.files.service import attach, claim_files, take_off
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.permissions import Permission
 from opsdesk_api.modules.system.outbox import emit
@@ -240,6 +241,12 @@ class ChatService:
                 ChatChange.status == ChangeStatus.PROPOSED,
             )
         )
+        # So do the files it created: it creates them again if they are still wanted.
+        made = (
+            sa.select(File).join(Attachment, Attachment.file_id == File.id).where(Attachment.message_id == message.id)
+        )
+        for file in (await self.session.scalars(made)).all():
+            await take_off(self.session, file, message_id=message.id)
         now = utcnow()
         message.state, message.text = ChatState.WRITING, ""
         message.writing_since, message.claimed = now, False

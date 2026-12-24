@@ -38,6 +38,11 @@ class File(IdMixin, TenantMixin, Base):
     scanned: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
     # What agents read: the file's text. Long, so it is loaded only where it is asked for.
     text: Mapped[str | None] = mapped_column(deferred=True, deferred_raiseload=True)
+    # Whether an agent (or the Opsdesk assistant, then without ``agent_id``) created it, as work it hands over.
+    # Only such a file can be replaced by an agent, or go out with an email.
+    made: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
+    agent_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("agents.id", ondelete="SET NULL"))
+    # The person whose upload it is. For a file created in a chat: the person the answer is for.
     uploaded_by: Mapped[UUID | None] = mapped_column(sa.ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(default=utcnow, server_default=sa.func.now())
     checking_since: Mapped[datetime | None]

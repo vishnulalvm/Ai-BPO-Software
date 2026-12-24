@@ -408,9 +408,9 @@ async def test_a_client_is_made_once_for_a_key_and_closed_at_the_end(
         await router.complete(access, Tier.FAST, ASK, trace(demo))
 
     assert [(provider, key, timeout) for provider, key, timeout, _ in made] == [
-        (ModelProvider.CLAUDE, "sk-the-platform-key", 120),
-        (ModelProvider.CLAUDE, "sk-a-company-key", 120),
-        (ModelProvider.OPENAI, "sk-openai", 120),
+        (ModelProvider.CLAUDE, "sk-the-platform-key", 240),
+        (ModelProvider.CLAUDE, "sk-a-company-key", 240),
+        (ModelProvider.OPENAI, "sk-openai", 240),
     ]
     assert where == [None, None, "https://gateway.internal/openai"]  # a deployment's gateway, where it names one
     assert [model.closed for *_, model in made] == [False, True, False]  # room was made: the one unused for longest

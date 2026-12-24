@@ -26,7 +26,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 import structlog
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.dialects.postgresql import insert
 
 from opsdesk_api.core.config import Settings
@@ -43,9 +43,10 @@ from opsdesk_api.modules.ai.enums import KeySource
 from opsdesk_api.modules.approvals.enums import ActionKind
 from opsdesk_api.modules.approvals.models import ApprovalRule
 from opsdesk_api.modules.approvals.repository import ApprovalRepository
-from opsdesk_api.modules.approvals.rules import Risk
+from opsdesk_api.modules.approvals.rules import Risk, covers, quoted
 from opsdesk_api.modules.companies.models import Company
 from opsdesk_api.modules.companies.service import PROVIDER_NAME
+from opsdesk_api.modules.files.models import File
 from opsdesk_api.modules.files.storage import Storage, storage_from
 from opsdesk_api.modules.integrations.calls import ApiError
 from opsdesk_api.modules.integrations.enums import IntegrationKind
@@ -66,10 +67,23 @@ from .chat import (
     ModelUnavailableError,
     RefusedError,
     Turn,
+    cut_off,
     tool_turns,
 )
 from .connectors import Hands, Link, links, reach_words, tools_for
+from .documents import CREATING, document_tools
 from .economy import step_tier
+from .enclosures import (
+    INCOMPLETE,
+    NOT_ATTACHED,
+    Carried,
+    UnreadableError,
+    carried,
+    choose,
+    offer_lines,
+    offered,
+    read_files,
+)
 from .files import file_tools, listed
 from .gate import Gate, Hold
 from .guard import MATERIAL, TASK, fenced
@@ -125,6 +139,8 @@ class MessageAnswer(BaseModel):
     to: str | None
     subject: str | None
     body: str
+    # The names of the files that go with it. An answer that says nothing about files attaches none.
+    attach: list[str] = Field(default_factory=list)
     note: str
 
 
@@ -156,6 +172,9 @@ MESSAGE_ANSWER = "\n".join(
         "- subject: the subject line of an email. Null for a chat message.",
         "- body: the message itself, ready to send: polite, specific, in the company's voice, with no "
         "placeholders such as [Name]. Empty when ready is false.",
+        "- attach: the names of the files to attach, copied exactly from the list of files this message can "
+        "carry. Empty when there is no such list or the message is not meant to carry a file. Never write that "
+        "something is attached when it is not named here.",
         "- note: one sentence for the task's list of steps: what the message says, or what is missing.",
         "You only write the message here. Whether and when it is sent is not yours to decide or to say.",
     ]
@@ -355,7 +374,10 @@ def about(job: Job) -> str:
     return " ".join([task.title, task.description, node.label, node.config.get("instruction", ""), node.description])
 
 
-def action_ask(job: Job, brief: Brief, connection: Link | None, team: Team | None = None) -> str:
+def action_ask(
+    job: Job, brief: Brief, connection: Link | None, team: Team | None = None, *, creates: bool = False
+) -> str:
+    """``creates``: the step has the tools that create a file."""
     node = job.node
     instruction = "\n".join(
         part.strip() for part in (node.config.get("instruction", ""), node.description) if part.strip()
@@ -372,6 +394,8 @@ def action_ask(job: Job, brief: Brief, connection: Link | None, team: Team | Non
         lines.append(f"The workflow names {connection.name} for this step: use its tools.")
     if team is not None and team.leads:
         lines += ["", reports_block(team) if team.reports else team_block(team)]
+    if creates:
+        lines += ["", CREATING]
     return "\n".join([*lines, "", ACTION_ANSWER])
 
 
@@ -381,6 +405,8 @@ def message_ask(job: Job, brief: Brief) -> str:
     lines = [opening(job, brief), "", f"The step to do now: write the {kind} “{node.label}”."]
     if node.description.strip():
         lines.append(f"What it is for: {node.description.strip()}")
+    if kind == "email" and (files := offer_lines(offered(job.task))):
+        lines += ["", *files]
     return "\n".join([*lines, "", MESSAGE_ANSWER])
 
 
@@ -468,6 +494,17 @@ class AgentRuntime:
 
     # The three steps
 
+    def _creating(self, job: Job) -> list[Tool]:
+        """The tools that create a file on the step's task (``runtime/documents.py``)."""
+        if self.hands is None:
+            return []
+        keeper, task = self.hands.keeper, job.task
+
+        async def place(name: str, data: bytes) -> File:
+            return await keeper.make_for_task(task.company_id, task.id, name, data, job.agent)
+
+        return document_tools(place, "with the task's files")
+
     async def act(self, job: Job) -> Outcome:
         """An action: the agent does the step and reports what it found."""
         access = await self._access(job)
@@ -480,9 +517,17 @@ class AgentRuntime:
         # Planning and checking the work of others is the larger one's, and a lead says which its parts get.
         team, split = await read_team(job), Split()
         tier = step_tier(job.agent, job.task, leads=team.leads) if self.settings.ai_economy else Tier.STANDARD
-        ask = action_ask(job, brief, named, team)
+        creating = self._creating(job)
+        ask = action_ask(job, brief, named, team, creates=bool(creating))
         answer = await self._ask(
-            job, access, tier, brief, ask, ActionAnswer, gate=gate, more=leading_tools(team, split)
+            job,
+            access,
+            tier,
+            brief,
+            ask,
+            ActionAnswer,
+            gate=gate,
+            more=[*leading_tools(team, split), *creating],
         )
         if gate.held:
             # Something it was about to do waits for a person. Nothing the step found is kept yet: the step
@@ -524,6 +569,9 @@ class AgentRuntime:
         when the step says so and a person has approved it (the workflow asks after this step wrote it,
         then runs the step again), or right away when the agent works on its own. Whatever happens the
         step says where the message is and whether it went out.
+
+        Files that agents created on the task can go with an email (``runtime.enclosures``). One that lacks
+        a file it was meant to carry is kept and never sent from here.
         """
         node = job.node
         kind = DRAFT.get(node.config.get("channel", ""), "email")
@@ -539,27 +587,39 @@ class AgentRuntime:
             if not answer.ready or not answer.body.strip():
                 return Outcome(detail=f"{NOT_RUN}: {one_line(answer.note)}")
             kept = await self._keep_draft(job, kind, answer, mailbox)
+            going = await carried(self.db, kept)
             head = [f"Draft {kind}" + (f" to {kept.to}" if kept.to else "")]
             if kept.subject:
                 head.append(f"Subject: {kept.subject}")
+            if going.files:
+                head.append(f"Attached: {quoted(going.names)}")
+            if kept.problem and kept.problem.startswith(NOT_ATTACHED):
+                head.append(kept.problem)
             draft = "\n".join([*head, "", kept.body])
             # The words are also shown with the task's result, where a person reads them.
             output = clip(f"{job.task.output.rstrip()}\n\n{draft}" if job.task.output else draft, 12000)
+        else:
+            going = await carried(self.db, kept)
 
         send = node.config.get("send", SAVE_AS_DRAFT)
         if kept.status is DraftStatus.SENT:
-            return Outcome(detail=self._sent(kept, mailbox), output=output)
+            return Outcome(detail=self._sent(kept, mailbox, going), output=output)
         if kept.status is DraftStatus.GONE:
             return Outcome(detail=GONE_FROM_DRAFTS, output=output)
-        where, note = self._where(kept, mailbox), one_line(kept.note, 160)
+        where, note = self._where(kept, mailbox, going), one_line(kept.note, 160)
+        missing = going.missing(kept)
+        if missing is not None:
+            where = f"{where} {missing}"
         if send == SAVE_AS_DRAFT:
             return Outcome(detail=f"{where} {note}", output=output)
-        blocker = self._cannot_send(brief, kept, mailbox, kind)
+        blocker = self._cannot_send(brief, kept, mailbox, kind) or (INCOMPLETE if missing is not None else None)
         if blocker is not None:
             return Outcome(detail=f"Not sent: {blocker} {where} {note}", output=output)
-        if not job.approved:
-            to = ", ".join(kept.recipients)
-            risk = Risk(ActionKind.EMAIL, f"Send “{node.label}” to {to}", parties=tuple(kept.recipients))
+        to = ", ".join(kept.recipients)
+        risk = Risk(ActionKind.EMAIL, f"Send “{node.label}” to {to}", parties=tuple(kept.recipients), files=going.names)
+        # A yes counts for the message it was given to: these recipients and these files.
+        approved = covers(job.covered, risk)
+        if not approved:
             verdict = await Gate(self.db, job, brief.currency).judge(risk)
             if node.gated:
                 verdict = verdict.with_reason("This step of the workflow sends its message only after approval.")
@@ -571,7 +631,7 @@ class AgentRuntime:
                     ask=risk.summary,
                     gate=Hold(risk, verdict).as_dict(),
                 )
-        if not job.approved and self._answers_a_machine(job):
+        if not approved and self._answers_a_machine(job):
             # Two mailboxes that answer each other by themselves never stop. A person can send it from Gmail.
             return Outcome(
                 detail="Not sent: the email this answers was sent by a machine (an automatic reply, a mailing "
@@ -579,7 +639,7 @@ class AgentRuntime:
                 output=output,
             )
         assert mailbox is not None
-        return await self._send(job, kept, mailbox, output)
+        return await self._send(job, kept, mailbox, going, output)
 
     @staticmethod
     def _answers_a_machine(job: Job) -> bool:
@@ -593,18 +653,18 @@ class AgentRuntime:
         return next((link for link in brief.links if link.kind is IntegrationKind.GMAIL and not link.idle), None)
 
     @staticmethod
-    def _where(kept: MessageDraft, mailbox: Link | None) -> str:
+    def _where(kept: MessageDraft, mailbox: Link | None, going: Carried) -> str:
         if kept.status is DraftStatus.SAVED and mailbox is not None:
             to = f", to {', '.join(kept.recipients)}" if kept.recipients else ""
-            return f"Draft saved in Gmail ({mailbox.account}){to}."
-        if kept.problem:
+            return f"Draft saved in Gmail ({mailbox.account}){to}{going.phrase}."
+        if kept.problem and not kept.problem.startswith(NOT_ATTACHED):
             return f"Draft saved in the task's result, not in Gmail: {kept.problem}"
         return "Draft saved in the task's result." if mailbox is None else "The draft is in the task's result."
 
     @staticmethod
-    def _sent(kept: MessageDraft, mailbox: Link | None) -> str:
+    def _sent(kept: MessageDraft, mailbox: Link | None, going: Carried) -> str:
         account = f" from {mailbox.account}" if mailbox is not None and mailbox.account else ""
-        return f"Sent to {', '.join(kept.recipients)}{account}. {one_line(kept.note, 160)}"
+        return f"Sent to {', '.join(kept.recipients)}{account}{going.phrase}. {one_line(kept.note, 160)}"
 
     @staticmethod
     def _cannot_send(brief: Brief, kept: MessageDraft, mailbox: Link | None, kind: str) -> str | None:
@@ -653,7 +713,9 @@ class AgentRuntime:
             recipients = addresses(to or "")
         except BadAddressError:
             recipients = []  # a name, not an address: the draft says who it is for, and a person adds it
-        values: dict[str, Any] = {"status": DraftStatus.WRITTEN}
+        by_email = kind == "email"
+        files, unattached = choose(offered(job.task) if by_email else [], answer.attach, by_email=by_email)
+        values: dict[str, Any] = {"status": DraftStatus.WRITTEN, "file_ids": [file.id for file in files]}
         if mailbox is not None:
             assert self.hands is not None
             origin = await self._origin(job)
@@ -669,14 +731,19 @@ class AgentRuntime:
                     subject=subject or job.node.label,
                     body=clip(answer.body, 6000),
                     answers=origin,
+                    files=await read_files(self.storage, files),
                 )
                 values |= {"status": DraftStatus.SAVED, "external_id": draft.id}
+            except UnreadableError as error:
+                values["problem"] = str(error)  # the words are kept, and sending tries the file again
             except NotConnectedError as error:
                 values["problem"] = error.reason
             except ConnectionBusyError:
                 values["problem"] = "Gmail did not answer."
             except ApiError as error:
                 values["problem"] = f"Gmail refused the draft: {one_line(error.reason, 200)}"
+        if unattached is not None:
+            values["problem"] = unattached  # whatever the mailbox said: this message is not sent from here
         async with self.db.acting_for(company_id) as session:
             # A step that runs twice writes one message: the first one stands.
             await session.execute(
@@ -700,16 +767,20 @@ class AgentRuntime:
         assert kept is not None
         return kept
 
-    async def _send(self, job: Job, kept: MessageDraft, mailbox: Link, output: str | None) -> Outcome:
+    async def _send(self, job: Job, kept: MessageDraft, mailbox: Link, going: Carried, output: str | None) -> Outcome:
         """Send the draft as the mailbox holds it. A failure fails the step with what to do: the words are
-        kept, and a retry sends them without writing them again."""
+        kept, and a retry sends them, with their files, without writing them again."""
         assert self.hands is not None
         gmail, company_id = self.hands.gmail, job.task.company_id
         values: dict[str, Any] = {}
         try:
             if kept.external_id is None:
                 draft = await gmail.draft(
-                    company_id, to=kept.recipients, subject=kept.subject or job.node.label, body=kept.body
+                    company_id,
+                    to=kept.recipients,
+                    subject=kept.subject or job.node.label,
+                    body=kept.body,
+                    files=await read_files(self.storage, going.files),
                 )
                 kept.external_id = draft.id
                 await self._update_draft(kept, external_id=draft.id, status=DraftStatus.SAVED, problem=None)
@@ -719,6 +790,12 @@ class AgentRuntime:
                 return Outcome(detail=GONE_FROM_DRAFTS, output=output)
             await gmail.send(company_id, kept.external_id)
             values = {"status": DraftStatus.SENT, "sent_at": utcnow()}
+        except UnreadableError:
+            # Not by its name: the engine logs why a step failed.
+            raise StepFailedError(
+                "The message was not sent: a file that goes with it could not be read right now. Retry the task "
+                "in a few minutes."
+            ) from None
         except NotConnectedError as error:
             raise StepFailedError(f"The message was not sent. {error.reason}") from error
         except ConnectionBusyError as error:
@@ -734,8 +811,8 @@ class AgentRuntime:
             await ApprovalRepository(session).remember_parties(company_id, kept.recipients)
         to = ", ".join(kept.recipients)
         return Outcome(
-            detail=self._sent(kept, mailbox),
-            note=f"{job.agent.name} sent “{job.node.label}” to {to}",
+            detail=self._sent(kept, mailbox, going),
+            note=f"{job.agent.name} sent “{job.node.label}” to {to}{going.phrase}",
             output=output,
         )
 
@@ -827,8 +904,8 @@ class AgentRuntime:
                 *LOOKUPS,
                 *knowledge_tools(agent),
                 *improvement_tools(agent),
-                *tools_for(self.hands, agent, in_task=True),
                 *more,
+                *tools_for(self.hands, agent, in_task=True),
             ]
             if tools
             else [],
@@ -903,9 +980,13 @@ class AgentRuntime:
         the answer does not have the shape. The conversation only grows: models sign their thinking for the
         turns before it, so nothing already sent is changed."""
         turns = list(request.turns)
-        asked_again = False
+        asked_again = cut = False
         for round_ in range(1, MAX_ROUNDS + 1):
             reply = await self.router.complete(access, tier, dataclasses.replace(request, turns=tuple(turns)), trace)
+            if reply.stop == "length" and reply.calls and not cut and round_ < MAX_ROUNDS:
+                cut = True
+                turns += [reply.turn(), *tool_turns(cut_off(reply.calls))]
+                continue
             if reply.stop == "length":
                 raise StepFailedError(
                     self._sorry(

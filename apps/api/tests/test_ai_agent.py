@@ -19,6 +19,7 @@ from opsdesk_api.engine.plan import Node
 from opsdesk_api.models import ModelCall, Task, UsageRecord
 from opsdesk_api.modules.agents.enums import ModelProvider
 from opsdesk_api.modules.agents.repository import AgentRepository
+from opsdesk_api.modules.approvals.rules import Covered
 from opsdesk_api.modules.tasks.repository import TaskRepository
 from opsdesk_api.runtime import agent as steps
 from opsdesk_api.runtime.agent import LAST_ROUND, AgentRuntime, unfenced
@@ -77,7 +78,8 @@ class Desk:
             assert task is not None
             agent = await AgentRepository(session).get(company_id, task.agent_id)
             assert agent is not None
-        return Job(self.db, task, agent, node, approved=approved)
+        covered = (Covered(None, None, None),) if approved else ()
+        return Job(self.db, task, agent, node, approved=approved, covered=covered)
 
     async def act(self, node: Node = WORK) -> Outcome:
         return await self.runtime.act(await self.job(node))

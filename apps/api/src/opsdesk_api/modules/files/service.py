@@ -18,6 +18,7 @@ import tempfile
 from collections.abc import Sequence
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -25,14 +26,15 @@ import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from opsdesk_api.core.db import Database, utcnow
-from opsdesk_api.core.errors import ConflictError, InvalidError, NotFoundError, UnavailableError
+from opsdesk_api.core.errors import AppError, ConflictError, InvalidError, NotFoundError, UnavailableError
 from opsdesk_api.core.ids import uuid7
 from opsdesk_api.modules.chats.models import Chat, ChatMessage
 from opsdesk_api.modules.identity.context import CompanyContext
 
-from .enums import FileStatus
+from .enums import FileKind, FileStatus
 from .kinds import ACCEPTED, clean_name, extension_of, format_of, size_words
 from .models import Attachment, File
+from .preview import view_apart
 from .reader import CheckFailedError, Found, read_apart
 from .scanner import Scanner, ScannerDownError
 from .storage import Link, Storage, Ticket, key_for, view_key
@@ -98,6 +100,10 @@ def attach(
         )
 
 
+class NoPreviewError(AppError):
+    status, code, title = 422, "no-preview", "No preview"
+
+
 class FileService:
     def __init__(self, session: AsyncSession, context: CompanyContext, storage: Storage, *, max_bytes: int) -> None:
         self.session = session
@@ -157,14 +163,20 @@ class FileService:
             raise NotFoundError("This file does not exist.")
         return file
 
-    async def link(self, file_id: UUID, *, view: bool) -> Link:
-        """An address the file can be fetched from for a few minutes. ``view``: to look at in the browser
-        (a PDF as it is, an image as its JPEG); otherwise a download of the file as it was uploaded."""
+    async def openable(self, file_id: UUID) -> File:
+        """A file this person may see and that is there to be opened."""
         file = await self.visible(file_id)
         if file.status is FileStatus.REMOVED:
             raise ConflictError(f"“{file.name}” is no longer kept.")
         if file.status is not FileStatus.READY or file.media_type is None:
             raise ConflictError(f"“{file.name}” is not ready to be opened.")
+        return file
+
+    async def link(self, file_id: UUID, *, view: bool) -> Link:
+        """An address the file can be fetched from for a few minutes. ``view``: to look at in the browser
+        (a PDF as it is, an image as its JPEG); otherwise a download of the file as it was uploaded."""
+        file = await self.openable(file_id)
+        assert file.media_type is not None
         if view and file.has_view:
             stem = file.name.rsplit(".", 1)[0]
             return await self.storage.link(
@@ -197,6 +209,15 @@ async def drop_if_unattached(session: AsyncSession, file: File) -> None:
     await session.flush()
     if not await session.scalar(sa.select(sa.exists().where(Attachment.file_id == file.id))):
         file.status = FileStatus.REMOVED
+
+
+async def take_off(
+    session: AsyncSession, file: File, *, task_id: UUID | None = None, message_id: UUID | None = None
+) -> None:
+    """Take a file off this task, or away from this message. One that is on nothing else is no longer kept."""
+    place = Attachment.task_id == task_id if task_id is not None else Attachment.message_id == message_id
+    await session.execute(sa.delete(Attachment).where(place, Attachment.file_id == file.id))
+    await drop_if_unattached(session, file)
 
 
 class Intake:
@@ -266,6 +287,22 @@ class Intake:
                 "has_view": found.view,
             }
         return await self._settle(company_id, file_id, **values)
+
+    async def preview(self, file: File) -> dict[str, Any]:
+        """What the file holds, to be shown on a screen (``preview.view``)."""
+        if file.kind in (FileKind.PDF, FileKind.IMAGE):
+            raise NoPreviewError(f"“{file.name}” is shown from the file itself.")
+        try:
+            async with self._slots, self.storage.on_disk(file.storage_key) as path:
+                found = await view_apart(path, file.name, seconds=self.check_seconds)
+        except (CheckFailedError, OSError) as error:
+            log.error("file_preview_failed", file_id=str(file.id), error=str(error), kind=type(error).__name__)
+            raise UnavailableError(
+                f"“{file.name}” could not be shown right now. Try again in a minute, or download it."
+            ) from error
+        if found is None:
+            raise NoPreviewError(f"“{file.name}” cannot be shown here. Download it to open it.")
+        return found
 
     async def _check(self, key: str, name: str, size: int) -> tuple[Found | None, bool]:
         """What the file is, and whether it was scanned. None: nothing arrived."""

@@ -1282,6 +1282,54 @@
         "title": "BillingMode",
         "type": "string"
       },
+      "BlockPreview": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "heading",
+              "paragraph",
+              "item",
+              "table"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "level": {
+            "title": "Level",
+            "type": "integer"
+          },
+          "ordered": {
+            "title": "Ordered",
+            "type": "boolean"
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/RunPreview"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "level",
+          "ordered",
+          "runs",
+          "rows"
+        ],
+        "title": "BlockPreview",
+        "type": "object"
+      },
       "ChangeKind": {
         "description": "What a proposed change would do. Each kind is prepared and applied in ``changes.py``.",
         "enum": [
@@ -2440,6 +2488,18 @@
       },
       "FileOut": {
         "properties": {
+          "agentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agentid"
+          },
           "createdAt": {
             "format": "date-time",
             "title": "Createdat",
@@ -2459,6 +2519,10 @@
                 "type": "null"
               }
             ]
+          },
+          "made": {
+            "title": "Made",
+            "type": "boolean"
           },
           "name": {
             "title": "Name",
@@ -2502,9 +2566,62 @@
           "kind",
           "pages",
           "problem",
+          "made",
+          "agentId",
           "createdAt"
         ],
         "title": "FileOut",
+        "type": "object"
+      },
+      "FilePreview": {
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/BlockPreview"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "sheet",
+              "document",
+              "text"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          },
+          "sheets": {
+            "items": {
+              "$ref": "#/components/schemas/SheetPreview"
+            },
+            "title": "Sheets",
+            "type": "array"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "kind",
+          "sheets",
+          "blocks",
+          "text",
+          "more"
+        ],
+        "title": "FilePreview",
         "type": "object"
       },
       "FileStart": {
@@ -4650,6 +4767,29 @@
         "title": "Role",
         "type": "string"
       },
+      "RunPreview": {
+        "properties": {
+          "bold": {
+            "title": "Bold",
+            "type": "boolean"
+          },
+          "italic": {
+            "title": "Italic",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "bold",
+          "italic"
+        ],
+        "title": "RunPreview",
+        "type": "object"
+      },
       "ScheduleCreate": {
         "additionalProperties": false,
         "properties": {
@@ -5017,6 +5157,53 @@
           "version"
         ],
         "title": "SettingsUpdate",
+        "type": "object"
+      },
+      "SheetPreview": {
+        "properties": {
+          "header": {
+            "title": "Header",
+            "type": "integer"
+          },
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "numeric": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Numeric",
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "rows",
+          "header",
+          "numeric",
+          "total",
+          "more"
+        ],
+        "title": "SheetPreview",
         "type": "object"
       },
       "StepState": {
@@ -9372,6 +9559,74 @@
           }
         ],
         "summary": "File Link",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/files/{file_id}/preview": {
+      "get": {
+        "description": "What a workbook, a CSV file, a Word document, a text file or an email holds, to be shown on a screen.\nYou may look at the files you may open. 409 when the file is not ready or no longer kept; 422\n``no-preview`` for a PDF or an image, which a browser shows itself.",
+        "operationId": "file_preview_api_v1_files__file_id__preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "File Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "File Preview",
         "tags": [
           "files"
         ]

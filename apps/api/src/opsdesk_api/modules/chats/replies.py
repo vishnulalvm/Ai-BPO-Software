@@ -384,6 +384,7 @@ class Replies:
                         "me" if mine else "other",
                         message.text,
                         name="" if mine else theirs,
+                        files=listed(message.files),
                         task_ref=refs.get(message.task_id) if message.task_id else None,
                         stopped=message.state is ChatState.STOPPED,
                         proposed=mine and message.plan_id is not None,

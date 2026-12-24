@@ -30,11 +30,12 @@ from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.ai.access import Access, NoAccess
 from opsdesk_api.modules.ai.enums import KeySource
 from opsdesk_api.modules.companies.service import PROVIDER_NAME
+from opsdesk_api.modules.files.models import File
 from opsdesk_api.modules.files.storage import Storage, storage_from
 from opsdesk_api.modules.identity.context import CompanyContext
 
 from .agent import Brief, read_brief
-from .assistant import ASSIST_ROUNDS, ASSIST_TOKENS, ASSISTANT, assistant_prompt, assistant_tools
+from .assistant import ASSIST_ROUNDS, ASSISTANT, assistant_prompt, assistant_tools
 from .chat import (
     BadRequestError,
     BusyError,
@@ -44,11 +45,13 @@ from .chat import (
     ModelUnavailableError,
     RefusedError,
     Turn,
+    cut_off,
     tool_turns,
 )
 from .connectors import Hands, reach_words, tools_for
 from .conversation_tools import Made, conversation_tools, waiting_tool
 from .designer import DESIGN_TOKENS, DESIGNER, designer_prompt, designer_tools, read_scene
+from .documents import CREATING, document_tools
 from .economy import FIRST_READER, first_reader
 from .files import file_tools
 from .guard import MATERIAL, TASK, fenced
@@ -63,12 +66,14 @@ from .tools import LOOKUPS, Reach, Tool, Toolbox
 log = structlog.get_logger("opsdesk.ai")
 
 # How long one answer may take, with all its calls.
-REPLY_BUDGET = 180.0
+REPLY_BUDGET = 240.0
 MAX_ROUNDS = 6
 # How much of a long chat an agent is shown: the newest messages that fit.
 HISTORY_MESSAGES = 40
 HISTORY_CHARS = 24_000
 MAX_TOKENS = 4000
+# The larger model may write a file with its answer, which is longer than any answer.
+FILE_TOKENS = 16000
 
 LAST_ROUND = "You have used all the lookups one answer allows. Answer the person now, from what you have."
 EARLIER_LEFT_OUT = "Note from Opsdesk: this chat is longer than what is shown here. Its earlier messages are left out."
@@ -81,7 +86,7 @@ class Line:
     by: Literal["person", "me", "other"]
     text: str
     # A person's message: whether it was (also) for this agent, the other agents it was for, and the files
-    # it came with, each in a few words (``runtime.files.listed``).
+    # it came with, each in a few words (``runtime.files.listed``). An answer's: the files created with it.
     for_me: bool = True
     others: Sequence[str] = ()
     files: Sequence[str] = ()
@@ -215,16 +220,19 @@ def chat_prompt(asked: Asked, brief: Brief) -> str:
         "company) is writing to you in Opsdesk's chat.",
         f"Your job: {role or 'do the tasks you are given.'}" + (f" {brief.standing}" if brief.standing else ""),
         "What a chat is for\n"
-        "Each of your answers does one of three things:\n"
+        "Each of your answers does one of these things:\n"
         "- It answers a question, from what you know and what your tools show.\n"
         "- It asks one short question, when you cannot tell what the person wants or a fact is missing that "
         "only they have.\n"
         "- It takes on work. When the person asks you to do something (process, check, prepare, draft, follow "
         "up), create a task for it with create_task. A task runs through your workflow outside this chat. The "
         "person follows it on the board and is asked to approve where your workflow says so.\n"
-        "You never do the work here in the chat, and you never say that it is done: say that you created the "
-        "task and what it will do. Do not create a task for a question you can answer, for small talk, or while "
-        "you are still waiting for an answer to your own question. One message gets at most one task.",
+        "- It hands over a file. " + CREATING + " Do this here when the file only needs what was said in this "
+        "chat, what its files hold or what your tools show. A file that needs more work than that is a task.\n"
+        "Apart from files you never do the work here in the chat, and you never say that it is done: say that "
+        "you created the task and what it will do. Do not create a task for a question you can answer, for small "
+        "talk, or while you are still waiting for an answer to your own question. One message gets at most one "
+        "task.",
         "What you can reach\n"
         "Your tools look up this company's tasks and the approval requests that wait for a decision, and "
         "open the files the person attached in this chat: open a file with read_file before you say "
@@ -319,12 +327,16 @@ def turns_for(asked: Asked) -> list[Turn]:
             say(_person(line, told))
         elif line.by == "other":
             made = f"\n(With this answer {line.name} created task {line.task_ref}.)" if line.task_ref else ""
+            if line.files:
+                made += f"\n(With this answer {line.name} created these files: {'; '.join(line.files)}.)"
             say(fenced(MATERIAL, f"{line.name} answered:\n{line.text}{made}"))
         else:
             if line.text.strip():
                 turns.append(Turn("assistant", line.text))
             if line.task_ref:
                 say(f"Note from Opsdesk: with your answer above you created task {line.task_ref}.")
+            if line.files:
+                say(f"Note from Opsdesk: with your answer above you created these files: {'; '.join(line.files)}.")
             if line.proposed:
                 say("Note from Opsdesk: with your answer above you proposed a team. The person can open it.")
             if line.changes:
@@ -365,7 +377,21 @@ class Conversation:
         if not self.settings.ai_economy or asked.message.files:
             return None
         light = Toolbox(first_reader(toolbox.tools, pad.made, besides), toolbox.reach, may_change_things=False)
-        return First(replace(request, system=f"{request.system}\n\n{FIRST_READER}", tools=light.specs), light)
+        system = f"{request.system}\n\n{FIRST_READER}"
+        return First(replace(request, system=system, tools=light.specs, max_tokens=MAX_TOKENS), light)
+
+    def _creating(self, asked: Asked) -> list[Tool]:
+        """The tools that create a file with this answer (``runtime/documents.py``)."""
+        if self.hands is None or asked.answer_id is None:
+            return []
+        keeper, answer_id = self.hands.keeper, asked.answer_id
+        company_id, person = asked.context.company_id, asked.context.user.id
+        agent_id = asked.agent.id if asked.agent else None
+
+        async def place(name: str, data: bytes) -> File:
+            return await keeper.make_for_answer(company_id, answer_id, name, data, agent_id=agent_id, owner=person)
+
+        return document_tools(place, "with your answer")
 
     async def answer(self, asked: Asked, pad: Pad) -> None:
         """Write the agent's answer onto the pad. Raises ``NoAnswerError`` when none comes.
@@ -384,6 +410,7 @@ class Conversation:
                 *file_tools(self.storage),
                 *CHECKS,
                 *conversation_tools(asked.context, agent, pad.made, then=asked.then, currency=brief.currency),
+                *self._creating(asked),
                 *knowledge_tools(agent),
                 *improvement_tools(agent),
                 # A chat reads what is connected. It changes nothing there: that is a task's work.
@@ -397,7 +424,7 @@ class Conversation:
             system=chat_prompt(asked, brief),
             turns=turns_for(asked),
             tools=toolbox.specs,
-            max_tokens=MAX_TOKENS,
+            max_tokens=FILE_TOKENS,
             # A chat is answered quickly. Work that needs thought becomes a task.
             effort="low",
         )
@@ -436,6 +463,7 @@ class Conversation:
                 *INSIGHT,
                 waiting_tool(asked.context, overview.currency),
                 *file_tools(self.storage),
+                *self._creating(asked),
                 *proposing,
             ],
             Reach(self.db, company_id, chat_id=asked.chat_id),
@@ -446,7 +474,7 @@ class Conversation:
             system=assistant_prompt(asked, overview),
             turns=turns_for(asked),
             tools=toolbox.specs,
-            max_tokens=ASSIST_TOKENS,
+            max_tokens=FILE_TOKENS,
         )
         trace = Trace(company_id, None, None, None, ASSISTANT, "chat")
         first = self._first(asked, request, toolbox, pad, proposing)
@@ -483,7 +511,7 @@ class Conversation:
                     pad.clear()
                     await self._converse(access, Tier.STANDARD, request, toolbox, trace, pad, rounds)
         except TimeoutError:
-            raise NoAnswerError("The answer took longer than 3 minutes. Try again.") from None
+            raise NoAnswerError("The answer took longer than 4 minutes. Try again.") from None
         except ModelError as error:
             raise NoAnswerError(self._why(access, error)) from error
         finally:
@@ -531,6 +559,9 @@ class Conversation:
             if not reply.calls or round_ == rounds:
                 return
             turns.append(reply.turn())
+            if reply.stop == "length":
+                turns += tool_turns(cut_off(reply.calls), LAST_ROUND if round_ == rounds - 1 else "")
+                continue
             results = []
             for call in reply.calls:
                 began = time.monotonic()

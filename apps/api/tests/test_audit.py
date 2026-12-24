@@ -200,8 +200,14 @@ async def test_the_application_can_add_to_the_log_and_nothing_else(demo: Member,
         # An entry taken out: the next one no longer follows.
         ("DELETE FROM audit_log WHERE seq = 2", 1, 2),
         ("DELETE FROM audit_log WHERE seq = 1", 0, 1),
-        # One taken out and the rest renumbered: the hashes do not fit.
-        ("DELETE FROM audit_log WHERE seq = 1; UPDATE audit_log SET seq = seq - 1", 0, 1),
+        # One taken out and the rest renumbered: the hashes do not fit. One at a time, because the database
+        # checks that numbers are unique row by row, in whatever order it finds the rows.
+        (
+            "DELETE FROM audit_log WHERE seq = 1; UPDATE audit_log SET seq = 1 WHERE seq = 2; "
+            "UPDATE audit_log SET seq = 2 WHERE seq = 3",
+            0,
+            1,
+        ),
         # A changed entry with a hash made up for it: the next entry was sealed over the old one.
         ("UPDATE audit_log SET summary = 'x', hash = repeat('a', 64) WHERE seq = 2", 1, 2),
     ],

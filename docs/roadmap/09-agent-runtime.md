@@ -76,7 +76,7 @@ Other rules that were settled:
 - **Who pays.** Managed: the server's key. BYOK: the company's key. A saved key is not used while Opsdesk pays. Every call records whose key it used.
 - **Usage.** One `usage_records` row per step that reached a model, with the tokens of all its calls and their cost in rupees (the provider's list price in dollars times `OPSDESK_AI_USD_INR`), whoever paid the provider. What Opsdesk charges for a step, invoices and limits are Phase 15.
 - **Messages are written, not sent.** The draft goes to the task's result. A message set to send says "Not sent: agents cannot send a message yet."
-- **Time.** One model call may take `OPSDESK_AI_TIMEOUT_SECONDS` (120), a step with all its calls 8 minutes (its activity 10). A worker makes `OPSDESK_AI_MAX_CONCURRENT` (4) calls at the same time.
+- **Time.** One model call may take `OPSDESK_AI_TIMEOUT_SECONDS` (240 since Phase 28; it was 120), a step with all its calls 8 minutes (its activity 10). A worker makes `OPSDESK_AI_MAX_CONCURRENT` (4) calls at the same time.
 - **The agent's instructions** are its purpose and description as they are saved when the step runs, plus the step's own text from the workflow version the task runs on. The exact prompt of every call is in `model_calls`.
 
 ## 5. Implementation steps

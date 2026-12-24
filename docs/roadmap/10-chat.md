@@ -76,7 +76,7 @@ browser (api/live.ts)
 
 Other rules that were settled:
 
-- **The model.** The provider's `standard` tier with low effort, 4,000 tokens at most per call, 3 minutes for a whole answer.
+- **The model.** The provider's `standard` tier with low effort, 4,000 tokens at most per call, 3 minutes for a whole answer (since Phase 28 16,000 tokens and 4 minutes, because an answer can create a file).
 - **Usage.** One `usage_records` row per answer that reached a model ("Chat answer"), and one `model_calls` row per call with purpose `chat`.
 - **Whose words count.** What the person wrote is in `<task>` tags. What other agents answered, what the person wrote to other agents, and every tool result is in `<material>` tags. The agent's own earlier answers are its side of the conversation; answers that failed are left out.
 - **Deltas count characters the way the server does** (code points). The browser splits a string the same way before it applies one, so an emoji does not shift the text.

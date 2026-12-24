@@ -96,7 +96,7 @@ Possible Graphify query patterns include graph/subgraph lookup, shortest path, a
 - Use smaller/cheaper models for deterministic extraction/classification where evaluation supports it; escalate difficult reasoning deliberately.
 - Track input/output tokens, retrieved tokens, cache-read tokens, latency, retries and task success.
 
-Do not discard context blindly. Removing relevant SOP constraints or task facts can increase errors and hallucinations. The goal is **minimal sufficient context**, not the shortest possible prompt.
+est possible prompt.
 
 ## 6. Data model additions
 

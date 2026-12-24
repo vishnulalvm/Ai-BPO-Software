@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { toWorkspace } from "../api/adapt";
@@ -101,5 +101,39 @@ describe("a right click on the board", () => {
     await user.click(within(menu).getByRole("menuitem", { name: "Open task" }));
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(state().drawerTaskId).toBe(TASK.id);
+  });
+});
+
+describe("the order of the columns", () => {
+  const FREE = { ...AGENT, id: "free-1", name: "Free One" };
+  const FREE_TOO = { ...AGENT, id: "free-2", name: "Free Two" };
+  const names = () => screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"));
+
+  it("puts agents that have work first and the free ones last, each group in the person's own order", () => {
+    load("owner", (data) => {
+      data.agents = [FREE, FREE_TOO, ...data.agents];
+    });
+    mockApi({});
+    renderWithQueries(<Board />);
+
+    expect(names()).toEqual([AGENT.name, "Free One", "Free Two"]);
+    // Once its work is finished it is free like the others, and stands where the person put it.
+    act(() => useStore.setState((s) => ({ tasks: s.tasks.map((task) => ({ ...task, status: "completed" as const })) })));
+    expect(names()).toEqual(["Free One", "Free Two", AGENT.name]);
+  });
+
+  it("moves a free agent among the free ones only", async () => {
+    const user = userEvent.setup();
+    load("owner", (data) => {
+      data.agents = [FREE, FREE_TOO, ...data.agents];
+    });
+    mockApi({});
+    renderWithQueries(<Board />);
+
+    await user.click(screen.getByRole("button", { name: "Free One options" }));
+    expect(screen.getByRole("menuitem", { name: "Move left" })).toBeDisabled();
+    await user.click(screen.getByRole("menuitem", { name: "Move right" }));
+
+    expect(names()).toEqual([AGENT.name, "Free Two", "Free One"]);
   });
 });

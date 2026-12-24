@@ -151,6 +151,19 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
   );
 
   const enabled = useMemo(() => agents.filter((a) => a.enabled), [agents]);
+  // Agents that have work come first and the free ones last. In each of the two groups the order is the
+  // person's own, which is what dragging a column and "Move left" change.
+  const busy = useMemo(() => new Set(tasks.filter(isOpen).map((t) => t.agentId)), [tasks]);
+  const inOrder = useMemo(() => [...enabled.filter((a) => busy.has(a.id)), ...enabled.filter((a) => !busy.has(a.id))], [enabled, busy]);
+
+  /** The agents a column can change places with: a free agent does not go before one that has work. */
+  const groupOf = (agentId: string) => inOrder.filter((a) => busy.has(a.id) === busy.has(agentId)).map((a) => a.id);
+  /** Whose place a dropped column takes. Dropped on the other group, it stops at the near end of its own. */
+  const placeFor = (agentId: string, overId: string) => {
+    const group = groupOf(agentId);
+    if (group.includes(overId)) return overId;
+    return busy.has(agentId) ? group[group.length - 1] : group[0];
+  };
 
   // Finished tasks older than the loaded ones: the server finds them when the person searches, and the
   // next page loads when they ask for it.
@@ -201,7 +214,7 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
   const narrowed = Boolean(query.trim()) || filter !== "all";
   const columns = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return enabled
+    return inOrder
       .map((agent) => ({
         agent,
         all: tasks.filter((t) => t.agentId === agent.id),
@@ -212,7 +225,7 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
           .sort(byBoardOrder),
       }))
       .filter((c) => !narrowed || c.tasks.length > 0);
-  }, [enabled, tasks, query, filter, narrowed]);
+  }, [inOrder, tasks, query, filter, narrowed]);
   const listRows = useMemo(() => columns.flatMap((c) => c.tasks), [columns]);
   const empty = view === "list" ? listRows.length === 0 : columns.length === 0;
 
@@ -349,31 +362,35 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
                 if (to && to !== active.data.current.agentId) void handoffTask(String(active.data.current.taskId), to);
                 return;
               }
-              if (active.id !== over.id) reorderAgent(String(active.id), String(over.id));
+              const moved = String(active.id);
+              const target = placeFor(moved, String(over.id));
+              if (target && target !== moved) reorderAgent(moved, target);
             }}
           >
             <SortableContext items={columns.map((c) => c.agent.id)} strategy={horizontalListSortingStrategy}>
               <div className="flex min-h-full w-max gap-4 px-4 pb-4 sm:px-6">
-                {columns.map((c, i) => (
-                  <Column
-                    onMove={(where) => {
-                      const ids = enabled.map((a) => a.id);
-                      const at = ids.indexOf(c.agent.id);
-                      const target = where === "first" ? ids[0] : ids[at + (where === "left" ? -1 : 1)];
-                      if (target && target !== c.agent.id) reorderAgent(c.agent.id, target);
-                    }}
-                    isFirst={enabled[0]?.id === c.agent.id}
-                    isLast={enabled[enabled.length - 1]?.id === c.agent.id}
-                    key={c.agent.id}
-                    index={i}
-                    agent={c.agent}
-                    tasks={c.tasks}
-                    allTasks={c.all}
-                    approvalByTask={approvalByTask}
-                    narrowed={narrowed}
-                    onAddTask={() => setAdding({ agentId: c.agent.id })}
-                  />
-                ))}
+                {columns.map((c, i) => {
+                  const group = groupOf(c.agent.id);
+                  const at = group.indexOf(c.agent.id);
+                  return (
+                    <Column
+                      onMove={(where) => {
+                        const target = where === "first" ? group[0] : group[at + (where === "left" ? -1 : 1)];
+                        if (target && target !== c.agent.id) reorderAgent(c.agent.id, target);
+                      }}
+                      isFirst={at === 0}
+                      isLast={at === group.length - 1}
+                      key={c.agent.id}
+                      index={i}
+                      agent={c.agent}
+                      tasks={c.tasks}
+                      allTasks={c.all}
+                      approvalByTask={approvalByTask}
+                      narrowed={narrowed}
+                      onAddTask={() => setAdding({ agentId: c.agent.id })}
+                    />
+                  );
+                })}
               </div>
             </SortableContext>
             <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>

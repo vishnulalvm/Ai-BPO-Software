@@ -13,6 +13,7 @@
 | 22 | Done (11 December 2026), smaller than proposed: a chat drawer on the existing chat and menus; a message can name the task it is about; no agent-scoped chats or new endpoints |
 | 23 | Done (11 December 2026), much smaller than proposed: agents report what should change, and a person accepts or rejects it under Settings → Improvements; accepting can change only an agent's description; of the path that changes Opsdesk's own code only the first step: `just feedback` lists what agents say Opsdesk lacks and writes one as a brief (no coding agent, no releases) |
 | 24 to 26 | Proposed. Not started: they wait for the owner |
+| 27 | In progress. Not part of the original pack: the owner asked for it on 23 December 2026 ([27 — Agent hierarchy](27-agent-hierarchy.md)) |
 
 ## Purpose
 

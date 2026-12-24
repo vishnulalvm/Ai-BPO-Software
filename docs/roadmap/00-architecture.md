@@ -124,6 +124,7 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 | 24 | [MCP for each agent](../next-implementation-docs/24-agent-specific-mcp-servers.md) | 04, 09, 14, 17 | Other AI programs call an agent | Proposed |
 | 25 | [Mobile app](../next-implementation-docs/25-mobile-monitoring-app.md) | 04, 07, 14, 16 | Watching and approving on a phone | Proposed |
 | 26 | [Voice and WhatsApp](../next-implementation-docs/26-voice-and-whatsapp-escalation.md) | 14, 16 | Calls and WhatsApp for approvals | Proposed |
+| 27 | [Agent hierarchy](../next-implementation-docs/27-agent-hierarchy.md) | 08, 09, 14, 15 | Optional levels for agents: a lead or manager splits a task among the agents below it and checks their reports | In progress |
 
 Phases 20 to 26 were proposed on 11 December 2026 by someone who did not have the code. Their documents are in `docs/next-implementation-docs/`. Each is read against the code before it is built, and its "Decision changes" section says what was built differently and why. The owner decided to build 20 to 22 first, before 17 and 18.
 

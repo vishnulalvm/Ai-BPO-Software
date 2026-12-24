@@ -1,4 +1,4 @@
-import type { Agent, AgentHue, AgentStatus, ApprovalPolicy, ModelProvider, Priority, Task, TaskStatus } from "../types";
+import type { Agent, AgentHue, AgentStatus, ApprovalPolicy, LinkedTask, ModelProvider, Priority, Task, TaskStatus } from "../types";
 
 export const OPEN_STATUSES: TaskStatus[] = ["queued", "running", "waiting_approval", "paused", "failed"];
 
@@ -102,3 +102,6 @@ export function taskWords(text: string, name = ""): { title: string; description
   const space = start.lastIndexOf(" ");
   return { title: `${(space > TASK_NAME_MAX / 2 ? start.slice(0, space) : start).replace(/[\s,;:]+$/, "")}…`, description: whole };
 }
+
+/** Whether a part of a task is over for the lead that waits for it. A failed one is not: a person retries or cancels it. */
+export const hasReported = (part: LinkedTask) => part.status === "completed" || part.status === "rejected" || part.status === "cancelled";

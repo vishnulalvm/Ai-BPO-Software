@@ -7,6 +7,7 @@ import {
   Clock3,
   Flag,
   ListChecks,
+  Network,
   PanelRight,
   Paperclip,
   Pause,
@@ -17,9 +18,9 @@ import {
 } from "lucide-react";
 import { useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { approvalCount } from "../lib/approvals";
-import { cn, money, relative } from "../lib/format";
+import { cn, money, pluralize, relative } from "../lib/format";
 import type { TaskAction } from "../store/useStore";
-import { HUES, PRIORITY_LABEL, taskRef } from "../lib/selectors";
+import { hasReported, HUES, PRIORITY_LABEL, taskRef } from "../lib/selectors";
 import { useStore } from "../store/useStore";
 import type { Agent, Approval, Priority, Task, TaskStatus } from "../types";
 import { ApprovalActions } from "./ApprovalActions";
@@ -175,6 +176,7 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
         {task.category}
       </p>
       <HandoffTrail task={task} />
+      <TeamLine task={task} />
 
       <div className="mt-3.5">
         <div className="mb-1.5 flex items-center justify-between gap-3 text-caption">
@@ -233,6 +235,23 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
       </div>
       {options.menu}
     </article>
+  );
+}
+
+/** In a hierarchy: which task this one is a part of, or how many of its own parts have reported. */
+function TeamLine({ task }: { task: Task }) {
+  const boss = useStore((s) => s.agents.find((agent) => agent.id === task.parent?.agentId));
+  const parts = task.parts ?? [];
+  if (!task.parent && parts.length === 0) return null;
+  const words = [
+    task.parent && `Part of ${task.parent.ref}${boss ? `, for ${boss.name}` : ""}`,
+    parts.length > 0 && `${parts.filter(hasReported).length} of ${pluralize(parts.length, "part")} reported`,
+  ].filter(Boolean);
+  return (
+    <p className="mt-2 flex min-w-0 items-center gap-1.5 text-caption text-ink-2">
+      <Network className="size-3.5 shrink-0" aria-hidden="true" />
+      <span className="truncate">{words.join(" · ")}</span>
+    </p>
   );
 }
 

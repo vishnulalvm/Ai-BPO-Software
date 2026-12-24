@@ -39,7 +39,7 @@ export const usage: UsageRecord = {
 };
 
 // How long files are kept is not part of the demo: a company starts with "until somebody removes them".
-export const settings: Omit<Settings, "version" | "fileRetentionDays"> = {
+export const settings: Omit<Settings, "version" | "fileRetentionDays" | "hierarchy"> = {
   statusLabels: {
     queued: "Queued",
     running: "Running",

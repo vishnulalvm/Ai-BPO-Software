@@ -116,6 +116,9 @@ export const createTeam = (planId: string, version: number) =>
     unwrap(client.POST("/api/v1/team-plans/{plan_id}/create", { params: { ...params, path: { plan_id: planId } }, body: { version } })),
   );
 
+/** Saves the whole chart of who reports to whom, creates its new agents, and switches the hierarchy on or off. */
+export const saveHierarchy = (body: Schemas["HierarchyIn"]) => once((params) => unwrap(client.POST("/api/v1/hierarchy", { params, body })));
+
 // Repeating tasks
 
 export const createSchedule = (body: Schemas["ScheduleCreate"]) =>

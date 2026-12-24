@@ -1,4 +1,4 @@
-import { ArrowUpRight, Ellipsis, Eye, MessageSquare, Pause, Pencil, Play, Plus, Sparkles, Workflow } from "lucide-react";
+import { ArrowUpRight, Ellipsis, Eye, MessageSquare, Network, Pause, Pencil, Play, Plus, Sparkles, Workflow } from "lucide-react";
 import { AGENT_ICONS } from "../components/Badges";
 import { ToolStack } from "../components/Tools";
 import { Button, IconButton } from "../components/ui/Button";
@@ -7,10 +7,12 @@ import { Menu, type MenuItem } from "../components/ui/Menu";
 import { cn, pluralize } from "../lib/format";
 import { href, navigate } from "../lib/route";
 import { agentStatus, AGENT_STATUS_LABEL, HUES, isOpen, PROVIDER_LABEL } from "../lib/selectors";
+import { LEVEL_LABEL } from "../lib/hierarchy";
 import { defaultWorkflow } from "../lib/workflow";
 import { useCan } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import type { Agent } from "../types";
+import { AgentsHeader } from "./AgentsHeader";
 
 export function Agents() {
   const agents = useStore((s) => s.agents);
@@ -22,6 +24,7 @@ export function Agents() {
   const canChat = useCan("chat.use");
   const openAgentChat = useStore((s) => s.openAgentChat);
   const toast = useStore((s) => s.toast);
+  const hierarchy = useStore((s) => s.settings.hierarchy);
 
   /** What can be done with an agent from its card. Only what this person may do, and what works now. */
   const actions = (agent: Agent): MenuItem[] => [
@@ -57,23 +60,27 @@ export function Agents() {
   return (
     <div className="min-h-full bg-paper">
       <div className="mx-auto max-w-300 px-4 py-6 sm:px-6">
-        <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="text-title">Agents</h1>
-            <p className="mt-1 text-body text-ink-2">
-              {on} of {pluralize(agents.length, "agent")} switched on. Each one runs its own workflow and gets a column on the board.
-            </p>
-          </div>
-          {canEdit && (
-            <div className="flex flex-wrap gap-2">
-              <Button className="rounded-xl" icon={<Sparkles className="size-4" />} onClick={() => navigate("/chat?to=designer")}>
-                Design a team
-              </Button>
-              <Button variant="primary" className="rounded-xl" icon={<Plus className="size-4" />} onClick={() => navigate("/agents/new")}>
-                New agent
-              </Button>
-            </div>
-          )}
+        <div className="mb-6">
+          <AgentsHeader
+            view="cards"
+            summary={`${on} of ${pluralize(agents.length, "agent")} switched on. Each one runs its own workflow and gets a column on the board.`}
+          >
+            {canEdit && (
+              <>
+                {!hierarchy && agents.length > 1 && (
+                  <Button className="rounded-xl" icon={<Network className="size-4" />} onClick={() => navigate("/agents?view=hierarchy")}>
+                    Set up hierarchy
+                  </Button>
+                )}
+                <Button className="rounded-xl" icon={<Sparkles className="size-4" />} onClick={() => navigate("/chat?to=designer")}>
+                  Design a team
+                </Button>
+                <Button variant="primary" className="rounded-xl" icon={<Plus className="size-4" />} onClick={() => navigate("/agents/new")}>
+                  New agent
+                </Button>
+              </>
+            )}
+          </AgentsHeader>
         </div>
 
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -119,6 +126,7 @@ export function Agents() {
                     </h2>
                     <p className="truncate text-caption text-ink-2">
                       {departments.find((d) => d.id === agent.departmentId)?.name ?? "No department"}
+                      {hierarchy && agent.level && agent.level !== "agent" && ` · ${LEVEL_LABEL[agent.level]}`}
                     </p>
                   </div>
                   <span className="relative z-1 flex items-center gap-2">

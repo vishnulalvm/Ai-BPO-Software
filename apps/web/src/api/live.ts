@@ -219,7 +219,10 @@ export function followCompany(position: number): () => void {
       refresh("task-counts", refreshTaskCounts);
     } else if (family === "approval" && id) refresh(`approval:${id}`, refreshApproval(id));
     else if (family === "agent" || family === "agents") refresh("agents", refreshAgents);
-    else if (family === "schedule") refresh("schedules", refreshSchedules);
+    else if (family === "hierarchy") {
+      refresh("agents", refreshAgents);
+      refresh("settings", refreshSettings);
+    } else if (family === "schedule") refresh("schedules", refreshSchedules);
     else if (family === "company" || family === "department") refresh("company", refreshCompany);
     else if (family === "settings") {
       refresh("settings", refreshSettings);

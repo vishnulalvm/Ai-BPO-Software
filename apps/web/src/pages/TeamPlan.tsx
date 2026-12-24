@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Check, Plus, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CornerDownRight, Network, Plus, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { fromTeamPlan, toTeamPlan } from "../api/adapt";
 import { createTeam, updateTeamPlan } from "../api/writes";
@@ -7,11 +7,12 @@ import { Button, IconButton } from "../components/ui/Button";
 import { Field, Select, Switch, Textarea, TextInput } from "../components/ui/Fields";
 import { ApiError, client, errorMessage, unwrap } from "../lib/api";
 import { cn, pluralize } from "../lib/format";
+import { canMove, isLoose, LEVEL_LABEL, move, outline, placesOf, type Place } from "../lib/hierarchy";
 import { href } from "../lib/route";
 import { POLICY_HELP, POLICY_LABEL } from "../lib/selectors";
 import { useCan } from "../store/useSession";
 import { useStore } from "../store/useStore";
-import type { ApprovalPolicy, Integration, IntegrationKind, ProposedAgent, TeamPlan } from "../types";
+import type { Agent, ApprovalPolicy, Integration, IntegrationKind, ProposedAgent, TeamPlan } from "../types";
 
 /** The server's limits (`modules/teams/schemas.py`). */
 const MAX_STEPS = 6;
@@ -50,17 +51,95 @@ function problemIn(agents: ProposedAgent[]): string | null {
   return null;
 }
 
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const keyOf = (index: number) => `new-${index + 1}`;
+
+/**
+ * The company's chart with this team in it, as the server will save it (`_chart` in `modules/teams/service.py`).
+ * `problem`: what keeps it from being so. An agent that reports to one that is left out works alone.
+ */
+function chartOf(team: ProposedAgent[], company: Agent[]): { places: Place[]; problem: string | null } {
+  let places: Place[] = [
+    ...placesOf(company),
+    ...team.flatMap((agent, index): Place[] =>
+      agent.include
+        ? [
+            {
+              key: keyOf(index),
+              level: agent.level,
+              bossKey: null,
+              newAgent: { name: agent.name.trim(), departmentId: "", description: "" },
+            },
+          ]
+        : [],
+    ),
+  ];
+  let problem: string | null = null;
+  team.forEach((agent, index) => {
+    const to = agent.reportsTo;
+    if (!agent.include || !to) return;
+    const boss = team.findIndex((other) => same(other.name, to));
+    if (boss >= 0 && !team[boss]?.include) return;
+    const key = boss >= 0 ? keyOf(boss) : company.find((other) => same(other.name, to))?.id;
+    if (!key) problem ??= `${agent.name} reports to ${to}, which is neither in this team nor an agent of the company.`;
+    else if (!canMove(places, keyOf(index), key))
+      problem ??= `${agent.name} cannot report to ${to}: a hierarchy has three levels at most, and no circles.`;
+    else places = move(places, keyOf(index), key);
+  });
+  return { places, problem };
+}
+
+/** Who will report to whom once the team is created. */
+function Chart({ places, company, starts }: { places: Place[]; company: Agent[]; starts: boolean }) {
+  // Only the branches that this team is part of: the rest of the company's chart does not change.
+  const lines = outline(places);
+  const tops: { place: Place; depth: number }[][] = [];
+  for (const line of lines) {
+    if (line.depth === 0) tops.push([line]);
+    else tops.at(-1)?.push(line);
+  }
+  const shown = tops.filter((branch) => branch.some(({ place }) => place.newAgent)).flat();
+  const alone = places.filter((place) => place.newAgent && isLoose(places, place)).map((place) => place.newAgent?.name);
+  return (
+    <section aria-label="Who reports to whom" className="mt-8 rounded-2xl border border-line bg-surface p-5 shadow-card">
+      <h2 className="flex items-center gap-2 text-heading">
+        <Network className="size-4 text-ink-2" aria-hidden="true" />
+        Who reports to whom
+      </h2>
+      <p className="mt-1 max-w-[65ch] text-caption text-ink-2">
+        A lead or manager splits a task among the agents below it, checks their reports and gives you one result.
+        {starts && " Creating this team switches the agent hierarchy on."}
+      </p>
+      <ul className="mt-4 space-y-2">
+        {shown.map(({ place, depth }) => (
+          <li key={place.key} className="flex min-w-0 items-center gap-2 text-body" style={{ paddingInlineStart: `${depth * 1.5}rem` }}>
+            {depth > 0 && <CornerDownRight className="size-4 shrink-0 text-ink-3" aria-hidden="true" />}
+            <span className="truncate text-ink">{place.newAgent?.name ?? company.find((agent) => agent.id === place.key)?.name}</span>
+            <span className="shrink-0 text-caption text-ink-2">
+              {LEVEL_LABEL[place.level]}
+              {!place.newAgent && ", already in the company"}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {alone.length > 0 && <p className="mt-3 text-caption text-ink-2">Works alone: {alone.join(", ")}</p>}
+    </section>
+  );
+}
+
 interface AgentCardProps {
   agent: ProposedAgent;
   /** The other agents of the team it could pass its work to. */
   others: string[];
+  /** The company's own agents it could report to. */
+  company: string[];
   departments: string[];
   connections: Integration[];
   onChange: (change: Partial<ProposedAgent>) => void;
 }
 
 /** One proposed agent, as a person changes it before it is created. */
-function AgentCard({ agent, others, departments, connections, onChange }: AgentCardProps) {
+function AgentCard({ agent, others, company, departments, connections, onChange }: AgentCardProps) {
   const listId = useId();
   const name = agent.name.trim() || "this agent";
   const step = (index: number, change: Partial<ProposedAgent["steps"][number]>) =>
@@ -174,6 +253,36 @@ function AgentCard({ agent, others, departments, connections, onChange }: AgentC
                 </Select>
               )}
             </Field>
+            <Field
+              label="Reports to"
+              hint={agent.reportsTo ? "Its lead gives it parts of a task and checks what it hands back." : undefined}
+            >
+              {(id) => (
+                <Select id={id} value={agent.reportsTo ?? ""} onChange={(e) => onChange({ reportsTo: e.target.value || undefined })}>
+                  <option value="">Nobody</option>
+                  {/* What the designer wrote may differ in capitals, or name an agent that is gone: it is still shown. */}
+                  {agent.reportsTo && ![...others, ...company].includes(agent.reportsTo) && (
+                    <option value={agent.reportsTo}>{agent.reportsTo}</option>
+                  )}
+                  <optgroup label="In this team">
+                    {others.map((other) => (
+                      <option key={other} value={other}>
+                        {other}
+                      </option>
+                    ))}
+                  </optgroup>
+                  {company.length > 0 && (
+                    <optgroup label="Already in the company">
+                      {company.map((other) => (
+                        <option key={other} value={other}>
+                          {other}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </Select>
+              )}
+            </Field>
             <Field label="Approvals" hint={POLICY_HELP[agent.approval]}>
               {(id) => (
                 <Select id={id} value={agent.approval} onChange={(e) => onChange({ approval: e.target.value as ApprovalPolicy })}>
@@ -252,6 +361,8 @@ export function TeamPlanPage({ planId }: { planId: string | null }) {
   const canEdit = useCan("agents.edit");
   const departments = useStore((s) => s.company.departments);
   const integrations = useStore((s) => s.integrations);
+  const company = useStore((s) => s.agents);
+  const hierarchy = useStore((s) => s.settings.hierarchy);
   const toast = useStore((s) => s.toast);
   const reloadCompany = useStore((s) => s.reload);
   const [data, setData] = useState<Loaded>({ state: "loading" });
@@ -334,6 +445,12 @@ export function TeamPlanPage({ planId }: { planId: string | null }) {
         <p className="mt-1 max-w-[65ch] text-body text-ink-2">
           Each one starts when you give it a task, on the board or in a chat. Open an agent to change its workflow or its connections.
         </p>
+        {hierarchy && plan.agents.some((agent) => agent.include && agent.reportsTo) && (
+          <a href={href("/agents?view=hierarchy")} className="mt-3 inline-flex items-center gap-1.5 text-label text-accent hover:underline">
+            <Network className="size-4" aria-hidden="true" />
+            See who reports to whom
+          </a>
+        )}
         <ul className="mt-6 space-y-2">
           {plan.created.map((agent) => (
             <li key={agent.agentId}>
@@ -360,14 +477,21 @@ export function TeamPlanPage({ planId }: { planId: string | null }) {
   const outdated = edit !== null && edit.base !== plan.version;
   const chosen = agents.filter((agent) => agent.include).length;
   const connections = integrations.filter((integration) => USABLE.includes(integration.kind));
+  const chart = chartOf(agents, company);
+  const arranged = agents.some((agent, index) => agent.include && chart.places.some((p) => p.key === keyOf(index) && p.bossKey));
 
   const change = (index: number, patch: Partial<ProposedAgent>) => {
     const before = agents[index];
     if (!before) return;
     const next = agents.map((agent, i) => {
       if (i === index) return { ...agent, ...patch };
-      // An agent that passes its work to the one that was renamed follows the new name.
-      return patch.name !== undefined && agent.passesTo === before.name ? { ...agent, passesTo: patch.name } : agent;
+      // An agent that passes its work to the one that was renamed, or reports to it, follows the new name.
+      if (patch.name === undefined) return agent;
+      return {
+        ...agent,
+        passesTo: agent.passesTo === before.name ? patch.name : agent.passesTo,
+        reportsTo: agent.reportsTo === before.name ? patch.name : agent.reportsTo,
+      };
     });
     setEdit({ base: edit?.base ?? plan.version, agents: next });
     setError("");
@@ -381,7 +505,7 @@ export function TeamPlanPage({ planId }: { planId: string | null }) {
   /** Saves what was changed. Gives back the plan as it is stored, or null when it was not saved. */
   const save = async (): Promise<TeamPlan | null> => {
     if (!edit) return plan;
-    const problem = problemIn(edit.agents.filter((agent) => agent.include));
+    const problem = problemIn(edit.agents.filter((agent) => agent.include)) ?? chart.problem;
     if (problem) {
       setError(problem);
       return null;
@@ -451,12 +575,15 @@ export function TeamPlanPage({ planId }: { planId: string | null }) {
         </div>
       )}
 
+      {arranged && <Chart places={chart.places} company={company} starts={!hierarchy} />}
+
       <ul className="mt-8 space-y-4">
         {agents.map((agent, index) => (
           <AgentCard
             key={index}
             agent={agent}
             others={agents.filter((other, i) => i !== index && other.include && other.name.trim()).map((other) => other.name)}
+            company={company.map((other) => other.name)}
             departments={departments.map((department) => department.name)}
             connections={connections}
             onChange={(patch) => change(index, patch)}

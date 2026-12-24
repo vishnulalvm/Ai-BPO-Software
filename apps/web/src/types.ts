@@ -26,6 +26,9 @@ export type ModelProvider = "claude" | "openai" | "gemini";
 
 export type ApprovalPolicy = "always" | "selected" | "autonomous";
 
+/** Where an agent stands in the hierarchy. It reports to one of a higher level. */
+export type AgentLevel = "manager" | "lead" | "agent";
+
 /** Derived from the agent's flags and its tasks, never stored. */
 export type AgentStatus = "working" | "ready" | "idle" | "paused" | "attention" | "disabled";
 
@@ -49,6 +52,9 @@ export interface Agent {
   stats: { completedToday: number; succeeded7d: number; failed7d: number };
   /** The agent's steps, drawn on the builder canvas. Missing until one is saved; a default is generated. */
   workflow?: Workflow;
+  /** Its place in the hierarchy, and the lead or manager it reports to. They count only while the hierarchy is on. */
+  level?: AgentLevel;
+  managerId?: ID;
   /** Goes up with every saved edit. Sent back when saving, so nobody's edit is overwritten unseen. */
   version: number;
 }
@@ -152,6 +158,22 @@ export interface Task {
   handoffs?: Handoff[];
   /** Agents still to work on this task, in order. The current agent hands off to the first when its part is done. */
   route?: ID[];
+  /** In a hierarchy: the task this one is a part of, and the parts the agent gave to those who report to it. */
+  parent?: LinkedTask;
+  parts?: LinkedTask[];
+}
+
+/** A task as a line in another one. */
+export interface LinkedTask {
+  id: ID;
+  ref: string;
+  title: string;
+  agentId: ID;
+  status: TaskStatus;
+  /** What the lead said about a part. It chooses the model. */
+  difficulty?: "simple" | "difficult";
+  /** The lead read its report and sent it back once. */
+  sentBack: boolean;
 }
 
 export interface Handoff {
@@ -380,6 +402,8 @@ export interface Settings {
   billingMode: "byok" | "managed";
   /** Days an attached file is kept after it was uploaded. Null: until somebody removes it. */
   fileRetentionDays: number | null;
+  /** Whether agents work as a hierarchy: leads and managers split tasks among those who report to them. */
+  hierarchy: boolean;
   /** Goes up with every saved edit. Sent back when saving, so nobody's edit is overwritten unseen. */
   version: number;
 }
@@ -451,7 +475,7 @@ export interface ChatChange {
   title: string;
   lines: ChangeLine[];
   /** What the change is about, or what it made once it is done. */
-  targetKind?: "agent" | "task" | "integration" | "note" | "company";
+  targetKind?: "agent" | "task" | "integration" | "note" | "company" | "hierarchy";
   targetId?: ID;
   /** Done: what was done, in a sentence. */
   result?: string;
@@ -510,6 +534,9 @@ export interface ProposedAgent {
   steps: ProposedStep[];
   /** The agent of the same team that the finished task goes on to. */
   passesTo?: string;
+  /** In a hierarchy: what it is meant to be, and the lead or manager it reports to, by name (of the team or the company). */
+  level: AgentLevel;
+  reportsTo?: string;
   /** Whether to create it. */
   include: boolean;
 }

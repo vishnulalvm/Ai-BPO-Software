@@ -15,6 +15,9 @@
  *
  * Tally: at a step with "Tally" in its name and `post_voucher` among its tools, the stand-in posts the invoice
  * that an earlier step read as a purchase from Sharma Traders, and reports what the tool answered.
+ *
+ * Hierarchy: at a step where it can `delegate`, on a task whose title begins with "Split", the stand-in gives a
+ * part to each of two agents that report to it (leads first), and writes one result when they have reported.
  */
 import { createServer } from "node:http";
 
@@ -72,11 +75,31 @@ function answerTo(body) {
     const told = opened.told.replace(/<\/?material>/g, "").trim();
     return { json: { done: Boolean(posted), summary: posted ?? told, result: posted ?? null, fields: [], check: null } };
   }
+  const canDelegate = (body.tools ?? []).some((tool) => tool.name === "delegate");
+  if (canDelegate && title.startsWith("Split") && !opened.asked) return { tool: toolUse("delegate", { parts: partsFor(said, title) }) };
+  if (said.includes("You split this step into parts")) {
+    const from = [...said.matchAll(/^Agent: (.+)$/gm)].map((match) => match[1]);
+    const result = `The stand-in model put ${from.length} reports together: ${from.join(" and ")}.`;
+    return { json: { done: true, summary: "Read the reports of the team.", result, fields: [], check: null } };
+  }
   // The first step of a task with a file opens it. Later steps work from what that one found.
   if (shape.fields && name && !opened.asked && !said.includes("Invoice number: ")) {
     return { tool: toolUse("read_file", { name, part: 1 }) };
   }
   return { json: stepResult(said, shape, title, name, opened) };
+}
+
+/** Two parts of a task, for agents named in the list of those who report to this one. */
+function partsFor(said, title) {
+  const list = /Agents who report to you and can be given parts of this step:\n((?:- .*\n?)+)/.exec(said)?.[1] ?? "";
+  const names = [...list.matchAll(/^- ([^:]+):/gm)].map((match) => match[1]);
+  names.sort((a, b) => Number(b.endsWith(" Lead")) - Number(a.endsWith(" Lead")));
+  return names.slice(0, 2).map((agent, i) => ({
+    agent,
+    title: `Part ${i + 1} of ${title}`,
+    instructions: `Do part ${i + 1} and report what you found.`,
+    difficulty: i ? "difficult" : "simple",
+  }));
 }
 
 /** The purchase voucher for the invoice an earlier step read: what is owed to the supplier, and what was bought. */
@@ -162,10 +185,11 @@ const NUMBERS =
  *
  * The team designer (its instructions begin with "You are the team designer") proposes a team of two agents
  * when the message has "propose" in it, named after the number in the message, and asks a question otherwise.
+ * With "lead" in that message too, the team is a lead and two agents that report to it.
  *
  * The Opsdesk assistant (its instructions begin with "You are the Opsdesk assistant") proposes to change the
  * company's location for "Move the company to <place>", says the first lines of what it was told about the
- * company for a message with "overview" in it, and says who it is otherwise. It only proposes: the person
+ * company for a message with "overview" in it, proposes a hierarchy for "Put the <agent> under the <agent>", and says who it is otherwise. It only proposes: the person
  * confirms the change on the card under its answer.
  *
  * A message is read first by the provider's smaller model, which is given the tools that look things up and
@@ -235,6 +259,11 @@ function assistantAnswer(body, opened) {
   const asked = [...last.matchAll(/<task>\n([\s\S]*?)\n<\/task>/g)].at(-1)?.[1] ?? "";
   const place = /^move the company to (.+?)\.?$/i.exec(asked)?.[1];
   if (place) return { tool: { name: "change_company", input: { name: null, industry: null, location: place, timezone: null } } };
+  const under = /^put the (.+) under the (.+?)\.?$/i.exec(asked);
+  if (under) {
+    const places = [{ agent: under[1], reports_to: under[2], level: null }];
+    return { tool: { name: "arrange_agents", input: { hierarchy: "on", new_agents: [], places } } };
+  }
   if (/overview/i.test(asked)) {
     const told = /The company as it stands now\n<material>\n([\s\S]*?)\n<\/material>/.exec(systemOf(body))?.[1] ?? "";
     const lines = told.split("\n").filter((line) => /^(Company|Tasks in all|Approval requests that wait)/.test(line));
@@ -246,7 +275,9 @@ function assistantAnswer(body, opened) {
 function designerAnswer(body, opened) {
   if (opened.asked) {
     return opened.told.includes("Kept as a proposal")
-      ? { text: "I propose two agents: one takes the invoices in, the other prepares the payments. Open the proposal below." }
+      ? {
+          text: `I propose ${opened.told.includes("Store Lead") ? "a lead and two agents that report to it" : "two agents: one takes the invoices in, the other prepares the payments"}. Open the proposal below.`,
+        }
       : { text: `The stand-in model's proposal was not kept: ${opened.told.trim()}` };
   }
   const last = String(body.messages.at(-1).content);
@@ -260,8 +291,20 @@ function designerAnswer(body, opened) {
     approval: "always",
     connections: [],
     passes_to: "",
+    level: "agent",
+    reports_to: "",
     ...more,
   });
+  if (/\blead\b/i.test(asked)) {
+    const lead = `Store Lead ${mark}`.trim();
+    const steps = (title) => [{ title, instruction: "Do it and say what you found." }];
+    const agents = [
+      agent("Store Lead", { level: "lead", steps: steps("Lead the work") }),
+      agent("Shelf Agent", { reports_to: lead, steps: steps("Count the shelves") }),
+      agent("Returns Agent", { reports_to: lead, steps: steps("Check the returns") }),
+    ];
+    return { tool: { name: "propose_team", input: { summary: "A store with a lead.", assumptions: [], questions: [], agents } } };
+  }
   return {
     tool: {
       name: "propose_team",

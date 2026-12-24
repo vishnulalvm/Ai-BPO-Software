@@ -28,9 +28,9 @@ import { APPROVER_WHO, approvalCount } from "../lib/approvals";
 import { cn, fullTime, money, pluralize, relative } from "../lib/format";
 import { useTask, useTaskLog } from "../api/details";
 import { href, navigate } from "../lib/route";
-import { CLOSED_STATUSES, taskRef } from "../lib/selectors";
+import { CLOSED_STATUSES, hasReported, taskRef } from "../lib/selectors";
 import { useStore } from "../store/useStore";
-import type { Agent, Approval, Integration, Task } from "../types";
+import type { Agent, Approval, Integration, LinkedTask, Task } from "../types";
 import { AgentConversation } from "./AgentChatDrawer";
 import { ApprovalActions } from "./ApprovalActions";
 import { AgentMark, PriorityBadge, StatusBadge } from "./Badges";
@@ -469,6 +469,58 @@ function HandoffHistory({ task }: { task: Task }) {
   );
 }
 
+/** In a hierarchy: the task this one is a part of, and the parts its agent gave away. Each opens. */
+function TaskTeam({ task }: { task: Task }) {
+  const agents = useStore((s) => s.agents);
+  const openTask = useStore((s) => s.openTask);
+  const parts = task.parts ?? [];
+  if (!task.parent && parts.length === 0) return null;
+
+  const line = (linked: LinkedTask, about: string) => {
+    const agent = agents.find((a) => a.id === linked.agentId);
+    return (
+      <button
+        type="button"
+        onClick={() => openTask(linked.id)}
+        className="flex w-full items-center gap-3 px-3 py-2.5 text-start transition-colors hover:bg-paper"
+      >
+        {agent ? <AgentMark agent={agent} size="sm" /> : <span className="size-6 rounded-[5px] bg-paper-2" />}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-label">{linked.title}</span>
+          <span className="block truncate text-caption text-ink-2">{[agent?.name, linked.ref, about].filter(Boolean).join(" · ")}</span>
+        </span>
+        <StatusBadge status={linked.status} />
+      </button>
+    );
+  };
+
+  return (
+    <>
+      {task.parent && (
+        <Section title="Part of">
+          <div className="overflow-hidden rounded-lg border border-line">{line(task.parent, "gets the report")}</div>
+        </Section>
+      )}
+      {parts.length > 0 && (
+        <Section
+          title="Parts given to the team"
+          aside={
+            <span className="text-caption text-ink-2">
+              {parts.filter(hasReported).length} of {parts.length} reported
+            </span>
+          }
+        >
+          <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line">
+            {parts.map((part) => (
+              <li key={part.id}>{line(part, part.sentBack ? "sent back once" : (part.difficulty ?? ""))}</li>
+            ))}
+          </ul>
+        </Section>
+      )}
+    </>
+  );
+}
+
 export function TaskDetailDrawer() {
   const taskId = useStore((s) => s.drawerTaskId);
   if (!taskId) return null;
@@ -755,6 +807,8 @@ function DrawerBody({ task }: { task: Task }) {
               )}
             </Section>
           )}
+
+          <TaskTeam task={task} />
 
           <Section
             title="Result"

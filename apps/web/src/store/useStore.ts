@@ -356,6 +356,7 @@ export const emptyWorkspace = (): Workspace => ({
     enabledProviders: { claude: true, openai: false, gemini: false },
     billingMode: "managed",
     fileRetentionDays: null,
+    hierarchy: false,
     version: 0,
   },
   usage: {

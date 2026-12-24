@@ -11,6 +11,7 @@ import { cn } from "./lib/format";
 import { href, TEAM, useRoute, type PageId, type Route } from "./lib/route";
 import { AgentBuilder } from "./pages/AgentBuilder";
 import { Agents } from "./pages/Agents";
+import { Hierarchy } from "./pages/Hierarchy";
 import { Board } from "./pages/Board";
 import { ChatPage } from "./pages/Chat";
 import { Settings } from "./pages/Settings";
@@ -73,7 +74,13 @@ function Workspace({ route }: { route: Route }) {
       {route.page === "agents" && route.param === TEAM && <TeamPlanPage key={route.query.get("plan")} planId={route.query.get("plan")} />}
       {route.page === "agents" &&
         route.param !== TEAM &&
-        (route.param ? <AgentBuilder key={route.param} agentId={route.param === "new" ? undefined : route.param} /> : <Agents />)}
+        (route.param ? (
+          <AgentBuilder key={route.param} agentId={route.param === "new" ? undefined : route.param} />
+        ) : route.query.get("view") === "hierarchy" ? (
+          <Hierarchy />
+        ) : (
+          <Agents />
+        ))}
       {route.page === "settings" && <Settings section={route.query.get("section")} />}
       <TaskDetailDrawer />
       {/* After the task: opened from one, the chat lies over it. */}
@@ -93,7 +100,8 @@ export default function App() {
   }, [route.page]);
 
   const building = route.page === "agents" && Boolean(route.param) && route.param !== TEAM;
-  const fill = route.page === "chat" || route.page === "board" || building;
+  const charting = route.page === "agents" && !route.param && route.query.get("view") === "hierarchy";
+  const fill = route.page === "chat" || route.page === "board" || building || charting;
 
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-surface">

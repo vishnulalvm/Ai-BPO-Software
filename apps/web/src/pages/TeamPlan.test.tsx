@@ -18,6 +18,8 @@ const agent = (name: string, more: Partial<Proposed> = {}): Proposed => ({
   connections: [],
   steps: [{ title: "Check the request", instruction: "Read it." }],
   passesTo: null,
+  level: "agent",
+  reportsTo: null,
   include: true,
   ...more,
 });
@@ -233,5 +235,65 @@ describe("a proposed team", () => {
 
     expect(screen.getByText("Only admins and owners can open a proposed team")).toBeInTheDocument();
     expect(calls).toEqual([]);
+  });
+});
+
+describe("a proposed team with a lead", () => {
+  const team = [agent("Accounts Lead", { level: "lead" }), agent("Bills Agent", { reportsTo: "Accounts Lead" }), agent("Tax Agent")];
+  const chart = () => within(screen.getByRole("region", { name: "Who reports to whom" }));
+
+  it("shows who reports to whom, and follows what a person changes", async () => {
+    const user = userEvent.setup();
+    const calls = mockApi({
+      "GET /team-plans/plan-1": { body: plan({}, team) },
+      "PATCH /team-plans/plan-1": (call) => ({ body: plan({ version: 2, proposal: (call.body as Schemas["TeamPlanUpdate"]).proposal }) }),
+    });
+    show();
+    await screen.findByRole("heading", { name: "Proposed team" });
+
+    expect(
+      chart()
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Accounts LeadLead", "Bills AgentAgent"]);
+    expect(chart().getByText("Works alone: Tax Agent")).toBeInTheDocument();
+    expect(chart().getByText(/switches the agent hierarchy on/)).toBeInTheDocument();
+
+    await user.selectOptions(card("Tax Agent").getByLabelText("Reports to"), "Accounts Lead");
+    expect(chart().getAllByRole("listitem")).toHaveLength(3);
+
+    // The lead's new name is followed by those who report to it.
+    const name = card("Accounts Lead").getByLabelText("Name");
+    await user.clear(name);
+    await user.type(name, "Finance Lead");
+    expect(card("Bills Agent").getByLabelText("Reports to")).toHaveDisplayValue("Finance Lead");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(lastToast()).toBe("Changes saved"));
+    const sent = calls.find((call) => call.method === "PATCH")!.body as Schemas["TeamPlanUpdate"];
+    expect(sent.proposal.agents.map((one) => [one.level, one.reportsTo])).toEqual([
+      ["lead", null],
+      ["agent", "Finance Lead"],
+      ["agent", "Finance Lead"],
+    ]);
+  });
+
+  it("does not save a circle, and says why", async () => {
+    const user = userEvent.setup();
+    const calls = mockApi({ "GET /team-plans/plan-1": { body: plan({}, team) } });
+    show();
+    await screen.findByRole("heading", { name: "Proposed team" });
+
+    await user.selectOptions(card("Accounts Lead").getByLabelText("Reports to"), "Bills Agent");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("no circles");
+    expect(calls.some((call) => call.method === "PATCH")).toBe(false);
+  });
+
+  it("shows no chart for a team in which nobody reports to anybody", async () => {
+    mockApi({ "GET /team-plans/plan-1": { body: plan() } });
+    show();
+    await screen.findByRole("heading", { name: "Proposed team" });
+    expect(screen.queryByRole("region", { name: "Who reports to whom" })).not.toBeInTheDocument();
   });
 });

@@ -65,6 +65,7 @@ export const SETTINGS: Schemas["SettingsOut"] = {
   billingMode: "managed",
   monthlyActionLimit: 5000,
   fileRetentionDays: null,
+  hierarchy: false,
   version: 1,
 };
 
@@ -85,6 +86,8 @@ export const AGENT: Schemas["AgentOut"] = {
   lastActivityAt: AT,
   status: "attention",
   stats: { completedToday: 3, succeeded7d: 12, failed7d: 1, openTasks: 2 },
+  level: "agent",
+  managerId: null,
   version: 1,
 };
 
@@ -129,6 +132,8 @@ export const TASK: Schemas["TaskOut"] = {
   failure: null,
   files: [],
   scheduleId: null,
+  parent: null,
+  parts: [],
 };
 
 export const TASK_DETAIL: Schemas["TaskDetail"] = {

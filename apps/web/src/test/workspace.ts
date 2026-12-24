@@ -64,7 +64,7 @@ export const demoWorkspace = (): Workspace =>
       hasKey: false,
       ready: settings.enabledProviders[provider],
     })),
-    settings: { ...settings, fileRetentionDays: null, version: 1 },
+    settings: { ...settings, fileRetentionDays: null, hierarchy: false, version: 1 },
     usage: demoUsage(),
     chats: [],
     schedules: [],

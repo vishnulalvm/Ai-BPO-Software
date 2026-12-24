@@ -21,6 +21,7 @@ import {
   Timer,
   TriangleAlert,
   Upload,
+  Network,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
 import { AgentMark, StatusBadge } from "../components/Badges";
@@ -428,6 +429,7 @@ const PROMPTS = [
   { text: "What did you finish today?", icon: CircleCheck, motion: "icon-draw" },
 ];
 // What the Opsdesk assistant answers from the first day: it reads the whole company.
+const ARRANGE_PROMPT = { text: "Arrange my agents in a hierarchy, with leads they report to.", icon: Network, motion: "icon-lift" };
 const ASSIST_PROMPTS = [
   { text: "Give me an overview of how the company is doing.", icon: Building2, motion: "icon-lift" },
   { text: "What is waiting for my approval?", icon: Hourglass, motion: "icon-flip" },
@@ -438,6 +440,7 @@ const DESIGN_PROMPTS = [
   { text: "Help me set up agents for my company.", icon: Building2, motion: "icon-lift" },
   { text: "Here is the work my team repeats every week. Which agents do we need?", icon: Repeat, motion: "icon-spin" },
   { text: "Propose a team for how we handle supplier invoices.", icon: Receipt, motion: "icon-draw" },
+  { text: "Build a team with a manager and leads that agents report to.", icon: Network, motion: "icon-lift" },
 ];
 
 export function Composer({
@@ -482,6 +485,8 @@ export function Composer({
   const to = only ? [only.id] : selected;
   // A message for no agent is for the Opsdesk assistant, so there is always someone to write to.
   const assistant = !designer && to.length === 0;
+  // One agent alone has nobody to report to.
+  const canArrange = canDesign && allAgents.length > 1;
   // A chat's earlier messages load after it opens. Once they are here, a follow-up goes to the agents
   // of the last message (or to the designer), unless the person has already picked some.
   const lastUsed = `${initialAgents.join(",")}:${initialDesigner}`;
@@ -780,25 +785,27 @@ export function Composer({
       </div>
       {quickPick && (
         <ul aria-label="Suggestions" className="mt-6 flex flex-col items-start gap-0.5 ps-2">
-          {(designer ? DESIGN_PROMPTS : assistant ? ASSIST_PROMPTS : PROMPTS).map((prompt, i) => (
-            <li key={prompt.text}>
-              <button
-                type="button"
-                onClick={() => {
-                  setText(prompt.text);
-                  textarea.current?.focus();
-                }}
-                style={{ animationDelay: `${160 + i * 50}ms` }}
-                className="group flex animate-rise-in items-center gap-3.5 rounded-xl px-3 py-2.5 text-start text-body text-ink-2 transition-colors hover:bg-surface hover:text-ink"
-              >
-                <prompt.icon
-                  className={cn(prompt.motion, "size-4.5 shrink-0 text-ink-3 transition-colors group-hover:text-accent")}
-                  strokeWidth={1.75}
-                />
-                {prompt.text}
-              </button>
-            </li>
-          ))}
+          {(designer ? DESIGN_PROMPTS : assistant ? (canArrange ? [...ASSIST_PROMPTS, ARRANGE_PROMPT] : ASSIST_PROMPTS) : PROMPTS).map(
+            (prompt, i) => (
+              <li key={prompt.text}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setText(prompt.text);
+                    textarea.current?.focus();
+                  }}
+                  style={{ animationDelay: `${160 + i * 50}ms` }}
+                  className="group flex animate-rise-in items-center gap-3.5 rounded-xl px-3 py-2.5 text-start text-body text-ink-2 transition-colors hover:bg-surface hover:text-ink"
+                >
+                  <prompt.icon
+                    className={cn(prompt.motion, "size-4.5 shrink-0 text-ink-3 transition-colors group-hover:text-accent")}
+                    strokeWidth={1.75}
+                  />
+                  {prompt.text}
+                </button>
+              </li>
+            ),
+          )}
         </ul>
       )}
       <p
@@ -946,6 +953,7 @@ const TOOL_WORDS: Record<string, string> = {
   list_notes: "Read what agents are told",
   add_agent: "Proposed a new agent",
   change_agent: "Proposed a change to an agent",
+  arrange_agents: "Proposed an agent hierarchy",
   change_agent_steps: "Proposed a change to an agent's steps",
   change_company: "Proposed a change to the company profile",
   connect_app: "Proposed to connect an app",
@@ -1087,7 +1095,9 @@ function ChangeTarget({ change }: { change: ChatChange }) {
           ? { path: "/settings?section=integrations", words: "Open the integrations" }
           : kind === "company"
             ? { path: "/settings?section=company", words: "Open the company profile" }
-            : null;
+            : kind === "hierarchy"
+              ? { path: "/agents?view=hierarchy", words: "Open the hierarchy" }
+              : null;
   if (!to) return null;
   return (
     <a href={href(to.path)} className={look} onClick={leave}>

@@ -26,6 +26,7 @@ import type {
   Notification,
   Improvement,
   KnowledgeNote,
+  LinkedTask,
   NotificationChoices,
   OfficeComputer,
   ProposedAgent,
@@ -87,6 +88,8 @@ export function toAgent(agent: Schemas["AgentOut"], workflow?: Schemas["Workflow
     lastActivityAt: agent.lastActivityAt ?? "",
     stats: { completedToday: agent.stats.completedToday, succeeded7d: agent.stats.succeeded7d, failed7d: agent.stats.failed7d },
     workflow: workflow ? toWorkflow(workflow) : undefined,
+    level: agent.level,
+    managerId: optional(agent.managerId),
     version: agent.version,
   };
 }
@@ -102,6 +105,16 @@ export const toFile = (file: Schemas["FileOut"]): Attachment => ({
   kind: optional(file.kind),
   pages: optional(file.pages),
   problem: optional(file.problem),
+});
+
+const toLinkedTask = (task: Schemas["LinkedTask"]): LinkedTask => ({
+  id: task.id,
+  ref: task.ref,
+  title: task.title,
+  agentId: task.agentId,
+  status: task.status,
+  difficulty: optional(task.difficulty),
+  sentBack: task.sentBack,
 });
 
 export function toTask(task: Schemas["TaskOut"]): Task {
@@ -139,6 +152,8 @@ export function toTask(task: Schemas["TaskOut"]): Task {
       ? task.handoffs.map((h) => ({ id: h.id, from: h.fromAgentId, to: h.toAgentId, at: h.at, by: h.by, note: optional(h.note) }))
       : undefined,
     route: task.route.length ? task.route : undefined,
+    parent: task.parent ? toLinkedTask(task.parent) : undefined,
+    parts: task.parts.length ? task.parts.map(toLinkedTask) : undefined,
   };
 }
 
@@ -235,6 +250,7 @@ export function toSettings(settings: Schemas["SettingsOut"]): Settings {
     enabledProviders: settings.enabledProviders as Settings["enabledProviders"],
     billingMode: settings.billingMode,
     fileRetentionDays: settings.fileRetentionDays,
+    hierarchy: settings.hierarchy,
     version: settings.version,
   };
 }
@@ -365,6 +381,8 @@ export function toTeamPlan(plan: Schemas["TeamPlanOut"]): TeamPlan {
       connections: agent.connections ?? [],
       steps: agent.steps.map((step) => ({ title: step.title, instruction: step.instruction ?? "" })),
       passesTo: optional(agent.passesTo),
+      level: agent.level ?? "agent",
+      reportsTo: optional(agent.reportsTo),
       include: agent.include ?? true,
     })),
     created: plan.created,
@@ -381,6 +399,7 @@ export const fromTeamPlan = (plan: TeamPlan, agents: ProposedAgent[]): Schemas["
     name: agent.name.trim(),
     department: agent.department.trim(),
     passesTo: agent.passesTo ?? null,
+    reportsTo: agent.reportsTo ?? null,
   })),
 });
 

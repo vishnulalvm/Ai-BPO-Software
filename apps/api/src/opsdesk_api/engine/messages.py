@@ -39,6 +39,9 @@ class View:
     approval: str | None = None
     # Seconds since that request was made.
     waited: float = 0.0
+    # The parts the current step was split into: "waiting" while one has not reported, "ready" when all have.
+    # None: it was not split.
+    reports: str | None = None
     # Queued, and its agent is paused or switched off: nothing starts until that changes.
     held: bool = False
 
@@ -82,6 +85,10 @@ class Outcome:
     ask: str | None = None
     # With ``ask``: what the request is about and who decides it (``Hold.as_dict`` in ``runtime/gate.py``).
     gate: dict[str, Any] | None = None
+    # An agent that leads others: the parts of this step to give out (``Split.pieces`` in
+    # ``runtime/leading.py``), or the reports to send back. The step is not done: it runs again with the reports.
+    pieces: list[dict[str, str]] | None = None
+    returns: list[dict[str, str]] | None = None
 
 
 @dataclass(frozen=True)

@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import Field, StringConstraints, model_validator
 
 from opsdesk_api.core.schemas import ApiInput, ApiModel
-from opsdesk_api.modules.agents.enums import ApprovalPolicy
+from opsdesk_api.modules.agents.enums import AgentLevel, ApprovalPolicy
 from opsdesk_api.modules.agents.schemas import AgentName
 from opsdesk_api.modules.integrations.enums import IntegrationKind
 
@@ -38,6 +38,10 @@ class ProposedAgent(ApiInput):
     steps: list[ProposedStep] = Field(min_length=1, max_length=MAX_STEPS)
     # The agent of this plan that the finished task goes on to. None: the work ends with this agent.
     passes_to: str | None = None
+    # In a hierarchy: what it is meant to be, and the lead or manager it reports to, by name: an agent of this
+    # plan or one the company has. Its level follows from its place when the two do not fit (``chart.arrange``).
+    level: AgentLevel = AgentLevel.AGENT
+    reports_to: str | None = None
     # Whether to create it. A person leaves out the ones they do not want.
     include: bool = True
 

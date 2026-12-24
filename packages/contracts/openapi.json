@@ -183,6 +183,16 @@
         "title": "AgentCreate",
         "type": "object"
       },
+      "AgentLevel": {
+        "description": "Where an agent stands in the hierarchy. An agent reports to one of a higher level, so nobody can end\nup above themselves and a task is passed down twice at most.",
+        "enum": [
+          "manager",
+          "lead",
+          "agent"
+        ],
+        "title": "AgentLevel",
+        "type": "string"
+      },
       "AgentOrder": {
         "additionalProperties": false,
         "properties": {
@@ -245,6 +255,21 @@
             ],
             "title": "Lastactivityat"
           },
+          "level": {
+            "$ref": "#/components/schemas/AgentLevel"
+          },
+          "managerId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Managerid"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -300,6 +325,8 @@
           "lastActivityAt",
           "status",
           "stats",
+          "level",
+          "managerId",
           "version"
         ],
         "title": "AgentOut",
@@ -1261,6 +1288,7 @@
           "agent.create",
           "agent.update",
           "agent.workflow",
+          "hierarchy.save",
           "company.update",
           "connection.connect",
           "connection.disconnect",
@@ -1383,7 +1411,8 @@
                   "task",
                   "integration",
                   "note",
-                  "company"
+                  "company",
+                  "hierarchy"
                 ],
                 "type": "string"
               },
@@ -2327,6 +2356,15 @@
         "title": "DeviceOut",
         "type": "object"
       },
+      "Difficulty": {
+        "description": "What a lead says about a part it gives away. It chooses the model (``runtime/economy.py``).",
+        "enum": [
+          "simple",
+          "difficult"
+        ],
+        "title": "Difficulty",
+        "type": "string"
+      },
       "EngineOut": {
         "properties": {
           "running": {
@@ -2622,6 +2660,73 @@
           "note"
         ],
         "title": "HandoffOut",
+        "type": "object"
+      },
+      "HierarchyIn": {
+        "additionalProperties": false,
+        "properties": {
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          },
+          "places": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PlaceIn"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Places"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "title": "HierarchyIn",
+        "type": "object"
+      },
+      "HierarchyOut": {
+        "properties": {
+          "created": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Created",
+            "type": "array"
+          },
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "created"
+        ],
+        "title": "HierarchyOut",
+        "type": "object"
+      },
+      "HierarchySuggestion": {
+        "properties": {
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/PlaceOut"
+            },
+            "title": "Places",
+            "type": "array"
+          }
+        },
+        "required": [
+          "places"
+        ],
+        "title": "HierarchySuggestion",
         "type": "object"
       },
       "ImprovementDecision": {
@@ -3060,6 +3165,57 @@
         "title": "InvitationOut",
         "type": "object"
       },
+      "LinkedTask": {
+        "description": "The task this one is a part of, or one of its parts, as a line.",
+        "properties": {
+          "agentId": {
+            "format": "uuid",
+            "title": "Agentid",
+            "type": "string"
+          },
+          "difficulty": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Difficulty"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "sentBack": {
+            "title": "Sentback",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ref",
+          "title",
+          "agentId",
+          "status",
+          "difficulty",
+          "sentBack"
+        ],
+        "title": "LinkedTask",
+        "type": "object"
+      },
       "Liveness": {
         "properties": {
           "status": {
@@ -3234,6 +3390,58 @@
           "costMinor"
         ],
         "title": "ModelUsageOut",
+        "type": "object"
+      },
+      "NewAgentIn": {
+        "additionalProperties": false,
+        "properties": {
+          "departmentId": {
+            "format": "uuid",
+            "title": "Departmentid",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 60,
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "departmentId"
+        ],
+        "title": "NewAgentIn",
+        "type": "object"
+      },
+      "NewAgentOut": {
+        "properties": {
+          "departmentId": {
+            "format": "uuid",
+            "title": "Departmentid",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "departmentId",
+          "description"
+        ],
+        "title": "NewAgentOut",
         "type": "object"
       },
       "NoteCreate": {
@@ -3882,6 +4090,100 @@
         "title": "Permission",
         "type": "string"
       },
+      "PlaceIn": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "level": {
+            "$ref": "#/components/schemas/AgentLevel"
+          },
+          "managerKey": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Managerkey"
+          },
+          "newAgent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewAgentIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "key",
+          "level"
+        ],
+        "title": "PlaceIn",
+        "type": "object"
+      },
+      "PlaceOut": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "level": {
+            "$ref": "#/components/schemas/AgentLevel"
+          },
+          "managerKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Managerkey"
+          },
+          "newAgent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewAgentOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "level",
+          "managerKey",
+          "newAgent"
+        ],
+        "title": "PlaceOut",
+        "type": "object"
+      },
       "PlanOut": {
         "description": "The plan Opsdesk agreed with the company. The company cannot change it itself.",
         "properties": {
@@ -4038,6 +4340,10 @@
             "title": "Job",
             "type": "string"
           },
+          "level": {
+            "$ref": "#/components/schemas/AgentLevel",
+            "default": "agent"
+          },
           "name": {
             "maxLength": 60,
             "minLength": 2,
@@ -4054,6 +4360,17 @@
               }
             ],
             "title": "Passesto"
+          },
+          "reportsTo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reportsto"
           },
           "steps": {
             "items": {
@@ -4545,6 +4862,10 @@
             ],
             "title": "Fileretentiondays"
           },
+          "hierarchy": {
+            "title": "Hierarchy",
+            "type": "boolean"
+          },
           "monthlyActionLimit": {
             "anyOf": [
               {
@@ -4583,6 +4904,7 @@
           "billingMode",
           "monthlyActionLimit",
           "fileRetentionDays",
+          "hierarchy",
           "version"
         ],
         "title": "SettingsOut",
@@ -5007,6 +5329,23 @@
             ],
             "title": "Output"
           },
+          "parent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkedTask"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/LinkedTask"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
           "priority": {
             "$ref": "#/components/schemas/Priority"
           },
@@ -5102,6 +5441,8 @@
           "files",
           "steps",
           "handoffs",
+          "parent",
+          "parts",
           "events"
         ],
         "title": "TaskDetail",
@@ -5282,6 +5623,23 @@
             ],
             "title": "Output"
           },
+          "parent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkedTask"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/LinkedTask"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
           "priority": {
             "$ref": "#/components/schemas/Priority"
           },
@@ -5376,7 +5734,9 @@
           "route",
           "files",
           "steps",
-          "handoffs"
+          "handoffs",
+          "parent",
+          "parts"
         ],
         "title": "TaskOut",
         "type": "object"
@@ -9066,6 +9426,152 @@
         "summary": "Ready",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/v1/hierarchy": {
+      "post": {
+        "description": "Save the whole chart, create its new agents and switch the hierarchy on, or switch it off.\n\n409 `agents-changed` when the chart does not name every agent once, 409 `stale-version` when an agent\nthat moves was edited after its `version` was read.",
+        "operationId": "save_hierarchy_api_v1_hierarchy_post",
+        "parameters": [
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          },
+          {
+            "description": "A value you make up, unique to this action (a UUID). Send the same one when you retry.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "minLength": 8,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A value you make up, unique to this action (a UUID). Send the same one when you retry.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HierarchyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HierarchyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Hierarchy",
+        "tags": [
+          "hierarchy"
+        ]
+      }
+    },
+    "/api/v1/hierarchy/suggestion": {
+      "get": {
+        "description": "A chart to begin with, worked out from the company's agents and departments. Nothing is stored:\nchange it and send it with `POST /hierarchy`.",
+        "operationId": "suggest_hierarchy_api_v1_hierarchy_suggestion_get",
+        "parameters": [
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HierarchySuggestion"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Suggest Hierarchy",
+        "tags": [
+          "hierarchy"
         ]
       }
     },

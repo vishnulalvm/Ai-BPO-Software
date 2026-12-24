@@ -12,6 +12,9 @@ class TaskStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+# A part of a task in one of these states has reported. A failed one has not: a person retries or cancels it.
+REPORTED_STATUSES = frozenset({TaskStatus.COMPLETED, TaskStatus.REJECTED, TaskStatus.CANCELLED})
+
 # A task in one of these states is finished and has ``finished_at`` set.
 TERMINAL_STATUSES = frozenset({TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.REJECTED, TaskStatus.CANCELLED})
 
@@ -21,6 +24,13 @@ class Priority(StrEnum):
     MEDIUM = "medium"
     HIGH = "high"
     URGENT = "urgent"
+
+
+class Difficulty(StrEnum):
+    """What a lead says about a part it gives away. It chooses the model (``runtime/economy.py``)."""
+
+    SIMPLE = "simple"
+    DIFFICULT = "difficult"
 
 
 class DraftStatus(StrEnum):

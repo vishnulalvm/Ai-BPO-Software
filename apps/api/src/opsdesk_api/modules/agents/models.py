@@ -9,7 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, VersionMixin, enum_column, utcnow
 from opsdesk_api.modules.integrations.models import Integration
 
-from .enums import ApprovalPolicy, ModelProvider
+from .enums import AgentLevel, ApprovalPolicy, ModelProvider
 
 
 class Agent(IdMixin, TenantMixin, TimestampMixin, VersionMixin, Base):
@@ -35,6 +35,11 @@ class Agent(IdMixin, TenantMixin, TimestampMixin, VersionMixin, Base):
     task_prefix: Mapped[str] = mapped_column(sa.String(8))
     sort_order: Mapped[int] = mapped_column(default=0)  # board order
     last_activity_at: Mapped[datetime | None]
+    # Its place in the hierarchy. It counts only while ``company_settings.hierarchy`` is on.
+    level: Mapped[AgentLevel] = mapped_column(
+        enum_column(AgentLevel, "level"), default=AgentLevel.AGENT, server_default=AgentLevel.AGENT.value
+    )
+    manager_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("agents.id", ondelete="SET NULL"), index=True)
 
     # lazy="raise": async code cannot load on attribute access, so a query must ask for it with selectinload().
     tools: Mapped[list[Integration]] = relationship(secondary="agent_tools", lazy="raise", order_by=Integration.name)

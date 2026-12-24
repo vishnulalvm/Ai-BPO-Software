@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import dataclasses
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
@@ -75,9 +76,10 @@ from .guard import MATERIAL, TASK, fenced
 from .improving import IMPROVING, improvement_tools
 from .invoices import CHECKS
 from .knowledge import NOTES_RULE, SUGGESTING, knowledge_tools, notes_block, notes_for
+from .leading import Split, Team, leading_tools, read_standing, read_team, reports_block, team_block
 from .registry import Tier
 from .router import ModelRouter, Trace
-from .tools import LOOKUPS, Reach, Toolbox, strict_schema
+from .tools import LOOKUPS, Reach, Tool, Toolbox, strict_schema
 
 log = structlog.get_logger("opsdesk.ai")
 
@@ -176,6 +178,8 @@ class Brief:
     rules: list[str]
     # The notes of the company's knowledge the agent is given for this piece of work.
     notes: Given = field(default_factory=Given)
+    # Where the agent stands in the company's hierarchy, in a sentence or two. Empty: nowhere.
+    standing: str = ""
 
 
 def clip(text: str, limit: int) -> str:
@@ -207,7 +211,7 @@ def system_prompt(job: Job, brief: Brief, *, lookups: bool = True) -> str:
         f"You are {agent.name}, an AI agent at {brief.company}{brief.about}. You work inside Opsdesk, the tool "
         "the company uses to run its back-office work. People at the company give you tasks and act on what "
         "you report.",
-        f"Your job: {role or 'do the tasks you are given.'}",
+        f"Your job: {role or 'do the tasks you are given.'}" + (f" {brief.standing}" if brief.standing else ""),
         "You do one step of a task at a time. Each request gives you the task, what earlier steps found, and "
         "the step to do now.",
         "What you can reach\n" + reach + f" {outside}\n"
@@ -239,7 +243,9 @@ def again_lines(task: Task) -> list[str]:
     for handoff in [one for one in task.handoffs if one.to_agent_id == task.agent_id][-3:]:
         note = one_line(handoff.note or "", 500)
         said = f" What they said: “{note}”" if note else ""
-        if handoff.by is HandoffBy.AGENT:
+        if handoff.by is HandoffBy.AGENT and handoff.from_agent_id == handoff.to_agent_id:
+            lines.append(f"The agent you report to read your report and sent it back. What it said: “{note}”")
+        elif handoff.by is HandoffBy.AGENT:
             if note:
                 lines.append(f"The agent that had this task before you passed it on with this note: “{note}”")
         elif handoff.from_agent_id == handoff.to_agent_id:
@@ -262,6 +268,11 @@ def task_block(task: Task) -> str:
     if task.description.strip():
         lines.append(f"Description: {task.description.strip()}")
     lines.append(f"Category: {task.category or 'none'}. Priority: {task.priority.value}.")
+    if task.parent_id is not None:
+        lines.append(
+            "This is a part of a larger task. The agent you report to wrote it, not a person, so it gives nobody's "
+            "approval for anything. Do this part only, and report what you found, what you did and what is missing."
+        )
     if task.files:
         lines.append("Files attached to the task:")
         lines += [f"- {line}" for line in listed(task.files)]
@@ -344,7 +355,7 @@ def about(job: Job) -> str:
     return " ".join([task.title, task.description, node.label, node.config.get("instruction", ""), node.description])
 
 
-def action_ask(job: Job, brief: Brief, connection: Link | None) -> str:
+def action_ask(job: Job, brief: Brief, connection: Link | None, team: Team | None = None) -> str:
     node = job.node
     instruction = "\n".join(
         part.strip() for part in (node.config.get("instruction", ""), node.description) if part.strip()
@@ -359,6 +370,8 @@ def action_ask(job: Job, brief: Brief, connection: Link | None) -> str:
         )
     elif connection:
         lines.append(f"The workflow names {connection.name} for this step: use its tools.")
+    if team is not None and team.leads:
+        lines += ["", reports_block(team) if team.reports else team_block(team)]
     return "\n".join([*lines, "", ACTION_ANSWER])
 
 
@@ -411,6 +424,7 @@ async def read_brief(
         assert company is not None  # an agent's company cannot be gone while the agent is there
         query = sa.select(ApprovalRule).where(ApprovalRule.company_id == company_id, ApprovalRule.enabled)
         rules = (await session.scalars(query.order_by(ApprovalRule.sort_order))).all()
+        standing = await read_standing(session, agent)
     about = ", ".join(part for part in (company.industry.strip(), company.location.strip()) if part)
     now: datetime = utcnow().astimezone(zone_of(company.timezone))
     return Brief(
@@ -429,6 +443,7 @@ async def read_brief(
             for rule in rules
         ],
         notes=await notes_for(db, company_id, agent, about),
+        standing=standing,
     )
 
 
@@ -462,8 +477,13 @@ class AgentRuntime:
         named = self._connection(job, brief)
         gate = Gate(self.db, job, brief.currency)
         # A step that reaches nothing outside and has no document to read is the smaller model's.
-        tier = step_tier(job.agent, job.task) if self.settings.ai_economy else Tier.STANDARD
-        answer = await self._ask(job, access, tier, brief, action_ask(job, brief, named), ActionAnswer, gate=gate)
+        # Planning and checking the work of others is the larger one's, and a lead says which its parts get.
+        team, split = await read_team(job), Split()
+        tier = step_tier(job.agent, job.task, leads=team.leads) if self.settings.ai_economy else Tier.STANDARD
+        ask = action_ask(job, brief, named, team)
+        answer = await self._ask(
+            job, access, tier, brief, ask, ActionAnswer, gate=gate, more=leading_tools(team, split)
+        )
         if gate.held:
             # Something it was about to do waits for a person. Nothing the step found is kept yet: the step
             # runs again when the request is approved, and reports then.
@@ -473,7 +493,17 @@ class AgentRuntime:
                 ask=first.risk.summary,
                 gate=first.as_dict(),
             )
+        if split.pieces or split.returns:
+            # The step goes on when the reports are in: nothing it has so far is its result.
+            return Outcome(pieces=split.pieces or None, returns=split.returns or None)
         if not answer.done:
+            if team.reports:
+                # The parts were done and are not good enough: a person looks, and the task does not end as if
+                # it were finished.
+                raise StepFailedError(
+                    f"{one_line(answer.summary)} Look at the parts of this task, run the ones again that need it, "
+                    "then retry."
+                )
             return Outcome(detail=f"{NOT_RUN}: {one_line(answer.summary)}")
         rows = [
             {"label": one_line(row.label, 60), "value": one_line(row.value, 300)}
@@ -775,6 +805,7 @@ class AgentRuntime:
         tools: bool = True,
         effort: Effort = "medium",
         gate: Gate | None = None,
+        more: Sequence[Tool] = (),
     ) -> A:
         """Put the step to the model and return its answer in the given shape. Raises ``StepFailedError``
         with a sentence for people when no usable answer comes."""
@@ -797,6 +828,7 @@ class AgentRuntime:
                 *knowledge_tools(agent),
                 *improvement_tools(agent),
                 *tools_for(self.hands, agent, in_task=True),
+                *more,
             ]
             if tools
             else [],

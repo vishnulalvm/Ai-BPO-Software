@@ -713,6 +713,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/hierarchy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save Hierarchy
+         * @description Save the whole chart, create its new agents and switch the hierarchy on, or switch it off.
+         *
+         *     409 `agents-changed` when the chart does not name every agent once, 409 `stale-version` when an agent
+         *     that moves was edited after its `version` was read.
+         */
+        post: operations["save_hierarchy_api_v1_hierarchy_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hierarchy/suggestion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Suggest Hierarchy
+         * @description A chart to begin with, worked out from the company's agents and departments. Nothing is stored:
+         *     change it and send it with `POST /hierarchy`.
+         */
+        get: operations["suggest_hierarchy_api_v1_hierarchy_suggestion_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/improvements": {
         parameters: {
             query?: never;
@@ -1627,6 +1671,13 @@ export interface components {
             tools?: string[];
             workflow?: components["schemas"]["WorkflowGraph"] | null;
         };
+        /**
+         * AgentLevel
+         * @description Where an agent stands in the hierarchy. An agent reports to one of a higher level, so nobody can end
+         *     up above themselves and a task is passed down twice at most.
+         * @enum {string}
+         */
+        AgentLevel: "manager" | "lead" | "agent";
         /** AgentOrder */
         AgentOrder: {
             /** Agentids */
@@ -1655,6 +1706,9 @@ export interface components {
             id: string;
             /** Lastactivityat */
             lastActivityAt: string | null;
+            level: components["schemas"]["AgentLevel"];
+            /** Managerid */
+            managerId: string | null;
             /** Name */
             name: string;
             /** Paused */
@@ -1960,7 +2014,7 @@ export interface components {
          * @description What a proposed change would do. Each kind is prepared and applied in ``changes.py``.
          * @enum {string}
          */
-        ChangeKind: "agent.create" | "agent.update" | "agent.workflow" | "company.update" | "connection.connect" | "connection.disconnect" | "task.create" | "task.act" | "task.again" | "note.create" | "note.update" | "note.decide";
+        ChangeKind: "agent.create" | "agent.update" | "agent.workflow" | "hierarchy.save" | "company.update" | "connection.connect" | "connection.disconnect" | "task.create" | "task.act" | "task.again" | "note.create" | "note.update" | "note.decide";
         /** ChangeLine */
         ChangeLine: {
             /** After */
@@ -2006,7 +2060,7 @@ export interface components {
             /** Targetid */
             targetId: string | null;
             /** Targetkind */
-            targetKind: ("agent" | "task" | "integration" | "note" | "company") | null;
+            targetKind: ("agent" | "task" | "integration" | "note" | "company" | "hierarchy") | null;
             /** Title */
             title: string;
         };
@@ -2363,6 +2417,12 @@ export interface components {
             /** Version */
             version: string | null;
         };
+        /**
+         * Difficulty
+         * @description What a lead says about a part it gives away. It chooses the model (``runtime/economy.py``).
+         * @enum {string}
+         */
+        Difficulty: "simple" | "difficult";
         /** EngineOut */
         EngineOut: {
             /** Running */
@@ -2477,6 +2537,25 @@ export interface components {
              * Format: uuid
              */
             toAgentId: string;
+        };
+        /** HierarchyIn */
+        HierarchyIn: {
+            /** On */
+            on: boolean;
+            /** Places */
+            places?: components["schemas"]["PlaceIn"][] | null;
+        };
+        /** HierarchyOut */
+        HierarchyOut: {
+            /** Created */
+            created: string[];
+            /** On */
+            on: boolean;
+        };
+        /** HierarchySuggestion */
+        HierarchySuggestion: {
+            /** Places */
+            places: components["schemas"]["PlaceOut"][];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2644,6 +2723,30 @@ export interface components {
             id: string;
             role: components["schemas"]["Role"];
         };
+        /**
+         * LinkedTask
+         * @description The task this one is a part of, or one of its parts, as a line.
+         */
+        LinkedTask: {
+            /**
+             * Agentid
+             * Format: uuid
+             */
+            agentId: string;
+            difficulty: components["schemas"]["Difficulty"] | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Ref */
+            ref: string;
+            /** Sentback */
+            sentBack: boolean;
+            status: components["schemas"]["TaskStatus"];
+            /** Title */
+            title: string;
+        };
         /** Liveness */
         Liveness: {
             /**
@@ -2717,6 +2820,33 @@ export interface components {
             tokensIn: number;
             /** Tokensout */
             tokensOut: number;
+        };
+        /** NewAgentIn */
+        NewAgentIn: {
+            /**
+             * Departmentid
+             * Format: uuid
+             */
+            departmentId: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Name */
+            name: string;
+        };
+        /** NewAgentOut */
+        NewAgentOut: {
+            /**
+             * Departmentid
+             * Format: uuid
+             */
+            departmentId: string;
+            /** Description */
+            description: string;
+            /** Name */
+            name: string;
         };
         /** NoteCreate */
         NoteCreate: {
@@ -2928,6 +3058,26 @@ export interface components {
          * @enum {string}
          */
         Permission: "tasks.create" | "tasks.manage" | "chat.use" | "files.add" | "schedules.manage" | "approvals.decide" | "agents.edit" | "integrations.manage" | "settings.edit" | "members.manage" | "audit.read" | "billing.manage" | "company.delete";
+        /** PlaceIn */
+        PlaceIn: {
+            /** Key */
+            key: string;
+            level: components["schemas"]["AgentLevel"];
+            /** Managerkey */
+            managerKey?: string | null;
+            newAgent?: components["schemas"]["NewAgentIn"] | null;
+            /** Version */
+            version?: number | null;
+        };
+        /** PlaceOut */
+        PlaceOut: {
+            /** Key */
+            key: string;
+            level: components["schemas"]["AgentLevel"];
+            /** Managerkey */
+            managerKey: string | null;
+            newAgent: components["schemas"]["NewAgentOut"] | null;
+        };
         /**
          * PlanOut
          * @description The plan Opsdesk agreed with the company. The company cannot change it itself.
@@ -2989,10 +3139,14 @@ export interface components {
             include: boolean;
             /** Job */
             job: string;
+            /** @default agent */
+            level: components["schemas"]["AgentLevel"];
             /** Name */
             name: string;
             /** Passesto */
             passesTo?: string | null;
+            /** Reportsto */
+            reportsTo?: string | null;
             /** Steps */
             steps: components["schemas"]["ProposedStep"][];
         };
@@ -3160,6 +3314,8 @@ export interface components {
             };
             /** Fileretentiondays */
             fileRetentionDays: number | null;
+            /** Hierarchy */
+            hierarchy: boolean;
             /** Monthlyactionlimit */
             monthlyActionLimit: number | null;
             notifications: components["schemas"]["NotificationSettings"];
@@ -3304,6 +3460,9 @@ export interface components {
             id: string;
             /** Output */
             output: string | null;
+            parent: components["schemas"]["LinkedTask"] | null;
+            /** Parts */
+            parts: components["schemas"]["LinkedTask"][];
             priority: components["schemas"]["Priority"];
             /** Progress */
             progress: number;
@@ -3404,6 +3563,9 @@ export interface components {
             id: string;
             /** Output */
             output: string | null;
+            parent: components["schemas"]["LinkedTask"] | null;
+            /** Parts */
+            parts: components["schemas"]["LinkedTask"][];
             priority: components["schemas"]["Priority"];
             /** Progress */
             progress: number;
@@ -5100,6 +5262,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Readiness"];
+                };
+            };
+        };
+    };
+    save_hierarchy_api_v1_hierarchy_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A value you make up, unique to this action (a UUID). Send the same one when you retry. */
+                "Idempotency-Key"?: string | null;
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HierarchyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HierarchyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_hierarchy_api_v1_hierarchy_suggestion_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HierarchySuggestion"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

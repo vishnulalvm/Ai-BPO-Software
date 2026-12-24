@@ -109,8 +109,8 @@ class TaskRun:
                 return GONE
             if view.status in OVER:
                 return view.status
-            here = (view.status, view.cursor, len(view.done), view.approval)
-            if view.status == "running" and here == before:
+            here = (view.status, view.cursor, len(view.done), view.approval, view.reports)
+            if view.status == "running" and view.reports != "waiting" and here == before:
                 # The last thing this run did changed nothing. Whatever the reason, do not try again at
                 # once and for ever: wait until something about the task changes.
                 await self._woken()
@@ -127,6 +127,10 @@ class TaskRun:
                 view = await self._do("look", me)
             elif view.status == "waiting_approval":
                 view = await self._await_decision(me, node, view)
+            elif view.status == "running" and view.reports == "waiting":
+                # The step was split. Each part that ends wakes this run.
+                await self._woken()
+                view = await self._do("look", me)
             elif node is None and view.cursor is not None:
                 view = await self._do("fail", At(me, view.cursor, LOST))
             elif node is None:
@@ -195,6 +199,9 @@ class TaskRun:
                 # and not sent, or an action the company's rules hold back. The request shows what the
                 # step has so far, and the same step runs again when it is approved.
                 return await self._do("ask", At(me, node.id, done.ask, outcome=done))
+            if done.pieces or done.returns:
+                # An agent that leads others gave parts of the step away, or sent reports back.
+                return await self._do("delegate", At(me, node.id, outcome=done))
             outcome = done
         return await self._onward(me, walk, node, outcome)
 

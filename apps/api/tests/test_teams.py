@@ -40,6 +40,8 @@ def proposed(name: str, **more: Any) -> dict[str, Any]:
         "connections": [],
         "steps": [{"title": "Check the request", "instruction": "Read it and note what it asks for."}],
         "passes_to": "",
+        "level": "agent",
+        "reports_to": "",
     } | more
 
 
@@ -197,6 +199,8 @@ async def test_the_designer_proposes_a_team_and_nothing_is_created(
                 "connections": ["gmail"],
                 "steps": [{"title": "Check the request", "instruction": "Read it and note what it asks for."}],
                 "passesTo": "Payment Preparation Agent",
+                "level": "agent",
+                "reportsTo": None,
                 "include": True,
             },
             {
@@ -210,6 +214,8 @@ async def test_the_designer_proposes_a_team_and_nothing_is_created(
                     {"title": "Prepare the payment", "instruction": ""},
                 ],
                 "passesTo": None,
+                "level": "agent",
+                "reportsTo": None,
                 "include": True,
             },
         ],

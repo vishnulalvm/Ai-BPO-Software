@@ -96,6 +96,7 @@ async def test_what_the_assistant_is_told(demo: Member, app: FastAPI, settings: 
         "add_agent",
         "change_agent",
         "change_agent_steps",
+        "arrange_agents",
         "write_note",
         "change_note",
         "decide_note",

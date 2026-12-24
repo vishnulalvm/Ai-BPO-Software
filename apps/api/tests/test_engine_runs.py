@@ -599,7 +599,8 @@ async def test_a_task_whose_execution_is_lost_goes_on_when_it_is_woken(demo: Mem
 
 async def test_an_execution_that_lost_the_task_writes_nothing(demo: Member, slow: Engine) -> None:
     task_id = await new_task(demo, await agent_named(demo, "Sales Operations Agent"))
-    before = await slow.task(demo, task_id, at("Do the work"))
+    # The step is current from the start on; the start itself is written a moment later, with the progress.
+    before = await slow.task(demo, task_id, lambda task: current(task) == "Do the work" and task["progress"] > 0)
     stale = Ref(str(demo.company_id), task_id, "an-earlier-run")
     activities = slow.activities
 

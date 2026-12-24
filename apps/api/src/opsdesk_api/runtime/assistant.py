@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from opsdesk_api.modules.assistant.changes import (
     AddAgent,
     AppArg,
+    ArrangeAgents,
     ChangeAgent,
     ChangeCompany,
     ChangeNote,
@@ -37,6 +38,7 @@ from opsdesk_api.modules.assistant.changes import (
     draft_company,
     draft_connect,
     draft_disconnect,
+    draft_hierarchy,
     draft_note,
     draft_note_change,
     draft_note_decision,
@@ -71,7 +73,10 @@ PROPOSED = (
 
 # What a role may ask for, as the assistant is told it: the permission, and the changes it opens.
 MAY = (
-    (Permission.AGENTS_EDIT, "add an agent, change an agent and its steps, and write, change or decide notes"),
+    (
+        Permission.AGENTS_EDIT,
+        "add an agent, change an agent and its steps, arrange who reports to whom, and write, change or decide notes",
+    ),
     (Permission.SETTINGS_EDIT, "change the company profile"),
     (Permission.INTEGRATIONS_MANAGE, "connect and disconnect apps"),
     (Permission.TASKS_CREATE, "give an agent a task"),
@@ -120,6 +125,18 @@ def assistant_prompt(asked: "Asked", overview: Overview) -> str:
         f"One answer proposes {MAX_PER_ANSWER} changes at most. When a tool says that something cannot be "
         "proposed, tell the person why in plain words, and what they can do.\n"
         f"{allowed}",
+        "The agent hierarchy\n"
+        "Agents can work the way a company does, on three levels: agents report to a lead, and leads to a "
+        "manager. It is optional. While it is on, a lead or manager that gets a task splits it among those who "
+        "report to it, they work at the same time, and it checks their reports, may send one back once, and gives "
+        "one result. Small work it does itself. Each part costs actions of its own, and a part that is simple goes "
+        "to the smaller model. Approvals stay with people: no agent approves anything. Explain this when asked.\n"
+        "When the person asks for a hierarchy, or describes who answers for what, propose it with arrange_agents "
+        "in one call: the company's own agents under leads by what their jobs share, and new leads or a manager "
+        "only where one is missing. A lead has at least two agents, and a manager at least two leads or branches. "
+        "Do not put agents under someone only to fill the chart: one that shares no work with the others stays "
+        "alone. If the company has no agents yet, or needs many new ones, the Team designer proposes them with "
+        "their hierarchy.",
         "What you cannot do, and where the person does it\n"
         "- Approving or rejecting an approval request: the person opens the task on the board and decides "
         "there. You can list what waits and say what each request is about.\n"
@@ -219,6 +236,13 @@ def assistant_tools(context: CompanyContext, made: Made, answer_id: UUID | None)
                 "workflow stays as it is.",
                 ChangeSteps,
                 draft_steps,
+            ),
+            proposing(
+                "arrange_agents",
+                "Propose the agent hierarchy: who reports to whom, with the leads or managers that are missing, or "
+                "to switch it off. The person sees the whole chart.",
+                ArrangeAgents,
+                draft_hierarchy,
             ),
             proposing(
                 "write_note",

@@ -213,7 +213,7 @@ def chat_prompt(asked: Asked, brief: Brief) -> str:
         f"You are {agent.name}, an AI agent at {brief.company}{brief.about}. You work inside Opsdesk, the tool "
         f"the company uses to run its back-office work. {person.name} ({asked.context.role.value} at the "
         "company) is writing to you in Opsdesk's chat.",
-        f"Your job: {role or 'do the tasks you are given.'}",
+        f"Your job: {role or 'do the tasks you are given.'}" + (f" {brief.standing}" if brief.standing else ""),
         "What a chat is for\n"
         "Each of your answers does one of three things:\n"
         "- It answers a question, from what you know and what your tools show.\n"

@@ -67,6 +67,14 @@ class TaskRepository(Repository):
 
     async def lock(self, company_id: UUID, task_id: UUID) -> Task | None:
         """The task with everything on it, locked until the transaction ends: one change at a time."""
+        # The task it is a part of comes first, so that two changes never wait for each other: cancelling a
+        # task locks it and then its parts, and a part that ends leaves a note about the task above it.
+        above = select(Task.parent_id).where(Task.id == task_id).scalar_subquery()
+        await self.session.execute(
+            select(Task.id)
+            .where(Task.company_id == company_id, Task.id == above)
+            .with_for_update(key_share=True, read=True)
+        )
         query = select(Task).where(Task.company_id == company_id, Task.id == task_id).with_for_update()
         return await self.session.scalar(query.options(*_DETAIL).execution_options(populate_existing=True))
 
@@ -108,7 +116,13 @@ class TaskRepository(Repository):
         return await self.add(event)
 
 
-_SUMMARY = (selectinload(Task.steps), selectinload(Task.handoffs), selectinload(Task.files))
+_SUMMARY = (
+    selectinload(Task.steps),
+    selectinload(Task.handoffs),
+    selectinload(Task.files),
+    selectinload(Task.parent),
+    selectinload(Task.parts),
+)
 _DETAIL = (*_SUMMARY, selectinload(Task.events))
 
 

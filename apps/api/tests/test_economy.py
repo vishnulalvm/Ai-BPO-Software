@@ -188,7 +188,7 @@ async def test_a_change_is_proposed_by_the_larger_model(demo: Member, app: FastA
 
 def test_which_action_steps_are_simple() -> None:
     def tier(apps: list[str], files: list[str]) -> Tier:
-        return step_tier(SimpleNamespace(tools=apps), SimpleNamespace(files=files))  # type: ignore[arg-type]
+        return step_tier(SimpleNamespace(tools=apps), SimpleNamespace(files=files, difficulty=None))  # type: ignore[arg-type]
 
     assert tier([], []) is Tier.FAST  # it reads Opsdesk's own tasks and writes words
     assert tier(["Gmail"], []) is Tier.STANDARD  # it can reach something outside

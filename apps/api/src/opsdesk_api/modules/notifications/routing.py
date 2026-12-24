@@ -121,6 +121,11 @@ def _same(one: str, other: str) -> bool:
     return " ".join(one.split()).casefold() == " ".join(other.split()).casefold()
 
 
+def for_starter(to: str) -> bool:
+    """Whether a notification step's "Who to tell" is the first choice, or nothing."""
+    return not to.strip() or _same(to, TO_STARTER)
+
+
 def named(to: str, people: Sequence[Person], starter: UUID | None) -> list[Person]:
     """Whom a notification step tells. ``to`` is one of the builder's choices; a workflow saved before
     there were choices names a job title, a person or an email address. A name nobody has means the first
@@ -129,7 +134,7 @@ def named(to: str, people: Sequence[Person], starter: UUID | None) -> list[Perso
     roles = next((roles for words, roles in TO_ROLES.items() if _same(words, to)), None)
     if roles is not None:
         return [person for person in people if person.role in roles]
-    if to.strip() and not _same(to, TO_STARTER):
+    if not for_starter(to):
         called = [
             person for person in people if _same(person.title, to) or _same(person.name, to) or _same(person.email, to)
         ]

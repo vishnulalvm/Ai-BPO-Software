@@ -5,6 +5,7 @@ with ``agents.edit`` reads the plan, changes it and approves the version they re
 are agents made, by ``AgentService`` like any agent a person adds in the builder, with every check it makes.
 """
 
+from dataclasses import replace
 from itertools import pairwise
 from typing import Any
 from uuid import UUID
@@ -22,6 +23,7 @@ from opsdesk_api.modules.agents.schemas import AgentCreate, WorkflowGraph
 from opsdesk_api.modules.agents.service import AgentService
 from opsdesk_api.modules.companies.repository import CompanyRepository
 from opsdesk_api.modules.companies.service import WorkspaceService
+from opsdesk_api.modules.hierarchy.chart import Spot, UnworkableChartError, arrange, spots_of
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.integrations.repository import IntegrationRepository
 from opsdesk_api.modules.system.outbox import emit
@@ -136,9 +138,45 @@ class TeamService:
         query = sa.select(TeamPlan).where(TeamPlan.company_id == self.company_id, TeamPlan.chat_id == chat_id)
         return await self.session.scalar(query.order_by(TeamPlan.created_at.desc(), TeamPlan.id.desc()).limit(1))
 
+    async def _chart(self, proposal: Proposal) -> list[Spot] | None:
+        """The company's chart with the agents this plan includes, under their names in small letters. None:
+        nobody in the plan reports to anybody. Raises ``InvalidError`` for a chart that cannot be."""
+        wanted = {agent.name.casefold(): agent for agent in proposal.agents if agent.include}
+        planned = {agent.name.casefold() for agent in proposal.agents}
+        have = (
+            await self.session.scalars(
+                sa.select(Agent).where(Agent.company_id == self.company_id).order_by(Agent.sort_order, Agent.name)
+            )
+        ).all()
+        by_name = {agent.name.casefold(): str(agent.id) for agent in have}
+        bosses: dict[str, str | None] = {}
+        for key, agent in wanted.items():
+            if not agent.reports_to:
+                continue
+            to = agent.reports_to.strip().casefold()
+            if to in wanted:
+                bosses[key] = to
+            elif to in planned:
+                continue  # the person left that agent out: this one works alone
+            elif to in by_name:
+                bosses[key] = by_name[to]
+            else:
+                raise InvalidError(
+                    f"{agent.name} reports to {agent.reports_to}, which is neither in this team nor an agent of "
+                    "the company."
+                )
+        if not bosses:
+            return None
+        spots = [*spots_of(have), *(Spot(key, agent.name, agent.level, new=True) for key, agent in wanted.items())]
+        try:
+            return arrange(spots, bosses)
+        except UnworkableChartError as error:
+            raise InvalidError(str(error)) from None
+
     async def propose(self, proposal: Proposal, chat_id: UUID | None) -> TeamPlan:
         """Keep what the designer proposes. A chat has one draft: proposing again replaces it, so a person
         reads the newest. A plan whose agents were created is left as it is, and a new draft begins."""
+        await self._chart(proposal)
         stored = proposal.model_dump(mode="json", by_alias=True)
         plan = await self.of_chat(chat_id) if chat_id else None
         if plan is not None and plan.status is PlanStatus.DRAFT:
@@ -170,6 +208,7 @@ class TeamService:
     async def update(self, plan_id: UUID, version: int, proposal: Proposal) -> TeamPlan:
         """A person changes the plan. Refused with 409 when it changed since they read it."""
         plan = await self._draft(plan_id, version)
+        await self._chart(proposal)
         plan.proposal = proposal.model_dump(mode="json", by_alias=True)
         self._tell(plan, "team.updated")
         await self.session.flush()
@@ -179,13 +218,16 @@ class TeamService:
         """Approve the plan as it was read, and create its agents. All of them or none.
 
         An agent is created like one a person adds in the builder: the same checks, switched on, started by
-        hand. It asks before it changes anything outside unless the plan says otherwise.
+        hand. It asks before it changes anything outside unless the plan says otherwise. When agents of the
+        plan report to each other, the chart is saved with them and the hierarchy is switched on.
         """
         plan = await self._draft(plan_id, version)
         proposal = Proposal.model_validate(plan.proposal)
         wanted = [agent for agent in proposal.agents if agent.include]
         if not wanted:
             raise InvalidError("Choose at least one agent to create.")
+
+        chart = await self._chart(proposal)
 
         companies = CompanyRepository(self.session)
         settings = await companies.get_settings(self.company_id)
@@ -225,6 +267,19 @@ class TeamService:
         for proposed in wanted:
             to = made.get(proposed.passes_to.casefold()) if proposed.passes_to else None
             await agents.draw(made[proposed.name.casefold()], graph_of(proposed, to.id if to else None))
+
+        if chart is not None:
+            # Here, because the hierarchy makes its own new agents with this module's ``graph_of``.
+            from opsdesk_api.modules.hierarchy.service import HierarchyService
+
+            ids: dict[str | None, str] = {name: str(agent.id) for name, agent in made.items()}
+            await self.session.flush()
+            await HierarchyService(self.session, self.context).place(
+                [
+                    replace(spot, key=ids.get(spot.key, spot.key), boss=ids.get(spot.boss or "", spot.boss))
+                    for spot in chart
+                ]
+            )
 
         plan.status = PlanStatus.CREATED
         plan.created = [{"name": agent.name, "agentId": str(agent.id)} for agent in made.values()]

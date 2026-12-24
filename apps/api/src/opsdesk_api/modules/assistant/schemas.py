@@ -23,9 +23,9 @@ class ChatChangeOut(ApiModel):
     status: ChangeStatus
     title: str
     lines: list[ChangeLine]
-    # What it is about: an agent, a task, an integration, a note or the company. Null when it does not exist
-    # yet (a new agent before it is confirmed).
-    target_kind: Literal["agent", "task", "integration", "note", "company"] | None
+    # What it is about: an agent, a task, an integration, a note, the hierarchy or the company. Null when it
+    # does not exist yet (a new agent before it is confirmed).
+    target_kind: Literal["agent", "task", "integration", "note", "company", "hierarchy"] | None
     target_id: UUID | None
     # Once done: what was done.
     result: str | None

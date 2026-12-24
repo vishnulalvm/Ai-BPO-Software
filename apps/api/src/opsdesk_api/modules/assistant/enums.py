@@ -7,6 +7,7 @@ class ChangeKind(StrEnum):
     AGENT_CREATE = "agent.create"
     AGENT_UPDATE = "agent.update"
     AGENT_WORKFLOW = "agent.workflow"
+    HIERARCHY_SAVE = "hierarchy.save"
     COMPANY_UPDATE = "company.update"
     # Connecting needs the person's own sign-in at the provider: the card carries the button, and nothing
     # is applied on the server.

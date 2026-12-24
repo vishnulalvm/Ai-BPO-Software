@@ -9,6 +9,7 @@ from the view it gets back. That is also what makes every method safe to run twi
 
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from opsdesk_api.core.db import Database, utcnow
@@ -21,9 +22,17 @@ from opsdesk_api.modules.approvals.repository import ApprovalRepository, request
 from opsdesk_api.modules.approvals.rules import WHO, Covered, above
 from opsdesk_api.modules.identity.context import EngineContext
 from opsdesk_api.modules.notifications.service import Notifier
-from opsdesk_api.modules.tasks.enums import TERMINAL_STATUSES, EventTone, HandoffBy, StepState, TaskStatus
+from opsdesk_api.modules.tasks.enums import (
+    REPORTED_STATUSES,
+    TERMINAL_STATUSES,
+    Difficulty,
+    EventTone,
+    HandoffBy,
+    StepState,
+    TaskStatus,
+)
 from opsdesk_api.modules.tasks.models import Task, TaskStep
-from opsdesk_api.modules.tasks.service import TaskService
+from opsdesk_api.modules.tasks.service import NewTask, TaskService
 from opsdesk_api.modules.tasks.state import Command, transition
 
 from .executors import NOT_RUN, Job
@@ -90,8 +99,17 @@ class RunService:
             done=[step.key for step in task.steps if step.state is StepState.DONE],
             approval=request.status.value if request else None,
             waited=max((utcnow() - request.requested_at).total_seconds(), 0.0) if request else 0.0,
+            reports=await self._reports(cursor) if cursor and task.status is TaskStatus.RUNNING else None,
             held=task.status is TaskStatus.QUEUED and (not agent.enabled or agent.paused),
         )
+
+    async def _reports(self, step: TaskStep) -> str | None:
+        """Whether the parts this step was split into have all reported (``View.reports``)."""
+        query = sa.select(Task.status).where(Task.company_id == self.company_id, Task.parent_step == step.id)
+        parts = (await self.session.scalars(query)).all()
+        if not parts:
+            return None
+        return "ready" if all(status in REPORTED_STATUSES for status in parts) else "waiting"
 
     async def _plan(self, task: Task, agent: Agent) -> Plan:
         """The plan of a task that is under way: what its list of steps was made from."""
@@ -336,6 +354,86 @@ class RunService:
                 self.tasks.journal.also("task.updated", task.id)
                 await self.notifier.approval_requested(approval, task, agent.name)
         return await self._view(task, agent)
+
+    async def delegate(self, at: At) -> View | None:
+        """The agent leads others and gave parts of the current step away, or sent reports back: the parts
+        become tasks, and the step waits for their reports (``View.reports``). All of them or none.
+
+        A task that was paused while the step worked gives nothing out: the step runs again after the resume.
+        """
+        found = await self._task()
+        if found is None:
+            return None
+        task, agent = found
+        cursor = self._cursor(task)
+        here = task.status is TaskStatus.RUNNING and cursor is not None and cursor.key == at.node
+        if not here or cursor is None or at.outcome is None:
+            return await self._view(task, agent)
+        stands = await self._reports(cursor)
+        if stands == "waiting" or (stands == "ready" and at.outcome.pieces):
+            return await self._view(task, agent)  # this was done already
+        if at.outcome.pieces:
+            problem = await self._give_out(task, agent, cursor, at.outcome.pieces)
+        else:
+            problem = await self._send_back(task, cursor, at.outcome.returns or [])
+        if problem:
+            return await self.fail(At(at.ref, at.node, problem))
+        self.tasks.journal.also("task.updated", task.id)
+        return await self._view(task, agent)
+
+    async def _give_out(self, task: Task, agent: Agent, step: TaskStep, pieces: list[dict[str, str]]) -> str | None:
+        """Make the parts. Returns why it cannot be done, as a sentence, before anything is made."""
+        chosen: list[Agent] = []
+        for piece in pieces:
+            to = await self.agents.get(self.company_id, UUID(piece["agent"]))
+            if to is None or not to.enabled or to.manager_id != agent.id:
+                return f"{piece['name']} can no longer be given work by {agent.name}. Retry the task."
+            chosen.append(to)
+        files = list(task.files)
+        for piece, to in zip(pieces, chosen, strict=True):
+            part = await self.tasks.create(
+                NewTask(
+                    title=piece["title"],
+                    description=piece["instructions"],
+                    agent_id=to.id,
+                    priority=task.priority,
+                    channel="Hierarchy",
+                    category=f"Part of {task.ref}",
+                    found=files,
+                    parent=task,
+                    parent_step=step.id,
+                    difficulty=Difficulty(piece["difficulty"]),
+                )
+            )
+            self.tasks.log(task, f"{agent.name} gave {to.name} a part: {part.ref} “{part.title}”")
+        names = ", ".join(dict.fromkeys(to.name for to in chosen))
+        step.detail = f"Split into {len(chosen)} part{'' if len(chosen) == 1 else 's'}, for {names}"
+        return None
+
+    async def _send_back(self, task: Task, step: TaskStep, returns: list[dict[str, str]]) -> str | None:
+        """Give parts back to their agents, once each. A part that a person ended meanwhile stays as it is."""
+        refs = []
+        for back in returns:
+            part = await self.tasks.tasks.lock(self.company_id, UUID(back["task"]))
+            if part is None or part.parent_step != step.id:
+                continue
+            if part.sent_back:  # this was done already, and the new report is in
+                refs.append(part.ref)
+                continue
+            if part.status is not TaskStatus.COMPLETED:
+                continue
+            to = await self.agents.get(self.company_id, part.agent_id)
+            assert to is not None
+            part.sent_back = True
+            # It was harder than the lead thought: the larger model does it this time.
+            part.difficulty = Difficulty.DIFFICULT
+            await self.tasks.pass_on(part, to, by=HandoffBy.AGENT, note=back["note"], command=Command.REDO)
+            self.tasks.log(task, f"{part.ref} was sent back to {to.name}: “{back['note']}”", EventTone.WARNING)
+            refs.append(part.ref)
+        if not refs:
+            return "The parts of this step changed while their reports were read. Retry the task."
+        step.detail = f"Sent back: {', '.join(refs)}"
+        return None
 
     async def escalate(self, at: At) -> View | None:
         """Nobody answered the request at this step in the time the step gives: it goes one level up, once."""

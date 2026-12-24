@@ -89,6 +89,11 @@ class Activities:
         async with self._run(at.ref) as run:
             return await run.ask(at)
 
+    @activity.defn(name="delegate")
+    async def delegate(self, at: At) -> View | None:
+        async with self._run(at.ref) as run:
+            return await run.delegate(at)
+
     @activity.defn(name="remind")
     async def remind(self, at: At) -> View | None:
         # The reminder's name: tried again after a crash, it reminds nobody twice.
@@ -119,6 +124,7 @@ class Activities:
             self.perform,
             self.move,
             self.ask,
+            self.delegate,
             self.remind,
             self.escalate,
             self.expire,

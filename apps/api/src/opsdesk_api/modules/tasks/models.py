@@ -9,7 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column, utcnow
 from opsdesk_api.modules.files.models import Attachment, File
 
-from .enums import DraftStatus, EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
+from .enums import Difficulty, DraftStatus, EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
 
 
 class Schedule(IdMixin, TenantMixin, TimestampMixin, Base):
@@ -66,6 +66,14 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
     # The person who added the task. None: no person did (a repeating task, an email, a row, a file), or
     # the task is from before this was kept. They hear when the task fails.
     created_by_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("users.id", ondelete="SET NULL"))
+    # A part of another task, given out by the agent that leads this one's agent. ``parent_step`` is the
+    # step of that task (``task_steps.id``) that waits for the report. No foreign key: a task that starts
+    # over gets new steps, and its old parts then belong to none of them.
+    parent_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("tasks.id", ondelete="SET NULL"), index=True)
+    parent_step: Mapped[UUID | None] = mapped_column(index=True)
+    difficulty: Mapped[Difficulty | None] = mapped_column(enum_column(Difficulty, "difficulty"))
+    # The lead sent its report back once. It does not do so twice.
+    sent_back: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
     title: Mapped[str]
     description: Mapped[str] = mapped_column(default="")
     category: Mapped[str] = mapped_column(default="")
@@ -93,6 +101,8 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
     steps: Mapped[list["TaskStep"]] = relationship(lazy="raise", order_by="TaskStep.position")
     events: Mapped[list["TaskEvent"]] = relationship(lazy="raise", order_by="TaskEvent.at")
     handoffs: Mapped[list["TaskHandoff"]] = relationship(lazy="raise", order_by="TaskHandoff.at")
+    parent: Mapped["Task | None"] = relationship(viewonly=True, lazy="raise", remote_side="Task.id")
+    parts: Mapped[list["Task"]] = relationship(viewonly=True, lazy="raise", order_by="Task.created_at, Task.id")
 
 
 class TaskRefCounter(TenantMixin, Base):

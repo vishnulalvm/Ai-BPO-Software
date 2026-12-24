@@ -9,11 +9,13 @@ of a request:
 - **An action step of an agent with no apps, on a task with no files** (``step_tier``): such a step reads
   only Opsdesk's own tasks and writes words. A step that can reach anything outside, or has a document to
   read, is the larger model's, and so is every message step: its words go to people.
+- **An action step of a part that a lead gave out as simple** (``runtime/leading.py``), whatever its agent
+  can reach: the company's owner decided that the lead chooses. A changing tool still goes through the gate.
 - **A question in a chat.** The smaller model reads the person's message first, with the tools that look
   things up and one more, ``hand_over``. It answers a question itself. Anything that is work (something to
   create, change, remember or report, a file, figures to work out) it hands over, and the larger model then
   answers in its place with every tool. So nothing is ever created, proposed or read from a document by the
-  smaller model: it does not have the tools.
+  smaller model in a chat: it does not have the tools.
 
 ``OPSDESK_AI_ECONOMY=false`` sends everything but the decisions to the larger model again.
 """
@@ -21,6 +23,7 @@ of a request:
 from collections.abc import Sequence
 
 from opsdesk_api.modules.agents.models import Agent
+from opsdesk_api.modules.tasks.enums import Difficulty
 from opsdesk_api.modules.tasks.models import Task
 
 from .conversation_tools import Made
@@ -73,7 +76,16 @@ def first_reader(tools: Sequence[Tool], made: Made, besides: Sequence[Tool] = ()
     return [tool for tool in tools if tool.name not in kept_back and not tool.changes_things] + [hand_over_tool(made)]
 
 
-def step_tier(agent: Agent, task: Task) -> Tier:
+def step_tier(agent: Agent, task: Task, *, leads: bool = False) -> Tier:
     """The model for an action step: the smaller one when the step can reach nothing outside Opsdesk and
-    has no document to read."""
+    has no document to read.
+
+    ``leads``: the agent may split this step, or reads the reports of its parts. That is planning and
+    checking, and the larger model's. A part goes to the model its lead chose for it, whatever it can reach:
+    the lead read the whole task. A part that was sent back is always difficult.
+    """
+    if leads:
+        return Tier.STANDARD
+    if task.difficulty is not None:
+        return Tier.FAST if task.difficulty is Difficulty.SIMPLE else Tier.STANDARD
     return Tier.FAST if not agent.tools and not task.files else Tier.STANDARD

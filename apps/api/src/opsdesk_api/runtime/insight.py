@@ -30,6 +30,7 @@ from opsdesk_api.modules.approvals.enums import ApprovalStatus
 from opsdesk_api.modules.approvals.models import Approval, ApprovalRule
 from opsdesk_api.modules.assistant.rework import steps_in_words
 from opsdesk_api.modules.companies.models import Company, CompanySettings, Department
+from opsdesk_api.modules.hierarchy.chart import in_words, spots_of
 from opsdesk_api.modules.identity.repository import MemberRepository
 from opsdesk_api.modules.improvements.enums import ImprovementStatus
 from opsdesk_api.modules.improvements.models import Improvement
@@ -157,6 +158,10 @@ async def read_overview(db: Database, company_id: UUID) -> Overview:
             )
     else:
         lines.append("Agents: none yet.")
+    if settings.hierarchy:
+        lines += ["The agent hierarchy is switched on. Who reports to whom:", in_words(spots_of(agents))]
+    else:
+        lines.append("The agent hierarchy is switched off: every agent works alone.")
     lines.append("Apps the company can connect:")
     lines += [connection_line(row) for row in integrations] or ["- none"]
     said = ", ".join(f"{in_all[status]} {words}" for status, words in STATUS_WORDS.items() if in_all.get(status))

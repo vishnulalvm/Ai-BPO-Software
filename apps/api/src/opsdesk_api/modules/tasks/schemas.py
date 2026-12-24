@@ -8,7 +8,7 @@ from opsdesk_api.core.schemas import ApiInput, ApiModel
 from opsdesk_api.modules.approvals.schemas import ApprovalOut
 from opsdesk_api.modules.files.schemas import FileOut
 
-from .enums import EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
+from .enums import Difficulty, EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
 
 
 class TaskStepOut(ApiModel):
@@ -55,6 +55,20 @@ class TaskValidation(ApiModel):
     text: str
 
 
+class LinkedTask(ApiModel):
+    """The task this one is a part of, or one of its parts, as a line."""
+
+    id: UUID
+    ref: str
+    title: str
+    agent_id: UUID
+    status: TaskStatus
+    # What the lead said about it. Null: it is no part.
+    difficulty: Difficulty | None
+    # The lead read its report and sent it back once.
+    sent_back: bool
+
+
 class TaskOut(ApiModel):
     id: UUID
     # The reference people read and quote, e.g. "ACC-7842". Unique in the company.
@@ -87,6 +101,9 @@ class TaskOut(ApiModel):
     steps: list[TaskStepOut]
     # Every pass from one agent to another, oldest first.
     handoffs: list[HandoffOut]
+    # In a hierarchy: the task this one is a part of, and the parts it was split into, oldest first.
+    parent: LinkedTask | None
+    parts: list[LinkedTask]
 
 
 class TaskDetail(TaskOut):

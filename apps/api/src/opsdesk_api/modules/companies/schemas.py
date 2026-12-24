@@ -75,6 +75,8 @@ class SettingsOut(ApiModel):
     monthly_action_limit: int | None
     # Days an attached file is kept after it was uploaded. Null: until somebody removes it.
     file_retention_days: int | None
+    # Whether agents work as a hierarchy. Changed with POST /hierarchy.
+    hierarchy: bool
     # Goes up with every saved edit, approval rules included. Send it back with PATCH /settings.
     version: int
 

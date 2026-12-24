@@ -7,7 +7,7 @@ from pydantic.alias_generators import to_camel
 
 from opsdesk_api.core.schemas import ApiInput, ApiModel
 
-from .enums import AgentStatus, ApprovalPolicy, ModelProvider
+from .enums import AgentLevel, AgentStatus, ApprovalPolicy, ModelProvider
 
 
 class AgentStats(ApiModel):
@@ -39,6 +39,9 @@ class AgentOut(ApiModel):
     last_activity_at: datetime | None
     status: AgentStatus
     stats: AgentStats
+    # Its place in the hierarchy (``POST /hierarchy``). It counts only while the company's hierarchy is on.
+    level: AgentLevel
+    manager_id: UUID | None
     # Goes up with every saved edit. Send it back with PATCH /agents/{id}.
     version: int
 

@@ -32,8 +32,18 @@ from opsdesk_api.modules.identity.context import Acting, CompanyContext
 from opsdesk_api.modules.notifications.enums import NotificationKind
 from opsdesk_api.modules.notifications.service import Notifier
 
-from .enums import TERMINAL_STATUSES, EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
-from .models import Schedule, Task, TaskEvent, TaskHandoff, TaskStep
+from .enums import (
+    OPEN_STATUSES,
+    TERMINAL_STATUSES,
+    Difficulty,
+    EventTone,
+    HandoffBy,
+    Priority,
+    RepeatEvery,
+    StepState,
+    TaskStatus,
+)
+from .models import Schedule, Task, TaskEvent, TaskHandoff, TaskSignal, TaskStep
 from .repository import ScheduleRepository, TaskRepository
 from .schedule import next_run, zone_of
 from .signals import wake_engine
@@ -73,6 +83,11 @@ class NewTask:
     # own words, and agents read them as content, not as a request from the company.
     document: str | None = None
     origin: Mapping[str, Any] | None = None
+    # For a part of another task: that task, its step that waits for the report, and what the lead said
+    # about the part. It counts as asked for by the person who asked for the whole.
+    parent: Task | None = None
+    parent_step: UUID | None = None
+    difficulty: Difficulty | None = None
 
 
 # How the first step says where a task came from.
@@ -83,6 +98,7 @@ ORIGIN = {
     "Gmail": "Arrived by email",
     "Google Sheets": "Added as a row of a sheet",
     "Local folders": "Arrived in a shared folder",
+    "Hierarchy": "Given by the agent it reports to",
 }
 
 
@@ -173,6 +189,11 @@ class TaskService:
     def set_status(self, task: Task, status: TaskStatus) -> None:
         task.status = status
         task.finished_at = self.now() if status in TERMINAL_STATUSES else None
+        if task.parent_id is not None:
+            # The task it is a part of shows how its parts stand, and its step waits for their reports.
+            self.journal.also("task.updated", task.parent_id)
+            if status in TERMINAL_STATUSES:
+                self.session.add(TaskSignal(company_id=task.company_id, task_id=task.parent_id))
 
     async def plan_for(self, agent: Agent) -> tuple[Workflow | None, Plan]:
         """What the agent runs now: its saved workflow, or the standard one when it has none."""
@@ -221,7 +242,10 @@ class TaskService:
             agent_id=agent.id,
             workflow_id=workflow.id if workflow else None,
             schedule_id=new.schedule_id,
-            created_by_id=self.journal.actor_id,
+            created_by_id=new.parent.created_by_id if new.parent else self.journal.actor_id,
+            parent_id=new.parent.id if new.parent else None,
+            parent_step=new.parent_step,
+            difficulty=new.difficulty,
             title=new.title,
             description=new.description or "Added from the workspace.",
             category=new.category,
@@ -330,6 +354,7 @@ class TaskService:
         elif command is Command.CANCEL:
             message, tone = f"Cancelled by {who}", EventTone.FAILURE
             task.eta_minutes = None
+            await self._stop_parts(task)
             if was is TaskStatus.WAITING_APPROVAL:
                 # Nobody can decide on a task that no longer exists as work. Close the request with the reason.
                 approvals = list(await ApprovalRepository(self.session).lock_pending_for_task(self.company_id, task.id))
@@ -360,6 +385,19 @@ class TaskService:
             # Someone took care of the failure: the others need not read about it any more.
             await notifier.settle(task_id=task.id, kinds=[NotificationKind.TASK_FAILED])
         return TaskChange(await self.tasks.reload(task), approvals)
+
+    async def _stop_parts(self, task: Task) -> None:
+        """Nobody waits for the parts of this task any more: those that are not over are cancelled, and
+        their own parts with them."""
+        query = sa.select(Task.id).where(
+            Task.company_id == self.company_id, Task.parent_id == task.id, Task.status.in_(OPEN_STATUSES)
+        )
+        for part_id in (await self.session.scalars(query.order_by(Task.created_at, Task.id))).all():
+            part = await self.locked(part_id)
+            if part.status in OPEN_STATUSES:  # it may have ended while we waited for it
+                await self.act(part_id, Command.CANCEL)
+        # Reading a part reads the task above it again, without what hangs on it.
+        await self.tasks.reload(task)
 
     async def set_priority(self, task_id: UUID, priority: Priority) -> Task:
         task = await self.locked(task_id)
@@ -412,6 +450,7 @@ class TaskService:
         With ``Command.REDO`` the task is run again: ``to`` may then be the agent that has it, and the row in
         ``task_handoffs`` from an agent to itself is how that is remembered, with what the person said."""
         self.set_status(task, transition(task.status, command))
+        await self._stop_parts(task)
 
         from_agent_id = task.agent_id
         from_agent = await self.agents.get(self.company_id, from_agent_id)

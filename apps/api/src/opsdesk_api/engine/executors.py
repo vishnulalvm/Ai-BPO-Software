@@ -13,13 +13,15 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
+import sqlalchemy as sa
+
 from opsdesk_api.core.db import Database
 from opsdesk_api.core.ids import uuid7
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.agents.repository import AgentRepository
 from opsdesk_api.modules.approvals.rules import Covered
 from opsdesk_api.modules.notifications.enums import NotificationKind
-from opsdesk_api.modules.notifications.routing import Person, named
+from opsdesk_api.modules.notifications.routing import Person, for_starter, named
 from opsdesk_api.modules.notifications.service import Note, Notifier, sentence
 from opsdesk_api.modules.tasks.enums import StepState
 from opsdesk_api.modules.tasks.models import Task
@@ -131,7 +133,14 @@ def tell_people(*, mail_ready: bool) -> Executor:
         )
         async with job.db.acting_for(task.company_id) as session:
             notifier = Notifier(session, task.company_id)
-            people = named(job.node.config.get("to", ""), await notifier.people(), task.created_by_id)
+            to = job.node.config.get("to", "")
+            if task.parent_id is not None and for_starter(to):
+                # A part of another task: it was the agent above that asked, and it reads the report.
+                above = await session.scalar(
+                    sa.select(Agent.name).join(Task, Task.agent_id == Agent.id).where(Task.id == task.parent_id)
+                )
+                return Outcome(detail=f"Reported to {above}")
+            people = named(to, await notifier.people(), task.created_by_id)
             if not people:
                 return Outcome(detail="Nobody was told: no person started this task")
             await notifier.tell(note, people, email=by_email)

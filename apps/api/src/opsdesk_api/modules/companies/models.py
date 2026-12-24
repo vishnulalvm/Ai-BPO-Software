@@ -56,5 +56,7 @@ class CompanySettings(TimestampMixin, VersionMixin, Base):
     at_limit: Mapped[AtLimit] = mapped_column(
         enum_column(AtLimit, "at_limit"), default=AtLimit.CONTINUE, server_default=AtLimit.CONTINUE.value
     )
+    # Whether agents work as a hierarchy: leads and managers split tasks among those who report to them.
+    hierarchy: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
     # Days an attached file is kept after it was uploaded. NULL: until somebody removes it.
     file_retention_days: Mapped[int | None]

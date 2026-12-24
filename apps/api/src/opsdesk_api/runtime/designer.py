@@ -16,9 +16,11 @@ import sqlalchemy as sa
 from pydantic import Field, ValidationError
 
 from opsdesk_api.core.db import Database, utcnow
+from opsdesk_api.core.errors import InvalidError
 from opsdesk_api.modules.agents.enums import ModelProvider
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.companies.models import Company, CompanySettings, Department
+from opsdesk_api.modules.hierarchy.chart import in_words, spots_of
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.integrations.enums import IntegrationKind, IntegrationStatus
 from opsdesk_api.modules.integrations.models import Integration
@@ -65,6 +67,8 @@ class Scene:
     connections: list[tuple[str, str, bool]]
     # The proposal of this chat as it stands, in the designer's own words for it. Empty: none yet.
     plan: str = ""
+    # Who reports to whom among the agents the company has. Empty: the hierarchy is switched off.
+    chart: str = ""
 
 
 def _standing(plan: TeamPlan) -> str:
@@ -79,6 +83,7 @@ def _standing(plan: TeamPlan) -> str:
             f"- {agent.name} ({agent.department}{'' if agent.include else ', left out by the person'}): {agent.job} "
             f"Steps: {steps}. Approval: {agent.approval.value}."
             + (f" Passes its work to {agent.passes_to}." if agent.passes_to else "")
+            + (f" Reports to {agent.reports_to}." if agent.reports_to else "")
         )
     return "\n".join(lines)
 
@@ -125,6 +130,7 @@ async def read_scene(db: Database, company_id: UUID, chat_id: UUID | None) -> Sc
             (row.kind.value, row.name, row.status is not IntegrationStatus.NOT_CONNECTED) for row in integrations
         ],
         plan=_standing(plan) if plan is not None else "",
+        chart=in_words(spots_of(agents)) if settings.hierarchy else "",
     )
 
 
@@ -156,7 +162,8 @@ def designer_prompt(asked: "Asked", scene: Scene) -> str:
         "drafting, summarising, preparing for a person) and say in the assumptions what a person still does.",
         "What the company has in Opsdesk\n"
         f"Departments: {', '.join(scene.departments) or 'none'}.\n"
-        + (f"Agents:\n{agents}" if agents else "Agents: none yet."),
+        + (f"Agents:\n{agents}" if agents else "Agents: none yet.")
+        + (f"\nWho reports to whom:\n{scene.chart}" if scene.chart else "\nThe agent hierarchy is switched off."),
         "How to learn about the company\n"
         "Find out what the company does, which pieces of work come up again and again, how each one starts, its "
         "steps and who does them today, the rules and limits (amounts, deadlines), what a person must approve, "
@@ -180,7 +187,24 @@ def designer_prompt(asked: "Asked", scene: Scene) -> str:
         '- approval: "always", unless the person said that this agent may act by itself.\n'
         "- connections: kinds from the list above, and only those the job needs.\n"
         "- passes_to: the agent of your team that a finished task goes on to. Empty when the work ends there.\n"
-        "- department: one the company has when it fits, else a new name.",
+        "- department: one the company has when it fits, else a new name.\n"
+        "- level and reports_to: only in a hierarchy, see below. Otherwise “agent” and empty.",
+        "Agents in a hierarchy\n"
+        "Agents can work the way a company does, on three levels: agents report to a lead, and leads to a "
+        "manager. A task is then given to the lead or the manager. It splits the task among those who report to "
+        "it, they work at the same time, it checks their reports, may send one back once, and gives the person "
+        "one result. Small work it does itself. Every part costs actions of its own. Approvals always stay with "
+        "people: no lead or manager agent approves anything, so never write that one does.\n"
+        "Explain this when the person asks. Propose a hierarchy when they ask for one (leads, managers, a company "
+        "structure, agents that report to each other), or when their work needs several agents' results put "
+        "together into one. For work that goes from one agent to the next, passes_to is simpler: say so.\n"
+        "- A lead leads at least two agents. A manager only when there are at least two leads or branches.\n"
+        "- reports_to names an agent of your team, or a lead or manager the company has.\n"
+        "- A lead's or manager's job says what it answers for, who does what below it, what it checks in their "
+        "reports and what its result holds. It usually has one step, such as “Lead the work”.\n"
+        "- An agent that reports to a lead hands its result back to that lead, so leave its passes_to empty.\n"
+        "- To arrange agents the company has already, the person asks the Opsdesk assistant in a new message (it "
+        "answers when no agent is chosen), or moves the cards under Agents, Hierarchy. You cannot.",
         "How to propose\n"
         "Call propose_team with the whole team each time: a new call replaces your earlier proposal in this "
         "chat. Then tell the person in a few sentences what you propose and why, and what you assumed. They open "
@@ -221,6 +245,10 @@ class AgentArg(Args):
     passes_to: str = Field(
         description="The name of the agent of this team that the finished task goes on to. Empty when none."
     )
+    level: Literal["manager", "lead", "agent"] = Field(
+        description="Its level in a hierarchy. “agent” when it leads nobody, and when there is no hierarchy."
+    )
+    reports_to: str = Field(description="The name of the lead or manager it reports to. Empty when nobody.")
 
 
 class ProposeTeam(Args):
@@ -260,13 +288,20 @@ def designer_tools(context: CompanyContext, made: Made) -> list[Tool]:
                 unknown += [kind for kind in kinds if kind not in has and kind not in unknown]
                 agents.append(
                     agent.model_dump()
-                    | {"connections": [kind for kind in kinds if kind in has], "passes_to": agent.passes_to or None}
+                    | {
+                        "connections": [kind for kind in kinds if kind in has],
+                        "passes_to": agent.passes_to or None,
+                        "reports_to": agent.reports_to or None,
+                    }
                 )
             try:
                 proposal = Proposal.model_validate(args.model_dump() | {"agents": agents})
             except ValidationError as error:
                 return f"The proposal was not kept. {_problems(error)} Correct it and call propose_team again."
-            made.plan = await TeamService(session, context).propose(proposal, reach.chat_id)
+            try:
+                made.plan = await TeamService(session, context).propose(proposal, reach.chat_id)
+            except InvalidError as error:
+                return f"The proposal was not kept. {error} Correct it and call propose_team again."
         names = ", ".join(agent.name for agent in proposal.agents)
         left_out = (
             f" These connections were left out, because agents cannot work in them: {', '.join(unknown)}. "

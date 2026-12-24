@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from opsdesk_api.core.errors import ConflictError
 from opsdesk_api.engine.plan import standard_graph
-from opsdesk_api.modules.agents.enums import ApprovalPolicy
+from opsdesk_api.modules.agents.enums import AgentLevel, ApprovalPolicy
 from opsdesk_api.modules.agents.graph import check_graph
 from opsdesk_api.modules.agents.models import Agent, AgentTool
 from opsdesk_api.modules.agents.repository import AgentRepository
@@ -37,6 +37,9 @@ from opsdesk_api.modules.companies.schemas import CompanyUpdate
 from opsdesk_api.modules.companies.service import WorkspaceService
 from opsdesk_api.modules.files.enums import FileStatus
 from opsdesk_api.modules.files.models import File
+from opsdesk_api.modules.hierarchy.chart import Spot, UnworkableChartError, arrange, in_words, spots_of
+from opsdesk_api.modules.hierarchy.schemas import NewAgentIn, PlaceIn
+from opsdesk_api.modules.hierarchy.service import HierarchyService
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.permissions import Permission
 from opsdesk_api.modules.integrations.connectors import BY_COMPUTER
@@ -65,6 +68,7 @@ NEEDS: dict[ChangeKind, Permission] = {
     ChangeKind.AGENT_CREATE: Permission.AGENTS_EDIT,
     ChangeKind.AGENT_UPDATE: Permission.AGENTS_EDIT,
     ChangeKind.AGENT_WORKFLOW: Permission.AGENTS_EDIT,
+    ChangeKind.HIERARCHY_SAVE: Permission.AGENTS_EDIT,
     ChangeKind.COMPANY_UPDATE: Permission.SETTINGS_EDIT,
     ChangeKind.CONNECTION_CONNECT: Permission.INTEGRATIONS_MANAGE,
     ChangeKind.CONNECTION_DISCONNECT: Permission.INTEGRATIONS_MANAGE,
@@ -486,6 +490,149 @@ async def _change_steps(session: AsyncSession, context: CompanyContext, payload:
 # The company
 
 
+# The agent hierarchy
+
+# A company with more agents to create than this describes them to the team designer.
+MAX_NEW_IN_CHART = 6
+
+
+class NewInChartArg(Args):
+    name: str = Field(description="Its name, such as “Accounts Lead”. 2 to 60 characters.")
+    department: str = Field(description="One of the company's departments, by its name.")
+    job: str = Field(
+        description="What it answers for, who does what below it and what it checks in their reports, written to "
+        f"the agent (“You lead …”). Up to {JOB_MAX} characters."
+    )
+
+
+class PlaceArg(Args):
+    agent: str = Field(description="The name of an agent the company has, or of one in new_agents.")
+    reports_to: str = Field(description="The name of the lead or manager it reports to. Empty: it reports to nobody.")
+    level: Literal["manager", "lead", "agent"] | None = Field(
+        description="Its level. null: what its place makes it (who has reports is a lead, who has leads a manager)."
+    )
+
+
+class ArrangeAgents(Args):
+    hierarchy: Literal["on", "off"] = Field(
+        description="“on” to arrange agents. “off” to switch the hierarchy off: every agent then works alone again, "
+        "the chart is kept, and the two lists are empty."
+    )
+    new_agents: list[NewInChartArg] = Field(
+        description=f"Leads or managers that are missing, to be created with the chart. {MAX_NEW_IN_CHART} at most. "
+        "Empty when the company's own agents are enough."
+    )
+    places: list[PlaceArg] = Field(
+        description="Every agent whose place should change, and every one of new_agents. Who is not named stays."
+    )
+
+
+def _as_payload(spots: Sequence[Spot]) -> list[dict[str, Any]]:
+    return [{"key": spot.key, "level": spot.level.value, "boss": spot.boss} for spot in spots]
+
+
+async def draft_hierarchy(session: AsyncSession, context: CompanyContext, args: ArrangeAgents) -> Draft:
+    company_id = context.company_id
+    settings = await CompanyRepository(session).get_settings(company_id)
+    assert settings is not None  # created together with the company
+    target = ("hierarchy", company_id)
+    if args.hierarchy == "off":
+        if not settings.hierarchy:
+            raise NotProposedError("The agent hierarchy is already switched off.")
+        off = line("Agent hierarchy", "Switched on", "Switched off: every agent works alone. The chart is kept.")
+        return Draft(ChangeKind.HIERARCHY_SAVE, "Switch off the agent hierarchy", [off], {"on": False}, target)
+
+    before = spots_of(await AgentRepository(session).list(company_id))
+    if len(args.new_agents) > MAX_NEW_IN_CHART:
+        raise NotProposedError(
+            f"One proposal creates {MAX_NEW_IN_CHART} agents at most. Propose fewer, or send the person to the team "
+            "designer for a whole new team."
+        )
+    departments = await CompanyRepository(session).list_departments(company_id)
+    new: dict[str, dict[str, str]] = {}
+    lines: list[dict[str, str]] = []
+    for number, wanted in enumerate(args.new_agents, start=1):
+        department = _pick(departments, wanted.department, lambda row: row.name, "department")
+        try:
+            agent = NewAgentIn(name=wanted.name, department_id=department.id, description=wanted.job)
+        except ValidationError as error:
+            raise NotProposedError(f"The hierarchy was not proposed. {_problems(error)}") from None
+        if not agent.description or len(agent.description) > JOB_MAX:
+            raise NotProposedError(f"The job of {agent.name} has 1 to {JOB_MAX} characters.")
+        names = [spot.name.casefold() for spot in before] + [one["name"].casefold() for one in new.values()]
+        if agent.name.casefold() in names:
+            raise NotProposedError(f"Another agent is already called {agent.name}. Choose a different name.")
+        new[f"new-{number}"] = agent.model_dump(mode="json")
+        lines.append(line(f"New agent: {agent.name} ({department.name})", "", agent.description))
+
+    everyone = [*before, *(Spot(key, agent["name"], new=True) for key, agent in new.items())]
+    bosses: dict[str, str | None] = {}
+    levels: dict[str, AgentLevel] = {}
+    for place in args.places:
+        spot = _pick(everyone, place.agent, lambda one: one.name, "agent")
+        boss = _pick(everyone, place.reports_to, lambda one: one.name, "agent") if place.reports_to.strip() else None
+        bosses[spot.key] = boss.key if boss else None
+        if place.level is not None:
+            levels[spot.key] = AgentLevel(place.level)
+    try:
+        after = arrange(everyone, bosses, levels)
+    except UnworkableChartError as error:
+        raise NotProposedError(str(error)) from None
+    if not any(spot.boss for spot in after):
+        raise NotProposedError("Nobody would report to anybody. Put at least one agent under a lead or a manager.")
+    idle = next((s.name for s in after if s.new and s.boss is None and not any(o.boss == s.key for o in after)), None)
+    if idle:
+        raise NotProposedError(f"{idle} has no place in the chart. Name it in places, or leave it out.")
+    if settings.hierarchy and after == before:
+        raise NotProposedError("The hierarchy is already like that. Nothing would change.")
+    if not settings.hierarchy:
+        lines.append(line("Agent hierarchy", "Switched off", "Switched on: a lead splits its tasks among its agents"))
+    # Where there was a chart already, each move by itself: two whole charts are hard to compare.
+    if any(spot.boss for spot in before):
+        name = {spot.key: spot.name for spot in after}
+        bossed = {spot.key: spot.boss for spot in before}
+        for spot in after:
+            was = bossed.get(spot.key)
+            if spot.boss != was:
+                now = name[spot.boss] if spot.boss else "Nobody"
+                lines.append(line(f"{spot.name} reports to", "" if spot.new else name[was] if was else "Nobody", now))
+    lines.append(line("Who reports to whom", "", in_words(after)))
+    return Draft(
+        ChangeKind.HIERARCHY_SAVE,
+        "Change the agent hierarchy" if settings.hierarchy else "Set up the agent hierarchy",
+        lines,
+        {"on": True, "new": new, "places": _as_payload(after), "was": _as_payload(before)},
+        target,
+    )
+
+
+async def _save_hierarchy(session: AsyncSession, context: CompanyContext, payload: dict[str, Any]) -> Done:
+    service, target = HierarchyService(session, context), ("hierarchy", context.company_id)
+    if not payload["on"]:
+        await service.save(False, None)
+        return Done("Switched off the agent hierarchy. Every agent works alone.", target)
+    agents = {str(agent.id): agent for agent in await AgentRepository(session).lock_all(context.company_id)}
+    was = {place["key"]: place for place in payload["was"]}
+    if was != {place["key"]: place for place in _as_payload(spots_of(list(agents.values())))}:
+        raise StaleChangeError("The agents or who they report to")
+    new = payload["new"]
+    created = await service.save(
+        True,
+        [
+            PlaceIn(
+                key=place["key"],
+                level=place["level"],
+                manager_key=place["boss"],
+                version=agents[place["key"]].version if place["key"] in agents else None,
+                new_agent=NewAgentIn.model_validate(new[place["key"]]) if place["key"] in new else None,
+            )
+            for place in payload["places"]
+        ],
+    )
+    also = f" Created {', '.join(agent.name for agent in created)}." if created else ""
+    return Done(f"Saved the agent hierarchy.{also} Give a lead or manager a task to see it work.", target)
+
+
 class ChangeCompany(Args):
     name: str | None = Field(description="The company's new name. null: it keeps its name.")
     industry: str | None = Field(description="What the company does, such as “Spice wholesale”. null: as it is.")
@@ -863,6 +1010,8 @@ async def apply(
         return await _change_agent(session, context, payload)
     if kind is ChangeKind.AGENT_WORKFLOW:
         return await _change_steps(session, context, payload)
+    if kind is ChangeKind.HIERARCHY_SAVE:
+        return await _save_hierarchy(session, context, payload)
     if kind is ChangeKind.COMPANY_UPDATE:
         return await _change_company(session, context, payload)
     if kind is ChangeKind.CONNECTION_DISCONNECT:

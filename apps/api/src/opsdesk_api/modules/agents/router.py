@@ -52,6 +52,8 @@ def agent_out(agent: Agent, counts: TaskCounts) -> AgentOut:
             failed_7d=counts.failed_7d,
             open_tasks=counts.open,
         ),
+        level=agent.level,
+        manager_id=agent.manager_id,
         version=agent.version,
     )
 

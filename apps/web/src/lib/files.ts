@@ -1,5 +1,5 @@
 /**
- * Files: what Opsdesk takes, how a file gets to the server, and how one is opened.
+ * Files: what Opsdesk takes, how a file gets to the server, and how its bytes come back.
  *
  * The server is the authority on what a file is (it looks inside). The checks here only save a round trip
  * for what its name and size already say.
@@ -7,7 +7,7 @@
 import * as api from "../api/writes";
 import { toFile } from "../api/adapt";
 import { shell } from "../platform/shell";
-import { atApi } from "./api";
+import { ApiError, atApi } from "./api";
 import { pluralize } from "./format";
 import type { Attachment } from "../types";
 
@@ -31,6 +31,25 @@ export function fileFacts(file: Attachment): string {
   if (file.pages && file.kind === "sheet") facts.push(pluralize(file.pages, "sheet"));
   facts.push(fileSize(file.size));
   return facts.join(", ");
+}
+
+/** What a file is, by a name people use for it. The kind is the server's; which of two it is, its ending says. */
+export function fileWhat(file: Attachment): string {
+  const ends = (ending: string) => file.name.toLowerCase().endsWith(ending);
+  switch (file.kind) {
+    case "pdf":
+      return "PDF";
+    case "image":
+      return "Image";
+    case "sheet":
+      return ends(".csv") ? "CSV file" : "Excel workbook";
+    case "email":
+      return "Email";
+    case "document":
+      return ends(".txt") ? "Text file" : "Word document";
+    default:
+      return "File";
+  }
 }
 
 /** Why this file cannot be attached, as far as its name and size say. Null: send it. */
@@ -101,34 +120,31 @@ export async function uploadFile(
   return toFile(await api.completeFile(started.file.id));
 }
 
-/** A PDF or an image can be looked at in the browser. Everything else is downloaded. */
-export const canView = (file: Attachment) => file.kind === "pdf" || file.kind === "image";
+/**
+ * A PDF's or an image's bytes, for the viewer to draw. The address lasts a few minutes, so it is asked for
+ * each time. An image comes as something a browser can show (a HEIC photo as its JPEG).
+ */
+export async function fileBytes(file: Attachment, signal: AbortSignal): Promise<Blob> {
+  const { url } = await api.fileLink(file.id, true);
+  signal.throwIfAborted();
+  try {
+    const answer = await fetch(atApi(url), { signal });
+    if (answer.ok) return await answer.blob();
+  } catch (error) {
+    // The person closed the viewer. Anything else is the connection's fault, and said below.
+    if (signal.aborted) throw error;
+  }
+  throw new ApiError(0, "network", "The file did not arrive. Check your connection and try again.");
+}
 
 /**
- * Opens a file: in a new tab to look at, or as a download. The address lasts a few minutes, so it is asked
- * for each time. Throws when the file cannot be opened.
+ * Downloads a file. The address lasts a few minutes, so it is asked for each time. Throws when the file cannot
+ * be had.
  *
- * The tab is opened before the address is known. A browser only lets a page open a tab while it handles the
- * click, not after waiting for an answer.
- *
- * The desktop app's window shows Opsdesk only: there the file opens in the person's browser, which shows
- * it or saves it.
+ * The desktop app's window shows Opsdesk only: there the person's browser saves the file.
  */
-export async function openFile(file: Attachment, { view }: { view: boolean }): Promise<void> {
-  if (shell().desktop) {
-    const { url } = await api.fileLink(file.id, view);
-    await shell().open(atApi(url));
-    return;
-  }
-  const tab = view ? window.open("", "_blank") : null;
-  // The page that opens there is a file somebody uploaded: it gets no handle on this one.
-  if (tab) tab.opener = null;
-  try {
-    const { url } = await api.fileLink(file.id, view);
-    if (tab) tab.location.href = atApi(url);
-    else window.location.assign(atApi(url));
-  } catch (error) {
-    tab?.close();
-    throw error;
-  }
+export async function downloadFile(file: Attachment): Promise<void> {
+  const { url } = await api.fileLink(file.id, false);
+  if (shell().desktop) await shell().open(atApi(url));
+  else window.location.assign(atApi(url));
 }

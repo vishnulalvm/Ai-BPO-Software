@@ -21,6 +21,48 @@
  */
 import { createServer } from "node:http";
 
+/**
+ * Files the stand-in writes when it is asked for one, by the word that asks for it: "… as a PDF file" in a
+ * task's title (its first working step creates it), "Make a PDF file …" in a chat.
+ */
+const QUOTATION = `**To:** Shree Balaji Traders
+
+| Item | HSN | Amount |
+|---|---|---:|
+| Black pepper, 50 kg | 0904 | ₹31,000.00 |
+| Cardamom, 10 kg | 0908 | ₹24,500.00 |
+| **Total** | | **₹55,500.00** |
+
+## Terms
+
+1. Payment within 15 days
+2. Delivery in 4 days
+`;
+const bill = (vendor, amount) => [vendor, "2026-12-02", amount];
+const WRITES = {
+  pdf: (name) => ({ name: "create_document", input: { name: `${name}.pdf`, title: name, text: QUOTATION } }),
+  word: (name) => ({ name: "create_document", input: { name: `${name}.docx`, title: name, text: QUOTATION } }),
+  text: (name) => ({ name: "create_document", input: { name: `${name}.txt`, title: name, text: QUOTATION } }),
+  excel: (name) => ({
+    name: "create_spreadsheet",
+    input: {
+      name: `${name}.xlsx`,
+      sheets: [
+        {
+          name: "Bills",
+          columns: [
+            { title: "Vendor", kind: "text", total: false },
+            { title: "Date", kind: "date", total: false },
+            { title: "Amount", kind: "rupees", total: true },
+          ],
+          rows: [bill("Sharma Traders", "125000"), bill("Shree Balaji", "31000.50")],
+        },
+        { name: "Notes", columns: [{ title: "Note", kind: "text", total: false }], rows: [["Two bills are open."]] },
+      ],
+    },
+  }),
+};
+
 const PORT = Number(process.argv[2] ?? 8012);
 /** Keys this stand-in accepts: the server's own, and the one a test saves for the company. */
 const KEYS = /^Bearer (e2e-platform-key|sk-e2e-[\w-]+)$/;
@@ -82,6 +124,15 @@ function answerTo(body) {
     const result = `The stand-in model put ${from.length} reports together: ${from.join(" and ")}.`;
     return { json: { done: true, summary: "Read the reports of the team.", result, fields: [], check: null } };
   }
+  const wanted = /\bas an? (PDF|Word|text|Excel) file\b/i.exec(title)?.[1]?.toLowerCase();
+  if (wanted && shape.fields && !opened.asked && (body.tools ?? []).some((tool) => tool.name === "create_document")) {
+    if (name) return { json: { done: true, summary: "The file is there.", result: null, fields: [], check: null } };
+    const made = WRITES[wanted](`Quotation ${/\d+/.exec(title)?.[0] ?? ""}`.trim());
+    return { tool: toolUse(made.name, made.input) };
+  }
+  const created = /Created “([^”]+)”/.exec(opened.told)?.[1];
+  if (wanted && created)
+    return { json: { done: true, summary: `Created “${created}”.`, result: `The quotation is in “${created}”.`, fields: [], check: null } };
   // The first step of a task with a file opens it. Later steps work from what that one found.
   if (shape.fields && name && !opened.asked && !said.includes("Invoice number: ")) {
     return { tool: toolUse("read_file", { name, part: 1 }) };
@@ -144,6 +195,7 @@ function stepResult(said, shape, title, name, opened) {
       ready: true,
       to: null,
       subject: `About: ${title}`,
+      attach: fileNames(/^Files this message can carry[^\n]*\n<material>\n([\s\S]*?)\n<\/material>/m.exec(said)?.[1] ?? "").slice(0, 1),
       body: "Hello,\n\nThis draft was written by the stand-in model of the tests.\n\nRegards",
       note: "A draft from the stand-in model.",
     };
@@ -173,6 +225,7 @@ const NUMBERS =
  * What an agent does in a chat:
  * - "Please …" is work: it creates a task with the message as its title and the message's files, and then says so.
  * - any other message that came with a file: it opens the first file and says which invoice it is.
+ * - "Make a PDF file …" (or Word, text, Excel): it creates that file, named by the number in the message.
  * - "Remember …" is something to keep: it suggests the message as a note for the company's knowledge.
  * - "What do you know …" is answered with the company's notes it was given, as they stand in its instructions.
  * - "Your description should say …" is something that should change: it reports it as an improvement, with the
@@ -211,6 +264,8 @@ function chatAnswerWithEveryTool(body) {
     // Its tools have run.
     const ref = /Created task (\S+)/.exec(opened.told)?.[1];
     if (ref) return { text: `I created task ${ref} for this. I am the **stand-in model** of the tests.` };
+    const created = /Created “([^”]+)”/.exec(opened.told)?.[1];
+    if (created) return { text: `Here is “${created}”. I am the **stand-in model** of the tests.` };
     const { number, total } = invoiceIn(opened);
     if (number) return { text: `I opened the file. It is invoice **${number}**, with a total of ${total ?? "nothing stated"}.` };
     if (opened.told.includes("under Settings, Improvements"))
@@ -230,6 +285,8 @@ function chatAnswerWithEveryTool(body) {
     const title = asked.split("\n")[0].slice(0, 80);
     return { tool: { name: "create_task", input: { title, description: asked, priority: "medium", files } } };
   }
+  const wanted = /^make an? (pdf|word|text|excel) file\b/i.exec(asked)?.[1]?.toLowerCase();
+  if (wanted) return { tool: WRITES[wanted](`Quotation ${/\d+/.exec(asked)?.[0] ?? ""}`.trim()) };
   if (files.length) return { tool: { name: "read_file", input: { name: files[0], part: 1 } } };
   if (/^remember\b/i.test(asked)) {
     const text = asked.replace(/^remember( that)?\s*/i, "");

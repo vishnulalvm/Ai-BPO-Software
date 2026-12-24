@@ -438,6 +438,9 @@ export interface Attachment {
   pages?: number;
   /** Why it was rejected: a sentence that begins with the file's name. */
   problem?: string;
+  /** An agent created it, or the Opsdesk assistant (then without `agentId`). */
+  made?: boolean;
+  agentId?: ID;
 }
 
 /** Where an agent's answer is. `stopped`: by the person, part way. `failed`: its text says why. */

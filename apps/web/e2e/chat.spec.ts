@@ -141,3 +141,25 @@ test("a task's Chat tab: the agent is told which task and reads it", async ({ pa
   await page.goto("/#/chat");
   await expect(page.getByRole("link", { name: text }).first()).toBeVisible();
 });
+
+test("a long message has the whole width of the box, and a short one stays on one line with the buttons", async ({ page }) => {
+  await page.goto("/#/chat");
+  const box = page.getByRole("textbox", { name: /^Message to/ });
+  const attachFiles = page.getByRole("button", { name: "Attach files" });
+  const place = async () => ({ box: (await box.boundingBox())!, attach: (await attachFiles.boundingBox())! });
+
+  await box.fill("Is the rent paid?");
+  const short = await place();
+  expect(short.box.height).toBeLessThan(48);
+  expect(short.box.x).toBeGreaterThan(short.attach.x);
+
+  await box.fill(Array.from({ length: 40 }, (_, i) => `${i + 1}. A line of a long request, with what the agent should do.`).join("\n"));
+  const long = await place();
+  expect(long.box.width).toBeGreaterThan(short.box.width + 100);
+  // The buttons are under the text, and it scrolls before it takes more than half of the window.
+  expect(long.attach.y).toBeGreaterThanOrEqual(long.box.y + long.box.height);
+  expect(long.box.height).toBeLessThanOrEqual(page.viewportSize()!.height / 2 + 1);
+
+  await box.fill("");
+  expect((await place()).box.height).toBeLessThan(48);
+});

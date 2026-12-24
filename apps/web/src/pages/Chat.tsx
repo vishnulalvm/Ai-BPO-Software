@@ -23,7 +23,17 @@ import {
   Upload,
   Network,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type CSSProperties,
+  type DragEvent,
+  type KeyboardEvent,
+} from "react";
 import { AgentMark, StatusBadge } from "../components/Badges";
 import { Markdown } from "../components/Markdown";
 import { HUES, taskRef } from "../lib/selectors";
@@ -42,6 +52,8 @@ import type { Agent, Chat, ChatChange, ChatMessage, ChatStep, Task } from "../ty
 const MAX_FILES = 10;
 const TITLE_MAX = 80;
 const WAIT = "Wait until your files are uploaded, then send.";
+/** A message this high is on one line: a line of text and the space around it. */
+const ONE_LINE_PX = 44;
 
 /* ---------- Sidebar ---------- */
 
@@ -524,13 +536,20 @@ export function Composer({
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
 
-  // Grow the textarea with its content, up to a cap.
-  useEffect(() => {
+  // A text of more than one line gets the whole width of the box, with the buttons in a row under it. It
+  // keeps that until the box is empty again, so that nothing jumps while a person deletes a word.
+  const [long, setLong] = useState(false);
+  if (long && !text) setLong(false);
+
+  // Grow the textarea with its content, up to its `max-height`.
+  useLayoutEffect(() => {
     const el = textarea.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
-  }, [text]);
+    const needed = el.scrollHeight;
+    el.style.height = `${needed}px`;
+    if (text && (needed > ONE_LINE_PX || text.includes("\n"))) setLong(true);
+  }, [text, long]);
 
   // The colour of the agent the message is for (the first, when there are several); the app's own blue otherwise.
   const tintAgent = only ?? (designer ? undefined : allAgents.find((a) => a.id === selected[0]));
@@ -683,7 +702,7 @@ export function Composer({
         )}
         <UploadTray uploads={files.uploads} onRemove={files.remove} className="px-4 pt-3" />
 
-        <div className="flex items-end gap-1 p-2">
+        <div className={cn("flex items-end gap-1 p-2", long && "flex-wrap")}>
           <input
             ref={fileInput}
             type="file"
@@ -728,10 +747,13 @@ export function Composer({
                   : "Ask a question or describe the work"
             }
             className={cn(
-              "quiet-scroll block max-h-60 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-[0.9375rem] leading-[1.6] text-ink placeholder:text-ink-3 focus:outline-none",
-              canAttach ? "px-1.5" : "px-3",
+              "quiet-scroll block min-h-10 min-w-0 resize-none bg-transparent py-2 text-[0.9375rem] leading-[1.6] text-ink placeholder:text-ink-3 focus:outline-none",
+              // Half the window at most: what is above the box, and its buttons, stay in view.
+              long ? "order-first max-h-[min(50vh,28rem)] basis-full px-3" : "max-h-60 flex-1",
+              !long && (canAttach ? "px-1.5" : "px-3"),
             )}
           />
+          {long && <span aria-hidden="true" className="flex-1" />}
           {!only && (
             <AgentPicker
               agents={agents}
@@ -941,6 +963,8 @@ const TOOL_WORDS: Record<string, string> = {
   read_task: "Read a task",
   waiting_approvals: "Looked at the approvals",
   create_task: "Created a task",
+  create_document: "Created a file",
+  create_spreadsheet: "Created an Excel file",
   read_file: "Read a file",
   check_invoice: "Checked an invoice",
   suggest_note: "Suggested a note",
@@ -1297,6 +1321,11 @@ function Message({ chatId, message, agents }: { chatId: string; message: ChatMes
           )}
         </div>
         {state === "stopped" && <p className="mt-1 text-caption text-ink-3">You stopped this answer.</p>}
+        {message.attachments && message.attachments.length > 0 && state !== "writing" && (
+          <div className="mt-2.5">
+            <FileCards files={message.attachments} />
+          </div>
+        )}
         {message.taskId && <TaskLink taskId={message.taskId} />}
         {message.planId && state !== "writing" && (
           <a

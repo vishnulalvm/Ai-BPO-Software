@@ -261,35 +261,32 @@ describe("a task's files", () => {
     return calls;
   };
 
-  it("opens a PDF in a new tab and downloads a sheet", async () => {
+  it("opens any file in the viewer, and downloads it from its card", async () => {
     const user = userEvent.setup();
-    const tab = { opener: {} as unknown, location: { href: "" }, close: vi.fn() };
-    const open = vi.fn(() => tab);
+    const open = vi.fn();
     const assign = vi.fn();
     vi.stubGlobal("open", open);
     vi.stubGlobal("location", { ...window.location, assign });
     const calls = openDrawer(
       "viewer",
-      {
-        "GET /files/f1/link": { body: { url: "https://files.example/f1", expiresAt: "2026-12-09T10:05:00Z" } },
-        "GET /files/f2/link": { body: { url: "https://files.example/f2", expiresAt: "2026-12-09T10:05:00Z" } },
-      },
+      { "GET /files/f2/link": { body: { url: "https://files.example/f2", expiresAt: "2026-12-09T10:05:00Z" } } },
       INVOICE,
       SHEET,
       GONE,
     );
 
-    await user.click(screen.getByRole("button", { name: /invoice\.pdf.*2\spages, 184 KB/ }));
+    await user.click(screen.getByRole("button", { name: /^invoice\.pdf.*2\spages, 184 KB/ }));
+    expect(state().viewing).toMatchObject({ id: "f1", name: "invoice.pdf" });
+    await user.click(screen.getByRole("button", { name: /^ledger\.xlsx.*3\ssheets/ }));
+    expect(state().viewing).toMatchObject({ id: "f2", name: "ledger.xlsx" });
+    // Nothing leaves the page, and the card itself asks the server for nothing.
+    expect(open).not.toHaveBeenCalled();
+    expect(made(calls).filter((call) => call.includes("/files/"))).toEqual([]);
 
-    await waitFor(() => expect(tab.location.href).toBe("https://files.example/f1"));
-    expect(open).toHaveBeenCalledWith("", "_blank");
-    expect(tab.opener).toBeNull(); // the file's page gets no handle on Opsdesk
-    expect(calls.at(-1)!.query.get("view")).toBe("true");
-
-    await user.click(screen.getByRole("button", { name: /ledger\.xlsx.*3\ssheets/ }));
-
+    await user.click(screen.getByRole("button", { name: "Download ledger.xlsx" }));
     await waitFor(() => expect(assign).toHaveBeenCalledWith("https://files.example/f2"));
     expect(calls.at(-1)!.query.get("view")).toBe("false");
+
     // A file that is no longer kept is a name, not a button. A viewer changes nothing.
     expect(screen.getByText("No longer kept")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /last-year\.pdf/ })).not.toBeInTheDocument();
@@ -297,15 +294,29 @@ describe("a task's files", () => {
     expect(screen.queryByRole("button", { name: "Remove invoice.pdf" })).not.toBeInTheDocument();
   });
 
-  it("opens a file in the person's browser from the desktop app, whose window shows Opsdesk only", async () => {
+  it("says who created a file, when it was not a person", () => {
+    openDrawer(
+      "viewer",
+      {},
+      INVOICE,
+      file("f4", "dues.xlsx", { kind: "sheet", pages: 1, made: true, agentId: AGENT.id }),
+      file("f5", "summary.pdf", { made: true }),
+      file("f6", "older.pdf", { made: true, agentId: "agent-removed" }),
+    );
+
+    const about = (name: RegExp) => screen.getByRole("button", { name }).textContent;
+    expect(about(/^invoice\.pdf/)).not.toContain("Created by");
+    expect(about(/^dues\.xlsx/)).toContain(`Created by ${AGENT.name} · 1\u00A0sheet`);
+    expect(about(/^summary\.pdf/)).toContain("Created by Opsdesk · ");
+    expect(about(/^older\.pdf/)).toContain("Created by a removed agent · ");
+  });
+
+  it("downloads through the person's browser from the desktop app, whose window shows Opsdesk only", async () => {
     const user = userEvent.setup();
     const computer = onDesktop();
-    const open = vi.fn();
-    vi.stubGlobal("open", open);
-    const calls = openDrawer(
+    openDrawer(
       "viewer",
       {
-        "GET /files/f1/link": { body: { url: "https://files.example/f1", expiresAt: "2026-12-09T10:05:00Z" } },
         // The API's own address for a file kept in its folder begins with "/".
         "GET /files/f2/link": { body: { url: "/api/v1/files/bytes/token-2", expiresAt: "2026-12-09T10:05:00Z" } },
       },
@@ -313,26 +324,23 @@ describe("a task's files", () => {
       SHEET,
     );
 
-    await user.click(screen.getByRole("button", { name: /^invoice\.pdf/ }));
-    await waitFor(() => expect(computer.opened).toEqual(["https://files.example/f1"]));
-    expect(calls.at(-1)!.query.get("view")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Download ledger.xlsx" }));
+    await waitFor(() => expect(computer.opened).toEqual([`${window.location.origin}/api/v1/files/bytes/token-2`]));
 
-    await user.click(screen.getByRole("button", { name: /^ledger\.xlsx/ }));
-    await waitFor(() => expect(computer.opened).toHaveLength(2));
-    expect(computer.opened[1]).toBe(`${window.location.origin}/api/v1/files/bytes/token-2`);
-    expect(open).not.toHaveBeenCalled();
+    // To look at a file, the window is enough.
+    await user.click(screen.getByRole("button", { name: /^invoice\.pdf/ }));
+    expect(state().viewing?.name).toBe("invoice.pdf");
+    expect(computer.opened).toHaveLength(1);
   });
 
-  it("closes the tab and says why when a file cannot be opened", async () => {
+  it("says why when a file cannot be downloaded", async () => {
     const user = userEvent.setup();
-    const tab = { opener: {} as unknown, location: { href: "" }, close: vi.fn() };
-    vi.stubGlobal("open", () => tab);
     openDrawer("owner", { "GET /files/f1/link": problem(409, "conflict", "“invoice.pdf” is no longer kept.") }, INVOICE);
 
-    await user.click(screen.getByRole("button", { name: /^invoice\.pdf/ }));
+    await user.click(screen.getByRole("button", { name: "Download invoice.pdf" }));
 
-    await waitFor(() => expect(tab.close).toHaveBeenCalledOnce());
-    expect(state().toasts.at(-1)?.message).toBe("“invoice.pdf” is no longer kept.");
+    await waitFor(() => expect(state().toasts.at(-1)?.message).toBe("“invoice.pdf” is no longer kept."));
+    expect(screen.getByRole("button", { name: "Download invoice.pdf" })).toBeEnabled();
   });
 
   it("puts an uploaded file on the task once it is checked, and takes one off", async () => {

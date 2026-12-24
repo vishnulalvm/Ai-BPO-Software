@@ -53,6 +53,10 @@ export const completeFile = (fileId: string) =>
 export const fileLink = (fileId: string, view: boolean) =>
   unwrap(client.GET("/api/v1/files/{file_id}/link", { params: { path: { file_id: fileId }, query: { view } } }));
 
+/** What a workbook, a document, a text file or an email holds, as data to draw. A PDF or an image has none: fetch its bytes. */
+export const filePreview = (fileId: string, signal?: AbortSignal) =>
+  unwrap(client.GET("/api/v1/files/{file_id}/preview", { params: { path: { file_id: fileId } }, signal }));
+
 /** Begins connecting an integration. The answer is where to send the browser: the provider's sign-in. */
 export const connectIntegration = (id: string) =>
   unwrap(client.POST("/api/v1/integrations/{integration_id}/connect", { params: { path: { integration_id: id } } }));

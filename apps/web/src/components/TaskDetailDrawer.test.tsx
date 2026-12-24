@@ -57,6 +57,25 @@ describe("an open task", () => {
     expect(await drawer().findByText("Approval requested")).toBeVisible();
   });
 
+  it("shows the files agents created with the result, and all files under Files", () => {
+    const given = file("f1", "bill.pdf");
+    const created = file("f2", "dues.xlsx", { kind: "sheet", pages: 1, made: true, agentId: AGENT.id });
+    open("owner", { status: "completed", progress: 100, output: "The list is attached.", files: [given, created] });
+
+    const overview = within(screen.getByRole("tabpanel", { name: "Overview" }));
+    const card = overview.getByRole("button", { name: /^dues\.xlsx/ });
+    // Above the words, right under "Result".
+    expect(card.compareDocumentPosition(overview.getByText("The list is attached."))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(overview.queryByRole("button", { name: /^bill\.pdf/ })).not.toBeInTheDocument();
+    // With the result it is there to read, not to take away.
+    expect(overview.queryByRole("button", { name: "Remove dues.xlsx" })).not.toBeInTheDocument();
+
+    showTab("Files");
+    const files = within(screen.getByRole("tabpanel", { name: /^Files/ }));
+    expect(files.getByRole("button", { name: /^bill\.pdf/ })).toBeInTheDocument();
+    expect(files.getByRole("button", { name: /^dues\.xlsx/ })).toBeInTheDocument();
+  });
+
   it("moves between the tabs with the arrow keys", async () => {
     const user = userEvent.setup();
     open("owner");

@@ -5,7 +5,8 @@ import App from "./App";
 import { mockApi, problem, signInAs } from "./test/api";
 import { renderWithQueries } from "./test/render";
 import { useStore } from "./store/useStore";
-import { emptyReplies, replies, workspaceRoutes } from "./test/replies";
+import userEvent from "@testing-library/user-event";
+import { TASK, TASK_DETAIL, emptyReplies, file, replies, workspaceRoutes } from "./test/replies";
 
 const go = (path: string) =>
   act(() => {
@@ -66,6 +67,36 @@ describe("App", () => {
 
     expect(await screen.findByText("Agents are not working right now.")).toBeInTheDocument();
     expect(screen.getByText("Tasks keep their place and go on when the agents are back.")).toBeInTheDocument();
+  });
+
+  it("opens a file over the task it is on, and Escape closes the file only", async () => {
+    const user = userEvent.setup();
+    signInAs("owner");
+    const data = replies();
+    const notes = file("f1", "notes.txt", { kind: "document", pages: null, made: true });
+    data.tasks = [{ ...TASK, files: [notes] }];
+    mockApi({
+      ...workspaceRoutes(data),
+      "GET /tasks/task-1": { body: { ...TASK_DETAIL, files: [notes] } },
+      "GET /files/f1/preview": { body: { kind: "text", sheets: [], blocks: [], text: "Call the bank.", more: false } },
+    });
+    renderWithQueries(<App />);
+    await screen.findByRole("heading", { name: "How can Opsdesk help?" });
+    act(() => useStore.getState().openTask("task-1"));
+
+    const card = await screen.findByRole("button", { name: /^notes\.txt/ });
+    await user.click(card);
+    expect(await screen.findByText("Call the bank.")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "notes.txt" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "notes.txt" })).not.toBeInTheDocument();
+    // The task is still open, and the keyboard is back where the person was.
+    expect(useStore.getState().drawerTaskId).toBe("task-1");
+    expect(card).toHaveFocus();
+
+    await user.keyboard("{Escape}");
+    expect(useStore.getState().drawerTaskId).toBeNull();
   });
 
   it("keeps the header and says why when the company's data cannot be loaded", async () => {

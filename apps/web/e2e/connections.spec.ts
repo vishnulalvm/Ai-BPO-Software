@@ -21,7 +21,7 @@ async function gmailOf(request: APIRequestContext, headers: Record<string, strin
 interface Mailbox {
   searches: string[];
   drafts: { to: string; subject: string; text: string }[];
-  sent: { to: string; subject: string; text: string; inReplyTo: string; thread: string }[];
+  sent: { to: string; subject: string; text: string; files: string[]; inReplyTo: string; thread: string }[];
 }
 const mailbox = async (request: APIRequestContext) => (await (await request.get(`${GOOGLE_URL}/e2e/state`)).json()) as Mailbox;
 
@@ -36,6 +36,7 @@ test.afterAll(async ({ request }) => {
 });
 
 test("a company connects its Gmail, and an email is answered once a person approved the reply", async ({ page, request }) => {
+  test.slow(); // two emails, each worked on from its arrival to the answer
   const stamp = Date.now();
   const subject = `Where is order ${stamp}`;
   await request.post(`${GOOGLE_URL}/e2e/reset`);
@@ -126,4 +127,32 @@ test("a company connects its Gmail, and an email is answered once a person appro
   expect(after.sent).toHaveLength(1);
   expect(after.sent[0]).toMatchObject({ to: "meera@customer.example", inReplyTo: "<e2emsg1@mail.example>", thread: "e2ethread1" });
   expect(after.sent[0]!.text).toContain("This draft was written by the stand-in model of the tests.");
+  expect(after.sent[0]!.files).toEqual([]);
+
+  // Another customer asks for a file. The agent creates it, and the request says that it goes with the reply.
+  const wanted = `Quote ${stamp} as a PDF file`;
+  await request.post(`${GOOGLE_URL}/e2e/mail`, {
+    data: { from: "Ravi <ravi@customer.example>", subject: wanted, text: "Please send me the quotation." },
+  });
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  const second = page.getByRole("button", { name: wanted, exact: true }).first();
+  await expect(second).toBeVisible(RUN);
+  await second.click();
+  const reply = page.getByRole("dialog", { name: new RegExp(wanted) });
+  const ask = reply.getByRole("region", { name: "Approval request" });
+  await expect(ask).toBeVisible(RUN);
+  await expect(ask.getByText(`Send “Answer the sender” to ravi@customer.example, with “Quotation ${stamp}.pdf”`)).toBeVisible();
+  // The person reads the file before saying yes.
+  await reply
+    .getByRole("button", { name: new RegExp(`^Quotation ${stamp}.pdf`) })
+    .first()
+    .click();
+  const viewer = page.getByRole("dialog", { name: `Quotation ${stamp}.pdf` });
+  await expect(viewer.getByText("Shree Balaji Traders")).toBeVisible({ timeout: 15_000 });
+  await viewer.getByRole("button", { name: "Close file" }).click();
+  await ask.getByRole("button", { name: "Approve" }).click();
+  await shown(reply, "Task completed", { ...RUN });
+  const last = (await mailbox(request)).sent.at(-1)!;
+  expect(last).toMatchObject({ to: "ravi@customer.example", files: [`Quotation ${stamp}.pdf`] });
 });

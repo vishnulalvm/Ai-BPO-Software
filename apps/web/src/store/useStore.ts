@@ -133,6 +133,9 @@ interface Actions {
   closeAssistantChat: () => void;
   /** Remembers the chat an agent's drawer, or a task's Chat tab, is in. Null: its next message starts a new chat. */
   setAgentChat: (slot: string, chatId: string | null) => void;
+  /** Opens a file in the viewer, over whatever is open. */
+  viewFile: (file: Attachment) => void;
+  closeFile: () => void;
   toast: (message: string, tone?: EventTone) => void;
   dismissToast: (id: string) => void;
 
@@ -312,6 +315,8 @@ type State = Workspace & {
    */
   agentChatIds: Record<string, string>;
   handoffTaskId: string | null;
+  /** The file in the viewer. Null: closed. */
+  viewing: Attachment | null;
   toasts: Toast[];
 } & Actions;
 
@@ -596,6 +601,7 @@ export const useStore = create<State>()((set, get) => {
     assistantChat: false,
     agentChatIds: {},
     handoffTaskId: null,
+    viewing: null,
     toasts: [],
 
     openTask: (taskId) => set({ drawerTaskId: taskId }),
@@ -608,6 +614,9 @@ export const useStore = create<State>()((set, get) => {
         const { [slot]: _before, ...others } = s.agentChatIds;
         return { agentChatIds: chatId ? { ...others, [slot]: chatId } : others };
       }),
+
+    viewFile: (file) => set({ viewing: file }),
+    closeFile: () => set({ viewing: null }),
 
     toast: (message, tone = "success") => set((s) => ({ toasts: [...s.toasts.slice(-2), { id: uid("toast"), tone, message }] })),
 
@@ -1340,7 +1349,7 @@ export const useStore = create<State>()((set, get) => {
         // Loading the same company again keeps the person where they were: the open task stays open.
         ...(s.workspaceId === workspaceId
           ? {}
-          : { drawerTaskId: null, handoffTaskId: null, agentChat: null, assistantChat: false, agentChatIds: {} }),
+          : { drawerTaskId: null, handoffTaskId: null, agentChat: null, assistantChat: false, agentChatIds: {}, viewing: null }),
       })),
 
     reload: () => set((s) => ({ reloads: s.reloads + 1 })),

@@ -152,6 +152,30 @@ test("a task runs through its agent's workflow: it stops for a person, and finis
   await expect(again.getByRole("region", { name: "Approval request" })).toBeHidden();
 });
 
+test("an agent hands over its work as a file, which opens on the task", async ({ browser }) => {
+  const stamp = Date.now();
+  const title = `Write up ${stamp} as an Excel file`;
+  const page = await openBoard(browser);
+  await addTask(page, title, "Sales Operations Agent");
+  const drawer = await openTask(page, title);
+  await shown(drawer, "Task completed", { ...RUN });
+  await shown(drawer, `Sales Operations Agent created “Quotation ${stamp}.xlsx”`);
+
+  // The file stands with the result, where the person looks first.
+  await showTab(drawer, "Overview");
+  await drawer
+    .getByRole("button", { name: new RegExp(`^Quotation ${stamp}.xlsx`) })
+    .first()
+    .click();
+  const viewer = page.getByRole("dialog", { name: `Quotation ${stamp}.xlsx` });
+  await expect(viewer.getByText("₹1,56,000.50")).toBeVisible();
+
+  // Escape closes the file, not the task under it.
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+  await expect(drawer).toBeVisible();
+});
+
 test("a paused task waits, and goes on when it is resumed", async ({ browser }) => {
   const title = `Score this week's leads ${Date.now()}`;
   const page = await openBoard(browser);

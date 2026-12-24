@@ -153,6 +153,8 @@ export const file = (id: string, name: string, more: Partial<Schemas["FileOut"]>
   kind: "pdf",
   pages: 2,
   problem: null,
+  made: false,
+  agentId: null,
   createdAt: AT,
   ...more,
 });

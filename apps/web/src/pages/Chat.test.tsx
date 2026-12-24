@@ -55,6 +55,31 @@ describe("an agent's answer", () => {
     expect(screen.queryByRole("button", { name: `Ask ${AGENT.name} again` })).not.toBeInTheDocument();
   });
 
+  it("shows the files it created under its text, and what it did to make them", async () => {
+    const user = userEvent.setup();
+    const dues = file("f2", "dues.xlsx", { kind: "sheet", pages: 1, made: true, agentId: AGENT.id });
+    const step = { kind: "tool" as const, ms: 900, tokensIn: 0, tokensOut: 0 };
+    await open({
+      state: "done",
+      text: "Here is the list.",
+      files: [dues],
+      doneAt: "2026-12-01T06:00:09Z",
+      steps: [
+        { ...step, name: "create_spreadsheet" },
+        { ...step, name: "create_document" },
+      ],
+    });
+
+    const card = screen.getByRole("button", { name: /^dues\.xlsx/ });
+    expect(card).toHaveTextContent(`Created by ${AGENT.name}`);
+    expect(screen.getByText("Here is the list.").compareDocumentPosition(card)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByText("Created an Excel file")).toBeInTheDocument();
+    expect(screen.getByText("Created a file")).toBeInTheDocument();
+
+    await user.click(card);
+    expect(state().viewing?.name).toBe("dues.xlsx");
+  });
+
   it("shows formatting, and nothing a text could use to do harm", async () => {
     const text = [
       "# Summary",

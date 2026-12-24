@@ -105,6 +105,8 @@ export const toFile = (file: Schemas["FileOut"]): Attachment => ({
   kind: optional(file.kind),
   pages: optional(file.pages),
   problem: optional(file.problem),
+  made: file.made || undefined,
+  agentId: optional(file.agentId),
 });
 
 const toLinkedTask = (task: Schemas["LinkedTask"]): LinkedTask => ({

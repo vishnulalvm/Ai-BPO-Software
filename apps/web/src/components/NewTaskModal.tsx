@@ -194,7 +194,7 @@ export function NewTaskModal({
                     ? "Post yesterday's bank entries to Tally"
                     : "Check this bill against the purchase order and tell me whether to pay it."
                 }
-                className="min-h-28"
+                className="min-h-28 [field-sizing:content] max-h-[45vh]"
               />
               {error ? (
                 <p id={`${id}-help`} className="text-caption text-bad">

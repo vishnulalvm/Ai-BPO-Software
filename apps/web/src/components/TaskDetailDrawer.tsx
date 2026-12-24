@@ -35,7 +35,7 @@ import { AgentConversation } from "./AgentChatDrawer";
 import { ApprovalActions } from "./ApprovalActions";
 import { AgentMark, PriorityBadge, StatusBadge } from "./Badges";
 import { FactRow } from "./Common";
-import { FileCard, UploadTray } from "./Files";
+import { FileCard, FileCards, UploadTray } from "./Files";
 import { RunAgainModal } from "./RunAgainModal";
 import { ExecutionTimeline, TaskProgressStepper } from "./TaskTimeline";
 import { TOOL_COLOR, TOOL_ICON, TOOL_STATUS } from "./Tools";
@@ -617,6 +617,8 @@ function DrawerBody({ task }: { task: Task }) {
   const over = CLOSED_STATUSES.includes(task.status);
   const stopped = task.status === "failed" && Boolean(task.failure);
   const attached = task.attachments?.length ?? 0;
+  // What agents created on the task is part of its result. The rest is what they were given.
+  const created = (task.attachments ?? []).filter((file) => file.made);
   const can = {
     pause: task.status === "running",
     resume: task.status === "paused",
@@ -834,6 +836,11 @@ function DrawerBody({ task }: { task: Task }) {
               )
             }
           >
+            {created.length > 0 && (
+              <div className="mb-3">
+                <FileCards files={created} />
+              </div>
+            )}
             {task.output ? (
               <div className="rounded-lg bg-paper px-4 py-3">
                 {/* A result can be a drafted message: its lines are kept. */}
@@ -864,8 +871,8 @@ function DrawerBody({ task }: { task: Task }) {
           {(task.description || task.source) && (
             <Section title="Request">
               {task.description && <Folded text={task.description} lines={4} className="max-w-[70ch] text-body text-ink-2" />}
-              {/* A task with files shows them under Files. This line is for a source that is only described. */}
-              {task.source && !attached && (
+              {/* A task that was given files shows them under Files. This line is for a source that is only described. */}
+              {task.source && attached === created.length && (
                 <div className={cn("flex items-center gap-2.5 rounded-md border border-line px-3 py-2", task.description && "mt-3")}>
                   <FileText className="size-4 shrink-0 text-ink-2" aria-hidden="true" />
                   <div className="min-w-0">

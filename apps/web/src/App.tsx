@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect, type ComponentType } from "react";
 import { WorkspaceGate } from "./api/WorkspaceGate";
 import { AgentChatDrawer, AssistantChatDrawer } from "./components/AgentChatDrawer";
 import { EngineNotice } from "./components/EngineNotice";
@@ -18,6 +18,7 @@ import { Settings } from "./pages/Settings";
 import { TeamPlanPage } from "./pages/TeamPlan";
 import { useSession } from "./store/useSession";
 import { useStore } from "./store/useStore";
+import type { Attachment } from "./types";
 
 const TITLES: Record<PageId, string> = {
   chat: "Chat",
@@ -64,6 +65,32 @@ function useLinkedTask(route: Route) {
   }, [company, task, loaded, member, openTask, toast, route]);
 }
 
+/** Shown when the viewer's own code did not arrive: the app was updated, or the connection dropped. */
+function ViewerMissing() {
+  const toast = useStore((s) => s.toast);
+  const closeFile = useStore((s) => s.closeFile);
+  useEffect(() => {
+    toast("We couldn't open the file. Reload the page and try again.", "failure");
+    closeFile();
+  }, [toast, closeFile]);
+  return null;
+}
+
+// Loaded when the first file is opened: most visits open none.
+const FileViewer = lazy<ComponentType<{ file: Attachment }>>(() =>
+  import("./components/FileViewer").catch(() => ({ default: ViewerMissing })),
+);
+
+function OpenedFile() {
+  const file = useStore((s) => s.viewing);
+  if (!file) return null;
+  return (
+    <Suspense fallback={null}>
+      <FileViewer key={file.id} file={file} />
+    </Suspense>
+  );
+}
+
 /** The screens, shown once the company's data has loaded. */
 function Workspace({ route }: { route: Route }) {
   useLinkedTask(route);
@@ -87,6 +114,8 @@ function Workspace({ route }: { route: Route }) {
       <AgentChatDrawer />
       <AssistantChatDrawer />
       <HandoffModal />
+      {/* Last: a file is opened from any of these, and lies over it. */}
+      <OpenedFile />
     </>
   );
 }

@@ -128,7 +128,19 @@ function parsed(raw) {
       .split(/\r?\n/)
       .map((line) => line.split(/:\s*(.*)/).slice(0, 2)),
   );
-  return { to: headers.To ?? "", subject: headers.Subject ?? "", inReplyTo: headers["In-Reply-To"] ?? "", text: rest.join("\n\n").trim() };
+  const text = rest.join("\n\n").trim();
+  const files = [...text.matchAll(/^Content-Disposition: attachment; filename="([^"]+)"/gm)].map((match) => match[1]);
+  return { to: headers.To ?? "", subject: headers.Subject ?? "", inReplyTo: headers["In-Reply-To"] ?? "", text, files };
+}
+
+/** A "multipart upload", as Gmail takes a message with files: what is known about it as JSON, then the message. */
+function uploaded(raw, contentType) {
+  const line = /boundary=(\S+)/.exec(contentType)?.[1];
+  const [about, message] = raw
+    .split(`--${line}`)
+    .slice(1, 3)
+    .map((part) => part.replace(/^\r\n[\s\S]*?\r\n\r\n/, "").replace(/\r\n$/, ""));
+  return { message: { ...JSON.parse(about).message, raw: Buffer.from(message).toString("base64url") } };
 }
 
 function gmail(request, response, path, query, body) {
@@ -216,6 +228,8 @@ createServer((request, response) => {
     if (path === "/v1/userinfo") return send(response, 200, { sub: "e2e-1077", email: ACCOUNT, email_verified: true });
     if (path.startsWith("/gmail/v1/users/me/"))
       return gmail(request, response, path.slice("/gmail/v1/users/me".length), url.searchParams, json);
+    if (path === "/upload/gmail/v1/users/me/drafts" && url.searchParams.get("uploadType") === "multipart")
+      return gmail(request, response, "/drafts", url.searchParams, uploaded(raw, request.headers["content-type"]));
     return apiError(response, 404, `No stand-in for ${path}`, "NOT_FOUND");
   });
 }).listen(PORT, "127.0.0.1");

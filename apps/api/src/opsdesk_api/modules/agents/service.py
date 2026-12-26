@@ -128,6 +128,8 @@ def agent_facts(agent: Agent) -> dict[str, Any]:
         "approvalPolicy": agent.approval_policy.value,
         "enabled": agent.enabled,
         "paused": agent.paused,
+        "skills": [skill.name for skill in agent.skills],
+        "servers": [server.name for server in agent.servers],
     }
 
 
@@ -168,6 +170,18 @@ class AgentService:
         if not set(tools) <= known:
             raise InvalidError("Choose tools from this company's integrations.", field="tools")
 
+    async def _check_skills(self, skills: Sequence[UUID]) -> None:
+        if not await self.agents.known_skills(self.company_id, skills):
+            raise InvalidError(
+                "One of these skills is not here any more. Reload to see the ones there are.", field="skills"
+            )
+
+    async def _check_servers(self, servers: Sequence[UUID]) -> None:
+        if not await self.agents.known_servers(self.company_id, servers):
+            raise InvalidError(
+                "One of these MCP servers is not here any more. Reload to see the ones there are.", field="servers"
+            )
+
     async def _save_workflow(self, agent: Agent, graph: WorkflowGraph) -> Workflow:
         agent_ids = {other.id for other in await self.agents.list(self.company_id)}
         problems = check_graph(graph, agent_ids=agent_ids, own_id=agent.id)
@@ -183,6 +197,8 @@ class AgentService:
         await self._check_department(data.department_id)
         await self._check_provider(data.provider)
         await self._check_tools(data.tools)
+        await self._check_skills(data.skills)
+        await self._check_servers(data.servers)
         agent = await self.agents.add(
             Agent(
                 company_id=self.company_id,
@@ -200,6 +216,8 @@ class AgentService:
             )
         )
         await self.agents.set_tools(agent, data.tools)
+        await self.agents.set_skills(agent, data.skills)
+        await self.agents.set_servers(agent, data.servers)
         workflow = await self._save_workflow(agent, data.workflow) if data.workflow else None
         await self.journal.record(
             ActivityType.AGENT,
@@ -247,6 +265,12 @@ class AgentService:
         if data.tools is not None:
             await self._check_tools(data.tools)
             await self.agents.set_tools(agent, data.tools)
+        if data.skills is not None:
+            await self._check_skills(data.skills)
+            await self.agents.set_skills(agent, data.skills)
+        if data.servers is not None:
+            await self._check_servers(data.servers)
+            await self.agents.set_servers(agent, data.servers)
 
         workflow = None
         if data.workflow is not None:

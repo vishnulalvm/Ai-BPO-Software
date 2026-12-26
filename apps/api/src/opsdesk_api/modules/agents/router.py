@@ -44,6 +44,8 @@ def agent_out(agent: Agent, counts: TaskCounts) -> AgentOut:
         approval_policy=agent.approval_policy,
         task_prefix=agent.task_prefix,
         tools=[tool.id for tool in agent.tools],
+        skills=[skill.id for skill in agent.skills],
+        servers=[server.id for server in agent.servers],
         last_activity_at=agent.last_activity_at,
         status=agent_status(agent, counts),
         stats=AgentStats(

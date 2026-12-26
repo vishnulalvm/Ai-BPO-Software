@@ -7,12 +7,15 @@ An action is described by what it is (``ActionKind``), its amount and the other 
 every condition it has holds; a condition it does not have is not asked. When several rules match, the
 request names all of them and takes the highest approver and the larger number of approvals any of them asks.
 
+Some actions the rules cannot weigh: Opsdesk does not know what a tool of an MCP server does, for whom or for
+how much. Such an action says so (``Risk.unknown``), and it waits for a person unless the agent works on its own.
+
 The agent's own setting comes first: an agent that works on its own is not stopped by the rules (only by an
 approval step in its workflow), and one that always asks is stopped for every change, whatever the rules say.
 """
 
-from collections.abc import Collection, Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 from opsdesk_api.core.money import rupees
@@ -68,6 +71,12 @@ class Risk:
     parties: tuple[str, ...] = ()
     # The names of the files that go with it. The summary ends with them.
     files: tuple[str, ...] = ()
+    # The call itself, where the words cannot say everything it would do: a tool of an MCP server. The person
+    # sees it whole, and a yes covers this call and no other.
+    call: Mapping[str, Any] | None = field(default=None, hash=False)
+    # Why Opsdesk cannot weigh this by the company's rules, as a sentence. An agent that asks "when a rule
+    # says so" asks for this too. None: the rules can tell.
+    unknown: str | None = None
 
     def __post_init__(self) -> None:
         # One line of a readable length, whatever names the model put in: it is shown to a person, stored
@@ -193,6 +202,8 @@ def evaluate(
     reasons = [said for _, said in matched]
     if policy is ApprovalPolicy.ALWAYS:
         reasons.insert(0, f"{agent} asks a person before every change outside Opsdesk (its approval setting).")
+    if not reasons and risk.unknown:
+        reasons.append(risk.unknown)
     if not reasons:
         return Verdict(False)
     approver = max((rule.approver for rule, _ in matched), key=RANK.__getitem__, default=Approver.MANAGER)
@@ -209,6 +220,8 @@ class Covered:
     counterparty: str | None
     # What the person read: the action in words.
     action: str | None = None
+    # The call they read, when it was about one (``Risk.call``).
+    call: Mapping[str, Any] | None = field(default=None, hash=False)
 
 
 def covers(approved: Iterable[Covered], risk: Risk) -> bool:
@@ -216,10 +229,15 @@ def covers(approved: Iterable[Covered], risk: Risk) -> bool:
     party, and not for more money. A yes to ₹50,000 is not a yes to ₹5,00,000. An action with no amount and
     no party (rows in a sheet, a file in a folder) is told apart by its words: a yes to adding rows to one
     tab is not a yes to changing cells in another. So is an email, whose words name the files that go with
-    it: a yes to sending the quote is not a yes to sending the price list, to the same address or not."""
+    it: a yes to sending the quote is not a yes to sending the price list, to the same address or not. A call
+    of an MCP server's tool is covered by a yes to that call, with everything it sends, and by nothing else."""
     for one in approved:
         if one.kind is None:
             return True  # a yes to the step as a whole
+        if risk.call is not None or one.call is not None:
+            if risk.call is not None and one.call is not None and dict(one.call) == dict(risk.call):
+                return True
+            continue
         if one.kind is not risk.kind or party_key(one.counterparty or "") != party_key(risk.counterparty or ""):
             continue
         if risk.amount_minor is None:

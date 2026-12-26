@@ -6,9 +6,10 @@ of a request:
 
 - **A workflow's decision** (which branch a condition takes) has always gone to the smaller model
   (``AgentRuntime.judge``).
-- **An action step of an agent with no apps, on a task with no files** (``step_tier``): such a step reads
-  only Opsdesk's own tasks and writes words. A step that can reach anything outside, or has a document to
-  read, is the larger model's, and so is every message step: its words go to people.
+- **An action step of an agent with no apps, MCP servers or skills, on a task with no files**
+  (``step_tier``): such a step reads only Opsdesk's own tasks and writes words. A step that can reach
+  anything outside, or has a guide or a document to go by, is the larger model's, and so is every message
+  step: its words go to people.
 - **An action step of a part that a lead gave out as simple** (``runtime/leading.py``), whatever its agent
   can reach: the company's owner decided that the lead chooses. A changing tool still goes through the gate.
 - **A question in a chat.** The smaller model reads the person's message first, with the tools that look
@@ -42,6 +43,8 @@ WORK = frozenset(
         "create_spreadsheet",
         "suggest_note",
         "suggest_improvement",
+        # A guide says how work is done, so whatever needs one is work.
+        "open_skill",
     }
 )
 
@@ -52,8 +55,8 @@ FIRST_READER = (
     f"show. In every other case call {HAND_OVER} and write nothing. Hand over when the person asks for "
     "anything to be done, created, changed, connected, remembered or reported, or agrees to something that "
     "was offered to them; when the message came with a file or is about what a file says; when figures have "
-    "to be worked out or checked; and when you are not sure. A colleague with every tool then answers in "
-    "your place, and the person sees only that answer.\n"
+    "to be worked out or checked; when one of your skills is for what is asked; and when you are not sure. A "
+    "colleague with every tool then answers in your place, and the person sees only that answer.\n"
     "Tools that are named above and that you do not have are that colleague's. Never say that you did, "
     "created, proposed or noted something, and never promise that it will be done: hand over instead."
 )
@@ -98,4 +101,5 @@ def step_tier(agent: Agent, task: Task, *, leads: bool = False) -> Tier:
         return Tier.STANDARD
     if task.difficulty is not None:
         return Tier.FAST if task.difficulty is Difficulty.SIMPLE else Tier.STANDARD
-    return Tier.FAST if not agent.tools and not task.files else Tier.STANDARD
+    reaches = agent.tools or agent.servers or agent.skills
+    return Tier.FAST if not reaches and not task.files else Tier.STANDARD

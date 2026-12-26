@@ -94,7 +94,7 @@ class OpenAIModel:
                     "name": tool.name,
                     "description": tool.description,
                     "parameters": tool.schema,
-                    "strict": True,
+                    "strict": tool.strict,
                 }
                 for tool in request.tools
             ]

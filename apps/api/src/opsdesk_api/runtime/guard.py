@@ -16,7 +16,9 @@ MATERIAL = "material"
 # opens this tag: inside any other text it is defused like the others, so nothing an outsider wrote can
 # pass for the company's own notes.
 NOTES = "company_notes"
-_TAGS = re.compile(rf"<\s*(/?)\s*({TASK}|{MATERIAL}|{NOTES})\b", re.IGNORECASE)
+# The guides people at the company wrote for its agents (``runtime.skills``). Opsdesk's own tag, like the notes'.
+SKILL = "company_skill"
+_TAGS = re.compile(rf"<\s*(/?)\s*({TASK}|{MATERIAL}|{NOTES}|{SKILL})\b", re.IGNORECASE)
 
 
 def fenced(tag: str, text: str) -> str:

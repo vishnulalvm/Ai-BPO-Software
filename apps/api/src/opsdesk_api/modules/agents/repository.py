@@ -6,25 +6,28 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import selectinload
 
 from opsdesk_api.core.repository import Repository
+from opsdesk_api.modules.mcp.models import McpServer
+from opsdesk_api.modules.skills.models import Skill
 
-from .models import Agent, AgentTool, Workflow
+from .models import Agent, AgentServer, AgentSkill, AgentTool, Workflow
+
+# What an agent is always read with: what it may use.
+WITH_WHAT_IT_USES = (selectinload(Agent.tools), selectinload(Agent.skills), selectinload(Agent.servers))
 
 
 class AgentRepository(Repository):
     async def list(self, company_id: UUID) -> Sequence[Agent]:
-        """Agents in board order, each with its tools."""
-        query = select(Agent).where(Agent.company_id == company_id).options(selectinload(Agent.tools))
+        """Agents in board order, each with what it may use."""
+        query = select(Agent).where(Agent.company_id == company_id).options(*WITH_WHAT_IT_USES)
         return (await self.session.scalars(query.order_by(Agent.sort_order, Agent.name))).all()
 
     async def get(self, company_id: UUID, agent_id: UUID) -> Agent | None:
         query = select(Agent).where(Agent.company_id == company_id, Agent.id == agent_id)
-        return await self.session.scalar(query.options(selectinload(Agent.tools)))
+        return await self.session.scalar(query.options(*WITH_WHAT_IT_USES))
 
     async def lock(self, company_id: UUID, agent_id: UUID) -> Agent | None:
         query = select(Agent).where(Agent.company_id == company_id, Agent.id == agent_id).with_for_update()
-        return await self.session.scalar(
-            query.options(selectinload(Agent.tools)).execution_options(populate_existing=True)
-        )
+        return await self.session.scalar(query.options(*WITH_WHAT_IT_USES).execution_options(populate_existing=True))
 
     async def lock_all(self, company_id: UUID) -> Sequence[Agent]:
         query = select(Agent).where(Agent.company_id == company_id).order_by(Agent.sort_order, Agent.name)
@@ -49,6 +52,37 @@ class AgentRepository(Repository):
         )
         await self.session.flush()
         await self.session.refresh(agent, ["tools"])
+
+    async def set_skills(self, agent: Agent, skill_ids: Sequence[UUID]) -> None:
+        """Replace the skills the agent has."""
+        await self.session.execute(delete(AgentSkill).where(AgentSkill.agent_id == agent.id))
+        self.session.add_all(
+            AgentSkill(company_id=agent.company_id, agent_id=agent.id, skill_id=skill_id)
+            for skill_id in dict.fromkeys(skill_ids)
+        )
+        await self.session.flush()
+        await self.session.refresh(agent, ["skills"])
+
+    async def set_servers(self, agent: Agent, server_ids: Sequence[UUID]) -> None:
+        """Replace the MCP servers whose tools the agent may use."""
+        await self.session.execute(delete(AgentServer).where(AgentServer.agent_id == agent.id))
+        self.session.add_all(
+            AgentServer(company_id=agent.company_id, agent_id=agent.id, server_id=server_id)
+            for server_id in dict.fromkeys(server_ids)
+        )
+        await self.session.flush()
+        await self.session.refresh(agent, ["servers"])
+
+    async def known_skills(self, company_id: UUID, skill_ids: Sequence[UUID]) -> bool:
+        """Whether every one of these is a skill of the company."""
+        query = select(func.count()).select_from(Skill).where(Skill.company_id == company_id, Skill.id.in_(skill_ids))
+        return (await self.session.scalar(query) or 0) == len(set(skill_ids))
+
+    async def known_servers(self, company_id: UUID, server_ids: Sequence[UUID]) -> bool:
+        """Whether every one of these is an MCP server of the company."""
+        query = select(func.count()).select_from(McpServer)
+        query = query.where(McpServer.company_id == company_id, McpServer.id.in_(server_ids))
+        return (await self.session.scalar(query) or 0) == len(set(server_ids))
 
     async def get_active_workflow(self, company_id: UUID, agent_id: UUID) -> Workflow | None:
         query = select(Workflow).where(

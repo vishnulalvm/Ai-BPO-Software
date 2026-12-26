@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -37,6 +38,9 @@ class Approval(IdMixin, TenantMixin, Base):
     # What the agent is about to do, when the request is about one action and not about a step as a whole.
     kind: Mapped[ActionKind | None] = mapped_column(enum_column(ActionKind, "kind"))
     counterparty: Mapped[str | None]
+    # The call an agent wants to make at a system whose doings Opsdesk cannot read for itself (a tool of an
+    # MCP server): {"tool", "title", "server", "args"}. The person sees all of it, and a yes is for exactly it.
+    call: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     # Who may decide, and how many people must say yes.
     approver: Mapped[Approver] = mapped_column(
         enum_column(Approver, "approver"), default=Approver.MANAGER, server_default=Approver.MANAGER.value

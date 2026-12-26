@@ -8,6 +8,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, VersionMixin, enum_column, utcnow
 from opsdesk_api.modules.integrations.models import Integration
+from opsdesk_api.modules.mcp.models import McpServer
+from opsdesk_api.modules.skills.models import Skill
 
 from .enums import AgentLevel, ApprovalPolicy, ModelProvider
 
@@ -43,6 +45,9 @@ class Agent(IdMixin, TenantMixin, TimestampMixin, VersionMixin, Base):
 
     # lazy="raise": async code cannot load on attribute access, so a query must ask for it with selectinload().
     tools: Mapped[list[Integration]] = relationship(secondary="agent_tools", lazy="raise", order_by=Integration.name)
+    # Without their long parts (a skill's guide, what a server offers): the runtime reads those when it needs them.
+    skills: Mapped[list[Skill]] = relationship(secondary="agent_skills", lazy="raise", order_by=Skill.name)
+    servers: Mapped[list[McpServer]] = relationship(secondary="agent_servers", lazy="raise", order_by=McpServer.name)
 
 
 class AgentTool(TenantMixin, Base):
@@ -53,6 +58,26 @@ class AgentTool(TenantMixin, Base):
     agent_id: Mapped[UUID] = mapped_column(sa.ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True)
     integration_id: Mapped[UUID] = mapped_column(
         sa.ForeignKey("integrations.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+
+
+class AgentSkill(TenantMixin, Base):
+    """A skill the agent has."""
+
+    __tablename__ = "agent_skills"
+
+    agent_id: Mapped[UUID] = mapped_column(sa.ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True)
+    skill_id: Mapped[UUID] = mapped_column(sa.ForeignKey("skills.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class AgentServer(TenantMixin, Base):
+    """An MCP server whose tools the agent may use."""
+
+    __tablename__ = "agent_servers"
+
+    agent_id: Mapped[UUID] = mapped_column(sa.ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True)
+    server_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("mcp_servers.id", ondelete="CASCADE"), primary_key=True, index=True
     )
 
 

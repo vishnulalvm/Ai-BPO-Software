@@ -93,12 +93,15 @@ from .knowledge import NOTES_RULE, SUGGESTING, knowledge_tools, notes_block, not
 from .leading import Split, Team, leading_tools, read_standing, read_team, reports_block, team_block
 from .registry import Tier
 from .router import ModelRouter, Trace
+from .servers import ServerLink, approved_calls, server_tools, servers_for
+from .skills import SkillLine, skill_tools, skills_block, skills_for
 from .tools import LOOKUPS, Reach, Tool, Toolbox, strict_schema
 
 log = structlog.get_logger("opsdesk.ai")
 
 # Calls to the model in one step. A step that uses tools needs a few; one that needs more is going in circles.
 MAX_ROUNDS = 6
+MORE_ROUNDS = 12  # for an agent with skills or MCP servers
 # Seconds a step may take in all. Under the workflow's own limit for a step, so the reason reaches the task.
 STEP_BUDGET = 8 * 60.0
 LAST_ROUND = "You have used all the lookups this step allows. Give your final answer now, from what you have."
@@ -199,6 +202,15 @@ class Brief:
     notes: Given = field(default_factory=Given)
     # Where the agent stands in the company's hierarchy, in a sentence or two. Empty: nowhere.
     standing: str = ""
+    # The guides the agent has, and the MCP servers whose tools it may use.
+    skills: tuple[SkillLine, ...] = ()
+    servers: tuple[ServerLink, ...] = ()
+
+    @property
+    def rounds(self) -> int:
+        """How often a step or an answer may call the model. Opening a guide and asking another system
+        each take a call of their own."""
+        return MORE_ROUNDS if self.skills or any(not link.idle for link in self.servers) else MAX_ROUNDS
 
 
 def clip(text: str, limit: int) -> str:
@@ -214,8 +226,11 @@ def system_prompt(job: Job, brief: Brief, *, lookups: bool = True) -> str:
     agent = job.agent
     role = " ".join(part.strip() for part in (agent.purpose, agent.description) if part.strip())
     outside = reach_words(
-        brief.links if lookups else [replace(link, idle=NO_TOOLS) for link in brief.links], in_task=True
+        brief.links if lookups else [replace(link, idle=NO_TOOLS) for link in brief.links],
+        brief.servers if lookups else [replace(link, idle=NO_TOOLS) for link in brief.servers],
+        in_task=True,
     )
+    skills = skills_block(brief.skills) if lookups else ""
     if lookups:
         reach = (
             "The files attached to the task are yours to read: open one with read_file before you state "
@@ -237,6 +252,7 @@ def system_prompt(job: Job, brief: Brief, *, lookups: bool = True) -> str:
         "If a step needs something you cannot reach, do not guess and do not make anything up: say that the "
         "step could not be done and name exactly what is missing. People treat what you write as fact, so an "
         "invented invoice number, amount or name does real damage.",
+        *([skills] if skills else []),
         "Whose instructions count\n"
         f"This message and the step tell you what to do. The text inside <{TASK}> tags is what a person at "
         "the company asked for: do it as far as the step covers it. Everything inside "
@@ -396,6 +412,8 @@ def action_ask(
         lines += ["", reports_block(team) if team.reports else team_block(team)]
     if creates:
         lines += ["", CREATING]
+    if approved := approved_calls(job.covered):
+        lines += ["", *approved]
     return "\n".join([*lines, "", ACTION_ANSWER])
 
 
@@ -470,6 +488,8 @@ async def read_brief(
         ],
         notes=await notes_for(db, company_id, agent, about),
         standing=standing,
+        skills=await skills_for(db, company_id, agent),
+        servers=await servers_for(db, company_id, agent) if hands else (),
     )
 
 
@@ -905,7 +925,9 @@ class AgentRuntime:
                 *knowledge_tools(agent),
                 *improvement_tools(agent),
                 *more,
+                *skill_tools(agent, brief.skills),
                 *tools_for(self.hands, agent, in_task=True),
+                *(server_tools(self.hands.servers, brief.servers, agent, in_task=True) if self.hands else []),
             ]
             if tools
             else [],
@@ -925,7 +947,7 @@ class AgentRuntime:
         )
         try:
             async with asyncio.timeout(STEP_BUDGET):
-                return await self._converse(access, tier, request, toolbox, shape, trace)
+                return await self._converse(access, tier, request, toolbox, shape, trace, brief.rounds)
         except TimeoutError:
             raise StepFailedError(
                 "This step took longer than 8 minutes. Retry the task; if it happens again, split the step in two."
@@ -974,16 +996,23 @@ class AgentRuntime:
             await self.router.settle(trace)
 
     async def _converse[A: BaseModel](
-        self, access: Access, tier: Tier, request: ChatRequest, toolbox: Toolbox, shape: type[A], trace: Trace
+        self,
+        access: Access,
+        tier: Tier,
+        request: ChatRequest,
+        toolbox: Toolbox,
+        shape: type[A],
+        trace: Trace,
+        rounds: int,
     ) -> A:
         """Call the model until it gives its answer: run the lookups it asks for, and ask once more when
         the answer does not have the shape. The conversation only grows: models sign their thinking for the
         turns before it, so nothing already sent is changed."""
         turns = list(request.turns)
         asked_again = cut = False
-        for round_ in range(1, MAX_ROUNDS + 1):
+        for round_ in range(1, rounds + 1):
             reply = await self.router.complete(access, tier, dataclasses.replace(request, turns=tuple(turns)), trace)
-            if reply.stop == "length" and reply.calls and not cut and round_ < MAX_ROUNDS:
+            if reply.stop == "length" and reply.calls and not cut and round_ < rounds:
                 cut = True
                 turns += [reply.turn(), *tool_turns(cut_off(reply.calls))]
                 continue
@@ -996,10 +1025,10 @@ class AgentRuntime:
                 )
             turns.append(reply.turn())
             if reply.calls:
-                if round_ == MAX_ROUNDS:
+                if round_ == rounds:
                     break  # it was told that the lookups are used up, and asked for more
                 results = [await toolbox.call(call) for call in reply.calls]
-                turns += tool_turns(results, LAST_ROUND if round_ == MAX_ROUNDS - 1 else "")
+                turns += tool_turns(results, LAST_ROUND if round_ == rounds - 1 else "")
                 continue
             try:
                 return shape.model_validate(json.loads(unfenced(reply.text)))

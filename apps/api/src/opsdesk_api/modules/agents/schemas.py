@@ -36,6 +36,9 @@ class AgentOut(ApiModel):
     task_prefix: str
     # Ids of the integrations the agent may use.
     tools: list[UUID]
+    # Ids of the company's skills it has, and of the MCP servers whose tools it may use.
+    skills: list[UUID]
+    servers: list[UUID]
     last_activity_at: datetime | None
     status: AgentStatus
     stats: AgentStats
@@ -91,6 +94,10 @@ class WorkflowOut(ApiModel):
 
 # Requests
 
+# An agent chooses among its skills and tools at every step. With very many it chooses worse.
+SKILLS_AT_MOST = 20
+SERVERS_AT_MOST = 5
+
 AgentName = Annotated[str, StringConstraints(min_length=2, max_length=60)]
 Token = Annotated[str, StringConstraints(min_length=1, max_length=40, pattern=r"^[a-z0-9-]+$")]
 Prose = Annotated[str, StringConstraints(max_length=1000)]
@@ -105,6 +112,9 @@ class AgentCreate(ApiInput):
     approval_policy: ApprovalPolicy
     # Ids of the integrations the agent may use.
     tools: list[UUID] = Field(default_factory=list, max_length=50)
+    # Ids of the company's skills it has, and of the MCP servers whose tools it may use.
+    skills: list[UUID] = Field(default_factory=list, max_length=SKILLS_AT_MOST)
+    servers: list[UUID] = Field(default_factory=list, max_length=SERVERS_AT_MOST)
     icon: Token
     hue: Token
     # The workflow from the builder. Saved as version 1.
@@ -125,6 +135,8 @@ class AgentUpdate(ApiInput):
     provider: ModelProvider | None = None
     approval_policy: ApprovalPolicy | None = None
     tools: list[UUID] | None = Field(default=None, max_length=50)
+    skills: list[UUID] | None = Field(default=None, max_length=SKILLS_AT_MOST)
+    servers: list[UUID] | None = Field(default=None, max_length=SERVERS_AT_MOST)
     icon: Token | None = None
     hue: Token | None = None
     # Saved as the agent's next workflow version, in the same step as the other fields.

@@ -17,7 +17,9 @@ from opsdesk_api.modules.identity.router import router as identity_router
 from opsdesk_api.modules.improvements.router import router as improvements_router
 from opsdesk_api.modules.integrations.router import router as integrations_router
 from opsdesk_api.modules.knowledge.router import router as knowledge_router
+from opsdesk_api.modules.mcp.router import router as mcp_router
 from opsdesk_api.modules.notifications.router import router as notifications_router
+from opsdesk_api.modules.skills.router import router as skills_router
 from opsdesk_api.modules.system.router import router as live_router
 from opsdesk_api.modules.tasks.router import router as tasks_router
 from opsdesk_api.modules.teams.router import router as teams_router
@@ -35,9 +37,11 @@ router.include_router(approvals_router)
 router.include_router(activity_router)
 router.include_router(audit_router)
 router.include_router(integrations_router)
+router.include_router(mcp_router)
 router.include_router(devices_router)
 router.include_router(connector_router)
 router.include_router(knowledge_router)
+router.include_router(skills_router)
 router.include_router(improvements_router)
 router.include_router(hierarchy_router)
 router.include_router(teams_router)

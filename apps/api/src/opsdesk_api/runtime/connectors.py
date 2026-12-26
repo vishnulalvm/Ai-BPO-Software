@@ -27,10 +27,12 @@ from opsdesk_api.modules.integrations.gmail import Gmail
 from opsdesk_api.modules.integrations.models import Integration
 from opsdesk_api.modules.integrations.service import Connections
 from opsdesk_api.modules.integrations.sheets import Sheets
+from opsdesk_api.modules.mcp.service import Servers
 
 from .books import book_tools
 from .mail import mail_tools
 from .office import folder_tools
+from .servers import ServerLink, server_words
 from .sheets import sheet_tools
 from .tools import Tool
 from .workbooks import workbook_tools
@@ -47,6 +49,8 @@ class Hands:
     keeper: Keeper
     # The company's office computer: Tally and the shared folders.
     office: Office
+    # The MCP servers companies added.
+    servers: Servers
 
     @classmethod
     def of(
@@ -58,6 +62,7 @@ class Hands:
         connections: Connections | None = None,
         intake: Intake | None = None,
         office: Office | None = None,
+        servers: Servers | None = None,
     ) -> "Hands":
         connections = connections or Connections(db, settings, Vault.from_settings(settings))
         outside = Outside(connections)
@@ -69,6 +74,7 @@ class Hands:
             excel=Excel(outside, settings),
             keeper=Keeper(db, storage, intake, max_bytes=settings.files_max_bytes),
             office=office or Office(db, settings),
+            servers=servers or Servers(db, settings, Vault.from_settings(settings)),
         )
 
     async def close(self) -> None:
@@ -197,7 +203,7 @@ def tools_for(hands: Hands | None, agent: Agent, *, in_task: bool) -> list[Tool]
     ]
 
 
-def reach_words(found: Sequence[Link], *, in_task: bool) -> str:
+def reach_words(found: Sequence[Link], servers: Sequence[ServerLink] = (), *, in_task: bool) -> str:
     """The sentences of a prompt that say what the agent reaches outside Opsdesk, and what it does not."""
     here = "attached to the task" if in_task else "attached here"
     sentences: list[str] = []
@@ -214,9 +220,11 @@ def reach_words(found: Sequence[Link], *, in_task: bool) -> str:
             + "; ".join(f"{link.name} ({link.idle})" for link in idle)
             + ". A step that needs one of them cannot be done: say so, and say which."
         )
-    if not found:
+    if servers:
+        sentences.append(server_words(servers, in_task=in_task))
+    if not found and not servers:
         sentences.append("Nothing outside Opsdesk is connected for you.")
-    usable = [link.name for link in found if not link.idle]
+    usable = [link.name for link in found if not link.idle] + [link.name for link in servers if not link.idle]
     if usable:
         sentences.append(
             f"Beyond what these tools do, you cannot open the books or any document that is not {here}, and you "

@@ -1,8 +1,10 @@
+import json
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import StringConstraints
+from pydantic import StringConstraints, field_validator
 
 from opsdesk_api.core.schemas import ApiInput, ApiModel
 
@@ -20,6 +22,30 @@ class DecisionOut(ApiModel):
     decided_at: datetime
 
 
+class CallValue(ApiModel):
+    name: str
+    value: str
+
+
+class ApprovalCall(ApiModel):
+    """A call an agent wants to make at an MCP server, with everything it would send."""
+
+    title: str
+    server: str
+    values: list[CallValue]
+
+    @classmethod
+    def of(cls, call: Mapping[str, Any]) -> "ApprovalCall":
+        return cls(
+            title=str(call.get("title") or call.get("tool") or ""),
+            server=str(call.get("server") or ""),
+            values=[
+                CallValue(name=name, value=value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
+                for name, value in (call.get("args") or {}).items()
+            ],
+        )
+
+
 class ApprovalOut(ApiModel):
     id: UUID
     # The reference people read and quote, e.g. "APR-311".
@@ -34,6 +60,8 @@ class ApprovalOut(ApiModel):
     # request that an approval step of the workflow made.
     kind: ActionKind | None
     counterparty: str | None
+    # What exactly it would send, when the action is a call at an MCP server. A yes is for this and nothing else.
+    call: ApprovalCall | None
     # The least role that may decide, and how many people must approve. One rejection rejects.
     approver: Approver
     needed: int
@@ -48,6 +76,11 @@ class ApprovalOut(ApiModel):
     decided_at: datetime | None
     decided_by: UUID | None
     comment: str | None
+
+    @field_validator("call", mode="before")
+    @classmethod
+    def _shown(cls, call: Any) -> Any:
+        return ApprovalCall.of(call) if isinstance(call, Mapping) and "args" in call else call
 
 
 class DecisionIn(ApiInput):

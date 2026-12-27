@@ -589,8 +589,14 @@ function DrawerBody({ task }: { task: Task }) {
   const canManage = useCan("tasks.manage");
   const toast = useStore((s) => s.toast);
   const agent = useStore((s) => s.agents.find((a) => a.id === task.agentId));
+  // A decision counts for the time the task was done then. Run again or handed on, the task asks again, and an
+  // old "Approved" here would say that someone agreed to what the agent does now. The log keeps it.
+  const roundBegan = Date.parse(task.handoffs?.at(-1)?.at ?? "") || 0;
   const approval = useStore(
-    (s) => s.approvals.filter((a) => a.taskId === task.id).sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))[0],
+    (s) =>
+      s.approvals
+        .filter((a) => a.taskId === task.id && (a.status === "pending" || Date.parse(a.requestedAt) >= roundBegan))
+        .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))[0],
   );
   const log = useTaskLog(task);
   const taskLabel = taskRef(task);

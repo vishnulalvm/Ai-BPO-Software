@@ -489,6 +489,7 @@ class TaskService:
     ) -> None:
         """Give a locked task to another agent: for a person's request, and for the engine when a workflow
         says so. The task goes back to the queue with the new agent's steps, and the engine starts it again.
+        A new round begins (``Task.round``): no yes from before counts in it, and its messages are written anew.
 
         With ``Command.REDO`` the task is run again: ``to`` may then be the agent that has it, and the row in
         ``task_handoffs`` from an agent to itself is how that is remembered, with what the person said."""

@@ -411,3 +411,43 @@ async def test_an_approval_step_names_who_decides(demo: Member, engine: Engine, 
     await decide(demo, request)
     done = await engine.until(demo, task_id, "completed")
     assert current(done) is None
+
+
+async def test_a_yes_to_a_voucher_does_not_count_when_the_task_is_run_again(
+    app: FastAPI,
+    app_db: Database,
+    dsn: str,
+    demo: Member,
+    tally: FakeTally,  # noqa: F811
+) -> None:
+    corrected = LARGE | {"reference": "INV-2041-A"}
+    model = Mine(
+        TITLE,
+        asks(("post_voucher", LARGE)),
+        WAITS,
+        asks(("post_voucher", LARGE)),
+        did("Posted voucher 1."),
+        # Again: the same vendor and the same amount, which the first yes would have covered.
+        asks(("post_voucher", corrected)),
+        WAITS,
+        asks(("post_voucher", corrected)),
+        did("Posted voucher 2."),
+    )
+    agent = await books_agent(demo)
+    async with running_engine(app_db, dsn, model=model, hands=app.state.hands) as engine:
+        task_id = await new_task(demo, agent, TITLE)
+        await engine.until(demo, task_id, "waiting_approval")
+        [first] = await approvals_of(demo, task_id)
+        await decide(demo, first)
+        await engine.until(demo, task_id, "completed")
+        assert len(tally.vouchers) == 1
+
+        await demo.post(f"/tasks/{task_id}/again", {"note": "The reference was wrong."})
+        await engine.until(demo, task_id, "waiting_approval")
+        assert len(tally.vouchers) == 1
+
+        second, _ = await approvals_of(demo, task_id)
+        assert second["status"] == "pending"
+        await decide(demo, second)
+        await engine.until(demo, task_id, "completed")
+    assert len(tally.vouchers) == 2

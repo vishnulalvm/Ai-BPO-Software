@@ -25,7 +25,9 @@ from .ai import asks, assistant, did
 from .conftest import Member, add_member
 from .engine import Engine, running_engine
 from .test_chats import new_agent
-from .test_engine_runs import new_task
+from .test_engine_runs import approvals_of, new_task
+from .test_engine_runs import new_agent as drawn_agent
+from .test_workspace_writes import ACTION, TRIGGER, graph
 
 pytestmark = pytest.mark.usefixtures("clean_database")
 
@@ -308,6 +310,45 @@ async def test_a_report_is_sent_back_once_and_done_by_the_larger_model(
     # Once: the third time there is no way to send it back again.
     assert "after you sent it back" in model.led[4].turns[0].text
     assert "send_back" not in {tool.name for tool in model.led[4].tools}
+
+
+async def test_a_part_that_was_sent_back_asks_for_its_approval_again(demo: Member, app_db: Database, dsn: str) -> None:
+    """The person said yes to the first report's work, not to what the agent does differently now."""
+    await new_agent(demo, "Month-end Lead")
+    drawn = graph(
+        TRIGGER | {"id": "start"},
+        {"id": "ask", "kind": "approval", "title": "Approval"},
+        ACTION | {"id": "work"},
+        edges=[("start", "ask"), ("ask", "work")],
+    )
+    await drawn_agent(demo, "Receivables Agent", drawn)
+    await chart(demo, {"Receivables Agent": "Month-end Lead"})
+    model = Office(
+        TITLE,
+        split(("Receivables Agent", "List open sales invoices", "simple")),
+        did("Gave out one part."),
+        asks(("send_back", {"note": "The amounts are missing."})),
+        did("Sent it back."),
+        did("Used the new report.", result="All done."),
+        did("Saved."),
+    )
+    async with office(app_db, dsn, model) as engine:
+        task_id = await new_task(demo, (await by_name(demo))["Month-end Lead"], TITLE)
+        split_up = await engine.task(
+            demo, task_id, lambda t: [part["status"] for part in t["parts"]] == ["waiting_approval"]
+        )
+        part_id = split_up["parts"][0]["id"]
+        [first] = await approvals_of(demo, part_id)
+        await demo.post(f"/approvals/{first['id']}/decision", {"decision": "approved"})
+
+        await engine.task(
+            demo, task_id, lambda t: [(p["sentBack"], p["status"]) for p in t["parts"]] == [(True, "waiting_approval")]
+        )
+        second, _ = await approvals_of(demo, part_id)
+        assert second["status"] == "pending"
+        await demo.post(f"/approvals/{second['id']}/decision", {"decision": "approved"})
+        done = await engine.until(demo, task_id, "completed")
+    assert done["output"] == "All done."
 
 
 async def test_an_unusable_report_ends_with_a_person(demo: Member, app_db: Database, dsn: str) -> None:

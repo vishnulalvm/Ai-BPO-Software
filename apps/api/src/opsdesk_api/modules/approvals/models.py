@@ -29,6 +29,9 @@ class Approval(IdMixin, TenantMixin, Base):
     # The step of the task that waits for this decision (``TaskStep.key``). None until the request is
     # decided or the engine picks the task up, for requests written before the engine existed.
     node_id: Mapped[str | None]
+    # The round of the task it was made in (``Task.round``). A yes counts in that round only: a task that is
+    # run again asks again.
+    round: Mapped[int] = mapped_column(default=1, server_default="1")
     action: Mapped[str]
     # Why a person is asked, one sentence per cause. ``reason`` is the first of them.
     reason: Mapped[str]

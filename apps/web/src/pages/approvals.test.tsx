@@ -9,7 +9,7 @@ import type { Role } from "../lib/permissions";
 import { useStore } from "../store/useStore";
 import { ASHA, mockApi, problem, signInAs } from "../test/api";
 import { renderWithQueries } from "../test/render";
-import { APPROVAL, SETTINGS, TASK_DETAIL, replies } from "../test/replies";
+import { AGENT, APPROVAL, SETTINGS, TASK_DETAIL, replies } from "../test/replies";
 import { Settings } from "./Settings";
 
 const state = () => useStore.getState();
@@ -55,6 +55,32 @@ describe("an approval request in the drawer", () => {
     ).toBeInTheDocument();
     expect(within(request).getByText("Vera Nair").closest("li")).toHaveTextContent(/Vera Nair approved .*: “The bill matches the order\.”/);
     expect(within(request).getByRole("button", { name: "Approve" })).toBeInTheDocument();
+  });
+
+  it("does not show an old yes once the task is run again", async () => {
+    const decided = { ...APPROVAL, status: "approved" as const, decidedAt: AT, decisions: [VERA], requestedAt: "2026-12-08T05:00:00Z" };
+    const passed = { id: "h1", fromAgentId: AGENT.id, toAgentId: AGENT.id, by: "person" as const, note: null };
+    const show = (at: string) => {
+      const task = { ...TASK_DETAIL, status: "running" as const, handoffs: [{ ...passed, at }] };
+      const own = signInAs("owner");
+      const data = replies();
+      data.approvals = [decided];
+      data.tasks = [task];
+      state().hydrate(own.company.id, toWorkspace(data, ASHA, own));
+      mockApi({ "GET /tasks/task-1": { body: task }, "GET /approvals": { body: { items: [decided], nextCursor: null } } });
+      state().openTask("task-1");
+      return renderWithQueries(<TaskDetailDrawer />);
+    };
+
+    // Approved in the round the task is in.
+    const first = show("2026-12-08T04:00:00Z");
+    expect(await screen.findByText(/by Vera Nair/)).toHaveTextContent("Approved by Vera Nair");
+    first.unmount();
+
+    // Run again after that.
+    show("2026-12-08T09:00:00Z");
+    await screen.findByRole("tab", { name: "Overview" });
+    expect(screen.queryByText(/by Vera Nair/)).not.toBeInTheDocument();
   });
 });
 

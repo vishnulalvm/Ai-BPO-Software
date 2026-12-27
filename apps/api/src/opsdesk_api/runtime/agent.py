@@ -110,6 +110,8 @@ GONE_FROM_DRAFTS = (
     "Not sent by Opsdesk: the draft is no longer in Gmail's Drafts. It was sent or deleted there. Look in "
     "Gmail's Sent folder."
 )
+# A draft that was saved in Gmail when the task was done before. Opsdesk does not delete what is in a mailbox.
+OLD_DRAFT = "The draft from the last time may still be in Gmail: delete it there if it is not needed."
 DRAFT = {"Email": "email", "Chat": "chat message"}
 
 
@@ -399,12 +401,52 @@ def action_ask(
     return "\n".join([*lines, "", ACTION_ANSWER])
 
 
-def message_ask(job: Job, brief: Brief) -> str:
+def written_before(earlier: Sequence[MessageDraft]) -> list[str]:
+    """What the agent is told about the messages of this step from the times the task was done before. They
+    are not part of the round, but someone may have got one."""
+    if not earlier:
+        return []
+    statuses = {kept.status for kept in earlier}
+    if DraftStatus.SENT in statuses:
+        became = (
+            "It was sent. The receiver has it. Say in the new message what is different now, and do not write as "
+            "if nothing had been sent."
+        )
+        last = [kept for kept in earlier if kept.status is DraftStatus.SENT][-1]
+    elif DraftStatus.GONE in statuses:
+        became = (
+            "A person sent or deleted it in Gmail, so the receiver may have it. Do not write as if nothing had "
+            "been sent."
+        )
+        last = [kept for kept in earlier if kept.status is DraftStatus.GONE][-1]
+    else:
+        became = "Opsdesk did not send it. The new one takes its place."
+        last = earlier[-1]
+    return [
+        f"A message was written at this step when this task was done before. {became} Its words were:",
+        fenced(MATERIAL, clip(last.body, 3000)),
+    ]
+
+
+def without_message(output: str, kept: MessageDraft) -> str:
+    """The task's result without a message that ``AgentRuntime.write`` put there in an earlier round. A
+    result that does not hold it as it was written stays as it is."""
+    end = output.find(kept.body)
+    start = output.rfind(f"Draft {kept.channel}", 0, end) if end >= 0 else -1
+    if start < 0:
+        return output
+    before, after = output[:start].rstrip(), output[end + len(kept.body) :].strip()
+    return "\n\n".join(part for part in (before, after) if part)
+
+
+def message_ask(job: Job, brief: Brief, earlier: Sequence[MessageDraft] = ()) -> str:
     node = job.node
     kind = DRAFT.get(node.config.get("channel", ""), "email")
     lines = [opening(job, brief), "", f"The step to do now: write the {kind} “{node.label}”."]
     if node.description.strip():
         lines.append(f"What it is for: {node.description.strip()}")
+    if before := written_before(earlier):
+        lines += ["", *before]
     if kind == "email" and (files := offer_lines(offered(job.task))):
         lines += ["", *files]
     return "\n".join([*lines, "", MESSAGE_ANSWER])
@@ -563,7 +605,8 @@ class AgentRuntime:
         )
 
     async def write(self, job: Job) -> Outcome:
-        """A message: the agent writes it, once, and the words are kept (``message_drafts``).
+        """A message: the agent writes it, once in each round of the task, and the words are kept
+        (``message_drafts``).
 
         With the company's Gmail connected for the agent, an email is saved there as a draft. It is sent
         when the step says so and a person has approved it (the workflow asks after this step wrote it,
@@ -572,18 +615,23 @@ class AgentRuntime:
 
         Files that agents created on the task can go with an email (``runtime.enclosures``). One that lacks
         a file it was meant to carry is kept and never sent from here.
+
+        A task that is run again gets a new message. Where one of this step went out before, the next goes
+        out only after a person's yes, also when the agent works on its own: "Run again" must not put a
+        second email in a customer's mailbox unseen.
         """
         node = job.node
         kind = DRAFT.get(node.config.get("channel", ""), "email")
         brief = await self._brief(job)
         mailbox = self._mailbox(brief) if kind == "email" else None
         kept = await self._draft_of(job)
+        earlier = await self._drafts_before(job)
         output: str | None = None
         if kept is None:
             access = await self._access(job)
             if isinstance(access, NoAccess):
                 return Outcome(detail=f"{NOT_RUN}: {access.reason}")
-            answer = await self._ask(job, access, Tier.STANDARD, brief, message_ask(job, brief), MessageAnswer)
+            answer = await self._ask(job, access, Tier.STANDARD, brief, message_ask(job, brief, earlier), MessageAnswer)
             if not answer.ready or not answer.body.strip():
                 return Outcome(detail=f"{NOT_RUN}: {one_line(answer.note)}")
             kept = await self._keep_draft(job, kind, answer, mailbox)
@@ -596,8 +644,12 @@ class AgentRuntime:
             if kept.problem and kept.problem.startswith(NOT_ATTACHED):
                 head.append(kept.problem)
             draft = "\n".join([*head, "", kept.body])
-            # The words are also shown with the task's result, where a person reads them.
-            output = clip(f"{job.task.output.rstrip()}\n\n{draft}" if job.task.output else draft, 12000)
+            # The words are also shown with the task's result, where a person reads them. They take the place
+            # of the ones from the last time.
+            result = job.task.output or ""
+            for old in earlier:
+                result = without_message(result, old)
+            output = clip(f"{result.rstrip()}\n\n{draft}" if result.strip() else draft, 12000)
         else:
             going = await carried(self.db, kept)
 
@@ -610,6 +662,8 @@ class AgentRuntime:
         missing = going.missing(kept)
         if missing is not None:
             where = f"{where} {missing}"
+        if mailbox is not None and any(old.status is DraftStatus.SAVED for old in earlier):
+            where = f"{where} {OLD_DRAFT}"
         if send == SAVE_AS_DRAFT:
             return Outcome(detail=f"{where} {note}", output=output)
         blocker = self._cannot_send(brief, kept, mailbox, kind) or (INCOMPLETE if missing is not None else None)
@@ -623,6 +677,8 @@ class AgentRuntime:
             verdict = await Gate(self.db, job, brief.currency).judge(risk)
             if node.gated:
                 verdict = verdict.with_reason("This step of the workflow sends its message only after approval.")
+            if (went_out := self._went_out(earlier)) is not None:
+                verdict = verdict.with_reason(went_out)
             if verdict.required:
                 # Nothing leaves before a person has read it. The workflow asks, and runs this step again.
                 return Outcome(
@@ -682,17 +738,37 @@ class AgentRuntime:
         return None
 
     async def _draft_of(self, job: Job) -> MessageDraft | None:
+        """The message this step wrote in this round."""
+        return next(iter(await self._drafts(job, {job.task.round})), None)
+
+    async def _drafts_before(self, job: Job) -> list[MessageDraft]:
+        """The messages this agent wrote at this step when the task was done before, oldest first."""
+        rounds = {number for number in job.task.rounds_of(job.agent.id) if number < job.task.round}
+        return await self._drafts(job, rounds) if rounds else []
+
+    async def _drafts(self, job: Job, rounds: set[int]) -> list[MessageDraft]:
+        query = sa.select(MessageDraft).where(
+            MessageDraft.company_id == job.task.company_id,
+            MessageDraft.task_id == job.task.id,
+            MessageDraft.node_id == job.node.id,
+            MessageDraft.round.in_(rounds),
+        )
         async with self.db.acting_for(job.task.company_id) as session:
-            kept = await session.scalar(
-                sa.select(MessageDraft).where(
-                    MessageDraft.company_id == job.task.company_id,
-                    MessageDraft.task_id == job.task.id,
-                    MessageDraft.node_id == job.node.id,
-                )
-            )
-            if kept is not None:
+            found = list((await session.scalars(query.order_by(MessageDraft.round))).all())
+            for kept in found:
                 session.expunge(kept)
-            return kept
+        return found
+
+    @staticmethod
+    def _went_out(earlier: Sequence[MessageDraft]) -> str | None:
+        """Why a person looks before this step sends another message. None: none went out before."""
+        sent = [kept for kept in earlier if kept.status is DraftStatus.SENT]
+        if sent:
+            to = ", ".join(sent[-1].recipients)
+            return f"This step already sent a message to {to} when the task was done before."
+        if any(kept.status is DraftStatus.GONE for kept in earlier):
+            return "A message this step wrote before is no longer in Gmail's Drafts, so it may have been sent."
+        return None
 
     async def _origin(self, job: Job) -> Mail | None:
         """The email the task came from, when it came from one: a message written for it is a reply."""
@@ -745,7 +821,7 @@ class AgentRuntime:
         if unattached is not None:
             values["problem"] = unattached  # whatever the mailbox said: this message is not sent from here
         async with self.db.acting_for(company_id) as session:
-            # A step that runs twice writes one message: the first one stands.
+            # A step that runs twice in a round writes one message: the first one stands.
             await session.execute(
                 insert(MessageDraft)
                 .values(
@@ -753,6 +829,7 @@ class AgentRuntime:
                     company_id=company_id,
                     task_id=job.task.id,
                     node_id=job.node.id,
+                    round=job.task.round,
                     channel=kind,
                     to=to,
                     recipients=recipients,
@@ -761,7 +838,7 @@ class AgentRuntime:
                     note=one_line(answer.note, 240),
                     **values,
                 )
-                .on_conflict_do_nothing(index_elements=["task_id", "node_id"])
+                .on_conflict_do_nothing(index_elements=["task_id", "node_id", "round"])
             )
         kept = await self._draft_of(job)
         assert kept is not None

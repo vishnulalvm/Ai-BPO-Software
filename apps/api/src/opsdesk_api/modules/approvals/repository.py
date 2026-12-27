@@ -1,14 +1,14 @@
 from collections.abc import Collection, Sequence
 from uuid import UUID
 
-from sqlalchemy import Integer, cast, func, select
+from sqlalchemy import ColumnElement, Integer, cast, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from opsdesk_api.core.db import utcnow
 from opsdesk_api.core.ids import uuid7
 from opsdesk_api.core.pagination import paginate
 from opsdesk_api.core.repository import Repository
-from opsdesk_api.modules.tasks.models import TaskRefCounter
+from opsdesk_api.modules.tasks.models import Task, TaskRefCounter
 
 from .enums import ApprovalStatus
 from .models import Approval, ApprovalRule, Counterparty
@@ -74,22 +74,26 @@ class ApprovalRepository(Repository):
         )
         return (await self.session.scalars(query.with_for_update().execution_options(populate_existing=True))).all()
 
-    async def latest_for_step(self, company_id: UUID, task_id: UUID, node_id: str) -> Approval | None:
-        """The newest request made at one step of a task."""
-        query = select(Approval).where(
-            Approval.company_id == company_id, Approval.task_id == task_id, Approval.node_id == node_id
-        )
+    async def latest_for_step(self, task: Task, node_id: str) -> Approval | None:
+        """The newest request made at one step of a task, in the round it is in."""
+        query = select(Approval).where(*self._at(task, node_id))
         return await self.session.scalar(query.order_by(Approval.requested_at.desc(), Approval.id.desc()).limit(1))
 
-    async def approved_at_step(self, company_id: UUID, task_id: UUID, node_id: str) -> Sequence[Approval]:
-        """Every request made at one step of a task that people said yes to."""
-        query = select(Approval).where(
-            Approval.company_id == company_id,
-            Approval.task_id == task_id,
-            Approval.node_id == node_id,
-            Approval.status == ApprovalStatus.APPROVED,
-        )
+    async def approved_at_step(self, task: Task, node_id: str) -> Sequence[Approval]:
+        """Every request made at one step of a task, in the round it is in, that people said yes to."""
+        query = select(Approval).where(*self._at(task, node_id), Approval.status == ApprovalStatus.APPROVED)
         return (await self.session.scalars(query.order_by(Approval.requested_at))).all()
+
+    @staticmethod
+    def _at(task: Task, node_id: str) -> tuple[ColumnElement[bool], ...]:
+        """The requests of one step in this round. The steps of a task that is run again have the ids they
+        had, and what people said about the round before must not count for this one."""
+        return (
+            Approval.company_id == task.company_id,
+            Approval.task_id == task.id,
+            Approval.node_id == node_id,
+            Approval.round == task.round,
+        )
 
     async def asked_steps(self, company_id: UUID, task_id: UUID) -> set[str]:
         """The steps of a task at which a request was made."""

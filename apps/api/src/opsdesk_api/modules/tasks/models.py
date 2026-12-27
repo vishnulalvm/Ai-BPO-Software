@@ -104,6 +104,20 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
     parent: Mapped["Task | None"] = relationship(viewonly=True, lazy="raise", remote_side="Task.id")
     parts: Mapped[list["Task"]] = relationship(viewonly=True, lazy="raise", order_by="Task.created_at, Task.id")
 
+    @property
+    def round(self) -> int:
+        """Which time this task's steps are done from the top: 1, and one more whenever it is handed to an
+        agent or run again (``TaskService.pass_on`` writes a handoff each time). A step has the same
+        ``node_id`` in every round, so what belongs to one doing of it, such as a person's yes and the message
+        that was written, is kept with the round. A retry goes on in the round it is in."""
+        return len(self.handoffs) + 1
+
+    def rounds_of(self, agent_id: UUID) -> set[int]:
+        """The rounds in which this agent had the task. Two agents' steps may have the same ``node_id``."""
+        first = self.handoffs[0].from_agent_id if self.handoffs else self.agent_id
+        had = [first, *(handoff.to_agent_id for handoff in self.handoffs)]
+        return {number for number, agent in enumerate(had, start=1) if agent == agent_id}
+
 
 class TaskRefCounter(TenantMixin, Base):
     """The last number handed out for a reference prefix: "ACC" at 7842 makes the next task ACC-7843."""
@@ -139,14 +153,16 @@ class TaskStep(IdMixin, TenantMixin, Base):
 
 class MessageDraft(IdMixin, TenantMixin, Base):
     """The message an agent wrote at a message step of a task: its words, where it is kept, and whether it
-    went out. One per step. What is sent is this row's text as the mailbox holds it, not a second writing:
-    a person who approves a message approves these words."""
+    went out. One per step and round (``Task.round``): a task that is run again gets a new message. What is
+    sent is this row's text as the mailbox holds it, not a second writing: a person who approves a message
+    approves these words."""
 
     __tablename__ = "message_drafts"
-    __table_args__ = (sa.UniqueConstraint("task_id", "node_id"),)
+    __table_args__ = (sa.UniqueConstraint("task_id", "node_id", "round"),)
 
     task_id: Mapped[UUID] = mapped_column(sa.ForeignKey("tasks.id", ondelete="CASCADE"))
     node_id: Mapped[str]
+    round: Mapped[int] = mapped_column(default=1, server_default="1")
     # "email" or "chat message", as the step says.
     channel: Mapped[str]
     # Who it is for, as the agent wrote it, and the email addresses among that.

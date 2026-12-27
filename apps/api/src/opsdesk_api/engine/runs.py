@@ -92,7 +92,7 @@ class RunService:
     async def _view(self, task: Task, agent: Agent) -> View:
         task = await self.tasks.tasks.reload(task)
         cursor = self._cursor(task)
-        request = await self.approvals.latest_for_step(self.company_id, task.id, cursor.key) if cursor else None
+        request = await self.approvals.latest_for_step(task, cursor.key) if cursor else None
         return View(
             status=task.status.value,
             cursor=cursor.key if cursor else None,
@@ -181,16 +181,16 @@ class RunService:
         return Job(db, task, agent, work.node, approved=bool(covered), covered=covered)
 
     async def _covered(self, task: Task, node_id: str) -> tuple[Covered, ...]:
-        """What people said yes to for this step: every approved request made at the step itself (a message
-        that waits to be sent, an action the rules held back), and a yes at the approval step that the run
-        passed right before it, which is a yes to the step as a whole."""
-        here = await self.approvals.approved_at_step(self.company_id, task.id, node_id)
+        """What people said yes to for this step in this round: every approved request made at the step itself
+        (a message that waits to be sent, an action the rules held back), and a yes at the approval step that
+        the run passed right before it, which is a yes to the step as a whole."""
+        here = await self.approvals.approved_at_step(task, node_id)
         covered = [
             Covered(request.kind, request.amount_minor, request.counterparty, request.action) for request in here
         ]
         done = [step.key for step in task.steps if step.state is StepState.DONE]
         for step in done[-1:]:
-            request = await self.approvals.latest_for_step(self.company_id, task.id, step)
+            request = await self.approvals.latest_for_step(task, step)
             # Only a request an approval step made, which names no action. A yes to one email or one entry
             # at the step before is not a yes to what this step does.
             if request is not None and request.status is ApprovalStatus.APPROVED and request.kind is None:
@@ -309,7 +309,7 @@ class RunService:
         task, agent = found
         cursor = self._cursor(task)
         if task.status is TaskStatus.RUNNING and cursor is not None and cursor.key == at.node:
-            request = await self.approvals.latest_for_step(self.company_id, task.id, at.node)
+            request = await self.approvals.latest_for_step(task, at.node)
             gate = (at.outcome.gate if at.outcome is not None else None) or {}
             again = request is not None and request.status is ApprovalStatus.APPROVED and bool(gate)
             if request is None or again:
@@ -325,6 +325,7 @@ class RunService:
                     task_id=task.id,
                     agent_id=agent.id,
                     node_id=at.node,
+                    round=task.round,
                     action=action,
                     reason=reasons[0],
                     reasons=reasons,
@@ -442,7 +443,7 @@ class RunService:
         if found is None:
             return None
         task, agent = found
-        request = await self.approvals.latest_for_step(self.company_id, task.id, at.node)
+        request = await self.approvals.latest_for_step(task, at.node)
         waits = task.status is TaskStatus.WAITING_APPROVAL and request and request.status is ApprovalStatus.PENDING
         if waits and request is not None and request.escalated_at is None:
             request.escalated_at = self.tasks.now()
@@ -475,7 +476,7 @@ class RunService:
         if found is None:
             return None
         task, agent = found
-        request = await self.approvals.latest_for_step(self.company_id, task.id, at.node)
+        request = await self.approvals.latest_for_step(task, at.node)
         if task.status is TaskStatus.WAITING_APPROVAL and request and request.status is ApprovalStatus.PENDING:
             self.tasks.log(task, f"Still waiting for approval: {request.action}", EventTone.WARNING)
             await self.tasks.journal.record(

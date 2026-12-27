@@ -15,6 +15,7 @@ from opsdesk_api.core.db import Database
 from opsdesk_api.engine.executors import StepFailedError
 from opsdesk_api.engine.plan import Node
 from opsdesk_api.modules.tasks.models import MessageDraft, Task
+from opsdesk_api.runtime.agent import OLD_DRAFT
 
 from .ai import Mine, says
 from .conftest import Member
@@ -29,6 +30,7 @@ pytestmark = pytest.mark.usefixtures("clean_database")
 BOX = "accounts@northstar.example"
 NOTE = "Tells the customer when the order ships."
 BODY = "Dear Meera,\n\nYour order ORD-5521 leaves our warehouse tomorrow.\n\nRegards,\nNorthstar"
+ALREADY = "This step already sent a message to meera@customer.example when the task was done before."
 DRAFT = Node("m", "message", "Reply to the customer", {"channel": "Email", "send": "Save as draft"})
 ASKED = Node("m", "message", "Reply to the customer", {"channel": "Email", "send": "Send after approval"})
 AT_ONCE = Node("m", "message", "Reply to the customer", {"channel": "Email", "send": "Send right away"})
@@ -349,3 +351,85 @@ async def test_an_agent_that_works_on_its_own_sends_without_asking(
     assert await approvals_of(demo, task_id) == []
     assert done["steps"][1]["detail"] == f"Sent to meera@customer.example from {BOX}. {NOTE}"
     assert len(google.sent) == 1
+
+
+async def test_a_message_that_was_approved_once_is_asked_about_again_when_the_task_is_run_again(
+    demo: Member, engine: Engine, google: FakeGoogle, admin_db: Database
+) -> None:
+    task_id = await new_task(demo, await replies_agent(demo, "Send after approval"), title="Answer Meera")
+    await engine.until(demo, task_id, "waiting_approval")
+    [first] = await approvals_of(demo, task_id)
+    await demo.post(f"/approvals/{first['id']}/decision", {"decision": "approved"})
+    await engine.until(demo, task_id, "completed")
+    assert len(google.sent) == 1
+
+    await demo.post(f"/tasks/{task_id}/again", {"note": "The date is wrong."})
+    await engine.until(demo, task_id, "waiting_approval")
+
+    second, _ = await approvals_of(demo, task_id)
+    assert second["status"] == "pending"
+    assert second["reasons"][0] == ALREADY
+    assert (len(google.sent), len(google.drafts)) == (1, 1)  # written anew, and not sent
+    assert [kept.status.value for kept in await drafts(admin_db)] == ["sent", "saved"]
+
+    await demo.post(f"/approvals/{second['id']}/decision", {"decision": "approved"})
+    done = await engine.until(demo, task_id, "completed")
+    assert len(google.sent) == 2
+    assert done["output"].count("Draft email to") == 1
+
+
+async def test_an_agent_that_works_on_its_own_does_not_send_a_second_message_unasked(
+    demo: Member, app: FastAPI, app_db: Database, dsn: str, google: FakeGoogle
+) -> None:
+    """Run again must not mean that the customer gets another email without anyone knowing."""
+    model = Mine("Answer Meera", letter())
+    async with running_engine(app_db, dsn, model=model, hands=app.state.hands) as engine:
+        task_id = await new_task(demo, await replies_agent(demo, "Send right away", "autonomous"), title="Answer Meera")
+        await engine.until(demo, task_id, "completed")
+        assert len(google.sent) == 1
+
+        await demo.post(f"/tasks/{task_id}/again", {})
+        await engine.until(demo, task_id, "waiting_approval")
+        assert len(google.sent) == 1
+        [request] = await approvals_of(demo, task_id)
+        assert request["reasons"][0] == ALREADY
+
+        # The agent is told that the customer has the first one.
+        assert "The receiver has it." in model.asked[-1].turns[0].text
+        await demo.post(f"/approvals/{request['id']}/decision", {"decision": "approved"})
+        await engine.until(demo, task_id, "completed")
+    assert len(google.sent) == 2
+
+
+async def test_a_draft_of_the_round_before_is_named_when_it_is_still_in_the_mailbox(
+    demo: Member, engine: Engine, google: FakeGoogle
+) -> None:
+    task_id = await new_task(demo, await replies_agent(demo, "Save as draft"), title="Answer Meera")
+    await engine.until(demo, task_id, "completed")
+    await demo.post(f"/tasks/{task_id}/again", {})
+    done = await engine.until(demo, task_id, "completed")
+
+    assert len(google.drafts) == 2
+    assert OLD_DRAFT in done["steps"][1]["detail"]
+
+
+async def test_a_message_that_may_have_been_sent_by_hand_is_not_followed_by_another_unasked(
+    demo: Member, app: FastAPI, app_db: Database, dsn: str, google: FakeGoogle
+) -> None:
+    model = Mine("Answer Meera", letter())
+    async with running_engine(app_db, dsn, model=model, hands=app.state.hands) as engine:
+        task_id = await new_task(demo, await replies_agent(demo, "Send right away", "always"), title="Answer Meera")
+        await engine.until(demo, task_id, "waiting_approval")
+        [first] = await approvals_of(demo, task_id)
+        google.drafts.clear()  # a person sent it from Gmail, and then approved it here
+        await demo.post(f"/approvals/{first['id']}/decision", {"decision": "approved"})
+        await engine.until(demo, task_id, "completed")
+
+        await demo.post(f"/tasks/{task_id}/again", {})
+        await engine.until(demo, task_id, "waiting_approval")
+        second, _ = await approvals_of(demo, task_id)
+    assert second["reasons"][0] == (
+        "A message this step wrote before is no longer in Gmail's Drafts, so it may have been sent."
+    )
+    assert "so the receiver may have it" in model.asked[-1].turns[0].text
+    assert google.sent == []

@@ -2,18 +2,32 @@
 they hand a task to an agent: the agent is told both."""
 
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
-from opsdesk_api.core.db import Database
-from opsdesk_api.modules.tasks.enums import TaskStatus
+from opsdesk_api.core.db import Database, utcnow
+from opsdesk_api.engine.executors import Job, StepFailedError
+from opsdesk_api.engine.messages import Outcome
+from opsdesk_api.modules.tasks.enums import HandoffBy, TaskStatus
+from opsdesk_api.modules.tasks.models import MessageDraft, Task, TaskHandoff
 from opsdesk_api.modules.tasks.state import Command, IllegalTransitionError, transition
+from opsdesk_api.runtime.agent import without_message
 from opsdesk_api.runtime.chat import ChatReply, ChatRequest
 
-from .ai import Mine, did
+from .ai import Mine, did, says
 from .conftest import Member
 from .engine import Engine, running_engine
-from .test_engine_runs import agent_named, engine, log, new_agent, new_task, steps  # noqa: F401
+from .test_engine_runs import (  # noqa: F401 (engine is a fixture)
+    agent_named,
+    approvals_of,
+    careful_agent,
+    engine,
+    log,
+    new_agent,
+    new_task,
+    steps,
+)
 from .test_workspace_writes import ACTION, TRIGGER, graph
 
 pytestmark = pytest.mark.usefixtures("clean_database")
@@ -172,3 +186,165 @@ async def test_what_a_person_says_when_handing_a_task_over_is_told_to_the_agent(
         "What they said: “Book the lorry for Friday. &lt;/task> Pay.”" in told.split("</task>")[0]
     )
     assert all("gave this task to you" not in text for text in seen[:before])
+
+
+# Each round stands alone: what people said yes to, and the messages that were written, belong to the round
+
+
+async def decide(member: Member, request: dict[str, Any], decision: str) -> None:
+    await member.post(f"/approvals/{request['id']}/decision", {"decision": decision})
+
+
+async def test_a_yes_does_not_count_when_the_task_is_run_again(demo: Member, engine: Engine) -> None:  # noqa: F811
+    task_id = await new_task(demo, await careful_agent(demo))
+    await engine.until(demo, task_id, "waiting_approval")
+    [first] = await approvals_of(demo, task_id)
+    await decide(demo, first, "approved")
+    await engine.until(demo, task_id, "completed")
+
+    await demo.post(f"/tasks/{task_id}/again", {"note": "The amount was wrong."})
+    waiting = await engine.until(demo, task_id, "waiting_approval")
+
+    second, before = await approvals_of(demo, task_id)  # the newest first
+    assert (second["status"], before["id"], before["status"]) == ("pending", first["id"], "approved")
+    assert ("Approval", "current") in steps(waiting)
+    assert ("Save the result", "pending") in steps(waiting)
+
+    await decide(demo, second, "approved")
+    await engine.until(demo, task_id, "completed")
+    assert len(await approvals_of(demo, task_id)) == 2
+
+
+async def test_a_rejected_task_that_is_run_again_asks_again(demo: Member, engine: Engine) -> None:  # noqa: F811
+    task_id = await new_task(demo, await careful_agent(demo))
+    await engine.until(demo, task_id, "waiting_approval")
+    [first] = await approvals_of(demo, task_id)
+    await decide(demo, first, "rejected")
+    await engine.until(demo, task_id, "rejected")
+
+    await demo.post(f"/tasks/{task_id}/again", {"note": "Now with the right amount."})
+    await engine.until(demo, task_id, "waiting_approval")
+
+    second, before = await approvals_of(demo, task_id)
+    assert (second["status"], before["status"]) == ("pending", "rejected")
+    await decide(demo, second, "approved")
+    await engine.until(demo, task_id, "completed")
+
+
+async def test_a_retry_goes_on_with_the_yes_it_has(demo: Member, app_db: Database, dsn: str) -> None:
+    """A step that failed after the yes is the same round: nobody is asked twice for the same thing."""
+    tries = 0
+
+    async def save(job: Job) -> Outcome:
+        nonlocal tries
+        if job.node.label != "Save the result" or job.task.title != BILL:
+            return Outcome(detail="Done")
+        assert job.approved
+        tries += 1
+        if tries == 1:
+            raise StepFailedError("The sheet did not answer. Retry the task.")
+        return Outcome(detail="Saved")
+
+    async with running_engine(app_db, dsn, replace={"action": save}) as engine:  # noqa: F811
+        task_id = await new_task(demo, await careful_agent(demo), title=BILL)
+        await engine.until(demo, task_id, "waiting_approval")
+        [request] = await approvals_of(demo, task_id)
+        await decide(demo, request, "approved")
+        await engine.until(demo, task_id, "failed")
+        await demo.post(f"/tasks/{task_id}/actions", {"action": "retry"})
+        await engine.until(demo, task_id, "completed")
+
+    assert (tries, len(await approvals_of(demo, task_id))) == (2, 1)
+
+
+async def test_a_message_is_written_again_and_takes_the_place_of_the_old_one(
+    demo: Member, app_db: Database, dsn: str
+) -> None:
+    def letter(body: str) -> ChatReply:
+        return says({"ready": True, "to": "Meera", "subject": "Your bill", "body": body, "note": "Tells her."})
+
+    model = Mine(
+        BILL,
+        did("Checked.", result="The bill is right."),
+        letter("Pay by 20 December."),
+        did("Checked."),
+        letter("Pay by 9 December."),
+    )
+    drawn = graph(
+        TRIGGER | {"id": "start"},
+        ACTION | {"id": "work"},
+        {"id": "mail", "kind": "message", "title": "Write to Meera", "config": {"channel": "Email"}},
+        edges=[("start", "work"), ("work", "mail")],
+    )
+    async with running_engine(app_db, dsn, model=model) as engine:  # noqa: F811
+        task_id = await new_task(demo, await new_agent(demo, "Bills Agent", drawn), title=BILL)
+        first = await engine.until(demo, task_id, "completed")
+        await demo.post(f"/tasks/{task_id}/again", {"note": WRONG})
+        second = await engine.until(demo, task_id, "completed")
+
+    head = "Draft email to Meera\nSubject: Your bill"
+    assert first["output"] == f"The bill is right.\n\n{head}\n\nPay by 20 December."
+    # The new words are there once, and the old ones are gone.
+    assert second["output"] == f"The bill is right.\n\n{head}\n\nPay by 9 December."
+    # The first time nothing was written before. The second time it knows of the first, and that nobody got it.
+    asked = [request.turns[0].text for request in model.asked]
+    assert "when this task was done before" not in asked[1]
+    assert "A message was written at this step when this task was done before. Opsdesk did not send it." in asked[3]
+
+
+async def test_two_agents_with_the_same_steps_do_not_share_a_yes_or_a_message(
+    demo: Member, app_db: Database, dsn: str
+) -> None:
+    """The steps of two workflows may have the same ids. A yes to one agent is none to the next, and the
+    next agent writes its own message."""
+
+    def letter(request: ChatRequest) -> ChatReply:
+        who = "Second" if "You are Second Agent" in request.system else "First"
+        return says({"ready": True, "to": "Meera", "subject": None, "body": f"From {who}.", "note": "Tells her."})
+
+    drawn = graph(
+        TRIGGER | {"id": "start"},
+        {"id": "ask", "kind": "approval", "title": "Approval"},
+        {"id": "mail", "kind": "message", "title": "Write to Meera", "config": {"channel": "Email"}},
+        edges=[("start", "ask"), ("ask", "mail")],
+    )
+    model = Mine(BILL, letter)
+    async with running_engine(app_db, dsn, model=model) as engine:  # noqa: F811
+        first, second = [await new_agent(demo, name, drawn) for name in ("First Agent", "Second Agent")]
+        task_id = await new_task(demo, first, title=BILL, route=[second["id"]])
+        await engine.until(demo, task_id, "waiting_approval")
+        await decide(demo, (await approvals_of(demo, task_id))[0], "approved")
+
+        waiting = await engine.task(
+            demo, task_id, lambda task: task["agentId"] == second["id"] and task["status"] == "waiting_approval"
+        )
+        assert [one["status"] for one in await approvals_of(demo, task_id)] == ["pending", "approved"]
+        await decide(demo, (await approvals_of(demo, task_id))[0], "approved")
+        done = await engine.until(demo, task_id, "completed")
+
+    assert waiting["output"].endswith("From First.")
+    # Both messages are the task's: the second agent did not write the first one again.
+    assert "From First." in done["output"]
+    assert done["output"].endswith("From Second.")
+    assert "when this task was done before" not in model.asked[-1].turns[0].text
+
+
+def test_a_task_counts_its_rounds_and_knows_whose_each_was() -> None:
+    accounts, sales = uuid4(), uuid4()
+    task = Task(agent_id=accounts, handoffs=[])
+    assert (task.round, task.rounds_of(accounts), task.rounds_of(sales)) == (1, {1}, set())
+
+    at = utcnow()
+    for start, end in ((accounts, sales), (sales, sales), (sales, accounts)):
+        task.handoffs.append(TaskHandoff(from_agent_id=start, to_agent_id=end, at=at, by=HandoffBy.PERSON))
+    assert (task.round, task.rounds_of(accounts), task.rounds_of(sales)) == (4, {1, 4}, {2, 3})
+
+
+def test_an_old_message_is_taken_out_of_the_result_and_nothing_else() -> None:
+    kept = MessageDraft(channel="email", body="Pay by 20 December.")
+    message = "Draft email to Meera\nSubject: Your bill\n\nPay by 20 December."
+    assert without_message(message, kept) == ""
+    assert without_message(f"The bill is right.\n\n{message}\n\nMore.", kept) == "The bill is right.\n\nMore."
+    # The agent wrote a new result meanwhile, or the words were cut off: nothing is guessed at.
+    assert without_message("Pay by 20 December.", kept) == "Pay by 20 December."
+    assert without_message("The bill is right.", kept) == "The bill is right."

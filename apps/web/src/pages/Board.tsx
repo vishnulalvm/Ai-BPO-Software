@@ -21,6 +21,7 @@ import {
   Play,
   Plus,
   SearchX,
+  Waypoints,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -44,6 +45,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { useEffect, useMemo, useState, type CSSProperties, type PointerEventHandler, type ReactNode } from "react";
 import { AGENT_ICONS } from "../components/Badges";
 import { EmptyState } from "../components/Common";
+import { FlowBoard } from "../components/FlowBoard";
 import { NewTaskModal } from "../components/NewTaskModal";
 import { SchedulesModal } from "../components/SchedulesModal";
 import { TaskCard } from "../components/TaskCard";
@@ -51,6 +53,7 @@ import { TaskList } from "../components/TaskList";
 import { Button, IconButton } from "../components/ui/Button";
 import { SearchInput } from "../components/ui/Fields";
 import { Menu, MenuAt, type MenuItem } from "../components/ui/Menu";
+import { flowToShow, shownFlows } from "../lib/flows";
 import { cn, count, isToday, pluralize } from "../lib/format";
 import { navigate } from "../lib/route";
 import { byBoardOrder, CLOSED_STATUSES, HUES, isOpen, needsHelp, needsPerson, taskRef } from "../lib/selectors";
@@ -84,31 +87,33 @@ const STATS: { id: Filter; label: string; icon: LucideIcon; motion: string; tone
   { id: "done", label: "Completed", icon: CircleCheckBig, motion: "icon-draw", tone: "#1f8a4c", caption: (n) => `${n} today` },
 ];
 
-type View = "board" | "list";
+type View = "board" | "list" | "flows";
+const VIEWS: { id: View; label: string; icon: LucideIcon; motion: string }[] = [
+  { id: "board", label: "Board", icon: Columns3, motion: "icon-draw" },
+  { id: "list", label: "List", icon: List, motion: "icon-go" },
+  { id: "flows", label: "Flows", icon: Waypoints, motion: "icon-draw" },
+];
 const VIEW_KEY = "opsdesk-board-view";
 
 function readView(): View {
   try {
-    return window.localStorage.getItem(VIEW_KEY) === "list" ? "list" : "board";
+    const kept = window.localStorage.getItem(VIEW_KEY);
+    return VIEWS.find((view) => view.id === kept)?.id ?? "board";
   } catch {
     return "board";
   }
 }
 
-/** Board or List, with a white pill that slides between them. */
+/** Board, List or Flows, with a white pill that slides between them. */
 function ViewSwitch({ view, onChange }: { view: View; onChange: (v: View) => void }) {
-  const options: { id: View; label: string; icon: LucideIcon; motion: string }[] = [
-    { id: "board", label: "Board", icon: Columns3, motion: "icon-draw" },
-    { id: "list", label: "List", icon: List, motion: "icon-go" },
-  ];
   return (
-    <div role="group" aria-label="View" className="relative grid shrink-0 grid-cols-2 rounded-xl bg-paper-2 p-1">
+    <div role="group" aria-label="View" className="relative grid shrink-0 grid-cols-3 rounded-xl bg-paper-2 p-1">
       <span
         aria-hidden="true"
-        className="absolute inset-y-1 start-1 w-[calc(50%-0.25rem)] rounded-lg bg-surface shadow-[0_1px_2px_rgb(20_24_31/0.08),0_0_0_1px_rgb(20_24_31/0.04)] transition-transform duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]"
-        style={{ transform: view === "list" ? "translateX(100%)" : "translateX(0)" }}
+        className="absolute inset-y-1 start-1 w-[calc((100%-0.5rem)/3)] rounded-lg bg-surface shadow-[0_1px_2px_rgb(20_24_31/0.08),0_0_0_1px_rgb(20_24_31/0.04)] transition-transform duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]"
+        style={{ transform: `translateX(${VIEWS.findIndex((one) => one.id === view) * 100}%)` }}
       />
-      {options.map(({ id, label, icon: Icon, motion }) => (
+      {VIEWS.map(({ id, label, icon: Icon, motion }) => (
         <button
           key={id}
           type="button"
@@ -127,21 +132,29 @@ function ViewSwitch({ view, onChange }: { view: View; onChange: (v: View) => voi
   );
 }
 
-/** The main screen: a row of headline numbers, then one column per enabled agent, or one table of every task. */
-export function Board({ initialFilter }: { initialFilter?: string | null }) {
+/**
+ * The main screen: a row of headline numbers, then one column per enabled agent, or one table of every task. Or
+ * one flow with its stages. `flow`: the flow to open it on.
+ */
+export function Board({ initialFilter, flow }: { initialFilter?: string | null; flow?: string | null }) {
   const agents = useStore((s) => s.agents);
   const tasks = useStore((s) => s.tasks);
   const approvals = useStore((s) => s.approvals);
   const taskCounts = useStore((s) => s.taskCounts);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>(initialFilter && initialFilter in MATCH ? (initialFilter as Filter) : "all");
-  const [adding, setAdding] = useState<{ agentId?: string; repeat?: "day" } | null>(null);
+  const [adding, setAdding] = useState<{ agentId?: string; flowId?: string; repeat?: "day" } | null>(null);
   const canCreate = useCan("tasks.create");
   const [showSchedules, setShowSchedules] = useState(false);
   const scheduleCount = useStore((s) => s.schedules.filter((x) => !x.paused).length);
-  const [view, setViewState] = useState<View>(readView);
+  const [view, setViewState] = useState<View>(() => (flow ? "flows" : readView()));
+  const flows = useStore((s) => s.flows);
+  const shown = useMemo(() => shownFlows(flows, tasks), [flows, tasks]);
+  const [flowId, setFlowId] = useState<string | null>(() => flow ?? flowToShow(shown));
+  const flowHere = shown.find((one) => one.id === flowId) ?? shown[0];
   const setView = (v: View) => {
     setViewState(v);
+    if (v === "flows" && view !== "flows") setFlowId(flowToShow(shown, flowId));
     try {
       window.localStorage.setItem(VIEW_KEY, v);
     } catch {
@@ -239,7 +252,8 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper">
       <div className="shrink-0 space-y-3 px-4 pt-4 pb-3 sm:px-6">
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+        {/* A flow has numbers of its own: these are every agent's. */}
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5" hidden={view === "flows"}>
           {STATS.map((stat, i) => {
             const active = filter === stat.id && stat.id !== "all";
             const Icon = stat.icon;
@@ -280,7 +294,7 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
             label="Search tasks on the board"
             className="min-w-0 flex-1 sm:max-w-72 [&_input]:rounded-xl [&_input]:bg-surface"
           />
-          {filter !== "all" && (
+          {filter !== "all" && view !== "flows" && (
             <button
               type="button"
               onClick={() => setFilter("all")}
@@ -307,7 +321,7 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
               variant="primary"
               className="rounded-xl"
               icon={<Plus className="icon-turn size-4" />}
-              onClick={() => setAdding({})}
+              onClick={() => setAdding({ flowId: view === "flows" ? flowHere?.flow?.id : undefined })}
               aria-label="New task"
             >
               <span className="max-sm:hidden">New task</span>
@@ -316,7 +330,9 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
         </div>
       </div>
 
-      {empty ? (
+      {view === "flows" ? (
+        <FlowBoard shown={shown} here={flowHere} onPick={setFlowId} onGive={(id) => setAdding({ flowId: id })} query={query} />
+      ) : empty ? (
         <div className="mx-4 rounded-2xl border border-dashed border-line-2 bg-surface sm:mx-6">
           {narrowed ? (
             <EmptyState
@@ -425,7 +441,7 @@ export function Board({ initialFilter }: { initialFilter?: string | null }) {
         </div>
       )}
 
-      {adding && <NewTaskModal agentId={adding.agentId} repeat={adding.repeat} onClose={() => setAdding(null)} />}
+      {adding && <NewTaskModal agentId={adding.agentId} flowId={adding.flowId} repeat={adding.repeat} onClose={() => setAdding(null)} />}
       {showSchedules && (
         <SchedulesModal
           onClose={() => setShowSchedules(false)}

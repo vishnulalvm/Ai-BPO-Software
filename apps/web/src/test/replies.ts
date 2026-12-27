@@ -123,7 +123,7 @@ export const TASK: Schemas["TaskOut"] = {
     { id: "s1", label: "Read the bill", detail: null, state: "done", at: AT, doing: null, choices: null },
     { id: "s2", label: "Wait for approval", detail: "Above the payment limit", state: "current", at: null, doing: null, choices: null },
   ],
-  handoffs: [{ id: "h1", fromAgentId: "agent-purchase", toAgentId: AGENT.id, at: AT, by: "agent", note: null }],
+  handoffs: [{ id: "h1", fromAgentId: "agent-purchase", toAgentId: AGENT.id, at: AT, by: "agent", note: null, stage: null }],
   route: [],
   fields: [],
   source: null,
@@ -135,6 +135,8 @@ export const TASK: Schemas["TaskOut"] = {
   scheduleId: null,
   parent: null,
   parts: [],
+  flow: null,
+  stages: [],
 };
 
 export const TASK_DETAIL: Schemas["TaskDetail"] = {
@@ -228,7 +230,51 @@ export const APPROVAL: Schemas["ApprovalOut"] = {
   decidedAt: null,
   decidedBy: null,
   comment: null,
+  canSendBack: false,
 };
+
+/** The agents of the flow below: the first and the last stage are the accounts agent's. */
+export const MAIL_AGENT: Schemas["AgentOut"] = { ...AGENT, id: "agent-mail", name: "Mail agent", taskPrefix: "MAIL", tools: [] };
+
+export const FLOW: Schemas["FlowOut"] = {
+  id: "flow-bills",
+  name: "Supplier bills",
+  purpose: "Checks a bill and writes to the supplier.",
+  stages: [
+    { name: "Check the bill", agentId: AGENT.id, leaves: "What is wrong with the bill.", looks: "manager" },
+    { name: "Write to the supplier", agentId: MAIL_AGENT.id, leaves: "The email, as a draft.", looks: null },
+    { name: "Update the books", agentId: AGENT.id, leaves: "The bill in the sheet.", looks: null },
+  ],
+  version: 3,
+  createdAt: AT,
+  updatedAt: AT,
+  finishedThisWeek: 4,
+};
+
+/** A task that goes through that flow. `at`: the stage it is in; those before it are done. */
+export function flowTask(id: string, at: number, more: Partial<Schemas["TaskOut"]> = {}): Schemas["TaskOut"] {
+  const stages = FLOW.stages.map((stage, position) => ({
+    ...stage,
+    position,
+    state: position < at ? ("done" as const) : position === at ? ("current" as const) : ("waiting" as const),
+    round: position <= at ? 1 : 0,
+    result: position < at ? `What “${stage.name}” left.` : null,
+    startedAt: position <= at ? AT : null,
+    finishedAt: position < at ? AT : null,
+  }));
+  return {
+    ...TASK,
+    id,
+    ref: id.toUpperCase(),
+    title: `Bill ${id}`,
+    agentId: stages[Math.min(at, stages.length - 1)]!.agentId,
+    status: "running",
+    handoffs: [],
+    flow: { id: FLOW.id, name: FLOW.name },
+    stages,
+    ...more,
+  };
+}
 
 export const CHAT: Schemas["ChatOut"] = { id: "chat-1", title: "Chase overdue invoices", createdAt: AT, updatedAt: AT };
 
@@ -389,6 +435,7 @@ export const replies = (): WorkspaceReplies =>
         runCount: 0,
       },
     ],
+    flows: [],
     notifications: bell(),
   });
 
@@ -423,6 +470,7 @@ export const emptyReplies = (): WorkspaceReplies => ({
   },
   chats: [],
   schedules: [],
+  flows: [],
   notifications: bell(),
 });
 
@@ -466,6 +514,7 @@ export function workspaceRoutes(data: WorkspaceReplies = replies()) {
     "GET /usage": { body: data.usage },
     "GET /chats": { body: data.chats },
     "GET /schedules": { body: data.schedules },
+    "GET /flows": { body: data.flows },
     "GET /notifications": { body: data.notifications },
   };
 }

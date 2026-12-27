@@ -68,6 +68,7 @@ export const demoWorkspace = (): Workspace =>
     usage: demoUsage(),
     chats: [],
     schedules: [],
+    flows: [],
     notifications: [],
     olderNotifications: null,
     unread: 0,

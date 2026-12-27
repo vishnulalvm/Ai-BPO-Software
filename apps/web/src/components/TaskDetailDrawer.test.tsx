@@ -278,7 +278,15 @@ describe("the result of a task", () => {
   it("can be asked of the agent that had the task first", async () => {
     const user = userEvent.setup();
     const first = { ...AGENT, id: "agent-bills", name: "Vendor bills agent" };
-    const passed = { id: "h1", fromAgentId: first.id, toAgentId: AGENT.id, at: TASK.updatedAt, by: "agent", note: null } as const;
+    const passed = {
+      id: "h1",
+      fromAgentId: first.id,
+      toAgentId: AGENT.id,
+      at: TASK.updatedAt,
+      by: "agent",
+      note: null,
+      stage: null,
+    } as const;
     open("owner", { ...DONE, handoffs: [passed] }, (data) => {
       noRequest(data);
       data.agents = [AGENT, first];

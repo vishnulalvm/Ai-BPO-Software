@@ -16,10 +16,12 @@ import {
   Repeat,
   RotateCcw,
   SkipForward,
+  Waypoints,
   Wrench,
 } from "lucide-react";
 import { useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { approvalCount } from "../lib/approvals";
+import { stageWords } from "../lib/flows";
 import { cn, money, pluralize, relative } from "../lib/format";
 import type { TaskAction } from "../store/useStore";
 import { hasReported, HUES, needsHelp, NEEDS_YOU, PRIORITY_LABEL, stepsOf, stepsWords, taskRef } from "../lib/selectors";
@@ -189,7 +191,7 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
         </span>
         {task.category}
       </p>
-      <HandoffTrail task={task} />
+      {task.flow ? <FlowLine task={task} /> : <HandoffTrail task={task} />}
       <TeamLine task={task} />
 
       <div className="mt-3.5">
@@ -254,6 +256,19 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
       </div>
       {options.menu}
     </article>
+  );
+}
+
+/** The flow the task goes through, and which of its stages it is in. */
+function FlowLine({ task }: { task: Task }) {
+  const words = [task.flow?.name, stageWords(task)].filter(Boolean).join(" · ");
+  return (
+    <p className="mt-2 flex min-w-0 items-center gap-1.5 text-caption text-ink-2">
+      <Waypoints className="size-3.5 shrink-0" aria-hidden="true" />
+      <span className="truncate" title={words}>
+        {words}
+      </span>
+    </p>
   );
 }
 

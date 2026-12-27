@@ -44,17 +44,22 @@ beforeEach(() => {
 });
 
 describe("the Agents page", () => {
-  it("offers to set up a hierarchy while it is off, and the two views when it is on", () => {
+  it("offers to set up a hierarchy while it is off, and its view when it is on", () => {
     load("owner", { on: false });
     const { unmount } = renderWithQueries(<Agents />);
     expect(screen.getByRole("button", { name: "Set up hierarchy" })).toBeInTheDocument();
-    expect(screen.queryByRole("group", { name: "Show agents as" })).not.toBeInTheDocument();
+    const views = () => within(screen.getByRole("group", { name: "Show agents as" }));
+    expect(
+      views()
+        .getAllByRole("button")
+        .map((view) => view.textContent),
+    ).toEqual(["Cards", "Flows"]);
     unmount();
 
     load("viewer");
     renderWithQueries(<Agents />);
     expect(screen.queryByRole("button", { name: "Set up hierarchy" })).not.toBeInTheDocument();
-    expect(within(screen.getByRole("group", { name: "Show agents as" })).getByRole("button", { name: "Hierarchy" })).toBeInTheDocument();
+    expect(views().getByRole("button", { name: "Hierarchy" })).toBeInTheDocument();
   });
 });
 
@@ -78,7 +83,8 @@ describe("setting it up", () => {
     renderWithQueries(<Hierarchy />);
 
     await screen.findByText(/This is a suggestion/);
-    expect(card("Accounts Lead")).toHaveTextContent("New, created when you save");
+    // The canvas draws its cards a moment after the page says so.
+    await waitFor(() => expect(card("Accounts Lead")).toHaveTextContent("New, created when you save"));
     expect(screen.getByText(/Saving creates 1 new agent/)).toBeInTheDocument();
     expect(calls.some((call) => call.method === "POST")).toBe(false);
 

@@ -92,6 +92,9 @@ export const fetchUsage = (month?: string, signal?: AbortSignal) =>
   unwrap(client.GET("/api/v1/usage", { params: { query: { month } }, signal }));
 export const fetchSchedules = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/schedules", { signal }));
 
+/** The company's flows, by name. */
+export const fetchFlows = (signal?: AbortSignal) => unwrap(client.GET("/api/v1/flows", { signal }));
+
 /** Agents in the company's order, and the workflow of each agent that has one. */
 export async function fetchAgents(signal?: AbortSignal) {
   const [agents, workflows] = await Promise.all([
@@ -120,6 +123,7 @@ export async function fetchWorkspace(signal?: AbortSignal): Promise<WorkspaceRep
     usage,
     chats,
     schedules,
+    flows,
     notifications,
   ] = await Promise.all([
     fetchCompany(signal),
@@ -136,6 +140,7 @@ export async function fetchWorkspace(signal?: AbortSignal): Promise<WorkspaceRep
     fetchUsage(undefined, signal),
     unwrap(client.GET("/api/v1/chats", { signal })),
     fetchSchedules(signal),
+    fetchFlows(signal),
     fetchNotifications(undefined, signal),
   ]);
   return {
@@ -157,6 +162,7 @@ export async function fetchWorkspace(signal?: AbortSignal): Promise<WorkspaceRep
     usage,
     chats,
     schedules,
+    flows,
     notifications,
   };
 }

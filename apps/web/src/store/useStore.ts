@@ -5,6 +5,7 @@ import {
   toChat,
   toChatChange,
   toChatMessages,
+  toFlow,
   toIntegration,
   toNotification,
   toProvider,
@@ -31,6 +32,7 @@ import type {
   Company,
   Department,
   EventTone,
+  Flow,
   Integration,
   Notification,
   OfficeComputer,
@@ -78,6 +80,8 @@ export interface Workspace {
   usage: Usage;
   chats: Chat[];
   schedules: Schedule[];
+  /** The company's flows, by name. */
+  flows: Flow[];
   /** What the signed-in person was told, the newest first: the newest page, and older ones that were asked for. */
   notifications: Notification[];
   /** Where their list continues on the server. Null when all of it is loaded. */
@@ -104,6 +108,9 @@ export type AgentDraft = Pick<
   Agent,
   "name" | "description" | "departmentId" | "enabled" | "provider" | "approvalPolicy" | "tools" | "icon" | "hue" | "workflow"
 >;
+
+/** A flow as its form holds it. `version`: the one the form was opened with; 0 for a new flow. */
+export type FlowDraft = Pick<Flow, "name" | "purpose" | "stages" | "version">;
 
 /**
  * How a save ended. A form that stays open shows `message` next to the field; `error` carries the API's
@@ -139,7 +146,16 @@ interface Actions {
   toast: (message: string, tone?: EventTone) => void;
   dismissToast: (id: string) => void;
 
-  decideApproval: (approvalId: string, decision: "approved" | "rejected", comment?: string) => Promise<void>;
+  /**
+   * `sent_back` is for what a stage of a flow left: the comment, which it needs, says what must change, and
+   * `stage` which stage does it again (its position; the present one when left out).
+   */
+  decideApproval: (
+    approvalId: string,
+    decision: "approved" | "rejected" | "sent_back",
+    comment?: string,
+    options?: { stage?: number },
+  ) => Promise<void>;
   /**
    * `note`: with a retry, what the agent is told; with a skip, why. `answer`: with a skip at a decision the
    * agent could not make, the answer the task goes on with.
@@ -149,7 +165,9 @@ interface Actions {
   addTask: (input: {
     title: string;
     description: string;
-    agentId: string;
+    /** Who does it: an agent, or a flow. One of the two. */
+    agentId?: string;
+    flowId?: string;
     priority: Priority;
     /** Uploaded files the task starts with. */
     files?: Attachment[];
@@ -167,9 +185,10 @@ interface Actions {
   handoffTask: (taskId: string, toAgentId: string, options?: { note?: string }) => Promise<void>;
   /**
    * Has a completed or rejected task done again from the top, by the agent that has it or by one that worked
-   * on it before. The agent is told the note: what should be different this time.
+   * on it before. The agent is told the note: what should be different this time. `stage`: for a task that
+   * goes through a flow, the position of the stage it begins again at.
    */
-  runTaskAgain: (taskId: string, options?: { note?: string; agentId?: string }) => Promise<void>;
+  runTaskAgain: (taskId: string, options?: { note?: string; agentId?: string; stage?: number }) => Promise<void>;
 
   /**
    * Sends a message to one or more agents, or to the team designer (`designer`, with no agents). Starts a
@@ -203,6 +222,11 @@ interface Actions {
   updateSchedule: (scheduleId: string, patch: Partial<Pick<Schedule, "paused" | "priority" | "repeat">>) => Promise<void>;
   deleteSchedule: (scheduleId: string) => Promise<void>;
   runScheduleNow: (scheduleId: string) => Promise<void>;
+
+  /** Saves a flow: a new one when flowId is null. Gives back its id. The form shows the reason when it fails. */
+  saveFlow: (flowId: string | null, draft: FlowDraft) => Promise<Saved<string>>;
+  /** Takes a flow away. Its tasks that are under way go on to their end. */
+  removeFlow: (flowId: string) => Promise<Saved>;
 
   /** Saves the builder's draft: a new agent when agentId is null. Gives back the agent's id. */
   saveAgent: (agentId: string | null, draft: AgentDraft) => Promise<Saved<string>>;
@@ -250,6 +274,8 @@ interface Actions {
   receiveAgents: (agents: Agent[]) => void;
   /** The whole list. */
   receiveSchedules: (schedules: Schedule[]) => void;
+  /** The whole list. */
+  receiveFlows: (flows: Flow[]) => void;
   receiveCompany: (company: Company) => void;
   receiveSettings: (settings: Settings) => void;
   receiveIntegrations: (integrations: Integration[]) => void;
@@ -391,6 +417,7 @@ export const emptyWorkspace = (): Workspace => ({
   },
   chats: [],
   schedules: [],
+  flows: [],
   notifications: [],
   olderNotifications: null,
   unread: 0,
@@ -420,6 +447,9 @@ function ruleChange(stored: ApprovalRule, rule: ApprovalRule): Schemas["Approval
 }
 
 const PRIORITY_LABEL: Record<Priority, string> = { low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
+
+/** Where a decision leaves the task, until the server's answer is here. */
+const AFTER_DECISION = { approved: "running", rejected: "rejected", sent_back: "queued" } as const;
 
 const AFTER_ACTION: Record<TaskAction, { status: Task["status"]; toast: string }> = {
   pause: { status: "paused", toast: "Task paused" },
@@ -464,6 +494,8 @@ function upsert<T extends { id: string }>(list: T[], rows: T[]): T[] {
   const known = new Set(list.map((row) => row.id));
   return [...rows.filter((row) => !known.has(row.id)), ...list.map((row) => incoming.get(row.id) ?? row)];
 }
+
+const byName = (a: Flow, b: Flow) => a.name.localeCompare(b.name);
 
 const byNextRun = (a: Schedule, b: Schedule) => a.nextRunAt.localeCompare(b.nextRunAt);
 
@@ -568,6 +600,7 @@ export const useStore = create<State>()((set, get) => {
   const putTasks = (tasks: Task[]) => set((s) => ({ tasks: upsert(s.tasks, tasks) }));
   const putApprovals = (approvals: Approval[]) => set((s) => ({ approvals: upsert(s.approvals, approvals) }));
   const putSchedules = (schedules: Schedule[]) => set((s) => ({ schedules: upsert(s.schedules, schedules).sort(byNextRun) }));
+  const putFlow = (flow: Flow) => set((s) => ({ flows: [...s.flows.filter((f) => f.id !== flow.id), flow].sort(byName) }));
   const putAgent = (agent: Agent) => set((s) => ({ agents: [...s.agents.filter((a) => a.id !== agent.id), agent] }));
 
   const taskSpec = (taskId: string) => ({
@@ -629,7 +662,7 @@ export const useStore = create<State>()((set, get) => {
 
     dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
-    decideApproval: async (approvalId, decision, comment) => {
+    decideApproval: async (approvalId, decision, comment, { stage } = {}) => {
       const approval = get().approvals.find((a) => a.id === approvalId);
       if (!approval || approval.status !== "pending") return;
       const note = comment?.trim() || undefined;
@@ -641,9 +674,10 @@ export const useStore = create<State>()((set, get) => {
       if (!more) putApprovals([{ ...approval, status: decision, decidedAt: nowIso(), comment: note }]);
       const result = await edit<Task>({
         ...taskSpec(approval.taskId),
-        change: (task) => (more ? task : { ...task, status: decision === "approved" ? "running" : "rejected", etaMinutes: undefined }),
+        change: (task) => (more ? task : { ...task, status: AFTER_DECISION[decision], etaMinutes: undefined }),
         send: async () => {
-          const reply = await api.decideApproval(approvalId, { decision, comment: note ?? null });
+          const body = { decision, comment: note ?? null, ...(stage !== undefined && { stage }) };
+          const reply = await api.decideApproval(approvalId, body);
           putApprovals(reply.approvals.map(toApproval));
           return toTaskDetail(reply.task);
         },
@@ -653,6 +687,7 @@ export const useStore = create<State>()((set, get) => {
         return;
       }
       if (more) get().toast(`Approved: ${title}. It needs a second person.`, "info");
+      else if (decision === "sent_back") get().toast(`Sent back: ${title}`, "info");
       else get().toast(decision === "approved" ? `Approved: ${title}` : `Rejected: ${title}`, decision === "approved" ? "success" : "info");
     },
 
@@ -688,9 +723,10 @@ export const useStore = create<State>()((set, get) => {
       else putApprovals(closing);
     },
 
-    addTask: async ({ title, description, agentId, priority, files = [], route = [] }) => {
+    addTask: async ({ title, description, agentId, flowId, priority, files = [], route = [] }) => {
       try {
-        const body = { title, description, agentId, priority, route, files: files.map((file) => file.id) };
+        const who = flowId ? { flowId } : { agentId, route };
+        const body = { title, description, ...who, priority, files: files.map((file) => file.id) };
         const task = toTaskDetail(await api.createTask(body));
         putTasks([task]);
         get().toast(`Task added to the queue: ${task.title}`);
@@ -865,18 +901,54 @@ export const useStore = create<State>()((set, get) => {
       if (result.ok) get().toast(`Handed to ${to.name}`, "info");
     },
 
-    runTaskAgain: async (taskId, { note, agentId } = {}) => {
+    runTaskAgain: async (taskId, { note, agentId, stage } = {}) => {
       const task = get().tasks.find((t) => t.id === taskId);
       if (!task || (task.status !== "completed" && task.status !== "rejected")) return;
-      const by = get().agents.find((a) => a.id === (agentId ?? task.agentId));
+      const begin = task.stages?.find((one) => one.position === (stage ?? 0));
+      const by = get().agents.find((a) => a.id === (begin?.agentId ?? agentId ?? task.agentId));
       if (!by) return;
       const result = await edit<Task>({
         ...taskSpec(taskId),
         change: (t) => ({ ...t, agentId: by.id, status: "queued", progress: 0, failure: undefined, etaMinutes: undefined }),
-        send: async () =>
-          toTaskDetail(await api.runTaskAgain(taskId, { note: note?.trim() || null, agentId: by.id === task.agentId ? null : by.id })),
+        send: async () => {
+          const from = begin ? { stage: begin.position } : { agentId: by.id === task.agentId ? null : by.id };
+          return toTaskDetail(await api.runTaskAgain(taskId, { note: note?.trim() || null, ...from }));
+        },
       });
       if (result.ok) get().toast(`${by.name} is doing it again`, "info");
+    },
+
+    saveFlow: (flowId, draft) =>
+      // One at a time, so a second save sends the version the first one was given.
+      inOrder(`flow:${flowId ?? "new"}`, async () => {
+        const body = {
+          name: draft.name,
+          purpose: draft.purpose,
+          stages: draft.stages.map(({ name, agentId, leaves, looks }) => ({ name, agentId, leaves, looks: looks ?? null })),
+        };
+        try {
+          const saving = flowId === null ? api.createFlow(body) : api.updateFlow(flowId, { ...body, version: draft.version });
+          const flow = toFlow(await saving);
+          putFlow(flow);
+          get().toast(flowId === null ? `${flow.name} is ready for tasks` : `${flow.name} saved`);
+          return ok(flow.id);
+        } catch (error) {
+          return failed(error, { quiet: true });
+        }
+      }),
+
+    removeFlow: async (flowId) => {
+      const flow = get().flows.find((one) => one.id === flowId);
+      if (!flow) return ok(undefined);
+      set((s) => ({ flows: s.flows.filter((one) => one.id !== flowId) }));
+      try {
+        await inOrder(`flow:${flowId}`, () => api.removeFlow(flowId));
+        get().toast(`${flow.name} removed`, "info");
+        return ok(undefined);
+      } catch (error) {
+        putFlow(flow);
+        return failed(error);
+      }
     },
 
     addSchedule: async ({ title, description, agentId, priority, repeat, runNow }) => {
@@ -1242,6 +1314,7 @@ export const useStore = create<State>()((set, get) => {
     },
     receiveAgents: (agents) => set({ agents }),
     receiveSchedules: (schedules) => set({ schedules: [...schedules].sort(byNextRun) }),
+    receiveFlows: (flows) => set({ flows }),
     receiveCompany: (company) => set({ company }),
     receiveSettings: (settings) => set({ settings }),
     receiveIntegrations: (integrations) => set({ integrations }),

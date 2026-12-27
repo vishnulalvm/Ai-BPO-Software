@@ -16,6 +16,9 @@
  * Tally: at a step with "Tally" in its name and `post_voucher` among its tools, the stand-in posts the invoice
  * that an earlier step read as a purchase from Sharma Traders, and reports what the tool answered.
  *
+ * Flows: at a step with "as an Excel file" in its own name (e2e/flows.spec.ts) the stand-in creates that file from
+ * what the stages before it left. When a person sent the work back, its result says what it was told.
+ *
  * Hierarchy: at a step where it can `delegate`, on a task whose title begins with "Split", the stand-in gives a
  * part to each of two agents that report to it (leads first), and writes one result when they have reported.
  */
@@ -124,6 +127,13 @@ function answerTo(body) {
     const result = `The stand-in model put ${from.length} reports together: ${from.join(" and ")}.`;
     return { json: { done: true, summary: "Read the reports of the team.", result, fields: [], check: null } };
   }
+  const step = /The step to do now: “([^”]*)”/.exec(said)?.[1] ?? "";
+  if (/\bas an Excel file\b/.test(step) && (body.tools ?? []).some((tool) => tool.name === "create_spreadsheet")) {
+    const file = /(Created|Replaced) “([^”]+)”/.exec(opened.told)?.[2];
+    if (opened.asked && file)
+      return { json: { done: true, summary: `Created “${file}”.`, result: `The bill is in “${file}”.`, fields: [], check: null } };
+    if (!opened.asked) return { tool: toolUse("create_spreadsheet", WRITES.excel(`Bills ${/\d+/.exec(title)?.[0] ?? ""}`.trim()).input) };
+  }
   const wanted = /\bas an? (PDF|Word|text|Excel) file\b/i.exec(title)?.[1]?.toLowerCase();
   if (wanted && shape.fields && !opened.asked && (body.tools ?? []).some((tool) => tool.name === "create_document")) {
     if (name) return { json: { done: true, summary: "The file is there.", result: null, fields: [], check: null } };
@@ -208,10 +218,11 @@ function stepResult(said, shape, title, name, opened) {
   if (said.includes("The step to do now: “Save the result”") && !said.includes("had it tried again and said: ")) {
     return { done: false, summary: "Nothing is connected to save the result to.", result: null, fields: [], check: null };
   }
+  const words = said.includes("This task goes through the flow") && /What they said: “([^”]*)”/.exec(said)?.[1];
   return {
     done: true,
     summary: "Read the task and noted what it asks for.",
-    result: `The stand-in model read “${title}”.`,
+    result: words ? `The stand-in model did it again, as it was told: ${words}` : `The stand-in model read “${title}”.`,
     fields: [{ label: "Read by", value: "Stand-in model" }],
     check: null,
   };

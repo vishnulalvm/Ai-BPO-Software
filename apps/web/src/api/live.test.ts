@@ -10,6 +10,8 @@ import {
   CHAT,
   CHAT_DETAIL,
   COMPANY,
+  FLOW,
+  flowTask,
   OFFICE,
   PROVIDERS,
   replies,
@@ -223,6 +225,27 @@ describe("live updates", () => {
 
     await waitFor(() => expect(state().agents[0]!.stats.completedToday).toBe(4));
     expect(task().status).toBe("completed");
+  });
+
+  it("reads the flows again when one was saved elsewhere, and when one of their tasks finished", async () => {
+    const { stream } = follow({
+      "GET /flows": { body: [{ ...FLOW, name: "Bills from suppliers", version: 4 }] },
+    });
+    stream.send("flow.updated", { id: FLOW.id });
+    await waitFor(() => expect(state().flows).toEqual([expect.objectContaining({ name: "Bills from suppliers", version: 4 })]));
+  });
+
+  it("counts a flow's finished tasks again when one of them finishes", async () => {
+    const done = { ...flowTask("task-1", 3), status: "completed" as const, events: [] };
+    const { stream } = follow({
+      "GET /tasks/task-1": { body: done },
+      "GET /tasks/summary": COUNTS,
+      "GET /agents": { body: [AGENT] },
+      "GET /workflows": { body: [WORKFLOW] },
+      "GET /flows": { body: [{ ...FLOW, finishedThisWeek: 5 }] },
+    });
+    stream.send("task.updated", { id: "task-1" });
+    await waitFor(() => expect(state().flows[0]?.finishedThisWeek).toBe(5));
   });
 
   it("reads the list a changed thing belongs to: agents, repeating tasks, settings, the company", async () => {

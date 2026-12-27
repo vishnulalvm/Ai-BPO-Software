@@ -22,6 +22,7 @@ import type {
   ChatChange,
   ChatMessage,
   Company,
+  Flow,
   Integration,
   Notification,
   Improvement,
@@ -154,9 +155,32 @@ export function toTask(task: Schemas["TaskOut"]): Task {
     stopped: optional(task.stopped),
     scheduleId: optional(task.scheduleId),
     handoffs: task.handoffs.length
-      ? task.handoffs.map((h) => ({ id: h.id, from: h.fromAgentId, to: h.toAgentId, at: h.at, by: h.by, note: optional(h.note) }))
+      ? task.handoffs.map((h) => ({
+          id: h.id,
+          from: h.fromAgentId,
+          to: h.toAgentId,
+          at: h.at,
+          by: h.by,
+          note: optional(h.note),
+          stage: optional(h.stage),
+        }))
       : undefined,
     route: task.route.length ? task.route : undefined,
+    flow: optional(task.flow),
+    stages: task.stages.length
+      ? task.stages.map((stage) => ({
+          position: stage.position,
+          name: stage.name,
+          agentId: stage.agentId,
+          leaves: stage.leaves,
+          looks: optional(stage.looks),
+          state: stage.state,
+          round: stage.round,
+          result: optional(stage.result),
+          startedAt: optional(stage.startedAt),
+          finishedAt: optional(stage.finishedAt),
+        }))
+      : undefined,
     parent: task.parent ? toLinkedTask(task.parent) : undefined,
     parts: task.parts.length ? task.parts.map(toLinkedTask) : undefined,
   };
@@ -191,8 +215,23 @@ export function toApproval(approval: Schemas["ApprovalOut"]): Approval {
     status: approval.status,
     decidedAt: optional(approval.decidedAt),
     comment: optional(approval.comment),
+    canSendBack: approval.canSendBack || undefined,
   };
 }
+
+export const toFlow = (flow: Schemas["FlowOut"]): Flow => ({
+  id: flow.id,
+  name: flow.name,
+  purpose: flow.purpose,
+  stages: flow.stages.map((stage) => ({
+    name: stage.name,
+    agentId: stage.agentId,
+    leaves: stage.leaves,
+    looks: optional(stage.looks),
+  })),
+  finishedThisWeek: flow.finishedThisWeek,
+  version: flow.version,
+});
 
 export function toActivity(event: Schemas["ActivityEventOut"]): ActivityEvent {
   return {
@@ -519,6 +558,7 @@ export interface WorkspaceReplies {
   usage: Schemas["UsageOut"];
   chats: Schemas["ChatOut"][];
   schedules: Schemas["ScheduleOut"][];
+  flows: Schemas["FlowOut"][];
   /** The newest of what the person was told, with how many they have not read. */
   notifications: Schemas["NotificationPage"];
 }
@@ -545,6 +585,7 @@ export function toWorkspace(replies: WorkspaceReplies, user: SessionUser, member
     usage: toUsage(replies.usage),
     chats: replies.chats.map(toChat),
     schedules: replies.schedules.map(toSchedule),
+    flows: replies.flows.map(toFlow),
     notifications: replies.notifications.items.map(toNotification),
     olderNotifications: replies.notifications.nextCursor,
     unread: replies.notifications.unread,

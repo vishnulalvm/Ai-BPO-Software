@@ -1,5 +1,6 @@
-import { Check, X } from "lucide-react";
+import { Check, Undo2, X } from "lucide-react";
 import { APPROVER_WHO, mayDecide } from "../lib/approvals";
+import { cn } from "../lib/format";
 import { useCan, useMembership, useSession } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import type { Approval } from "../types";
@@ -11,11 +12,14 @@ interface ApprovalActionsProps {
   comment?: string;
   /** Stretch the two buttons to fill the row, as on task cards. */
   fill?: boolean;
+  /** For what a stage of a flow left: asks what must change. Without it, the decision is made in the open task. */
+  onSendBack?: () => void;
 }
 
 /** Approve and Reject for one pending approval. People whose role cannot decide see who can instead. */
-export function ApprovalActions({ approval, size = "sm", comment, fill }: ApprovalActionsProps) {
+export function ApprovalActions({ approval, size = "sm", comment, fill, onSendBack }: ApprovalActionsProps) {
   const decide = useStore((s) => s.decideApproval);
+  const openTask = useStore((s) => s.openTask);
   const canDecide = useCan("approvals.decide");
   const role = useMembership()?.role;
   const me = useSession((s) => s.user?.id);
@@ -23,6 +27,14 @@ export function ApprovalActions({ approval, size = "sm", comment, fill }: Approv
   // The request names the least role that may decide it. The API checks again.
   if (!canDecide || !mayDecide(role, approval.approver)) {
     return <p className="relative z-1 text-caption text-ink-2">{APPROVER_WHO[approval.approver]} can approve this.</p>;
+  }
+  // What a stage left is read before it is answered, and there is no room for it here.
+  if (approval.canSendBack && !onSendBack) {
+    return (
+      <Button size={size} className={cn("relative z-1", fill && "w-full")} onClick={() => openTask(approval.taskId)}>
+        Look and decide
+      </Button>
+    );
   }
   const approved = approval.decisions.some((decision) => decision.approved && decision.userId === me);
   return (
@@ -37,6 +49,11 @@ export function ApprovalActions({ approval, size = "sm", comment, fill }: Approv
       >
         Reject
       </Button>
+      {onSendBack && (
+        <Button size={size} className={grow} icon={<Undo2 className="size-3.5" />} onClick={onSendBack}>
+          Send back
+        </Button>
+      )}
       {!approved && (
         <Button
           size={size}

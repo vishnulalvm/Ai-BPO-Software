@@ -16,8 +16,10 @@ import {
   ShieldCheck,
   SkipForward,
   SquarePen,
+  Undo2,
   Upload,
   User,
+  Waypoints,
   Wrench,
   X,
 } from "lucide-react";
@@ -28,6 +30,7 @@ import { useUploads, type Uploads } from "../lib/useUploads";
 import { useCan, useMembership } from "../store/useSession";
 import { APPROVER_WHO, approvalCount, mayDecide } from "../lib/approvals";
 import { cn, fullTime, money, pluralize, relative } from "../lib/format";
+import { moveWords, stageNow } from "../lib/flows";
 import { useTask, useTaskLog } from "../api/details";
 import { href, navigate } from "../lib/route";
 import { CLOSED_STATUSES, hasReported, needsHelp, stepsOf, taskRef } from "../lib/selectors";
@@ -38,11 +41,13 @@ import { ApprovalActions } from "./ApprovalActions";
 import { AgentMark, PriorityBadge, StatusBadge } from "./Badges";
 import { FactRow } from "./Common";
 import { FileCard, FileCards, UploadTray } from "./Files";
+import { FlowStages } from "./FlowStages";
+import { Folded } from "./Folded";
 import { RunAgainModal } from "./RunAgainModal";
 import { Doing, ExecutionTimeline, TaskProgressStepper } from "./TaskTimeline";
 import { TOOL_COLOR, TOOL_ICON, TOOL_STATUS } from "./Tools";
 import { Button, IconButton } from "./ui/Button";
-import { Field, Progress, Textarea } from "./ui/Fields";
+import { Field, Progress, Select, Textarea } from "./ui/Fields";
 import { useOverlay } from "./ui/Overlay";
 
 function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
@@ -54,37 +59,6 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
       </div>
       {children}
     </section>
-  );
-}
-
-/**
- * Text that can be long: a few lines of it, and a button for the rest. The lines of a drafted message or of a
- * pasted request are kept.
- */
-function Folded({ text, lines, className }: { text: string; lines: number; className?: string }) {
-  const [open, setOpen] = useState(false);
-  const long = text.split("\n").length > lines || text.length > lines * 85;
-  return (
-    <div>
-      <p
-        className={cn("break-words whitespace-pre-wrap", className)}
-        style={
-          long && !open ? { display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: lines, overflow: "hidden" } : undefined
-        }
-      >
-        {text}
-      </p>
-      {long && (
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen((now) => !now)}
-          className="mt-1.5 rounded text-caption font-medium text-accent hover:underline hover:underline-offset-4"
-        >
-          {open ? "Show less" : "Show all of it"}
-        </button>
-      )}
-    </div>
   );
 }
 
@@ -386,6 +360,122 @@ function ApprovalPanel({ approval, task }: { approval: Approval; task: Task }) {
   );
 }
 
+/**
+ * A stage of a flow is done and a person looks before the task goes on. What the stage left is here, beside the
+ * three answers: go on, have it done again, or end the task. Sending back needs words, because the agent works
+ * from them.
+ */
+function StagePanel({ approval, task }: { approval: Approval; task: Task }) {
+  const [comment, setComment] = useState("");
+  const [sendingBack, setSendingBack] = useState(false);
+  const [error, setError] = useState("");
+  const here = stageNow(task);
+  const [to, setTo] = useState(here?.position ?? 0);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const decide = useStore((s) => s.decideApproval);
+  const stages = task.stages ?? [];
+  const next = stages[(here?.position ?? 0) + 1];
+  const chosen = stages.find((stage) => stage.position === to);
+
+  const sendBack = () => {
+    if (!comment.trim()) {
+      setError("Say what must change. The agent works from your words.");
+      box.current?.focus();
+      return;
+    }
+    void decide(approval.id, "sent_back", comment, { stage: to });
+  };
+
+  return (
+    <section aria-label="Approval request" className="rounded-lg border border-warn/30 bg-warn-soft/50 p-4">
+      <div className="flex items-start gap-3">
+        <Hand className="mt-0.5 size-4.5 shrink-0 text-warn" aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <p className="text-caption font-medium text-warn">A person looks before it goes on</p>
+          <p className="mt-0.5 text-heading">{here ? `Is “${here.name}” done right?` : approval.action}</p>
+          <p className="mt-0.5 text-caption text-ink-2">{APPROVER_WHO[approval.approver]} decides.</p>
+        </div>
+      </div>
+
+      <div className="mt-3 rounded-md bg-surface px-3 py-3">
+        <p className="mb-2 text-caption font-medium text-ink">What this stage left</p>
+        <ResultBody task={task} plain />
+      </div>
+
+      <Field label={sendingBack ? "What must change?" : "Comment"} optional={!sendingBack} className="mt-3">
+        {(id) => (
+          <>
+            <Textarea
+              id={id}
+              ref={box}
+              value={comment}
+              maxLength={NOTE_MAX}
+              aria-invalid={Boolean(error)}
+              onChange={(e) => {
+                setComment(e.target.value);
+                setError("");
+              }}
+              placeholder={sendingBack ? "The total leaves out the freight charge. Add it." : "Add a note for the audit trail"}
+              className="min-h-16"
+            />
+            {error && (
+              <p role="alert" className="text-caption text-bad">
+                {error}
+              </p>
+            )}
+          </>
+        )}
+      </Field>
+
+      {sendingBack ? (
+        <>
+          {(here?.position ?? 0) > 0 && (
+            <Field label="Which stage does it again?" className="mt-3" hint="That stage and the ones after it are done again.">
+              {(id) => (
+                <Select id={id} value={to} onChange={(e) => setTo(Number(e.target.value))}>
+                  {stages.slice(0, (here?.position ?? 0) + 1).map((stage) => (
+                    <option key={stage.position} value={stage.position}>
+                      {stage.position + 1}. {stage.name}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          )}
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
+            <Button
+              onClick={() => {
+                setSendingBack(false);
+                setError("");
+              }}
+            >
+              Cancel
+            </Button>
+            <Button variant="primary" icon={<Undo2 className="size-4" />} onClick={sendBack}>
+              Send back to “{chosen?.name}”
+            </Button>
+          </div>
+        </>
+      ) : (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <p className="max-w-[42ch] text-caption text-ink-2">
+            {next ? `Approve, and “${next.name}” begins.` : "Approve, and the task is finished."} Reject ends the task here.
+          </p>
+          <ApprovalActions
+            approval={approval}
+            size="md"
+            comment={comment}
+            onSendBack={() => {
+              setSendingBack(true);
+              box.current?.focus();
+            }}
+          />
+        </div>
+      )}
+    </section>
+  );
+}
+
 function DecisionNote({ approval }: { approval: Approval }) {
   const approved = approval.status === "approved";
   // Whoever said yes, or whoever said no. Nobody when the request ran out of time.
@@ -402,7 +492,7 @@ function DecisionNote({ approval }: { approval: Approval }) {
     >
       {approved ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" /> : <CircleAlert className="mt-0.5 size-4 shrink-0 text-bad" />}
       <p className="text-label font-normal text-ink">
-        <span className="font-medium">{approved ? "Approved" : "Rejected"}</span>
+        <span className="font-medium">{approved ? "Approved" : approval.status === "sent_back" ? "Sent back" : "Rejected"}</span>
         {by && <> by {by}</>}
         {approval.decidedAt && <> {relative(approval.decidedAt).toLowerCase()}</>}: {approval.action}
         {approval.comment && <span className="block text-ink-2">“{approval.comment}”</span>}
@@ -423,7 +513,8 @@ function HandoffHistory({ task }: { task: Task }) {
   return (
     <Section title="Handoffs" aside={<span className="text-caption text-ink-2">{handoffs.length} so far</span>}>
       <ol className="relative space-y-3 before:absolute before:start-3 before:top-3 before:bottom-3 before:w-px before:bg-line">
-        {handoffs.map((h) => {
+        {handoffs.map((h, i) => {
+          const By = h.by === "flow" ? Waypoints : h.by === "agent" ? Bot : User;
           const fromAgent = agents.find((a) => a.id === h.from);
           return (
             <li key={h.id} className="relative flex gap-3">
@@ -433,8 +524,8 @@ function HandoffHistory({ task }: { task: Task }) {
                   <span className="font-medium">{name(h.from)}</span> → <span className="font-medium">{name(h.to)}</span>
                 </p>
                 <p className="flex items-center gap-1 text-caption text-ink-2">
-                  {h.by === "agent" ? <Bot className="size-3" /> : <User className="size-3" />}
-                  {h.by === "agent" ? "Passed on by the agent" : "Moved by a person"}
+                  <By className="size-3 shrink-0" />
+                  {moveWords(task, i)}
                   <span aria-hidden="true" className="px-1 text-line-2">
                     ·
                   </span>
@@ -570,6 +661,45 @@ function LeftOut({ task }: { task: Task }) {
         </ul>
       </div>
     </div>
+  );
+}
+
+/** What came out of the work so far: what was left out, the files, the answer and the agent's notes. */
+function ResultBody({ task, plain }: { task: Task; plain?: boolean }) {
+  // What agents created on the task is part of its result. The rest is what they were given.
+  const created = (task.attachments ?? []).filter((file) => file.made);
+  return (
+    <>
+      <LeftOut task={task} />
+      {created.length > 0 && (
+        <div className="mb-3">
+          <FileCards files={created} />
+        </div>
+      )}
+      {task.output ? (
+        <div className={plain ? undefined : "rounded-lg bg-paper px-4 py-3"}>
+          {/* A result can be a drafted message: its lines are kept. */}
+          <Folded text={task.output} lines={12} className="max-w-[70ch] text-body text-ink" />
+        </div>
+      ) : (
+        !task.fields?.length && (
+          <p className="text-caption text-ink-2">
+            {CLOSED_STATUSES.includes(task.status)
+              ? "This task ended without a written result. The Steps tab says what was done."
+              : plain
+                ? "The agent wrote no answer. The Steps tab says what was done."
+                : "The agent's answer appears here when it has finished."}
+          </p>
+        )
+      )}
+      {task.validation && (
+        <p className={cn("mt-3 flex items-start gap-2 text-caption", task.validation.ok ? "text-ok" : "text-bad")}>
+          {task.validation.ok ? <CircleCheck className="mt-px size-3.5 shrink-0" /> : <CircleAlert className="mt-px size-3.5 shrink-0" />}
+          <span className="text-ink">{task.validation.text}</span>
+        </p>
+      )}
+      {task.fields && task.fields.length > 0 && <Facts fields={task.fields} className={task.output ? "mt-5" : undefined} />}
+    </>
   );
 }
 
@@ -728,6 +858,9 @@ function DrawerBody({ task }: { task: Task }) {
 
   const current = task.steps.find((s) => s.state === "current" || s.state === "failed");
   const pending = approval?.status === "pending";
+  /** A stage of its flow is done and a person looks: what it left is shown where they decide. */
+  const looking = approval?.status === "pending" && approval.canSendBack;
+  const here = stageNow(task);
   const over = CLOSED_STATUSES.includes(task.status);
   const stopped = task.status === "failed" && Boolean(task.failure);
   const steps = stepsOf(task);
@@ -888,13 +1021,27 @@ function DrawerBody({ task }: { task: Task }) {
         </header>
 
         <div {...panel("overview")} className={SCROLL}>
-          {pending && approval && <ApprovalPanel approval={approval} task={task} />}
+          {looking && <StagePanel key={approval.id} approval={approval} task={task} />}
+          {pending && approval && !looking && <ApprovalPanel approval={approval} task={task} />}
           {approval && !pending && <DecisionNote approval={approval} />}
 
           {stopped && <StoppedPanel task={task} note={note} onNote={setNote} />}
 
+          {task.stages && (
+            <Section
+              title={task.flow?.name ?? "Stages"}
+              aside={
+                <span className="text-caption text-ink-2">
+                  {here ? `Stage ${here.position + 1} of ${task.stages.length}` : pluralize(task.stages.length, "stage")}
+                </span>
+              }
+            >
+              <FlowStages task={task} />
+            </Section>
+          )}
+
           {/* Once a task is over its status says so: the bar is for work that is still going. */}
-          {!over && (
+          {!over && !task.stages && (
             <Section
               title="Progress"
               aside={
@@ -922,62 +1069,34 @@ function DrawerBody({ task }: { task: Task }) {
 
           <TaskTeam task={task} />
 
-          <Section
-            title="Result"
-            aside={
-              (hasResult || canRunAgain) && (
-                <div className="-my-1 flex flex-wrap items-center justify-end gap-1">
-                  {hasResult && (
-                    <Button variant="ghost" size="sm" icon={<Copy className="size-3.5" />} onClick={copyResult}>
-                      Copy
-                    </Button>
-                  )}
-                  {hasResult && canChat && agent && (
-                    <Button variant="ghost" size="sm" icon={<MessageSquare className="size-3.5" />} onClick={askAbout}>
-                      Chat about it
-                    </Button>
-                  )}
-                  {canRunAgain && (
-                    <Button variant="ghost" size="sm" icon={<RotateCcw className="size-3.5" />} onClick={() => setAgain(true)}>
-                      Run again
-                    </Button>
-                  )}
-                </div>
-              )
-            }
-          >
-            <LeftOut task={task} />
-            {created.length > 0 && (
-              <div className="mb-3">
-                <FileCards files={created} />
-              </div>
-            )}
-            {task.output ? (
-              <div className="rounded-lg bg-paper px-4 py-3">
-                {/* A result can be a drafted message: its lines are kept. */}
-                <Folded text={task.output} lines={12} className="max-w-[70ch] text-body text-ink" />
-              </div>
-            ) : (
-              !task.fields?.length && (
-                <p className="text-caption text-ink-2">
-                  {over
-                    ? "This task ended without a written result. The Steps tab says what was done."
-                    : "The agent's answer appears here when it has finished."}
-                </p>
-              )
-            )}
-            {task.validation && (
-              <p className={cn("mt-3 flex items-start gap-2 text-caption", task.validation.ok ? "text-ok" : "text-bad")}>
-                {task.validation.ok ? (
-                  <CircleCheck className="mt-px size-3.5 shrink-0" />
-                ) : (
-                  <CircleAlert className="mt-px size-3.5 shrink-0" />
-                )}
-                <span className="text-ink">{task.validation.text}</span>
-              </p>
-            )}
-            {task.fields && task.fields.length > 0 && <Facts fields={task.fields} className={task.output ? "mt-5" : undefined} />}
-          </Section>
+          {!looking && (
+            <Section
+              title="Result"
+              aside={
+                (hasResult || canRunAgain) && (
+                  <div className="-my-1 flex flex-wrap items-center justify-end gap-1">
+                    {hasResult && (
+                      <Button variant="ghost" size="sm" icon={<Copy className="size-3.5" />} onClick={copyResult}>
+                        Copy
+                      </Button>
+                    )}
+                    {hasResult && canChat && agent && (
+                      <Button variant="ghost" size="sm" icon={<MessageSquare className="size-3.5" />} onClick={askAbout}>
+                        Chat about it
+                      </Button>
+                    )}
+                    {canRunAgain && (
+                      <Button variant="ghost" size="sm" icon={<RotateCcw className="size-3.5" />} onClick={() => setAgain(true)}>
+                        Run again
+                      </Button>
+                    )}
+                  </div>
+                )
+              }
+            >
+              <ResultBody task={task} />
+            </Section>
+          )}
 
           {(task.description || task.source) && (
             <Section title="Request">

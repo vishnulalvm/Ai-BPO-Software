@@ -168,9 +168,49 @@ export interface Task {
   handoffs?: Handoff[];
   /** Agents still to work on this task, in order. The current agent hands off to the first when its part is done. */
   route?: ID[];
+  /** The flow it goes through, and its stages in order. Missing: it was given to one agent. */
+  flow?: { id: ID; name: string };
+  stages?: TaskStage[];
   /** In a hierarchy: the task this one is a part of, and the parts the agent gave to those who report to it. */
   parent?: LinkedTask;
   parts?: LinkedTask[];
+}
+
+/** One stage of a flow: who works, and what must be there when it is done. */
+export interface FlowStage {
+  name: string;
+  agentId: ID;
+  /** What it must leave, in a sentence or two. The agent is told it. */
+  leaves: string;
+  /** A person looks at what it left before the task goes on: the least role that may. Missing: it goes on by itself. */
+  looks?: Approver;
+}
+
+/** A named order of stages, each done by an agent. A task is given to it as it is given to an agent. */
+export interface Flow {
+  id: ID;
+  name: string;
+  /** What it is for, in one sentence. */
+  purpose: string;
+  stages: FlowStage[];
+  /** How many of its tasks were completed in the last 7 days. */
+  finishedThisWeek: number;
+  /** Goes up with every saved edit. Sent back when saving, so nobody's edit is overwritten unseen. */
+  version: number;
+}
+
+/** A stage of the flow a task goes through, as the flow had it when the task started. */
+export interface TaskStage extends FlowStage {
+  /** From 0. */
+  position: number;
+  /** How the work in the current one goes is the task's status. */
+  state: "waiting" | "current" | "done";
+  /** How often it was begun. More than 1: the work came back to it, or was asked for again. */
+  round: number;
+  /** What it left the last time it was done. */
+  result?: string;
+  startedAt?: string;
+  finishedAt?: string;
 }
 
 /** A task as a line in another one. */
@@ -191,12 +231,15 @@ export interface Handoff {
   from: ID;
   to: ID;
   at: string;
-  /** A person moved it, or the agent passed it on by itself. */
-  by: "person" | "agent";
+  /** A person moved it, the agent passed it on by itself, or its flow went on with the next stage. */
+  by: "person" | "agent" | "flow";
   note?: string;
+  /** The stage of its flow that began with it. */
+  stage?: number;
 }
 
-export type ApprovalStatus = "pending" | "approved" | "rejected";
+/** `sent_back`: what a stage of a flow left was not right yet, and is done again. */
+export type ApprovalStatus = "pending" | "approved" | "rejected" | "sent_back";
 
 /** One person's answer to an approval request. */
 export interface ApprovalDecision {
@@ -235,6 +278,8 @@ export interface Approval {
   status: ApprovalStatus;
   decidedAt?: string;
   comment?: string;
+  /** It is about what a stage of a flow left: beside yes and no, the work can be sent back. */
+  canSendBack?: boolean;
 }
 
 /** One line of the audit log. */

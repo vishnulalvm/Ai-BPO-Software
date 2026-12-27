@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { API_URL, GOOGLE_URL } from "./env";
+import { invoice } from "./files";
 import { showTab, shown } from "./task";
 
 /** How long the worker may take: it looks into the mailbox every two seconds, and a working step takes one. */
@@ -25,13 +26,56 @@ interface Mailbox {
 }
 const mailbox = async (request: APIRequestContext) => (await (await request.get(`${GOOGLE_URL}/e2e/state`)).json()) as Mailbox;
 
-let agent: { id: string; version: number } | undefined;
+const made: { id: string; version: number }[] = [];
 
-// The demo company has no mailbox connected and no agent that waits for mail. Put that back whatever the
+/** An agent that may use the company's Gmail, with the steps given after its start. */
+async function agent(request: APIRequestContext, name: string, steps: { kind: string; title: string; config: Record<string, string> }[]) {
+  const headers = await asCompany(request);
+  const company = await (await request.get(api("/company"), { headers })).json();
+  const nodes = steps.map((step, i) => ({ ...step, id: `n${i}`, description: "", x: i * 320, y: 120 }));
+  const created = await request.post(api("/agents"), {
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    data: {
+      name,
+      description: "Handles what arrives in the mailbox.",
+      departmentId: company.departments[0].id,
+      provider: "claude",
+      approvalPolicy: "selected",
+      icon: "mail",
+      hue: "sky",
+      tools: [(await gmailOf(request, headers)).id],
+      workflow: {
+        nodes,
+        edges: nodes.slice(1).map((node, i) => ({ id: `e${i}`, source: nodes[i]!.id, target: node.id, sourceHandle: null })),
+      },
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  made.push((await created.json()).agent);
+}
+
+/** The person connects the mailbox: Opsdesk sends them to Google, they agree there and come back. */
+async function connectGmail(page: Page) {
+  await page.goto("/#/settings?section=integrations");
+  await page.getByRole("button", { name: "Connect Gmail", exact: true }).click();
+  await expect(page.getByRole("heading", { name: `Opsdesk wants access to ${ACCOUNT}` })).toBeVisible();
+  await expect(page.getByText("https://www.googleapis.com/auth/gmail.compose")).toBeVisible();
+  await page.getByRole("link", { name: "Allow" }).click();
+  await expect(page.getByText("Gmail is connected.", { exact: false })).toBeVisible();
+  await expect(page.getByText(ACCOUNT).first()).toBeVisible();
+}
+
+/** The worker has begun to look into the mailbox for email with this number in its subject. */
+const looksFor = (request: APIRequestContext, stamp: number) =>
+  expect.poll(async () => (await mailbox(request)).searches.some((words) => words.includes(`subject:${stamp}`)), RUN).toBe(true);
+
+// The demo company has no mailbox connected, no flow and no agent that waits for mail. Put that back whatever the
 // test did: a later run of the other tests on the same servers must not find agents answering email.
 test.afterAll(async ({ request }) => {
   const headers = await asCompany(request);
-  if (agent) await request.patch(api(`/agents/${agent.id}`), { headers, data: { version: agent.version, enabled: false } });
+  for (const flow of (await (await request.get(api("/flows"), { headers })).json()) as { id: string }[])
+    await request.delete(api(`/flows/${flow.id}`), { headers });
+  for (const one of made) await request.patch(api(`/agents/${one.id}`), { headers, data: { version: one.version, enabled: false } });
   await request.post(api(`/integrations/${(await gmailOf(request, headers)).id}/disconnect`), { headers });
 });
 
@@ -45,54 +89,15 @@ test("a company connects its Gmail, and an email is answered once a person appro
   expect(gmail.status).toBe("not_connected");
 
   // An agent that waits for mail about this order, and answers it after a person said yes.
-  const company = await (await request.get(api("/company"), { headers })).json();
-  const node = (id: string, kind: string, title: string, x: number, config: Record<string, string>) => ({
-    id,
-    kind,
-    title,
-    description: "",
-    x,
-    y: 120,
-    config,
-  });
-  const created = await request.post(api("/agents"), {
-    headers: { ...headers, "Idempotency-Key": randomUUID() },
-    data: {
-      name: `Mail Desk ${stamp}`,
-      description: "Answers customers who write about an order.",
-      departmentId: company.departments[0].id,
-      provider: "claude",
-      approvalPolicy: "selected",
-      icon: "mail",
-      hue: "sky",
-      tools: [gmail.id],
-      workflow: {
-        nodes: [
-          node("start", "trigger", "New email arrives", 0, { source: "New email arrives", detail: `subject:${stamp}` }),
-          node("read", "action", "Read the email", 320, { tool: gmail.id, instruction: "" }),
-          node("answer", "message", "Answer the sender", 640, { channel: "Email", send: "Send after approval" }),
-        ],
-        edges: [
-          { id: "e1", source: "start", target: "read", sourceHandle: null },
-          { id: "e2", source: "read", target: "answer", sourceHandle: null },
-        ],
-      },
-    },
-  });
-  expect(created.status(), await created.text()).toBe(201);
-  agent = (await created.json()).agent;
+  await agent(request, `Mail Desk ${stamp}`, [
+    { kind: "trigger", title: "New email arrives", config: { source: "New email arrives", detail: `subject:${stamp}` } },
+    { kind: "action", title: "Read the email", config: { tool: gmail.id, instruction: "" } },
+    { kind: "message", title: "Answer the sender", config: { channel: "Email", send: "Send after approval" } },
+  ]);
+  await connectGmail(page);
 
-  // The person connects the mailbox: Opsdesk sends them to Google, they agree there and come back.
-  await page.goto("/#/settings?section=integrations");
-  await page.getByRole("button", { name: "Connect Gmail", exact: true }).click();
-  await expect(page.getByRole("heading", { name: `Opsdesk wants access to ${ACCOUNT}` })).toBeVisible();
-  await expect(page.getByText("https://www.googleapis.com/auth/gmail.compose")).toBeVisible();
-  await page.getByRole("link", { name: "Allow" }).click();
-  await expect(page.getByText("Gmail is connected.", { exact: false })).toBeVisible();
-  await expect(page.getByText(ACCOUNT).first()).toBeVisible();
-
-  // The worker has begun to look into the mailbox for this agent. Then a customer writes.
-  await expect.poll(async () => (await mailbox(request)).searches.some((words) => words.includes(`subject:${stamp}`)), RUN).toBe(true);
+  // The worker looks into the mailbox for this agent. Then a customer writes.
+  await looksFor(request, stamp);
   await request.post(`${GOOGLE_URL}/e2e/mail`, {
     data: { from: "Meera Nair <meera@customer.example>", subject, text: "Hello,\n\nORD-5521 has not arrived yet.\n\nMeera" },
   });
@@ -155,4 +160,77 @@ test("a company connects its Gmail, and an email is answered once a person appro
   await shown(reply, "Task completed", { ...RUN });
   const last = (await mailbox(request)).sent.at(-1)!;
   expect(last).toMatchObject({ to: "ravi@customer.example", files: [`Quotation ${stamp}.pdf`] });
+});
+
+test("a bill that arrives by email starts the flow, and its answer is sent once a person said yes", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const stamp = Date.now();
+  const [reader, writer, keeper] = [`Bill Reader ${stamp}`, `Supplier Mail ${stamp}`, `Book Keeper ${stamp}`];
+  await agent(request, reader, [
+    { kind: "trigger", title: "New email arrives", config: { source: "New email arrives", detail: `subject:${stamp}` } },
+    { kind: "action", title: "Check the bill", config: { tool: "", instruction: "" } },
+  ]);
+  await agent(request, writer, [
+    { kind: "trigger", title: "Started by hand", config: { source: "Started by hand", detail: "" } },
+    { kind: "message", title: "Write to the supplier", config: { channel: "Email", send: "Send after approval" } },
+  ]);
+  await agent(request, keeper, [
+    { kind: "trigger", title: "Started by hand", config: { source: "Started by hand", detail: "" } },
+    { kind: "action", title: "Enter the bill as an Excel file", config: { tool: "", instruction: "" } },
+  ]);
+  const headers = await asCompany(request);
+  // Connected already by the test before, unless this one runs alone.
+  if ((await gmailOf(request, headers)).status !== "connected") {
+    await request.post(`${GOOGLE_URL}/e2e/reset`);
+    await connectGmail(page);
+  }
+
+  // The flow is told to start by itself: with what its first agent waits for.
+  await page.goto("/#/agents?view=flows&flow=new");
+  await page.getByLabel("Name", { exact: true }).fill("Bills by email");
+  await page.getByRole("button", { name: "Add a stage" }).click();
+  const names = ["Check the bill", "Write to the supplier", "Update the books"];
+  for (const [at, who] of [reader, writer, keeper].entries()) {
+    const stage = page.getByRole("main").locator("form ol > li").nth(at);
+    await stage.getByLabel("Stage", { exact: true }).fill(names[at]!);
+    await stage.getByLabel("Who does it").selectOption({ label: who });
+    await stage.getByLabel("What must be there when it is done").fill(`What “${names[at]}” is for.`);
+  }
+  await page.getByLabel("When it starts").selectOption({ label: `Also when a new email arrives for ${reader}` });
+  await page.getByRole("heading", { name: "New flow" }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-results/flow-start-form.png" });
+  await page.getByRole("button", { name: "Create flow" }).click();
+  await expect(page.getByText(`Starts by itself when a new email arrives for ${reader}`)).toBeVisible();
+  await page.screenshot({ path: "test-results/flow-start-list.png" });
+
+  // A supplier writes, with the bill. Nobody adds a task.
+  await looksFor(request, stamp);
+  const bill = invoice(stamp);
+  const subject = `Bill ${stamp} for November`;
+  const { name, mimeType, buffer } = bill.file;
+  const files = [{ name, type: mimeType, data: buffer.toString("base64") }];
+  await request.post(`${GOOGLE_URL}/e2e/mail`, {
+    data: { from: "Sharma Traders <billing@sharma.example>", subject, text: "Please find our bill attached.", files },
+  });
+  await page.getByRole("button", { name: "See its tasks" }).click();
+  const row = page.getByRole("row", { name: new RegExp(subject) });
+  await expect(row).toBeVisible(RUN);
+
+  // The first stage read the bill, the second wrote the email, and that waits for a person.
+  const cell = (at: number) => row.getByRole("cell").nth(at);
+  await expect(cell(0)).toContainText(bill.number, RUN);
+  await expect(cell(1)).toContainText("Waits for you", RUN);
+  await page.screenshot({ path: "test-results/flow-start-board.png" });
+  expect((await mailbox(request)).sent.filter((mail) => mail.to === "billing@sharma.example")).toEqual([]);
+  await row.getByRole("button", { name: "Look and decide" }).click();
+  const drawer = page.getByRole("dialog", { name: new RegExp(subject) });
+  const approval = drawer.getByRole("region", { name: "Approval request" });
+  await expect(approval.getByText("Send “Write to the supplier” to billing@sharma.example")).toBeVisible();
+  await page.waitForTimeout(400); // the panel has slid in
+  await page.screenshot({ path: "test-results/flow-start-task.png" });
+  await approval.getByRole("button", { name: "Approve" }).click();
+
+  // Sent to the supplier in the same conversation, and the bill is in the books.
+  await expect.poll(async () => (await mailbox(request)).sent.filter((mail) => mail.to === "billing@sharma.example").length, RUN).toBe(1);
+  await expect(page.getByRole("list", { name: "How Bills by email stands" })).toContainText(/1\s*finished this week/, RUN);
 });

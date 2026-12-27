@@ -155,7 +155,7 @@ e2e:
 e2e-desktop:
     OPSDESK_E2E_DESKTOP=1 pnpm --filter @opsdesk/web e2e
 
-# Open the desktop app on the web app's dev server. Needs Rust (rustup), which this repository does not ask for otherwise, and `just api`
+# Open the desktop app on the web app's dev server. Needs Rust (rustup), which nothing else here asks for, and `just api`
 desktop:
     pnpm --filter @opsdesk/desktop app
 

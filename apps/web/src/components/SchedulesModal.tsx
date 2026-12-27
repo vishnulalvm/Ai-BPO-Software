@@ -1,4 +1,4 @@
-import { CalendarClock, Ellipsis, Play, Plus, Trash2 } from "lucide-react";
+import { CalendarClock, Ellipsis, Play, Plus, Trash2, Waypoints } from "lucide-react";
 import { cn, pluralize } from "../lib/format";
 import { describeRule, describeWhenInline } from "../lib/schedule";
 import { useStore } from "../store/useStore";
@@ -12,6 +12,7 @@ import { Modal } from "./ui/Overlay";
 export function SchedulesModal({ onNew, onClose }: { onNew: () => void; onClose: () => void }) {
   const schedules = useStore((s) => s.schedules);
   const agents = useStore((s) => s.agents);
+  const flows = useStore((s) => s.flows);
   const updateSchedule = useStore((s) => s.updateSchedule);
   const runScheduleNow = useStore((s) => s.runScheduleNow);
   const deleteSchedule = useStore((s) => s.deleteSchedule);
@@ -19,7 +20,7 @@ export function SchedulesModal({ onNew, onClose }: { onNew: () => void; onClose:
   return (
     <Modal
       title="Repeating tasks"
-      description="Each one drops a fresh task on the agent's column at its time."
+      description="Each one gives its agent or flow a fresh task at its time."
       onClose={onClose}
       footer={
         <>
@@ -37,13 +38,14 @@ export function SchedulesModal({ onNew, onClose }: { onNew: () => void; onClose:
           </span>
           <p className="text-label text-ink">Nothing repeats yet</p>
           <p className="max-w-xs text-caption text-ink-2">
-            Set up work an agent should do on its own, like posting bank entries every morning.
+            Set up work an agent or a flow should do on its own, like posting bank entries every morning.
           </p>
         </div>
       ) : (
         <ul className="-mx-2 divide-y divide-line">
           {schedules.map((s, i) => {
             const agent = agents.find((a) => a.id === s.agentId);
+            const flow = flows.find((one) => one.id === s.flowId);
             return (
               <li
                 key={s.id}
@@ -51,9 +53,22 @@ export function SchedulesModal({ onNew, onClose }: { onNew: () => void; onClose:
                 className={cn("flex animate-rise-in items-center gap-3 px-2 py-3 [animation-fill-mode:both]", s.paused && "opacity-60")}
               >
                 {agent && <AgentMark agent={agent} size="sm" />}
+                {flow && (
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-[5px] bg-accent-soft text-accent">
+                    <Waypoints className="size-3.5" aria-hidden="true" />
+                  </span>
+                )}
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-label text-ink">{s.title}</p>
                   <p className="truncate text-caption text-ink-2">
+                    {(flow ?? agent) && (
+                      <>
+                        {(flow ?? agent)?.name}
+                        <span aria-hidden="true" className="px-1.5 text-line-2">
+                          ·
+                        </span>
+                      </>
+                    )}
                     {describeRule(s.repeat)}
                     <span aria-hidden="true" className="px-1.5 text-line-2">
                       ·

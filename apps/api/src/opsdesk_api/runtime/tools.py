@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from opsdesk_api.core.db import Database
 from opsdesk_api.modules.approvals.enums import ActionKind
 from opsdesk_api.modules.approvals.rules import Risk
+from opsdesk_api.modules.tasks.enums import MOST_CORRECTIONS
 from opsdesk_api.modules.tasks.models import Task
 from opsdesk_api.modules.tasks.repository import TaskRepository
 
@@ -313,6 +314,24 @@ async def find_tasks(reach: Reach, args: FindTasks) -> str:
     return "\n".join(lines)
 
 
+def _stages(task: Task) -> list[str]:
+    """Where the task stands in its flow, what each stage left, and what a check found wrong and is not right yet."""
+    if task.flow is None or not task.stages:
+        return []
+    here = task.stage
+    at = f", now at stage {here.position + 1} of {len(task.stages)}, “{here.name}”" if here is not None else ""
+    lines = [f"Flow: “{task.flow.name}”{at}"]
+    # The last stage of a finished task left the task's result, which is said below.
+    left = [stage for stage in task.stages if stage.result and stage.result != task.output]
+    lines += [f"Stage “{stage.name}” left: {_short(stage.result or '', 1500)}" for stage in left]
+    return lines + [
+        f"The check at stage “{stage.name}” sent the work back {stage.sent_back} of {MOST_CORRECTIONS} times. It "
+        f"found: {_short(stage.wrong, 1000)}"
+        for stage in task.stages
+        if stage.wrong
+    ]
+
+
 async def read_task(reach: Reach, args: ReadTask) -> str:
     async with reach.db.acting_for(reach.company_id) as session:
         found = await session.scalar(
@@ -327,6 +346,7 @@ async def read_task(reach: Reach, args: ReadTask) -> str:
             f"Reference: {task.ref}",
             f"Title: {task.title}",
             f"Status: {task.status.value}",
+            *_stages(task),
             f"Created: {task.created_at:%Y-%m-%d}",
             f"Description: {_short(task.description, 2000)}",
         ]

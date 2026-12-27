@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Check, CornerDownRight, Network, Plus, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CornerDownRight, Network, Plus, Waypoints, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { fromTeamPlan, toTeamPlan } from "../api/adapt";
 import { createTeam, updateTeamPlan } from "../api/writes";
@@ -6,13 +6,24 @@ import { EmptyState } from "../components/Common";
 import { Button, IconButton } from "../components/ui/Button";
 import { Field, Select, Switch, Textarea, TextInput } from "../components/ui/Fields";
 import { ApiError, client, errorMessage, unwrap } from "../lib/api";
+import { AFTER_STAGE, LEAVES_MAX, MIN_STAGES, STAGE_NAME_MAX } from "../lib/flows";
 import { cn, pluralize } from "../lib/format";
 import { canMove, isLoose, LEVEL_LABEL, move, outline, placesOf, type Place } from "../lib/hierarchy";
 import { href } from "../lib/route";
 import { POLICY_HELP, POLICY_LABEL } from "../lib/selectors";
 import { useCan } from "../store/useSession";
 import { useStore } from "../store/useStore";
-import type { Agent, ApprovalPolicy, Integration, IntegrationKind, ProposedAgent, TeamPlan } from "../types";
+import type {
+  Agent,
+  ApprovalPolicy,
+  Approver,
+  Integration,
+  IntegrationKind,
+  ProposedAgent,
+  ProposedFlow,
+  ProposedStage,
+  TeamPlan,
+} from "../types";
 
 /** The server's limits (`modules/teams/schemas.py`). */
 const MAX_STEPS = 6;
@@ -52,6 +63,26 @@ function problemIn(agents: ProposedAgent[]): string | null {
 }
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** The stages of the flow that will be made: those whose agent is not left out. None when that is too few for a flow. */
+function stagesLeft(flow: ProposedFlow | undefined, agents: ProposedAgent[]): ProposedStage[] {
+  if (!flow?.include) return [];
+  const left = flow.stages.filter((stage) => agents.some((agent) => agent.include && same(agent.name, stage.agent)));
+  return left.length >= MIN_STAGES ? left : [];
+}
+
+/** What keeps the flow from being made, as a sentence. The server checks the same. */
+function flowProblem(flow: ProposedFlow | undefined): string | null {
+  if (!flow?.include) return null;
+  if (!flow.name.trim()) return "Give the flow a name.";
+  const names = flow.stages.map((stage) => stage.name.trim().toLowerCase());
+  for (const [index, stage] of flow.stages.entries()) {
+    if (!names[index]) return "Give every stage of the flow a name.";
+    if (names.indexOf(names[index]) !== index) return `Two stages are called ${stage.name.trim()}. Give each one its own name.`;
+    if (!stage.leaves.trim()) return `Say what must be there when “${stage.name.trim()}” is done.`;
+  }
+  return null;
+}
 const keyOf = (index: number) => `new-${index + 1}`;
 
 /**
@@ -127,8 +158,124 @@ function Chart({ places, company, starts }: { places: Place[]; company: Agent[];
   );
 }
 
+interface FlowCardProps {
+  flow: ProposedFlow;
+  agents: ProposedAgent[];
+  onChange: (change: Partial<ProposedFlow>) => void;
+}
+
+/** The way of a task through the proposed agents, as a person changes it before it is made. */
+function FlowCard({ flow, agents, onChange }: FlowCardProps) {
+  const left = stagesLeft(flow, agents);
+  const stage = (index: number, change: Partial<ProposedStage>) =>
+    onChange({ stages: flow.stages.map((one, i) => (i === index ? { ...one, ...change } : one)) });
+  return (
+    <section
+      aria-label="The flow"
+      className={cn("mt-8 rounded-2xl border bg-surface shadow-card", flow.include ? "border-line" : "border-dashed border-line-2")}
+    >
+      <div className="flex items-center justify-between gap-4 border-b border-line px-5 py-3">
+        <h2 className={cn("flex min-w-0 items-center gap-2 text-heading", !flow.include && "text-ink-3")}>
+          <Waypoints className="size-4 shrink-0 text-ink-2" aria-hidden="true" />
+          <span className="truncate">{flow.name.trim() || "Flow without a name"}</span>
+        </h2>
+        <label className="flex shrink-0 items-center gap-2 text-caption text-ink-2">
+          {flow.include ? "Will be made" : "Left out"}
+          <Switch checked={flow.include} onChange={(include) => onChange({ include })} label="Make the flow" />
+        </label>
+      </div>
+      <div className="p-5">
+        <p className="max-w-[65ch] text-caption text-ink-2">
+          {!flow.include
+            ? "Each agent passes its work on as it says below, or reports back."
+            : left.length === 0
+              ? `A flow has at least ${MIN_STAGES} stages, and too few of its agents are left. Only the agents will be created.`
+              : "A flow takes one task through several agents, stage by stage. You give the task to the flow. The order, checks and what starts it can be changed later under Agents, Flows."}
+        </p>
+        {flow.include && (
+          <>
+            <Field label="Name of the flow" className="mt-5">
+              {(id) => (
+                <TextInput id={id} value={flow.name} maxLength={STAGE_NAME_MAX} onChange={(e) => onChange({ name: e.target.value })} />
+              )}
+            </Field>
+            <ol className="mt-5 space-y-5">
+              {flow.stages.map((one, index) => {
+                const gone = !agents.some((agent) => agent.include && same(agent.name, one.agent));
+                return (
+                  <li key={index} aria-label={`Stage ${index + 1}`} className="flex items-start gap-3">
+                    <span className="tnum mt-7 w-4 shrink-0 text-end text-caption text-ink-3">{index + 1}</span>
+                    <div className={cn("grid min-w-0 flex-1 gap-3 sm:grid-cols-2", gone && "opacity-60")}>
+                      <Field label="Stage">
+                        {(id) => (
+                          <TextInput
+                            id={id}
+                            value={one.name}
+                            maxLength={STAGE_NAME_MAX}
+                            onChange={(e) => stage(index, { name: e.target.value })}
+                          />
+                        )}
+                      </Field>
+                      <Field label="Who does it" hint={gone ? "This agent is left out, so the stage is left out too." : undefined}>
+                        {(id) => (
+                          <Select
+                            id={id}
+                            value={agents.find((agent) => same(agent.name, one.agent))?.name ?? one.agent}
+                            onChange={(e) => stage(index, { agent: e.target.value })}
+                          >
+                            {agents
+                              .filter((agent) => agent.name.trim() && (agent.include || same(agent.name, one.agent)))
+                              .map((agent) => (
+                                <option key={agent.name} value={agent.name}>
+                                  {agent.name}
+                                </option>
+                              ))}
+                          </Select>
+                        )}
+                      </Field>
+                      <Field label="What must be there when it is done" className="sm:col-span-2">
+                        {(id) => (
+                          <Textarea
+                            id={id}
+                            rows={2}
+                            className="min-h-14"
+                            value={one.leaves}
+                            maxLength={LEAVES_MAX}
+                            onChange={(e) => stage(index, { leaves: e.target.value })}
+                          />
+                        )}
+                      </Field>
+                      <Field label="Then" className="sm:col-span-2">
+                        {(id) => (
+                          <Select
+                            id={id}
+                            value={one.looks ?? ""}
+                            onChange={(e) => stage(index, { looks: (e.target.value || undefined) as Approver | undefined })}
+                          >
+                            {AFTER_STAGE.map((choice) => (
+                              <option key={choice.value} value={choice.value}>
+                                {choice.value === "" && index === flow.stages.length - 1 ? "The task is finished" : choice.label}
+                              </option>
+                            ))}
+                          </Select>
+                        )}
+                      </Field>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
 interface AgentCardProps {
   agent: ProposedAgent;
+  /** The name of the flow that it has a stage in, when that flow will be made. */
+  flow?: string;
   /** The other agents of the team it could pass its work to. */
   others: string[];
   /** The company's own agents it could report to. */
@@ -139,7 +286,7 @@ interface AgentCardProps {
 }
 
 /** One proposed agent, as a person changes it before it is created. */
-function AgentCard({ agent, others, company, departments, connections, onChange }: AgentCardProps) {
+function AgentCard({ agent, flow, others, company, departments, connections, onChange }: AgentCardProps) {
   const listId = useId();
   const name = agent.name.trim() || "this agent";
   const step = (index: number, change: Partial<ProposedAgent["steps"][number]>) =>
@@ -241,17 +388,27 @@ function AgentCard({ agent, others, company, departments, connections, onChange 
           </fieldset>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="When it is done">
-              {(id) => (
-                <Select id={id} value={agent.passesTo ?? ""} onChange={(e) => onChange({ passesTo: e.target.value || undefined })}>
-                  <option value="">Report back to whoever started the task</option>
-                  {others.map((other) => (
-                    <option key={other} value={other}>
-                      Pass the task to {other}
-                    </option>
-                  ))}
-                </Select>
-              )}
+            <Field
+              label="When it is done"
+              hint={flow === undefined ? undefined : "A task that is given to this agent alone ends with its report."}
+            >
+              {(id) =>
+                flow === undefined ? (
+                  <Select id={id} value={agent.passesTo ?? ""} onChange={(e) => onChange({ passesTo: e.target.value || undefined })}>
+                    <option value="">Report back to whoever started the task</option>
+                    {others.map((other) => (
+                      <option key={other} value={other}>
+                        Pass the task to {other}
+                      </option>
+                    ))}
+                  </Select>
+                ) : (
+                  // The hand-off it would have is not made: the flow would leave it out anyway.
+                  <Select id={id} disabled value="flow">
+                    <option value="flow">The flow {flow} says who is next</option>
+                  </Select>
+                )
+              }
             </Field>
             <Field
               label="Reports to"
@@ -367,7 +524,7 @@ export function TeamPlanPage({ planId }: { planId: string | null }) {
   const reloadCompany = useStore((s) => s.reload);
   const [data, setData] = useState<Loaded>({ state: "loading" });
   /** A person's changes that are not saved, and the version of the plan they were made to. */
-  const [edit, setEdit] = useState<{ base: number; agents: ProposedAgent[] } | null>(null);
+  const [edit, setEdit] = useState<{ base: number; agents: ProposedAgent[]; flow?: ProposedFlow } | null>(null);
   const [busy, setBusy] = useState<"saving" | "creating" | null>(null);
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
@@ -451,6 +608,15 @@ export function TeamPlanPage({ planId }: { planId: string | null }) {
             See who reports to whom
           </a>
         )}
+        {plan.flowId && plan.flow && (
+          <>
+            <p className="mt-3 max-w-[65ch] text-body text-ink-2">The flow “{plan.flow.name}” takes a task through them.</p>
+            <a href={href("/agents?view=flows")} className="mt-1 inline-flex items-center gap-1.5 text-label text-accent hover:underline">
+              <Waypoints className="size-4" aria-hidden="true" />
+              Open the flows
+            </a>
+          </>
+        )}
         <ul className="mt-6 space-y-2">
           {plan.created.map((agent) => (
             <li key={agent.agentId}>
@@ -474,6 +640,8 @@ export function TeamPlanPage({ planId }: { planId: string | null }) {
   }
 
   const agents = edit?.agents ?? plan.agents;
+  const flow = edit ? edit.flow : plan.flow;
+  const stages = stagesLeft(flow, agents);
   const outdated = edit !== null && edit.base !== plan.version;
   const chosen = agents.filter((agent) => agent.include).length;
   const connections = integrations.filter((integration) => USABLE.includes(integration.kind));
@@ -493,7 +661,18 @@ export function TeamPlanPage({ planId }: { planId: string | null }) {
         reportsTo: agent.reportsTo === before.name ? patch.name : agent.reportsTo,
       };
     });
-    setEdit({ base: edit?.base ?? plan.version, agents: next });
+    const renamed = patch.name;
+    const through =
+      flow && renamed !== undefined
+        ? { ...flow, stages: flow.stages.map((stage) => (same(stage.agent, before.name) ? { ...stage, agent: renamed } : stage)) }
+        : flow;
+    setEdit({ base: edit?.base ?? plan.version, agents: next, flow: through });
+    setError("");
+  };
+
+  const changeFlow = (patch: Partial<ProposedFlow>) => {
+    if (!flow) return;
+    setEdit({ base: edit?.base ?? plan.version, agents, flow: { ...flow, ...patch } });
     setError("");
   };
 
@@ -505,13 +684,14 @@ export function TeamPlanPage({ planId }: { planId: string | null }) {
   /** Saves what was changed. Gives back the plan as it is stored, or null when it was not saved. */
   const save = async (): Promise<TeamPlan | null> => {
     if (!edit) return plan;
-    const problem = problemIn(edit.agents.filter((agent) => agent.include)) ?? chart.problem;
+    const problem = problemIn(edit.agents.filter((agent) => agent.include)) ?? chart.problem ?? flowProblem(edit.flow);
     if (problem) {
       setError(problem);
       return null;
     }
     try {
-      const saved = toTeamPlan(await updateTeamPlan(plan.id, { version: edit.base, proposal: fromTeamPlan(plan, edit.agents) }));
+      const proposal = fromTeamPlan(plan, edit.agents, edit.flow);
+      const saved = toTeamPlan(await updateTeamPlan(plan.id, { version: edit.base, proposal }));
       setData({ state: "ready", plan: saved });
       setEdit(null);
       return saved;
@@ -534,7 +714,7 @@ export function TeamPlanPage({ planId }: { planId: string | null }) {
       try {
         const done = toTeamPlan(await createTeam(current.id, current.version));
         setData({ state: "ready", plan: done });
-        toast(`${pluralize(done.created.length, "agent")} created`);
+        toast(`${pluralize(done.created.length, "agent")}${done.flowId ? " and a flow" : ""} created`);
         // The company has new agents, and perhaps new departments.
         reloadCompany();
       } catch (failure) {
@@ -549,8 +729,9 @@ export function TeamPlanPage({ planId }: { planId: string | null }) {
       {back(plan)}
       <h1 className="mt-3 text-title">Proposed team</h1>
       <p className="mt-1 max-w-[65ch] text-body text-ink-2">
-        The team designer proposed {pluralize(plan.agents.length, "agent")}. Change what does not fit, leave out what you do not want, then
-        create them. Nothing exists until you do.
+        The team designer proposed {pluralize(plan.agents.length, "agent")}
+        {plan.flow && " and a flow through them"}. Change what does not fit, leave out what you do not want, then create them. Nothing
+        exists until you do.
       </p>
 
       <div className="mt-6">
@@ -575,6 +756,8 @@ export function TeamPlanPage({ planId }: { planId: string | null }) {
         </div>
       )}
 
+      {flow && <FlowCard flow={flow} agents={agents} onChange={changeFlow} />}
+
       {arranged && <Chart places={chart.places} company={company} starts={!hierarchy} />}
 
       <ul className="mt-8 space-y-4">
@@ -582,6 +765,7 @@ export function TeamPlanPage({ planId }: { planId: string | null }) {
           <AgentCard
             key={index}
             agent={agent}
+            flow={stages.some((stage) => same(stage.agent, agent.name)) ? flow?.name.trim() : undefined}
             others={agents.filter((other, i) => i !== index && other.include && other.name.trim()).map((other) => other.name)}
             company={company.map((other) => other.name)}
             departments={departments.map((department) => department.name)}
@@ -605,7 +789,7 @@ export function TeamPlanPage({ planId }: { planId: string | null }) {
             Save changes
           </Button>
           <Button variant="primary" disabled={chosen === 0 || outdated || busy !== null} onClick={() => void create()}>
-            {busy === "creating" ? "Creating…" : `Create ${pluralize(chosen, "agent")}`}
+            {busy === "creating" ? "Creating…" : `Create ${pluralize(chosen, "agent")}${stages.length > 0 ? " and the flow" : ""}`}
           </Button>
         </div>
       </div>

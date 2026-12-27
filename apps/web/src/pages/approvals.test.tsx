@@ -59,7 +59,7 @@ describe("an approval request in the drawer", () => {
 
   it("does not show an old yes once the task is run again", async () => {
     const decided = { ...APPROVAL, status: "approved" as const, decidedAt: AT, decisions: [VERA], requestedAt: "2026-12-08T05:00:00Z" };
-    const passed = { id: "h1", fromAgentId: AGENT.id, toAgentId: AGENT.id, by: "person" as const, note: null };
+    const passed = { id: "h1", fromAgentId: AGENT.id, toAgentId: AGENT.id, by: "person" as const, note: null, stage: null };
     const show = (at: string) => {
       const task = { ...TASK_DETAIL, status: "running" as const, handoffs: [{ ...passed, at }] };
       const own = signInAs("owner");

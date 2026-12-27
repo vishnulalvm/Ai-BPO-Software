@@ -12,6 +12,7 @@ import { cn } from "./lib/format";
 import { href, SERVER_SIGN_IN, TEAM, useRoute, type PageId, type Route } from "./lib/route";
 import { AgentBuilder } from "./pages/AgentBuilder";
 import { Agents } from "./pages/Agents";
+import { Flows } from "./pages/Flows";
 import { Hierarchy } from "./pages/Hierarchy";
 import { Board } from "./pages/Board";
 import { ChatPage } from "./pages/Chat";
@@ -98,7 +99,13 @@ function Workspace({ route }: { route: Route }) {
   return (
     <>
       {route.page === "chat" && <ChatPage chatId={route.param} toDesigner={route.query.get("to") === "designer"} />}
-      {route.page === "board" && <Board key={route.query.get("filter") ?? "all"} initialFilter={route.query.get("filter")} />}
+      {route.page === "board" && (
+        <Board
+          key={`${route.query.get("filter") ?? "all"} ${route.query.get("flow") ?? ""}`}
+          initialFilter={route.query.get("filter")}
+          flow={route.query.get("flow")}
+        />
+      )}
       {route.page === "agents" && route.param === TEAM && <TeamPlanPage key={route.query.get("plan")} planId={route.query.get("plan")} />}
       {route.page === "agents" &&
         route.param !== TEAM &&
@@ -110,6 +117,8 @@ function Workspace({ route }: { route: Route }) {
           />
         ) : route.query.get("view") === "hierarchy" ? (
           <Hierarchy />
+        ) : route.query.get("view") === "flows" ? (
+          <Flows key={route.query.get("flow") ?? ""} flowId={route.query.get("flow")} />
         ) : (
           <Agents />
         ))}

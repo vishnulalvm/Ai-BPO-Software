@@ -24,7 +24,7 @@ from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from .messages import WAKE, WORKFLOW, At, Begun, Move, Outcome, Ref, View, Work
-    from .plan import APPROVAL, DELAY, PACED, TRIGGER, Node, Walk, patience_of, wait_of
+    from .plan import APPROVAL, DELAY, LOOK, PACED, TRIGGER, Node, Walk, patience_of, wait_of
 
 # Nothing is left for this execution to do. A failed task is retried by a person, and the retry starts a
 # new execution that goes on from the task's list of steps.
@@ -149,6 +149,8 @@ class TaskRun:
         """What an approval request says is waiting: the step the approval guards."""
         node = walk.node
         assert node is not None
+        if node.id == LOOK:
+            return node.config["asks"]  # the end of a stage: what follows is not in this agent's workflow
         after = walk.copy()
         following = after.finish()
         return after.plan.nodes[following].label if following else node.label
@@ -206,6 +208,9 @@ class TaskRun:
             if done.pieces or done.returns:
                 # An agent that leads others gave parts of the step away, or sent reports back.
                 return await self._do("delegate", At(me, node.id, outcome=done))
+            if done.back is not None:
+                # The agent checked the work of the stages before it: one of them does it again.
+                return await self._do("return_to_stage", At(me, node.id, done.back))
             if done.missing is not None and not node.may_be_left_out:
                 return await self._do("fail", At(me, node.id, done.missing, outcome=done))
             outcome = done if done.missing is None else self._left_out(done, done.missing)

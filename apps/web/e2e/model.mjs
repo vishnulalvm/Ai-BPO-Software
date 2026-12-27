@@ -19,6 +19,11 @@
  * MCP: at a step of a task whose title begins with "Open a ticket for", the stand-in opens a ticket with the rest
  * of the title at the agent's ticket desk (apps/api/tests/mcp_server.py), and reports what the tool answered.
  *
+ * Flows: at a step with "as an Excel file" in its own name (e2e/flows.spec.ts) the stand-in creates that file from
+ * what the stages before it left. When a person sent the work back, its result says what it was told. For a task
+ * with "entered wrongly" in its title that file has a wrong amount, until a check has named the right one. At a
+ * check the stand-in opens the Excel file and compares its amount with the total that was read from the bill.
+ *
  * Hierarchy: at a step where it can `delegate`, on a task whose title begins with "Split", the stand-in gives a
  * part to each of two agents that report to it (leads first), and writes one result when they have reported.
  */
@@ -46,7 +51,7 @@ const WRITES = {
   pdf: (name) => ({ name: "create_document", input: { name: `${name}.pdf`, title: name, text: QUOTATION } }),
   word: (name) => ({ name: "create_document", input: { name: `${name}.docx`, title: name, text: QUOTATION } }),
   text: (name) => ({ name: "create_document", input: { name: `${name}.txt`, title: name, text: QUOTATION } }),
-  excel: (name) => ({
+  excel: (name, rows = [bill("Sharma Traders", "125000"), bill("Shree Balaji", "31000.50")]) => ({
     name: "create_spreadsheet",
     input: {
       name: `${name}.xlsx`,
@@ -58,7 +63,7 @@ const WRITES = {
             { title: "Date", kind: "date", total: false },
             { title: "Amount", kind: "rupees", total: true },
           ],
-          rows: [bill("Sharma Traders", "125000"), bill("Shree Balaji", "31000.50")],
+          rows,
         },
         { name: "Notes", columns: [{ title: "Note", kind: "text", total: false }], rows: [["Two bills are open."]] },
       ],
@@ -105,6 +110,17 @@ const deskTool = (body, name) => (body.tools ?? []).find((tool) => tool.name.end
 
 const toolUse = (name, input) => ({ type: "tool_use", id: `toolu_e2e_${Date.now()}`, name, input });
 
+/** A check in a flow: the amount in the Excel file against the total of the bill, which the agent read before. */
+function checkOf(said, opened) {
+  const file = /“([^”]+\.xlsx)” \(/.exec(said)?.[1];
+  if (file && !opened.asked) return { tool: toolUse("read_file", { name: file, part: 1 }) };
+  const entered = /Sharma Traders.*?([\d,]+(?:\.\d+)?)\s*$/m.exec(opened.told)?.[1];
+  const total = /^Total: Rs ([\d,.]*\d)/m.exec(said)?.[1];
+  const passes = Number(entered?.replaceAll(",", "")) === Number(total?.replaceAll(",", ""));
+  const reason = `The file says Rs ${entered} and the bill says Rs ${total}.`;
+  return { json: { settled: Boolean(entered && total), passes, reason, change: passes ? null : `${reason} Enter what the bill says.` } };
+}
+
 /** One answer of a step: a call of a tool, or the step's result as `{ json }`. */
 function answerTo(body) {
   const said = body.messages
@@ -136,6 +152,17 @@ function answerTo(body) {
     const from = [...said.matchAll(/^Agent: (.+)$/gm)].map((match) => match[1]);
     const result = `The stand-in model put ${from.length} reports together: ${from.join(" and ")}.`;
     return { json: { done: true, summary: "Read the reports of the team.", result, fields: [], check: null } };
+  }
+  if (shape.passes) return checkOf(said, opened);
+  const step = /The step to do now: “([^”]*)”/.exec(said)?.[1] ?? "";
+  if (/\bas an Excel file\b/.test(step) && (body.tools ?? []).some((tool) => tool.name === "create_spreadsheet")) {
+    const file = /(Created|Replaced) “([^”]+)”/.exec(opened.told)?.[2];
+    if (opened.asked && file)
+      return { json: { done: true, summary: `Created “${file}”.`, result: `The bill is in “${file}”.`, fields: [], check: null } };
+    const amount = /the bill says Rs ([\d,.]*\d)/.exec(said)?.[1].replaceAll(",", "") ?? "18100";
+    const rows = title.includes("entered wrongly") ? [bill("Sharma Traders", amount)] : undefined;
+    const input = WRITES.excel(`Bills ${/\d+/.exec(title)?.[0] ?? ""}`.trim(), rows).input;
+    if (!opened.asked) return { tool: toolUse("create_spreadsheet", input) };
   }
   const wanted = /\bas an? (PDF|Word|text|Excel) file\b/i.exec(title)?.[1]?.toLowerCase();
   if (wanted && shape.fields && !opened.asked && (body.tools ?? []).some((tool) => tool.name === "create_document")) {
@@ -221,10 +248,11 @@ function stepResult(said, shape, title, name, opened) {
   if (said.includes("The step to do now: “Save the result”") && !said.includes("had it tried again and said: ")) {
     return { done: false, summary: "Nothing is connected to save the result to.", result: null, fields: [], check: null };
   }
+  const words = said.includes("This task goes through the flow") && /What they said: “([^”]*)”/.exec(said)?.[1];
   return {
     done: true,
     summary: "Read the task and noted what it asks for.",
-    result: `The stand-in model read “${title}”.`,
+    result: words ? `The stand-in model did it again, as it was told: ${words}` : `The stand-in model read “${title}”.`,
     fields: [{ label: "Read by", value: "Stand-in model" }],
     check: null,
   };
@@ -257,7 +285,8 @@ const NUMBERS =
  *
  * The team designer (its instructions begin with "You are the team designer") proposes a team of two agents
  * when the message has "propose" in it, named after the number in the message, and asks a question otherwise.
- * With "lead" in that message too, the team is a lead and two agents that report to it.
+ * With "lead" in that message too, the team is a lead and two agents that report to it. With "flow" in it the two
+ * agents come with a flow through them, called "Supplier invoices" and the number.
  *
  * The Opsdesk assistant (its instructions begin with "You are the Opsdesk assistant") proposes to change the
  * company's location for "Move the company to <place>", says the first lines of what it was told about the
@@ -367,7 +396,7 @@ function designerAnswer(body, opened) {
   if (opened.asked) {
     return opened.told.includes("Kept as a proposal")
       ? {
-          text: `I propose ${opened.told.includes("Store Lead") ? "a lead and two agents that report to it" : "two agents: one takes the invoices in, the other prepares the payments"}. Open the proposal below.`,
+          text: `I propose ${opened.told.includes("and the flow “") ? "a flow through " : ""}${opened.told.includes("Store Lead") ? "a lead and two agents that report to it" : "two agents: one takes the invoices in, the other prepares the payments"}. Open the proposal below.`,
         }
       : { text: `The stand-in model's proposal was not kept: ${opened.told.trim()}` };
   }
@@ -394,8 +423,18 @@ function designerAnswer(body, opened) {
       agent("Shelf Agent", { reports_to: lead, steps: steps("Count the shelves") }),
       agent("Returns Agent", { reports_to: lead, steps: steps("Check the returns") }),
     ];
-    return { tool: { name: "propose_team", input: { summary: "A store with a lead.", assumptions: [], questions: [], agents } } };
+    const summary = "A store with a lead.";
+    return { tool: { name: "propose_team", input: { summary, assumptions: [], questions: [], agents, flow: null } } };
   }
+  const through = (name, who, leaves, looks) => ({ name, agent: `${who} ${mark}`.trim(), leaves, looks });
+  const flow = {
+    name: `Supplier invoices ${mark}`.trim(),
+    purpose: "From an invoice to a payment.",
+    stages: [
+      through("Check the invoice", "Invoice Intake Agent", "What is wrong with the invoice, or that it is right.", "manager"),
+      through("Prepare the payment", "Payment Agent", "What is paid, and when.", null),
+    ],
+  };
   return {
     tool: {
       name: "propose_team",
@@ -413,6 +452,7 @@ function designerAnswer(body, opened) {
             steps: [{ title: "Prepare the payment", instruction: "List what is to be paid and when." }],
           }),
         ],
+        flow: /\bflow\b/i.test(asked) ? flow : null,
       },
     },
   };

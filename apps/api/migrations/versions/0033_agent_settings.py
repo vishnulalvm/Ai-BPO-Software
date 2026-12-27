@@ -9,8 +9,8 @@
   stays with an agent is kept until a person takes it away.
 - ``outside_writes.kind``: also a call of an MCP server's tool.
 
-Revision ID: 0031
-Revises: 0029
+Revision ID: 0033
+Revises: 0032
 Create Date: 2026-12-26 22:00:00
 """
 
@@ -21,8 +21,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0031"
-down_revision: str | Sequence[str] | None = "0029"
+revision: str = "0033"
+down_revision: str | Sequence[str] | None = "0032"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

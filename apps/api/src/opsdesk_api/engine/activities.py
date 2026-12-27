@@ -94,6 +94,11 @@ class Activities:
         async with self._run(at.ref) as run:
             return await run.delegate(at)
 
+    @activity.defn(name="return_to_stage")
+    async def return_to_stage(self, at: At) -> View | None:
+        async with self._run(at.ref) as run:
+            return await run.return_to_stage(at)
+
     @activity.defn(name="remind")
     async def remind(self, at: At) -> View | None:
         # The reminder's name: tried again after a crash, it reminds nobody twice.
@@ -125,6 +130,7 @@ class Activities:
             self.move,
             self.ask,
             self.delegate,
+            self.return_to_stage,
             self.remind,
             self.escalate,
             self.expire,

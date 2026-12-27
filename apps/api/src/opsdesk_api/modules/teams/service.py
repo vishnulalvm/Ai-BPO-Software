@@ -23,6 +23,9 @@ from opsdesk_api.modules.agents.schemas import AgentCreate, WorkflowGraph
 from opsdesk_api.modules.agents.service import AgentService
 from opsdesk_api.modules.companies.repository import CompanyRepository
 from opsdesk_api.modules.companies.service import WorkspaceService
+from opsdesk_api.modules.flows.repository import is_called
+from opsdesk_api.modules.flows.schemas import FlowIn, StageIn
+from opsdesk_api.modules.flows.service import FlowService
 from opsdesk_api.modules.hierarchy.chart import Spot, UnworkableChartError, arrange, spots_of
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.integrations.repository import IntegrationRepository
@@ -109,6 +112,7 @@ def plan_out(plan: TeamPlan) -> TeamPlanOut:
         created_at=plan.created_at,
         updated_at=plan.updated_at,
         created=[CreatedAgent.model_validate(row) for row in plan.created],
+        flow_id=plan.flow_id,
     )
 
 
@@ -173,10 +177,18 @@ class TeamService:
         except UnworkableChartError as error:
             raise InvalidError(str(error)) from None
 
+    async def _check(self, proposal: Proposal) -> list[Spot] | None:
+        """What only the company can tell about a plan: whether its chart can be, which is given back, and
+        whether the name of its flow is free. Raises ``InvalidError``."""
+        flow = proposal.flow
+        if flow is not None and proposal.stages() and await is_called(self.session, self.company_id, flow.name):
+            raise InvalidError(f"Another flow is already called {flow.name}. Give this one a different name.")
+        return await self._chart(proposal)
+
     async def propose(self, proposal: Proposal, chat_id: UUID | None) -> TeamPlan:
         """Keep what the designer proposes. A chat has one draft: proposing again replaces it, so a person
         reads the newest. A plan whose agents were created is left as it is, and a new draft begins."""
-        await self._chart(proposal)
+        await self._check(proposal)
         stored = proposal.model_dump(mode="json", by_alias=True)
         plan = await self.of_chat(chat_id) if chat_id else None
         if plan is not None and plan.status is PlanStatus.DRAFT:
@@ -208,7 +220,7 @@ class TeamService:
     async def update(self, plan_id: UUID, version: int, proposal: Proposal) -> TeamPlan:
         """A person changes the plan. Refused with 409 when it changed since they read it."""
         plan = await self._draft(plan_id, version)
-        await self._chart(proposal)
+        await self._check(proposal)
         plan.proposal = proposal.model_dump(mode="json", by_alias=True)
         self._tell(plan, "team.updated")
         await self.session.flush()
@@ -219,7 +231,8 @@ class TeamService:
 
         An agent is created like one a person adds in the builder: the same checks, switched on, started by
         hand. It asks before it changes anything outside unless the plan says otherwise. When agents of the
-        plan report to each other, the chart is saved with them and the hierarchy is switched on.
+        plan report to each other, the chart is saved with them and the hierarchy is switched on. The plan's
+        flow is made last, when its agents exist. It starts when it is given a task, like the agents.
         """
         plan = await self._draft(plan_id, version)
         proposal = Proposal.model_validate(plan.proposal)
@@ -227,7 +240,7 @@ class TeamService:
         if not wanted:
             raise InvalidError("Choose at least one agent to create.")
 
-        chart = await self._chart(proposal)
+        chart = await self._check(proposal)
 
         companies = CompanyRepository(self.session)
         settings = await companies.get_settings(self.company_id)
@@ -263,10 +276,14 @@ class TeamService:
             )
             made[proposed.name.casefold()] = change.agent
         # The workflows come second: a step that passes the task on names an agent that now exists. One that
-        # would pass to an agent the person left out ends with its own report instead.
+        # would pass to an agent the person left out ends with its own report instead, and so does an agent of
+        # the flow, which says itself who is next.
+        stages = proposal.stages()
+        in_flow = {stage.agent.casefold() for stage in stages}
         for proposed in wanted:
-            to = made.get(proposed.passes_to.casefold()) if proposed.passes_to else None
-            await agents.draw(made[proposed.name.casefold()], graph_of(proposed, to.id if to else None))
+            name = proposed.name.casefold()
+            to = made.get(proposed.passes_to.casefold()) if proposed.passes_to and name not in in_flow else None
+            await agents.draw(made[name], graph_of(proposed, to.id if to else None))
 
         if chart is not None:
             # Here, because the hierarchy makes its own new agents with this module's ``graph_of``.
@@ -280,6 +297,25 @@ class TeamService:
                     for spot in chart
                 ]
             )
+
+        if stages and proposal.flow is not None:
+            await self.session.flush()
+            flow = await FlowService(self.session, self.context).create(
+                FlowIn(
+                    name=proposal.flow.name,
+                    purpose=proposal.flow.purpose,
+                    stages=[
+                        StageIn(
+                            name=stage.name,
+                            agent_id=made[stage.agent.casefold()].id,
+                            leaves=stage.leaves,
+                            looks=stage.looks,
+                        )
+                        for stage in stages
+                    ],
+                )
+            )
+            plan.flow_id = flow.id
 
         plan.status = PlanStatus.CREATED
         plan.created = [{"name": agent.name, "agentId": str(agent.id)} for agent in made.values()]

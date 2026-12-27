@@ -272,11 +272,11 @@ Opsdesk also runs as an app for macOS and Windows (`apps/desktop`, built with [T
 - **Links:** `opsdesk://task/<id>` and `opsdesk://board?company=<id>&task=<id>` open the app at that place.
 - **On this computer** (Settings → Notifications): start Opsdesk when you sign in to the computer.
 
-The app is built by the "Desktop app" workflow in GitHub Actions, not on the development computer: nothing in this repository needs Rust otherwise. It talks to one API, named when it is built (`VITE_API_URL`), and that API has to let it in: add `"tauri://localhost"` (macOS) and `"http://tauri.localhost"` (Windows) to `OPSDESK_CORS_ORIGINS`. With Rust installed (`rustup`), `just desktop` opens the app on the dev server.
+The app is built by the "Desktop app" workflow in GitHub Actions, or on a Mac with Xcode and Rust (`rustup`): `VITE_API_URL=http://localhost:8000 pnpm --filter @opsdesk/desktop bundle --bundles app,dmg --ci` leaves `Opsdesk.app` and a disk image in `apps/desktop/src-tauri/target/release/bundle`. Nothing else in this repository needs Rust. It talks to one API, named when it is built (`VITE_API_URL`), and that API has to let it in: add `"tauri://localhost"` (macOS) and `"http://tauri.localhost"` (Windows) to `OPSDESK_CORS_ORIGINS`. With Rust installed (`rustup`), `just desktop` opens the app on the dev server.
 
 What the app does on the computer is written in `apps/web/src/platform/desktop.ts` and tested with the web app's tests. `just e2e-desktop` runs the end-to-end tests against the web app as the desktop app builds it: the API on another site, under the app's content security policy.
 
-The app has not been built or run yet: nothing is on GitHub, so the workflow has never run. It is not signed, does not update itself, and signs in only the way the web app does without Clerk. Details: [`docs/roadmap/19-desktop-shell.md`](docs/roadmap/19-desktop-shell.md).
+The Mac app has been built and started; the Windows app has not been built yet, and the workflow has never run. The app holds only the window: the API, the worker and Temporal run beside it (`just up`). It is not signed, does not update itself, and signs in only the way the web app does without Clerk. Details: [`docs/roadmap/19-desktop-shell.md`](docs/roadmap/19-desktop-shell.md).
 
 ## What is mocked today
 

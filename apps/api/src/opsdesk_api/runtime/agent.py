@@ -35,7 +35,7 @@ from opsdesk_api.core.ids import uuid7
 from opsdesk_api.core.money import rupees
 from opsdesk_api.engine.executors import Job, StepFailedError
 from opsdesk_api.engine.messages import Outcome
-from opsdesk_api.engine.plan import SAVE_AS_DRAFT
+from opsdesk_api.engine.plan import CHECK, SAVE_AS_DRAFT
 from opsdesk_api.modules.agents.enums import ApprovalPolicy
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.ai.access import Access, NoAccess, OverLimit
@@ -55,8 +55,8 @@ from opsdesk_api.modules.integrations.service import ConnectionBusyError, NotCon
 from opsdesk_api.modules.knowledge.selection import Given
 from opsdesk_api.modules.notifications.service import sentence
 from opsdesk_api.modules.system.outbox import emit
-from opsdesk_api.modules.tasks.enums import DraftStatus, HandoffBy, StepState
-from opsdesk_api.modules.tasks.models import MessageDraft, Task, TaskStep
+from opsdesk_api.modules.tasks.enums import MOST_CORRECTIONS, DraftStatus, HandoffBy, StepState
+from opsdesk_api.modules.tasks.models import MessageDraft, Task, TaskStage, TaskStep
 from opsdesk_api.modules.tasks.schedule import zone_of
 
 from .chat import (
@@ -114,6 +114,7 @@ TYPED = "Typed request"  # what a task's source says when no file came with it
 NO_TOOLS = "this step has no tools"
 # When a model says that it could not do a step and not why.
 NO_REASON = "The agent could not do this step and did not say why. Look at what the step asks for."
+NO_FINDING = "The check found the work not right and did not say what is wrong. Go through it again with care."
 GONE_FROM_DRAFTS = (
     "Not sent by Opsdesk: the draft is no longer in Gmail's Drafts. It was sent or deleted there. Look in "
     "Gmail's Sent folder."
@@ -159,6 +160,14 @@ class Decision(BaseModel):
     settled: bool = True
     answer: str
     reason: str
+
+
+class CheckAnswer(BaseModel):
+    # False: what the agent can see does not settle it, and a person looks.
+    settled: bool
+    passes: bool
+    reason: str
+    change: str | None
 
 
 ACTION_ANSWER = "\n".join(
@@ -302,12 +311,120 @@ def system_prompt(job: Job, brief: Brief, *, lookups: bool = True) -> str:
     return "\n\n".join(paragraphs)
 
 
+# How much of what an earlier stage left the agent of a later one is given: the last one whole, the others short.
+# An agent that checks them is given more of each.
+LAST_STAGE_MAX, CHECKED_STAGE_MAX, STAGE_MAX = 8000, 4000, 1500
+WRONG_MAX = 1500
+
+
+def standing_checks(task: Task) -> list[TaskStage]:
+    """The checks that found the work of this stage, or of one it goes back to, not right, and wait for it."""
+    here = task.stage
+    if here is None:
+        return []
+    return [
+        check
+        for check in task.stages
+        if check.wrong and check.back_to is not None and check.back_to <= here.position <= check.position
+    ]
+
+
+def stage_lines(task: Task) -> list[str]:
+    """Where the task stands in its flow, and what this stage must leave. The company's own words."""
+    here = task.stage
+    if here is None:
+        return []
+    name = f" “{task.flow.name}”" if task.flow is not None else ""
+    lines = [
+        f"This task goes through the flow{name}, which has {len(task.stages)} stages, each done by one agent. You "
+        f"do stage {here.position + 1}: “{here.name}”.",
+        f"What this stage must leave when it is done: {here.leaves}",
+    ]
+    if after := [f"“{stage.name}”" for stage in task.stages if stage.position > here.position]:
+        lines.append(f"Do this stage only. What comes after it is for others: {', '.join(after)}.")
+    if here.looks is not None:
+        lines.append("A person looks at what you leave before the task goes on.")
+    checked = [f"“{one.name}”" for one in task.stages if one.back_to is not None and one.position > here.position]
+    if checked:
+        lines.append(f"The agent of a later stage checks what you leave: {', '.join(checked)}.")
+    return lines
+
+
+def came_back_lines(task: Task) -> list[str]:
+    """What people said when they gave this stage to the agent, sent the work back to it, or asked for it again:
+    only the last few, oldest first. And that a check sent the work back. What the check said is an agent's word,
+    from what it read, so it is not here but with the material (``left_by_stages``)."""
+    here = task.stage
+    if here is None:
+        return []
+    lines: list[str] = []
+    had = [None, *(handoff.stage for handoff in task.handoffs)]
+    for before, handoff in zip(had, task.handoffs, strict=False):
+        if handoff.stage != here.position or handoff.by is not HandoffBy.PERSON:
+            continue
+        note = one_line(handoff.note or "", 500)
+        said = f" What they said: “{note}”" if note else ""
+        given = handoff.from_agent_id != handoff.to_agent_id and (before if before is not None else 0) == here.position
+        if given:
+            lines.append(f"A person at the company gave this stage to you after another agent had it.{said}")
+        else:
+            lines.append(f"A person at the company read the work and had it done again from this stage.{said}")
+    lines = lines[-3:]
+    for check in standing_checks(task):
+        times = f"{check.sent_back} of {MOST_CORRECTIONS} times"
+        if check is here:
+            lines.append(
+                f"You checked the work of the stages before yours and it went back ({times} so far). What you found is "
+                "below. It was worked on since: look whether it is right now."
+            )
+        else:
+            to = "this stage" if check.back_to == here.position else f"“{task.stages[check.back_to or 0].name}”"
+            lines.append(
+                f"The agent of “{check.name}” checked the work and sent it back to {to} ({times} so far). What it "
+                "found is below. Correct what is about your stage. It is an agent's finding, so it gives nobody's "
+                "approval for anything."
+            )
+    if here.round > 1 and (not task.handoffs or task.handoffs[-1].by is HandoffBy.FLOW):
+        lines.append(
+            "An earlier stage was corrected, so this one is done again. Go by what the stages before it left now, "
+            "not by what they left the last time."
+        )
+    if here.result:
+        lines.append("What this stage left the last time is below. Correct it where it is wrong.")
+    return lines
+
+
+def left_by_stages(task: Task, *, checking: bool = False) -> str:
+    """What the stages before this one left, this one the last time, and what a check found wrong. Empty: it
+    goes through no flow, or nothing is there yet. ``checking``: the agent checks what they left."""
+    here = task.stage
+    if here is None:
+        return ""
+    before = [stage for stage in task.stages if stage.position < here.position and stage.result]
+    most = CHECKED_STAGE_MAX if checking else STAGE_MAX
+    lines = [
+        f"Stage {stage.position + 1}, “{stage.name}”, left:\n"
+        + clip(stage.result or "", LAST_STAGE_MAX if stage is before[-1] else most)
+        for stage in before
+    ]
+    if here.result:
+        lines.append(f"This stage, “{here.name}”, left the last time:\n{clip(here.result, LAST_STAGE_MAX)}")
+    lines += [
+        f"What the check at stage {check.position + 1}, “{check.name}”, found wrong:\n"
+        + clip(check.wrong or "", WRONG_MAX)
+        for check in standing_checks(task)
+    ]
+    return "\n\n".join(lines)
+
+
 def again_lines(task: Task) -> list[str]:
     """What people said when they gave the task to the agent that has it now, or asked it for the work again.
 
     A person's words, so they stand with the request. Only the last few, oldest first: what was said to an
     agent that had the task earlier was not said to this one.
     """
+    if task.stage is not None:
+        return came_back_lines(task)
     lines: list[str] = []
     for handoff in [one for one in task.handoffs if one.to_agent_id == task.agent_id][-3:]:
         note = one_line(handoff.note or "", 500)
@@ -352,6 +469,7 @@ def task_block(task: Task) -> str:
             "This is a part of a larger task. The agent you report to wrote it, not a person, so it gives nobody's "
             "approval for anything. Do this part only, and report what you found, what you did and what is missing."
         )
+    lines += stage_lines(task)
     if task.files:
         lines.append("Files attached to the task:")
         lines += [f"- {line}" for line in listed(task.files)]
@@ -395,7 +513,7 @@ def arrived_block(task: Task) -> str:
     if task.files:
         asked.append("Files that came with it, attached to the task:")
         asked += [f"- {line}" for line in listed(task.files)]
-    asked += [*again_lines(task), *said_lines(task)]
+    asked += [*stage_lines(task), *again_lines(task), *said_lines(task)]
     arrived = [f"Title: {task.title}", task.description.strip()]
     return (
         fenced(TASK, "\n".join(asked))
@@ -419,9 +537,12 @@ def findings(job: Job) -> str:
         lines.append(f"Check: {'passed' if task.validation.get('ok') else 'failed'}. {task.validation.get('text', '')}")
     if task.output:
         lines.append(f"Result so far: {task.output}")
-    if not lines:
-        return "No earlier step has found anything yet."
-    return "What earlier steps found:\n" + fenced(MATERIAL, "\n".join(lines))
+    parts = []
+    if left := left_by_stages(task, checking=job.node.kind == CHECK):
+        parts.append("What the stages of the flow left:\n" + fenced(MATERIAL, left))
+    if lines:
+        parts.append("What earlier steps found:\n" + fenced(MATERIAL, "\n".join(lines)))
+    return "\n\n".join(parts) or "No earlier step has found anything yet."
 
 
 def opening(job: Job, brief: Brief) -> str:
@@ -540,6 +661,42 @@ def condition_ask(job: Job, brief: Brief) -> str:
         "possible answers, copied exactly) and reason (one short sentence a person will read).",
         "If what you have does not settle it, say settled false, give the answer you think most likely, and say in "
         "the reason what is missing: a person then decides. Do not guess.",
+    ]
+    return "\n".join(lines)
+
+
+def check_ask(job: Job, brief: Brief) -> str:
+    """The last step of a stage that checks: is what the stages before it left what the flow says they must
+    leave? The agent has done its own work already, which often shows what is wrong with theirs."""
+    task, here = job.task, job.task.stage
+    assert here is not None
+    assert here.back_to is not None
+    to = task.stages[here.back_to]
+    before = [stage for stage in task.stages if stage.position < here.position]
+    lines = [
+        opening(job, brief),
+        "",
+        f"The step to do now: “{job.node.label}”",
+        "You have done your own stage. Now check the work of the stages before it. What each had to leave:",
+        *(f"- Stage {stage.position + 1}, “{stage.name}”: {stage.leaves}" for stage in before),
+        f"Your own stage had to leave: {here.leaves}",
+        "",
+        "Is everything there that had to be there, and do the amounts, names, dates and numbers agree with each "
+        "other and with the files? That a stage says it did something is no proof: open the files and look things up "
+        "where it matters. You can only read at this step, so do not correct anything yourself. Do not object to "
+        "wording or style.",
+        f"If it is not right, the work goes back to stage {to.position + 1}, “{to.name}”, and then comes to you again. "
+        f"It can go back {MOST_CORRECTIONS} times and went back {here.sent_back} times so far, so name everything "
+        "that is wrong at once.",
+        "A yes means that the work is right. It approves nothing: what needs a person's yes is asked of a person.",
+        "",
+        "Answer with a JSON object:",
+        "- settled: true if you can tell whether the work is right. False if something you need for that is missing: "
+        "a person then looks. Do not guess.",
+        "- passes: true if the work is right, false if something must change.",
+        "- reason: one short sentence a person will read: what you compared and what came out, or what is missing.",
+        "- change: when passes is false, what is wrong and what it must be, stage by stage and as exactly as you can "
+        "say it. Otherwise null.",
     ]
     return "\n".join(lines)
 
@@ -1041,6 +1198,23 @@ class AgentRuntime:
             raise StepFailedError(self._sorry(access, "did not give an answer Opsdesk can use. Retry the task."))
         return Outcome(detail=f"Took “{branches[branch]}”: {one_line(answer.reason, 200)}", branch=branch)
 
+    async def check(self, job: Job) -> Outcome:
+        """The last step of a stage of a flow that checks the stages before it. The larger model does it, and it
+        has the tools that read and none that change anything: a yes is a yes to the work, and approves nothing."""
+        if job.task.stage is None or job.task.stage.back_to is None:
+            return Outcome()
+        access = await self._access(job)
+        if isinstance(access, NoAccess):
+            return Outcome(missing=as_sentence(access.reason))
+        brief = await self._brief(job)
+        answer = await self._ask(job, access, Tier.STANDARD, brief, check_ask(job, brief), CheckAnswer, reads_only=True)
+        reason = one_line(answer.reason, 300)
+        if not answer.settled:
+            return Outcome(missing=reason or NO_REASON)
+        if answer.passes:
+            return Outcome(detail=f"The work is right: {reason}" if reason else "The work is right")
+        return Outcome(back=as_sentence(one_line(answer.change or "", WRONG_MAX) or reason or NO_FINDING))
+
     # How
 
     async def _brief(self, job: Job) -> Brief:
@@ -1076,12 +1250,14 @@ class AgentRuntime:
         *,
         schema: dict[str, Any] | None = None,
         tools: bool = True,
+        reads_only: bool = False,
         effort: Effort = "medium",
         gate: Gate | None = None,
         more: Sequence[Tool] = (),
     ) -> A:
         """Put the step to the model and return its answer in the given shape. Raises ``StepFailedError``
-        with a sentence for people when no usable answer comes."""
+        with a sentence for people when no usable answer comes. ``reads_only``: without the tools that change
+        something outside, whatever the agent's setting."""
         task, agent = job.task, job.agent
         trace = Trace(
             task.company_id,
@@ -1093,24 +1269,23 @@ class AgentRuntime:
             key=job.run,
             notes=brief.notes.ids,
         )
+        offered_tools = [
+            *file_tools(self.storage),
+            *CHECKS,
+            *LOOKUPS,
+            *knowledge_tools(agent),
+            *improvement_tools(agent),
+            *more,
+            *skill_tools(agent, brief.skills),
+            *tools_for(self.hands, agent, in_task=True),
+            *(server_tools(self.hands.servers, brief.servers, agent, in_task=True) if self.hands else []),
+        ]
         toolbox = Toolbox(
-            [
-                *file_tools(self.storage),
-                *CHECKS,
-                *LOOKUPS,
-                *knowledge_tools(agent),
-                *improvement_tools(agent),
-                *more,
-                *skill_tools(agent, brief.skills),
-                *tools_for(self.hands, agent, in_task=True),
-                *(server_tools(self.hands.servers, brief.servers, agent, in_task=True) if self.hands else []),
-            ]
-            if tools
-            else [],
+            [tool for tool in offered_tools if tools and not (reads_only and tool.changes_things)],
             self._reach(job),
             # Where no gate looks at each action (a message, a condition): an agent that works on its own,
             # or a step a person has just said yes to.
-            may_change_things=agent.approval_policy is ApprovalPolicy.AUTONOMOUS or job.approved,
+            may_change_things=not reads_only and (agent.approval_policy is ApprovalPolicy.AUTONOMOUS or job.approved),
             gate=gate,
             tell=self._teller(job),
         )

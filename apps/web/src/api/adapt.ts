@@ -22,6 +22,7 @@ import type {
   ChatChange,
   ChatMessage,
   Company,
+  Flow,
   Integration,
   Notification,
   Improvement,
@@ -30,6 +31,7 @@ import type {
   NotificationChoices,
   OfficeComputer,
   ProposedAgent,
+  ProposedFlow,
   ProviderStatus,
   Schedule,
   Settings,
@@ -159,9 +161,35 @@ export function toTask(task: Schemas["TaskOut"]): Task {
     stopped: optional(task.stopped),
     scheduleId: optional(task.scheduleId),
     handoffs: task.handoffs.length
-      ? task.handoffs.map((h) => ({ id: h.id, from: h.fromAgentId, to: h.toAgentId, at: h.at, by: h.by, note: optional(h.note) }))
+      ? task.handoffs.map((h) => ({
+          id: h.id,
+          from: h.fromAgentId,
+          to: h.toAgentId,
+          at: h.at,
+          by: h.by,
+          note: optional(h.note),
+          stage: optional(h.stage),
+        }))
       : undefined,
     route: task.route.length ? task.route : undefined,
+    flow: optional(task.flow),
+    stages: task.stages.length
+      ? task.stages.map((stage) => ({
+          position: stage.position,
+          name: stage.name,
+          agentId: stage.agentId,
+          leaves: stage.leaves,
+          looks: optional(stage.looks),
+          state: stage.state,
+          round: stage.round,
+          result: optional(stage.result),
+          checks: optional(stage.checks),
+          sentBack: stage.sentBack,
+          wrong: optional(stage.wrong),
+          startedAt: optional(stage.startedAt),
+          finishedAt: optional(stage.finishedAt),
+        }))
+      : undefined,
     parent: task.parent ? toLinkedTask(task.parent) : undefined,
     parts: task.parts.length ? task.parts.map(toLinkedTask) : undefined,
   };
@@ -197,8 +225,25 @@ export function toApproval(approval: Schemas["ApprovalOut"]): Approval {
     status: approval.status,
     decidedAt: optional(approval.decidedAt),
     comment: optional(approval.comment),
+    canSendBack: approval.canSendBack || undefined,
   };
 }
+
+export const toFlow = (flow: Schemas["FlowOut"]): Flow => ({
+  id: flow.id,
+  name: flow.name,
+  purpose: flow.purpose,
+  stages: flow.stages.map((stage) => ({
+    name: stage.name,
+    agentId: stage.agentId,
+    leaves: stage.leaves,
+    looks: optional(stage.looks),
+    checks: optional(stage.checks),
+  })),
+  takesArrivals: flow.takesArrivals,
+  finishedThisWeek: flow.finishedThisWeek,
+  version: flow.version,
+});
 
 export function toActivity(event: Schemas["ActivityEventOut"]): ActivityEvent {
   return {
@@ -396,12 +441,21 @@ export function toTeamPlan(plan: Schemas["TeamPlanOut"]): TeamPlan {
       reportsTo: optional(agent.reportsTo),
       include: agent.include ?? true,
     })),
+    flow: proposal.flow
+      ? {
+          name: proposal.flow.name,
+          purpose: proposal.flow.purpose ?? "",
+          stages: proposal.flow.stages.map((stage) => ({ ...stage, looks: optional(stage.looks) })),
+          include: proposal.flow.include ?? true,
+        }
+      : undefined,
     created: plan.created,
+    flowId: optional(plan.flowId),
   };
 }
 
 /** A plan as the server takes it back. What the designer understood is not a person's to change here. */
-export const fromTeamPlan = (plan: TeamPlan, agents: ProposedAgent[]): Schemas["Proposal"] => ({
+export const fromTeamPlan = (plan: TeamPlan, agents: ProposedAgent[], flow?: ProposedFlow): Schemas["Proposal"] => ({
   summary: plan.summary,
   assumptions: plan.assumptions,
   questions: plan.questions,
@@ -412,6 +466,18 @@ export const fromTeamPlan = (plan: TeamPlan, agents: ProposedAgent[]): Schemas["
     passesTo: agent.passesTo ?? null,
     reportsTo: agent.reportsTo ?? null,
   })),
+  flow: flow
+    ? {
+        ...flow,
+        name: flow.name.trim(),
+        stages: flow.stages.map((stage) => ({
+          name: stage.name.trim(),
+          agent: stage.agent.trim(),
+          leaves: stage.leaves.trim(),
+          looks: stage.looks ?? null,
+        })),
+      }
+    : null,
 });
 
 export function toSchedule(schedule: Schemas["ScheduleOut"]): Schedule {
@@ -419,7 +485,8 @@ export function toSchedule(schedule: Schemas["ScheduleOut"]): Schedule {
     id: schedule.id,
     title: schedule.title,
     description: schedule.description,
-    agentId: schedule.agentId,
+    agentId: optional(schedule.agentId),
+    flowId: optional(schedule.flowId),
     priority: schedule.priority,
     repeat: {
       every: schedule.repeat.every,
@@ -549,6 +616,7 @@ export interface WorkspaceReplies {
   usage: Schemas["UsageOut"];
   chats: Schemas["ChatOut"][];
   schedules: Schemas["ScheduleOut"][];
+  flows: Schemas["FlowOut"][];
   /** The newest of what the person was told, with how many they have not read. */
   notifications: Schemas["NotificationPage"];
 }
@@ -575,6 +643,7 @@ export function toWorkspace(replies: WorkspaceReplies, user: SessionUser, member
     usage: toUsage(replies.usage),
     chats: replies.chats.map(toChat),
     schedules: replies.schedules.map(toSchedule),
+    flows: replies.flows.map(toFlow),
     notifications: replies.notifications.items.map(toNotification),
     olderNotifications: replies.notifications.nextCursor,
     unread: replies.notifications.unread,

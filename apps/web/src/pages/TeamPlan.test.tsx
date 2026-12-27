@@ -35,6 +35,7 @@ const plan = (
   createdAt: "2026-12-11T06:00:00Z",
   updatedAt: "2026-12-11T06:00:00Z",
   created: [],
+  flowId: null,
   proposal: {
     summary: "Supplier invoices arrive by email and are paid after approval.",
     assumptions: ["Payments above ₹50,000 are approved by an owner."],
@@ -153,6 +154,85 @@ describe("a proposed team", () => {
     expect(lastToast()).toMatch(/^1\sagent created$/);
     // The company's agents are read again.
     expect(state().reloads).toBe(reloads + 1);
+  });
+
+  it("shows the flow through the agents, changes it, and makes it with them", async () => {
+    const user = userEvent.setup();
+    const flow: NonNullable<Schemas["Proposal"]["flow"]> = {
+      name: "Supplier invoices",
+      purpose: "From an invoice to a payment.",
+      stages: [
+        { name: "Check the invoice", agent: "Intake Agent", leaves: "Number and amount.", looks: "manager" },
+        { name: "Prepare the payment", agent: "payment agent", leaves: "What is paid.", looks: null },
+      ],
+      include: true,
+    };
+    const proposed = plan({ proposal: { ...plan().proposal, flow } });
+    const calls = mockApi({
+      "GET /team-plans/plan-1": { body: proposed },
+      "PATCH /team-plans/plan-1": (call) => ({ body: plan({ version: 2, proposal: (call.body as Schemas["TeamPlanUpdate"]).proposal }) }),
+      "POST /team-plans/plan-1/create": {
+        body: { ...proposed, version: 3, status: "created", created: [{ name: "Intake Agent", agentId: "agent-9" }], flowId: "flow-9" },
+      },
+    });
+    show();
+    expect(await screen.findByText(/The team designer proposed 2\sagents and a flow through them\./)).toBeInTheDocument();
+    const section = within(screen.getByRole("region", { name: "The flow" }));
+    const stage = (number: number) => within(section.getByRole("listitem", { name: `Stage ${number}` }));
+    expect(stage(1).getByLabelText("Then")).toHaveDisplayValue("A manager, admin or owner looks first");
+    expect(stage(2).getByLabelText("Then")).toHaveDisplayValue("The task is finished");
+    // The flow says who is next, so the agent is not asked.
+    expect(card("Intake Agent").getByLabelText("When it is done")).toBeDisabled();
+    expect(card("Intake Agent").getByLabelText("When it is done")).toHaveDisplayValue("The flow Supplier invoices says who is next");
+
+    // The stage follows its agent's new name.
+    const name = card("Payment Agent").getByLabelText("Name");
+    await user.type(name, " for bills");
+    expect(stage(2).getByLabelText("Who does it")).toHaveValue("Payment Agent for bills");
+
+    // Without its agent a stage goes, and one stage is no flow.
+    await user.click(screen.getByRole("switch", { name: "Create Payment Agent for bills" }));
+    expect(stage(2).getByText("This agent is left out, so the stage is left out too.")).toBeInTheDocument();
+    expect(section.getByText(/Only the agents will be created\.$/)).toBeInTheDocument();
+    expect(card("Intake Agent").getByLabelText("When it is done")).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Create 1\sagent$/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("switch", { name: "Create Payment Agent for bills" }));
+
+    await user.clear(stage(1).getByLabelText("What must be there when it is done"));
+    await user.click(screen.getByRole("button", { name: /Create 2\sagents and the flow$/ }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Say what must be there when “Check the invoice” is done.");
+    await user.type(stage(1).getByLabelText("What must be there when it is done"), "The amount.");
+    await user.click(screen.getByRole("button", { name: /Create 2\sagents and the flow$/ }));
+
+    expect(await screen.findByText(/The flow “Supplier invoices” takes a task through them\./)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open the flows" })).toHaveAttribute("href", "#/agents?view=flows");
+    const saved = (calls.find((call) => call.method === "PATCH")!.body as Schemas["TeamPlanUpdate"]).proposal.flow;
+    expect(saved).toEqual({
+      ...flow,
+      stages: [
+        { ...flow.stages[0], leaves: "The amount." },
+        { ...flow.stages[1], agent: "Payment Agent for bills" },
+      ],
+    });
+  });
+
+  it("makes only the agents when the flow is left out", async () => {
+    const user = userEvent.setup();
+    const stages = ["Intake Agent", "Payment Agent"].map((name) => ({ name: `Work of ${name}`, agent: name, leaves: "It.", looks: null }));
+    mockApi({
+      "GET /team-plans/plan-1": {
+        body: plan({ proposal: { ...plan().proposal, flow: { name: "Invoices", purpose: "", stages, include: true } } }),
+      },
+    });
+    show();
+    const flow = within(await screen.findByRole("region", { name: "The flow" }));
+
+    await user.click(flow.getByRole("switch", { name: "Make the flow" }));
+
+    expect(flow.getByText("Left out")).toBeInTheDocument();
+    expect(flow.queryByLabelText("Name of the flow")).not.toBeInTheDocument();
+    expect(card("Intake Agent").getByLabelText("When it is done")).toHaveDisplayValue("Pass the task to Payment Agent");
+    expect(screen.getByRole("button", { name: /Create 2\sagents$/ })).toBeEnabled();
   });
 
   it("does not create a team with no agent in it", async () => {

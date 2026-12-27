@@ -8,7 +8,11 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column, utcnow
+from opsdesk_api.modules.approvals.enums import Approver
 from opsdesk_api.modules.files.models import Attachment, File
+from opsdesk_api.modules.flows.enums import AfterFix
+from opsdesk_api.modules.flows.models import Flow
+from opsdesk_api.modules.flows.schemas import CheckOut
 
 from .enums import (
     Difficulty,
@@ -17,6 +21,7 @@ from .enums import (
     HandoffBy,
     Priority,
     RepeatEvery,
+    StageState,
     StepState,
     Stopped,
     TaskStatus,
@@ -24,7 +29,7 @@ from .enums import (
 
 
 class Schedule(IdMixin, TenantMixin, TimestampMixin, Base):
-    """A task template that an agent receives again and again."""
+    """A task template that an agent, or a flow, receives again and again."""
 
     __tablename__ = "schedules"
     __table_args__ = (
@@ -34,9 +39,12 @@ class Schedule(IdMixin, TenantMixin, TimestampMixin, Base):
         sa.CheckConstraint("repeat_every <> 'week' OR weekday IS NOT NULL", name="week_needs_weekday"),
         sa.CheckConstraint("repeat_every <> 'month' OR month_day IS NOT NULL", name="month_needs_month_day"),
         sa.CheckConstraint("run_count >= 0", name="run_count_not_negative"),
+        sa.CheckConstraint("(agent_id IS NULL) <> (flow_id IS NULL)", name="agent_or_flow"),
     )
 
-    agent_id: Mapped[UUID] = mapped_column(sa.ForeignKey("agents.id", ondelete="CASCADE"), index=True)
+    # Who gets the task each time: one of the two.
+    agent_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("agents.id", ondelete="CASCADE"), index=True)
+    flow_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("flows.id", ondelete="CASCADE"), index=True)
     title: Mapped[str]
     description: Mapped[str] = mapped_column(default="")
     priority: Mapped[Priority] = mapped_column(enum_column(Priority, "priority"), default=Priority.MEDIUM)
@@ -75,6 +83,8 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
     # The workflow version this task started with.
     workflow_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("workflows.id"), index=True)
     schedule_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("schedules.id", ondelete="SET NULL"), index=True)
+    # The flow it goes through, stage by stage (``stages``). None: one agent has it, and hands it on or not.
+    flow_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("flows.id", ondelete="SET NULL"), index=True)
     # The person who added the task. None: no person did (a repeating task, an email, a row, a file), or
     # the task is from before this was kept. They hear when the task fails.
     created_by_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("users.id", ondelete="SET NULL"))
@@ -117,6 +127,18 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
     handoffs: Mapped[list["TaskHandoff"]] = relationship(lazy="raise", order_by="TaskHandoff.at")
     parent: Mapped["Task | None"] = relationship(viewonly=True, lazy="raise", remote_side="Task.id")
     parts: Mapped[list["Task"]] = relationship(viewonly=True, lazy="raise", order_by="Task.created_at, Task.id")
+    flow: Mapped[Flow | None] = relationship(viewonly=True, lazy="raise")
+    stages: Mapped[list["TaskStage"]] = relationship(lazy="raise", order_by="TaskStage.position")
+
+    @property
+    def stage(self) -> "TaskStage | None":
+        """The stage of the flow that the task is in. None: it goes through no flow, or it is through."""
+        return next((stage for stage in self.stages if stage.state is StageState.CURRENT), None)
+
+    @property
+    def next_stage(self) -> "TaskStage | None":
+        """The stage that follows the one the task is in."""
+        return stage_after(self.stages)
 
     @property
     def round(self) -> int:
@@ -127,10 +149,12 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
         return len(self.handoffs) + 1
 
     def rounds_of(self, agent_id: UUID) -> set[int]:
-        """The rounds in which this agent had the task. Two agents' steps may have the same ``node_id``."""
+        """The rounds in which this agent had the task, for the same work as now. Two agents' steps may have the
+        same ``node_id``, and so may two stages of a flow that one agent does."""
         first = self.handoffs[0].from_agent_id if self.handoffs else self.agent_id
-        had = [first, *(handoff.to_agent_id for handoff in self.handoffs)]
-        return {number for number, agent in enumerate(had, start=1) if agent == agent_id}
+        had = [(first, 0 if self.flow_id is not None else None)]
+        had += [(handoff.to_agent_id, handoff.stage) for handoff in self.handoffs]
+        return {number for number, (agent, at) in enumerate(had, start=1) if agent == agent_id and at == had[-1][1]}
 
 
 class TaskRefCounter(TenantMixin, Base):
@@ -172,6 +196,58 @@ class TaskStep(IdMixin, TenantMixin, Base):
     def key(self) -> str:
         """What the engine and approval requests call this step."""
         return self.node_id or str(self.id)
+
+
+class TaskStage(IdMixin, TenantMixin, Base):
+    """A stage of the flow a task goes through, as the flow had it when the task started, and what it left."""
+
+    __tablename__ = "task_stages"
+    __table_args__ = (
+        sa.UniqueConstraint("task_id", "position"),
+        sa.CheckConstraint("back_to < position", name="back_to_before"),
+        sa.CheckConstraint("(back_to IS NULL) = (after_fix IS NULL)", name="check_is_whole"),
+    )
+
+    task_id: Mapped[UUID] = mapped_column(sa.ForeignKey("tasks.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(sa.SmallInteger)  # from 0
+    name: Mapped[str]
+    # Who does it: the flow's choice, or the agent a person gave this stage of this task to.
+    agent_id: Mapped[UUID] = mapped_column(sa.ForeignKey("agents.id"))
+    # What must be there when it is done, in a sentence or two. The agent is told it.
+    leaves: Mapped[str]
+    # A person looks at what it left before the task goes on: the least role that may. None: nobody does.
+    looks: Mapped[Approver | None] = mapped_column(enum_column(Approver, "looks"))
+    # Before that its agent checks the work of the stages before it. What is not right goes to the stage at this
+    # position, and comes back by ``after_fix``. None: it checks nothing.
+    back_to: Mapped[int | None] = mapped_column(sa.SmallInteger)
+    after_fix: Mapped[AfterFix | None] = mapped_column(enum_column(AfterFix, "after_fix"))
+    # How often its check sent the work back since a person last had a hand in it (``MOST_CORRECTIONS`` at most).
+    sent_back: Mapped[int] = mapped_column(sa.SmallInteger, default=0, server_default="0")
+    # What its check found wrong, until the check passes or a person lets the work through.
+    wrong: Mapped[str | None]
+    state: Mapped[StageState] = mapped_column(enum_column(StageState, "state"), default=StageState.WAITING)
+    # How often it was begun. More than 1: the work came back to it, or it was asked for again.
+    round: Mapped[int] = mapped_column(sa.SmallInteger, default=0, server_default="0")
+    # What it left the last time it was done. It stays while the stage is done again: the agent corrects it.
+    result: Mapped[str | None]
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+
+    @property
+    def checks(self) -> CheckOut | None:
+        if self.back_to is None or self.after_fix is None:
+            return None
+        return CheckOut(back_to=self.back_to, after=self.after_fix)
+
+
+def stage_after(stages: Sequence[TaskStage]) -> TaskStage | None:
+    """The stage that follows the current one: the first after it that is still to be done. After a correction
+    that comes straight back to the check, the stages in between are done already and are gone past."""
+    here = next((stage for stage in stages if stage.state is StageState.CURRENT), None)
+    if here is None:
+        return None
+    waiting = (stage for stage in stages if stage.position > here.position and stage.state is StageState.WAITING)
+    return min(waiting, key=lambda stage: stage.position, default=None)
 
 
 class MessageDraft(IdMixin, TenantMixin, Base):
@@ -257,16 +333,22 @@ class TaskHandoff(IdMixin, TenantMixin, Base):
     at: Mapped[datetime]
     by: Mapped[HandoffBy] = mapped_column(enum_column(HandoffBy, "by"))
     note: Mapped[str | None]
+    # The stage of the task's flow that began with it (``TaskStage.position``). None: the task has no flow.
+    stage: Mapped[int | None] = mapped_column(sa.SmallInteger)
 
 
 def pass_start(handoffs: Sequence[TaskHandoff]) -> tuple[int, datetime | None]:
     """The round in which the present pass over a task began, and when (None: with the task itself).
 
-    A pass begins when a person gives the task to an agent or asks for it again, and when a lead sends a part
-    back: the work is then done anew, over what the last pass left. A workflow that hands the task on goes on
-    with the same pass."""
+    A pass begins when a person gives the task to an agent, asks for it again or sends it back, and when an agent
+    sends work back, a lead a part or a check a stage: the work is then done anew, over what the last pass left. A
+    workflow that hands the task on, and a flow that goes on with its next stage, go on with the same pass."""
     start: tuple[int, datetime | None] = (1, None)
     for number, handoff in enumerate(handoffs, start=2):
-        if handoff.by is HandoffBy.PERSON or handoff.from_agent_id == handoff.to_agent_id:
+        if handoff.by is HandoffBy.FLOW:
+            continue  # the next stage, which the same agent may do
+        # An agent passes a task on by itself outside a flow only. In a flow it is a check that sent it back.
+        sent_back = handoff.stage is not None or handoff.from_agent_id == handoff.to_agent_id
+        if handoff.by is HandoffBy.PERSON or sent_back:
             start = (number, handoff.at)
     return start

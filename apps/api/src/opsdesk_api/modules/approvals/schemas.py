@@ -1,10 +1,10 @@
 import json
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
-from pydantic import StringConstraints, field_validator
+from pydantic import Field, StringConstraints, field_validator, model_validator
 
 from opsdesk_api.core.schemas import ApiInput, ApiModel
 
@@ -76,6 +76,8 @@ class ApprovalOut(ApiModel):
     decided_at: datetime | None
     decided_by: UUID | None
     comment: str | None
+    # It is about what a stage of a flow left: beside yes and no it can be answered with "sent_back".
+    can_send_back: bool
 
     @field_validator("call", mode="before")
     @classmethod
@@ -84,6 +86,19 @@ class ApprovalOut(ApiModel):
 
 
 class DecisionIn(ApiInput):
-    decision: Literal["approved", "rejected"]
-    # Shown in the task's log next to the decision.
+    # "sent_back": the work goes back to a stage of the task's flow, and is done again from there.
+    decision: Literal["approved", "rejected", "sent_back"]
+    # Shown in the task's log next to the decision. With "sent_back" it is needed: what must change. The agent
+    # is told it, word for word.
     comment: Annotated[str, StringConstraints(max_length=500)] | None = None
+    # With "sent_back": the stage it goes to (``position``), the present one or an earlier one. The present
+    # one, when left out.
+    stage: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def fits(self) -> Self:
+        if self.stage is not None and self.decision != "sent_back":
+            raise ValueError("A stage goes with sending back only.")
+        if self.decision == "sent_back" and not (self.comment or "").strip():
+            raise ValueError("Say what must change. The agent is told it.")
+        return self

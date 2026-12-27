@@ -16,6 +16,7 @@ import {
   toChat,
   toChatMessages,
   toCompany,
+  toFlow,
   toIntegration,
   toNotification,
   toOffice,
@@ -32,6 +33,7 @@ import {
   fetchChat,
   fetchCompany,
   fetchDevices,
+  fetchFlows,
   fetchIntegrations,
   fetchNotifications,
   fetchProviders,
@@ -90,7 +92,10 @@ const refreshTask = (id: string) => async () => {
   );
   const after = store().tasks.find((task) => task.id === id);
   // An agent's counters ("completed today") are the server's: read them again when a task was finished elsewhere.
-  if (after?.status === "completed" && before?.status !== "completed") await refreshAgents();
+  if (after?.status === "completed" && before?.status !== "completed") {
+    await refreshAgents();
+    if (after.flow) await refreshFlows(); // so is how many a flow finished this week
+  }
 };
 
 /** Totals that include the finished tasks this browser has not loaded. */
@@ -112,6 +117,8 @@ const refreshAgents = () =>
   fresh(["agent:", "agents:order"], fetchAgents, ({ agents, workflows }) => store().receiveAgents(toAgents(agents, workflows)));
 
 const refreshSchedules = () => fresh(["schedule:"], fetchSchedules, (schedules) => store().receiveSchedules(schedules.map(toSchedule)));
+
+const refreshFlows = () => fresh(["flow:"], fetchFlows, (flows) => store().receiveFlows(flows.map(toFlow)));
 
 const refreshSettings = () => fresh(["settings"], fetchSettings, (settings) => store().receiveSettings(toSettings(settings)));
 
@@ -225,7 +232,8 @@ export function followCompany(position: number): () => void {
     else if (family === "hierarchy") {
       refresh("agents", refreshAgents);
       refresh("settings", refreshSettings);
-    } else if (family === "schedule") refresh("schedules", refreshSchedules);
+    } else if (family === "flow") refresh("flows", refreshFlows);
+    else if (family === "schedule") refresh("schedules", refreshSchedules);
     else if (family === "company" || family === "department") refresh("company", refreshCompany);
     else if (family === "settings") {
       refresh("settings", refreshSettings);

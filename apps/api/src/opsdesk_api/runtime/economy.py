@@ -12,6 +12,8 @@ of a request:
   step: its words go to people.
 - **An action step of a part that a lead gave out as simple** (``runtime/leading.py``), whatever its agent
   can reach: the company's owner decided that the lead chooses. A changing tool still goes through the gate.
+- **A check of other stages' work** in a flow (``AgentRuntime.check``) is always the larger model's: it is what
+  keeps a mistake from going on.
 - **A question in a chat.** The smaller model reads the person's message first, with the tools that look
   things up and one more, ``hand_over``. It answers a question itself. Anything that is work (something to
   create, change, remember or report, a file, figures to work out) it hands over, and the larger model then

@@ -17,6 +17,9 @@ TRIGGER, ACTION, CONDITION, APPROVAL = "trigger", "action", "condition", "approv
 MESSAGE, NOTIFICATION, DELAY, LOOP, HANDOFF = "message", "notification", "delay", "loop", "handoff"
 # A step of a task that was listed before the engine existed: it has a label and nothing else.
 STEP = "step"
+# What Opsdesk adds after an agent's own steps in a stage of a flow that checks the work of the stages before it.
+# The builder does not offer it.
+CHECK = "check"
 
 # What a step with no name of its own is called in a task's list of steps: the builder's word for its kind
 # (`NODE_SPECS` in `apps/web/src/lib/workflow.ts`).
@@ -35,12 +38,13 @@ KIND_LABEL = {
 
 # Steps that take real time when they do real work. The workflow waits a moment before each of them
 # (``Begun.pace``), so a run can be followed on screen even where no AI provider is set up.
-PACED = frozenset({ACTION, STEP, MESSAGE, NOTIFICATION, LOOP})
+PACED = frozenset({ACTION, STEP, MESSAGE, NOTIFICATION, LOOP, CHECK})
 
 # What a trigger's "Starts when" says, for the two that the engine watches for itself.
 WHEN_MAIL_ARRIVES = "New email arrives"
 WHEN_ROW_IS_ADDED = "New row in a sheet"
 WHEN_FILE_ARRIVES = "New file in folder"
+ARRIVALS = frozenset({WHEN_MAIL_ARRIVES, WHEN_ROW_IS_ADDED, WHEN_FILE_ARRIVES})
 SAVE_AS_DRAFT = "Save as draft"
 SEND_AFTER_APPROVAL = "Send after approval"
 SEND_RIGHT_AWAY = "Send right away"
@@ -57,6 +61,10 @@ PATIENCE = {
 }
 # Who an approval step says may decide, as the request stores it. Anything else: whoever may approve.
 APPROVERS = {"An admin or the owner": "admin", "The owner": "owner"}
+# The steps Opsdesk adds after an agent's own when the task is in a flow, by id: the check of the stages before
+# this one, and a person who looks.
+CHECKING = "flow-check"
+LOOK = "flow-look"
 
 
 @dataclass(frozen=True)
@@ -100,6 +108,27 @@ class Node:
 class Plan:
     start: str | None
     nodes: dict[str, Node] = field(default_factory=dict)
+    # Steps that come last, whichever way the run took: when nothing else is left, in this order.
+    closing: list[str] = field(default_factory=list)
+
+
+def with_check(plan: Plan) -> Plan:
+    """The plan with a check of the stages before this one at the end. What is not right goes back to one of them
+    (``Outcome.back``)."""
+    check = Node(CHECKING, CHECK, "Check the work", exits=[[]])
+    return Plan(plan.start or CHECKING, {**plan.nodes, CHECKING: check}, [*plan.closing, CHECKING])
+
+
+def with_look(plan: Plan, approver: str, asks: str) -> Plan:
+    """The plan with a person who looks at the end. ``approver``: the least role that may decide ("manager",
+    "admin", "owner"). ``asks``: what the request says is waiting.
+
+    It is an ordinary approval step, so waiting, reminding and deciding work as they do at any other.
+    """
+    words = next((words for words, role in APPROVERS.items() if role == approver), "")
+    config = {"approver": words, "timeout": "Remind after 4 hours", "asks": asks}
+    look = Node(LOOK, APPROVAL, "A person looks", config, exits=[[]])
+    return Plan(plan.start or LOOK, {**plan.nodes, LOOK: look}, [*plan.closing, LOOK])
 
 
 def delay_seconds(amount: str, unit: str) -> float | None:
@@ -161,6 +190,15 @@ def compile_plan(graph: Mapping[str, Any] | None) -> Plan:
     loose = [node["id"] for node in raw if node["id"] not in incoming]
     start = (triggers or loose or [node["id"] for node in raw] or [None])[0]
     return Plan(start, nodes)
+
+
+def arrival_of(graph: Mapping[str, Any] | None) -> str | None:
+    """What starts this workflow by itself: an email, a row or a file that arrives. None: only a person or a
+    repeating task does."""
+    plan = compile_plan(graph)
+    start = plan.nodes.get(plan.start or "")
+    source = start.config.get("source") if start is not None and start.kind == TRIGGER else None
+    return source if source in ARRIVALS else None
 
 
 def linear_plan(steps: Sequence[tuple[str, str, bool]]) -> Plan:
@@ -260,6 +298,8 @@ class Walk:
         self._line.extend(reversed(way))
         self.cursor = None
         finished = set(self.done)
+        if not any(step in self.plan.nodes and step not in finished for step in self._line):
+            self._line = list(reversed(self.plan.closing))
         while self._line:
             candidate = self._line.pop()
             if candidate in self.plan.nodes and candidate not in finished:
@@ -304,6 +344,7 @@ class Walk:
             return found[node_id]
 
         waiting = [*self._line, *([self.cursor] if self.cursor is not None else [])]
+        waiting += self.plan.closing if waiting else []
         left = frozenset[str]().union(*(reach(node_id, frozenset()) for node_id in waiting))
         return len(left - set(self.done))
 

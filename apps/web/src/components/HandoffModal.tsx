@@ -1,5 +1,6 @@
 import { ArrowRight, Check } from "lucide-react";
 import { useState } from "react";
+import { stageNow } from "../lib/flows";
 import { cn, pluralize } from "../lib/format";
 import { HUES, isOpen } from "../lib/selectors";
 import { useStore } from "../store/useStore";
@@ -27,6 +28,8 @@ function HandoffForm({ taskId }: { taskId: string }) {
   const [to, setTo] = useState(task.route?.[0] ?? choices[0]?.id ?? "");
   const [note, setNote] = useState("");
   const target = agents.find((a) => a.id === to);
+  // In a flow the other agent gets the stage the task is in, or the last one of a task that is through it.
+  const stage = stageNow(task) ?? task.stages?.at(-1);
 
   const submit = () => {
     if (!to) return;
@@ -36,12 +39,19 @@ function HandoffForm({ taskId }: { taskId: string }) {
 
   return (
     <Modal
-      title="Hand off to another agent"
+      title={stage ? `Give “${stage.name}” to another agent` : "Hand off to another agent"}
       description={
-        <>
-          “{task.title}” moves from {from?.name ?? "its agent"} to the agent you pick. It starts its own steps from the top, reads what was
-          found so far, and is told your note.
-        </>
+        stage ? (
+          <>
+            The agent you pick does this stage of “{task.title}” in place of {from?.name ?? "its agent"}. It starts from the top, reads what
+            the stages before it left, and is told your note.
+          </>
+        ) : (
+          <>
+            “{task.title}” moves from {from?.name ?? "its agent"} to the agent you pick. It starts its own steps from the top, reads what
+            was found so far, and is told your note.
+          </>
+        )
       }
       onClose={() => close(null)}
       footer={

@@ -53,14 +53,17 @@ async def decide_approval(
     idempotency: IdempotencyDep,
 ) -> Reply:
     """Approve or reject a request. The task moves on in the same step: running again, completed or rejected.
+    What a stage of a flow left can also be sent back, with what must change (``canSendBack``).
 
     409 when the request was already decided, or its task no longer waits for approval.
     """
 
     async def work() -> TaskChangeOut:
-        change = await ApprovalService(session, context).decide(
-            approval_id, approve=body.decision == "approved", comment=body.comment
-        )
+        service = ApprovalService(session, context)
+        if body.decision == "sent_back":
+            change = await service.send_back(approval_id, note=body.comment or "", stage=body.stage)
+        else:
+            change = await service.decide(approval_id, approve=body.decision == "approved", comment=body.comment)
         return task_change_out(change)
 
     return await idempotency.run(work)

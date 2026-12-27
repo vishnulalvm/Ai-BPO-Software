@@ -18,6 +18,7 @@ from opsdesk_api.modules.mcp.models import McpServer, McpSignIn
 from opsdesk_api.modules.mcp.net import on_the_internet
 from opsdesk_api.modules.mcp.offered import parameters_of
 from opsdesk_api.modules.mcp.service import Address, Servers, header_for
+from opsdesk_api.runtime.chat import ChatReply, ChatRequest
 from opsdesk_api.runtime.connectors import Hands
 from opsdesk_api.runtime.outside import outside_block
 from opsdesk_api.runtime.servers import server_tools, servers_for
@@ -31,6 +32,7 @@ from .test_approval_gate import WAITS, decide
 from .test_chats import answer_with, ask, results
 from .test_corrections import Person, Work, reach_of, run_again
 from .test_engine_runs import approvals_of, new_task
+from .test_flows import CHECK, ENTER, Office, draw, give, stage, three
 from .test_workspace_writes import ACTION, TRIGGER, graph
 
 pytestmark = pytest.mark.usefixtures("clean_database")
@@ -398,3 +400,30 @@ async def test_a_person_signs_in_at_a_server(demo: Member, tickets: TicketDesk, 
     async with admin_db.session() as session:
         # Only that this sign-in was used is still known, for its half hour, so that it cannot be used again.
         assert (await session.scalars(sa.select(McpSignIn.key).where(McpSignIn.expires_at.is_(None)))).all() == []
+
+
+async def test_a_check_in_a_flow_only_looks_things_up_at_the_server(
+    app: FastAPI, app_db: Database, dsn: str, demo: Member, tickets: TicketDesk
+) -> None:
+    """Its agent may open tickets at its own steps, without asking anyone. Not while it checks."""
+    server = await added(demo)
+    path = f"/mcp-servers/{server['id']}"
+    await demo.patch(path, {"version": server["version"], "uses": {"find_tickets": "look"}})
+    desk = await desk_agent(demo, server, "autonomous")
+    [writer, *_] = await three(demo)
+    flow = await draw(demo, stage(CHECK, writer), stage(ENTER, desk) | {"checks": {"backTo": 0}})
+    working: list[ChatRequest] = []
+
+    def enter(request: ChatRequest) -> ChatReply:
+        working.append(request)
+        return did(result="Entered.")
+
+    model = Office(enter=enter)
+    async with running_engine(app_db, dsn, model=model, hands=app.state.hands) as engine:
+        task_id = await give(demo, flow)
+        await engine.until(demo, task_id, "completed")
+
+    at_work, checking = ({tool.name for tool in one.tools} for one in (working[0], model.checked[0]))
+    assert {"ticket_desk__find_tickets", "ticket_desk__open_ticket"} <= at_work
+    assert "ticket_desk__find_tickets" in checking
+    assert "ticket_desk__open_ticket" not in checking

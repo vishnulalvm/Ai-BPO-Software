@@ -25,6 +25,7 @@ class TaskRepository(Repository):
         *,
         statuses: Collection[TaskStatus] = (),
         agent_id: UUID | None = None,
+        flow_id: UUID | None = None,
         priority: Priority | None = None,
         search: str | None = None,
         sort: TaskSort = "updated",
@@ -41,6 +42,8 @@ class TaskRepository(Repository):
             query = query.where(Task.status.in_(statuses))
         if agent_id is not None:
             query = query.where(Task.agent_id == agent_id)
+        if flow_id is not None:
+            query = query.where(Task.flow_id == flow_id)
         if priority is not None:
             query = query.where(Task.priority == priority)
         if search:
@@ -122,6 +125,8 @@ _SUMMARY = (
     selectinload(Task.files),
     selectinload(Task.parent),
     selectinload(Task.parts),
+    selectinload(Task.flow),
+    selectinload(Task.stages),
 )
 _DETAIL = (*_SUMMARY, selectinload(Task.events))
 

@@ -155,6 +155,15 @@ export const createTeam = (planId: string, version: number) =>
 /** Saves the whole chart of who reports to whom, creates its new agents, and switches the hierarchy on or off. */
 export const saveHierarchy = (body: Schemas["HierarchyIn"]) => once((params) => unwrap(client.POST("/api/v1/hierarchy", { params, body })));
 
+// Flows
+
+export const createFlow = (body: Schemas["FlowIn"]) => once((params) => unwrap(client.POST("/api/v1/flows", { params, body })));
+
+export const updateFlow = (flowId: string, body: Schemas["FlowUpdate"]) =>
+  unwrap(client.PUT("/api/v1/flows/{flow_id}", { params: { path: { flow_id: flowId } }, body }));
+
+export const removeFlow = (flowId: string) => unwrap(client.DELETE("/api/v1/flows/{flow_id}", { params: { path: { flow_id: flowId } } }));
+
 // Repeating tasks
 
 export const createSchedule = (body: Schemas["ScheduleCreate"]) =>

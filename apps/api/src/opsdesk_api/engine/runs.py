@@ -40,7 +40,7 @@ from opsdesk_api.modules.tasks.state import Command, transition
 
 from .executors import Job
 from .messages import At, Begun, Move, Outcome, Ref, View, Work, workflow_id
-from .plan import CONDITION, Plan, linear_plan
+from .plan import ACTION, CHECKING, CONDITION, LOOK, MESSAGE, STEP, Plan, linear_plan
 
 # Rows a task's table of fields holds at most. A workflow with many actions must not grow it without end.
 MAX_FIELDS = 40
@@ -145,6 +145,8 @@ class RunService:
         came_from = task.steps[0].detail if task.steps and task.steps[0].node_id else None
         plan = await self.tasks.list_steps(task, agent, origin=came_from, started=True)
         task.progress, task.eta_minutes, task.failure = 0, None, None
+        if task.stage is not None:
+            task.stage.started_at = self.tasks.now()
         self.tasks.log(task, f"Started by {agent.name}")
         self.tasks.journal.also("task.updated", task.id)
         return Begun(await self._view(task, agent), plan, pace)
@@ -221,6 +223,8 @@ class RunService:
             if move.outcome.detail is not None:
                 cursor.detail = move.outcome.detail
             self._keep(task, move.outcome)
+            if move.done == CHECKING and task.stage is not None:
+                task.stage.wrong = None  # it is right now, or a person let it through
             if move.outcome.skipped and move.outcome.detail is not None:
                 # Its workflow says it may be left out. When a person said so, the log has their name already.
                 self.tasks.log(task, f"“{cursor.label}” was left out. {move.outcome.detail}", EventTone.WARNING)
@@ -231,8 +235,10 @@ class RunService:
             task.progress, task.eta_minutes = 100, None
             self.tasks.journal.also("task.updated", task.id)
             return await self._view(task, agent)
-        to = await self._next_agent(task, move) if move.current is None else None
-        if to is not None:
+        to = await self._next_agent(task, move) if move.current is None and not task.stages else None
+        if move.current is None and task.stages:
+            await self._next_stage(task, agent)
+        elif to is not None:
             await self.tasks.pass_on(task, to, by=HandoffBy.AGENT, note=move.outcome.hand_note)
         elif move.current is None:
             await self._complete(task, agent)
@@ -269,6 +275,28 @@ class RunService:
             task.validation = outcome.validation
         if outcome.output is not None:
             task.output = outcome.output
+
+    async def _next_stage(self, task: Task, agent: Agent) -> None:
+        """The agent's part is over, and with it a stage of the flow: the next one begins, or the task is
+        finished. Nobody is passed over: the task goes to an agent that is switched off too, and waits there."""
+        following = task.next_stage
+        task.output = self._left_by(task, await self._plan(task))
+        self.tasks.close_stage(task)
+        if following is None:
+            await self._complete(task, agent)
+            return
+        to = await self.agents.get(self.company_id, following.agent_id)
+        assert to is not None  # agents are switched off, never deleted
+        await self.tasks.pass_on(task, to, by=HandoffBy.FLOW, stage=following)
+
+    @staticmethod
+    def _left_by(task: Task, plan: Plan) -> str | None:
+        """What the agent's steps gave, in one text: the result, or what its last step of work says it did."""
+        if task.output and task.output.strip():
+            return task.output
+        worked = {node.id for node in plan.nodes.values() if node.kind in (ACTION, STEP, MESSAGE, CONDITION)}
+        said = [step.detail for step in task.steps if step.state is StepState.DONE and step.key in worked]
+        return next((detail for detail in reversed(said) if detail), None)
 
     async def _next_agent(self, task: Task, move: Move) -> Agent | None:
         """Who the task goes to now that this agent's part is over. None: nobody, the task is finished."""
@@ -320,9 +348,12 @@ class RunService:
             again = request is not None and request.status is ApprovalStatus.APPROVED and bool(gate)
             if request is None or again:
                 action = at.text or cursor.label
-                reasons = [str(reason) for reason in gate.get("reasons") or []] or [
-                    f"{agent.name}'s workflow asks for a person here."
-                ]
+                stage = task.stage if at.node == LOOK else None
+                asks = f"{agent.name}'s workflow asks for a person here."
+                if stage is not None and task.flow is not None:
+                    asks = f"In the flow “{task.flow.name}” a person looks at what “{stage.name}” left."
+                    task.output = self._left_by(task, await self._plan(task))
+                reasons = [str(reason) for reason in gate.get("reasons") or []] or [asks]
                 self.tasks.set_status(task, transition(task.status, Command.REQUEST_APPROVAL))
                 task.eta_minutes = None
                 approval = Approval(
@@ -449,6 +480,30 @@ class RunService:
             return "The parts of this step changed while their reports were read. Retry the task."
         step.detail = f"Sent back: {', '.join(refs)}"
         return None
+
+    async def return_to_stage(self, at: At) -> View | None:
+        """The agent of the stage the task is in checked the work of those before it, and it is not right
+        (``at.text`` says what must change): it goes back to the stage the flow names. After ``MOST_CORRECTIONS``
+        times the task stops instead, and a person decides.
+
+        Done twice it sends back once: the task waits in the queue then. A task that was paused while its agent
+        checked stays where it is, and is checked again after the resume.
+        """
+        found = await self._task()
+        if found is None:
+            return None
+        task, agent = found
+        cursor, check = self._cursor(task), task.stage
+        here = task.status is TaskStatus.RUNNING and cursor is not None and cursor.key == at.node
+        if not here or check is None or check.back_to is None:
+            return await self._view(task, agent)
+        check.wrong = at.text
+        if check.sent_back >= MOST_CORRECTIONS:
+            text = f"Still not right after {MOST_CORRECTIONS} corrections. {at.text}"
+            return await self.fail(At(at.ref, at.node, text, outcome=Outcome(missing=text, worn_out=True)))
+        check.sent_back += 1
+        await self.tasks.back_from_check(task, by=HandoffBy.AGENT, note=at.text)
+        return await self._view(task, agent)
 
     async def escalate(self, at: At) -> View | None:
         """Nobody answered the request at this step in the time the step gives: it goes one level up, once."""

@@ -28,5 +28,7 @@ class TeamPlan(IdMixin, TenantMixin, TimestampMixin, VersionMixin, Base):
     proposal: Mapped[dict[str, Any]] = mapped_column(JSONB)
     # Once created: the agents that were made of it, [{"name": …, "agentId": …}].
     created: Mapped[list[dict[str, str]]] = mapped_column(JSONB, default=list, server_default="[]")
+    # The flow that was made with them, when the plan had one.
+    flow_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("flows.id", ondelete="SET NULL"))
     decided_by_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("users.id", ondelete="SET NULL"))
     decided_at: Mapped[datetime | None]

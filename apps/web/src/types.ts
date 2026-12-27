@@ -173,9 +173,65 @@ export interface Task {
   handoffs?: Handoff[];
   /** Agents still to work on this task, in order. The current agent hands off to the first when its part is done. */
   route?: ID[];
+  /** The flow it goes through, and its stages in order. Missing: it was given to one agent. */
+  flow?: { id: ID; name: string };
+  stages?: TaskStage[];
   /** In a hierarchy: the task this one is a part of, and the parts the agent gave to those who report to it. */
   parent?: LinkedTask;
   parts?: LinkedTask[];
+}
+
+/** A stage whose agent checks the work of the stages before it, and sends what is wrong back to one of them. */
+export interface StageCheck {
+  /** The stage it goes back to, by its place in the flow, from 0. Always one before this one. */
+  backTo: number;
+  /** After the fix the stages in between are done again, or the work comes straight back to the check. */
+  after: "again" | "straight";
+}
+
+/** One stage of a flow: who works, and what must be there when it is done. */
+export interface FlowStage {
+  name: string;
+  agentId: ID;
+  /** What it must leave, in a sentence or two. The agent is told it. */
+  leaves: string;
+  /** A person looks at what it left before the task goes on: the least role that may. Missing: it goes on by itself. */
+  looks?: Approver;
+  /** Missing: it does its own work only. */
+  checks?: StageCheck;
+}
+
+/** A named order of stages, each done by an agent. A task is given to it as it is given to an agent. */
+export interface Flow {
+  id: ID;
+  name: string;
+  /** What it is for, in one sentence. */
+  purpose: string;
+  stages: FlowStage[];
+  /** What arrives for its first agent (an email, a row, a file) becomes its task. */
+  takesArrivals: boolean;
+  /** How many of its tasks were completed in the last 7 days. */
+  finishedThisWeek: number;
+  /** Goes up with every saved edit. Sent back when saving, so nobody's edit is overwritten unseen. */
+  version: number;
+}
+
+/** A stage of the flow a task goes through, as the flow had it when the task started. */
+export interface TaskStage extends FlowStage {
+  /** From 0. */
+  position: number;
+  /** How the work in the current one goes is the task's status. */
+  state: "waiting" | "current" | "done";
+  /** How often it was begun. More than 1: the work came back to it, or was asked for again. */
+  round: number;
+  /** What it left the last time it was done. */
+  result?: string;
+  /** How often its check sent the work back. After 3 times a person decides. */
+  sentBack: number;
+  /** What its check found wrong, for as long as that stands. */
+  wrong?: string;
+  startedAt?: string;
+  finishedAt?: string;
 }
 
 /** A task as a line in another one. */
@@ -196,12 +252,15 @@ export interface Handoff {
   from: ID;
   to: ID;
   at: string;
-  /** A person moved it, or the agent passed it on by itself. */
-  by: "person" | "agent";
+  /** A person moved it, the agent passed it on by itself, or its flow went on with the next stage. */
+  by: "person" | "agent" | "flow";
   note?: string;
+  /** The stage of its flow that began with it. */
+  stage?: number;
 }
 
-export type ApprovalStatus = "pending" | "approved" | "rejected";
+/** `sent_back`: what a stage of a flow left was not right yet, and is done again. */
+export type ApprovalStatus = "pending" | "approved" | "rejected" | "sent_back";
 
 /** One person's answer to an approval request. */
 export interface ApprovalDecision {
@@ -242,6 +301,8 @@ export interface Approval {
   status: ApprovalStatus;
   decidedAt?: string;
   comment?: string;
+  /** It is about what a stage of a flow left: beside yes and no, the work can be sent back. */
+  canSendBack?: boolean;
 }
 
 /** A call an agent wants to make at an MCP server. A person reads all of it before they answer. */
@@ -568,6 +629,25 @@ export interface ProposedAgent {
   include: boolean;
 }
 
+export interface ProposedStage {
+  name: string;
+  /** The agent of the same team that does it, by name. */
+  agent: string;
+  /** What must be there when it is done. */
+  leaves: string;
+  /** The least role that looks before the task goes on. */
+  looks?: Approver;
+}
+
+/** The way of one task through agents of a proposed team. It is made together with them. */
+export interface ProposedFlow {
+  name: string;
+  purpose: string;
+  stages: ProposedStage[];
+  /** Whether to make it. */
+  include: boolean;
+}
+
 /** A team of agents the team designer proposed in a chat. Agents exist only once a person created them. */
 export interface TeamPlan {
   id: ID;
@@ -579,8 +659,10 @@ export interface TeamPlan {
   assumptions: string[];
   questions: string[];
   agents: ProposedAgent[];
-  /** The agents that were created of it. */
+  flow?: ProposedFlow;
+  /** The agents that were created of it, and the flow that was made with them. */
   created: { name: string; agentId: ID }[];
+  flowId?: ID;
 }
 
 export interface Chat {
@@ -610,7 +692,9 @@ export interface Schedule {
   id: ID;
   title: string;
   description: string;
-  agentId: ID;
+  /** Who gets the task each time: an agent or a flow, never both. */
+  agentId?: ID;
+  flowId?: ID;
   priority: Priority;
   repeat: RepeatRule;
   paused: boolean;

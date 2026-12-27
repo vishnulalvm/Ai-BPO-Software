@@ -137,10 +137,16 @@ class FlowService:
                     "agent": names.get(stage["agentId"]),
                     "leaves": stage["leaves"],
                     "looks": stage["looks"],
+                    **self._check_facts(flow, stage.get("checks")),
                 }
                 for stage in flow.stages
             ],
         }
+
+    @staticmethod
+    def _check_facts(flow: Flow, checks: dict[str, Any] | None) -> dict[str, Any]:
+        """Where the stage sends work back to, by name. Nothing for a stage that checks nothing."""
+        return {"sendsBackTo": flow.stages[checks["backTo"]]["name"], "after": checks["after"]} if checks else {}
 
     async def _note(self, flow: Flow, did: str, topic: str, data: dict[str, Any]) -> None:
         await self.journal.record(

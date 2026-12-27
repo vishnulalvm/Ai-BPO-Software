@@ -17,6 +17,9 @@ TRIGGER, ACTION, CONDITION, APPROVAL = "trigger", "action", "condition", "approv
 MESSAGE, NOTIFICATION, DELAY, LOOP, HANDOFF = "message", "notification", "delay", "loop", "handoff"
 # A step of a task that was listed before the engine existed: it has a label and nothing else.
 STEP = "step"
+# What Opsdesk adds after an agent's own steps in a stage of a flow that checks the work of the stages before it.
+# The builder does not offer it.
+CHECK = "check"
 
 # What a step with no name of its own is called in a task's list of steps: the builder's word for its kind
 # (`NODE_SPECS` in `apps/web/src/lib/workflow.ts`).
@@ -35,7 +38,7 @@ KIND_LABEL = {
 
 # Steps that take real time when they do real work. The workflow waits a moment before each of them
 # (``Begun.pace``), so a run can be followed on screen even where no AI provider is set up.
-PACED = frozenset({ACTION, STEP, MESSAGE, NOTIFICATION, LOOP})
+PACED = frozenset({ACTION, STEP, MESSAGE, NOTIFICATION, LOOP, CHECK})
 
 # What a trigger's "Starts when" says, for the two that the engine watches for itself.
 WHEN_MAIL_ARRIVES = "New email arrives"
@@ -57,7 +60,9 @@ PATIENCE = {
 }
 # Who an approval step says may decide, as the request stores it. Anything else: whoever may approve.
 APPROVERS = {"An admin or the owner": "admin", "The owner": "owner"}
-# The step Opsdesk adds after an agent's own when the task is in a flow and a person looks at the stage.
+# The steps Opsdesk adds after an agent's own when the task is in a flow, by id: the check of the stages before
+# this one, and a person who looks.
+CHECKING = "flow-check"
 LOOK = "flow-look"
 
 
@@ -104,6 +109,13 @@ class Plan:
     nodes: dict[str, Node] = field(default_factory=dict)
     # Steps that come last, whichever way the run took: when nothing else is left, in this order.
     closing: list[str] = field(default_factory=list)
+
+
+def with_check(plan: Plan) -> Plan:
+    """The plan with a check of the stages before this one at the end. What is not right goes back to one of them
+    (``Outcome.back``)."""
+    check = Node(CHECKING, CHECK, "Check the work", exits=[[]])
+    return Plan(plan.start or CHECKING, {**plan.nodes, CHECKING: check}, [*plan.closing, CHECKING])
 
 
 def with_look(plan: Plan, approver: str, asks: str) -> Plan:

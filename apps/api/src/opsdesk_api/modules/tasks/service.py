@@ -17,7 +17,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from opsdesk_api.core.db import utcnow
 from opsdesk_api.core.errors import ConflictError, ForbiddenError, InvalidError, NotFoundError
-from opsdesk_api.engine.plan import APPROVAL, CONDITION, TRIGGER, Plan, Walk, compile_plan, standard_graph, with_look
+from opsdesk_api.engine.plan import (
+    APPROVAL,
+    CHECK,
+    CONDITION,
+    TRIGGER,
+    Plan,
+    Walk,
+    compile_plan,
+    standard_graph,
+    with_check,
+    with_look,
+)
 from opsdesk_api.modules.activity.enums import ActivityType
 from opsdesk_api.modules.activity.service import Journal
 from opsdesk_api.modules.agents.models import Agent, Workflow
@@ -29,6 +40,7 @@ from opsdesk_api.modules.companies.repository import CompanyRepository
 from opsdesk_api.modules.files.enums import FileStatus
 from opsdesk_api.modules.files.models import Attachment, File
 from opsdesk_api.modules.files.service import attach, claim_files, take_off
+from opsdesk_api.modules.flows.enums import AfterFix
 from opsdesk_api.modules.flows.repository import standing_flow
 from opsdesk_api.modules.flows.schemas import StageOut
 from opsdesk_api.modules.identity.context import Acting, CompanyContext
@@ -51,7 +63,7 @@ from .enums import (
     Stopped,
     TaskStatus,
 )
-from .models import Schedule, Task, TaskEvent, TaskHandoff, TaskSignal, TaskStage, TaskStep
+from .models import Schedule, Task, TaskEvent, TaskHandoff, TaskSignal, TaskStage, TaskStep, stage_after
 from .repository import ScheduleRepository, TaskRepository
 from .schedule import next_run, zone_of
 from .signals import wake_engine
@@ -134,12 +146,14 @@ def first_steps(task: Task, plan: Plan, *, origin: str | None, started: bool) ->
 
 
 def staged(task: Task, stages: Sequence[TaskStage], plan: Plan) -> Plan:
-    """The agent's plan for the stage of a flow that the task is in: with a person who looks at the end, when
-    the stage says so. A task that goes through no flow has the plan as it is."""
+    """The agent's plan for the stage of a flow that the task is in: with a check of the stages before it at the
+    end, and a person who looks, when the stage says so. A task that goes through no flow has the plan as it is."""
     here = next((stage for stage in stages if stage.state is StageState.CURRENT), None)
+    if here is not None and here.back_to is not None:
+        plan = with_check(plan)
     if here is None or here.looks is None:
         return plan
-    after = next((stage for stage in stages if stage.position == here.position + 1), None)
+    after = stage_after(stages)
     asks = f"Go on with “{after.name}”" if after is not None else f"Finish “{task.title}”"
     return with_look(plan, here.looks.value, asks)
 
@@ -273,6 +287,8 @@ class TaskService:
                 agent_id=stage.agent_id,
                 leaves=stage.leaves,
                 looks=stage.looks,
+                back_to=stage.checks.back_to if stage.checks else None,
+                after_fix=stage.checks.after if stage.checks else None,
                 state=StageState.WAITING if position else StageState.CURRENT,
                 round=0 if position else 1,
             )
@@ -472,6 +488,11 @@ class TaskService:
         was = task.status
         if command is Command.SKIP and task.stopped is Stopped.ROUNDS:
             self._decides_for_agents()
+        if command is Command.RETRY and task.stopped is Stopped.ROUNDS and task.stage is not None and task.stage.wrong:
+            # Checking the same work again would find the same: it is corrected once more.
+            await self.back_from_check(task, by=HandoffBy.PERSON, note=note)
+            await Notifier(self.session, self.company_id).settle(task_id=task.id, kinds=[NotificationKind.TASK_FAILED])
+            return TaskChange(await self.tasks.reload(task), [])
         self.set_status(task, transition(was, command))
         who = self.journal.who
         note = (note or "").strip() or None
@@ -561,6 +582,10 @@ class TaskService:
             way = found[0]
             said = f"{who} chose “{node.branches[way]}”"
             message, tone = f"“{step.label}” was answered by {who}: “{node.branches[way]}”", EventTone.INFO
+        elif node.kind == CHECK and task.stage is not None and task.stage.wrong:
+            # The next stage must know what is not right with what it builds on.
+            said = f"What the check found: {task.stage.wrong} Let through by {who}"
+            message, tone = f"The work was let through by {who}", EventTone.WARNING
         else:
             said = f"Left out by {who}"
             message, tone = f"“{step.label}” was left out by {who}", EventTone.WARNING
@@ -664,16 +689,41 @@ class TaskService:
         stage.state, stage.finished_at = StageState.DONE, self.now()
         stage.result = "\n".join([*([task.output] if task.output else []), *without]) or None
 
+    async def back_from_check(self, task: Task, *, by: HandoffBy, note: str | None) -> None:
+        """The check of the stage the task is in found the work wrong (``TaskStage.wrong``): it goes back to the
+        stage the flow names. An agent sends it (``note``: what must change), or a person who has it corrected once
+        more after the agent did so as often as it may (``note``: what they said)."""
+        check = task.stage
+        assert check is not None
+        assert check.back_to is not None
+        to = self.stage_at(task, check.back_to)
+        agent = await self.agents.get(self.company_id, to.agent_id)
+        assert agent is not None  # agents are switched off, never deleted
+        await self.pass_on(task, agent, by=by, note=note, command=Command.SEND_BACK, stage=to, check=check)
+
     @staticmethod
-    def _enter(task: Task, stage: TaskStage) -> None:
-        """The task is in this stage now. Those after it are to come, again or for the first time."""
-        if (was := task.stage) is not None and task.output:
+    def _enter(task: Task, stage: TaskStage, command: Command, by: HandoffBy, check: TaskStage | None) -> None:
+        """The task is in this stage now. Those after it are to come, again or for the first time.
+
+        ``check``: the stage whose check sent the work here. It may come straight back to that one, over the
+        stages in between."""
+        was = task.stage
+        if was is not None and task.output:
             was.result = task.output  # it was not done, or not right: whoever does it again reads what there is
-        for one in task.stages:
-            if one.position > stage.position:
-                one.state = StageState.WAITING
-            elif one.position < stage.position:
-                one.state = StageState.DONE
+        moved = stage is not was or command is Command.REDO
+        if moved:
+            over = check.position if check is not None and check.after_fix is AfterFix.STRAIGHT else 0
+            for one in task.stages:
+                if one.position > stage.position:
+                    one.state = StageState.DONE if one.position < over else StageState.WAITING
+                elif one.position < stage.position:
+                    one.state = StageState.DONE
+        if by is HandoffBy.PERSON and check is None and (moved or command is Command.SEND_BACK):
+            # A person read the work: the checks from here on count from the start. What one of them found still
+            # stands when the person sent back the very stage that is correcting it.
+            for one in task.stages:
+                if one.position >= stage.position:
+                    one.sent_back, one.wrong = 0, None if moved else one.wrong
         stage.state, stage.started_at, stage.finished_at = StageState.CURRENT, None, None
         # What the stages before it left is kept with them. What stands as the task's result is this one's.
         task.output = None
@@ -687,6 +737,7 @@ class TaskService:
         note: str | None = None,
         command: Command = Command.HANDOFF,
         stage: TaskStage | None = None,
+        check: TaskStage | None = None,
     ) -> None:
         """Give a locked task to another agent: for a person's request, and for the engine when a workflow
         says so. The task goes back to the queue with the new agent's steps, and the engine starts it again.
@@ -695,7 +746,8 @@ class TaskService:
         With ``Command.REDO`` the task is run again: ``to`` may then be the agent that has it, and the row in
         ``task_handoffs`` from an agent to itself is how that is remembered, with what the person said.
 
-        ``stage``: for a task that goes through a flow, the stage that begins, which ``to`` does."""
+        ``stage``: for a task that goes through a flow, the stage that begins, which ``to`` does. ``check``: the
+        stage whose check sent the work back to it."""
         self.set_status(task, transition(task.status, command))
         await self._stop_parts(task)
 
@@ -708,7 +760,7 @@ class TaskService:
         if stage is not None:
             if stage is not task.stage or command is not Command.HANDOFF:
                 stage.round += 1  # not when a person gives the stage the task is in to another agent
-            self._enter(task, stage)
+            self._enter(task, stage, command, by, check)
         elif not route:
             # The planned chain has run out: the new agent's workflow may pass the task on again.
             enabled = await self.enabled_agents()
@@ -732,6 +784,7 @@ class TaskService:
         task.failure = None
         task.eta_minutes = None
         task.progress = 0
+        data: dict[str, Any] | None = None
         if command is Command.REDO:
             origin = f"Asked for again by {self.journal.who}"
             message = f"Run again by {self.journal.who}"
@@ -739,6 +792,14 @@ class TaskService:
                 message += f" from the stage “{stage.name}”"
             elif to.id != from_agent_id:
                 message += f", this time by {to.name}"
+        elif check is not None and stage is not None:
+            again = by is HandoffBy.PERSON
+            how = "once more" if again else f"{check.sent_back} of {MOST_CORRECTIONS}"
+            origin = f"Sent back by {self.journal.who}"
+            message = f"Sent back to the stage “{stage.name}” by {self.journal.who} ({how})"
+            data = {"stage": stage.name, "check": check.name, "wrong": check.wrong, "times": check.sent_back}
+            if again:
+                data["note"] = note
         elif command is Command.SEND_BACK and stage is not None:
             origin = f"Sent back by {self.journal.who}"
             message = f"Sent back to the stage “{stage.name}” by {self.journal.who}"
@@ -751,13 +812,14 @@ class TaskService:
             if by is HandoffBy.PERSON:
                 message += f" by {self.journal.who}"
         await self.list_steps(task, to, origin=origin)
-        self.log(task, f"{message}: “{note}”" if note else message)
+        tone = EventTone.WARNING if check is not None else EventTone.INFO
+        self.log(task, f"{message}: “{note}”" if note else message, tone)
         if stage is not None and (not to.enabled or to.paused):
             # Nobody is passed over in a flow: the task waits for this agent.
             how = "paused" if to.enabled else "switched off"
             self.log(task, f"{to.name} is {how}, so “{stage.name}” waits until that changes", EventTone.WARNING)
         wake_engine(self.session, task)
-        if command is Command.SEND_BACK:
+        if command is Command.SEND_BACK and check is None:
             self.journal.also("task.updated", task.id)  # the decision itself is the line in the feed
             return
         await self.journal.record(
@@ -765,8 +827,10 @@ class TaskService:
             f"{message}: “{task.title}”",
             topic="task.updated",
             entity_id=task.id,
+            outcome=tone,
             agent_id=to.id,
             task_id=task.id,
+            data=data,
         )
 
 

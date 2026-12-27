@@ -7,6 +7,7 @@ import pytest
 from opsdesk_api.engine.plan import (
     ACTION,
     APPROVAL,
+    CHECKING,
     CONDITION,
     LOOK,
     STEP,
@@ -19,6 +20,7 @@ from opsdesk_api.engine.plan import (
     patience_of,
     standard_graph,
     wait_of,
+    with_check,
     with_look,
 )
 
@@ -306,6 +308,17 @@ def test_the_look_is_counted_among_the_steps_that_are_left_once() -> None:
         walk.finish()
 
     assert left == [4, 3, 2, 1]
+
+
+def test_the_check_comes_before_the_person_who_looks() -> None:
+    both = with_look(with_check(BRANCHED), "manager", "Go on")
+
+    for way in (0, 1):
+        assert order(both, way) == [*order(BRANCHED, way), CHECKING, LOOK]
+    # A run that is taken up again at the check goes on to the look.
+    done = order(BRANCHED, 1)
+    walk = Walk.resume(both, done, CHECKING)
+    assert (walk.cursor, walk.ahead(), walk.remaining()) == (CHECKING, [LOOK], 2)
 
 
 def test_a_plan_with_no_steps_is_only_the_look() -> None:

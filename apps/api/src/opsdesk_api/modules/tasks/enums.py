@@ -74,7 +74,7 @@ class EventTone(StrEnum):
 
 class HandoffBy(StrEnum):
     PERSON = "person"
-    AGENT = "agent"
+    AGENT = "agent"  # an agent passed it on. With a stage: its check sent the work back to that stage
     FLOW = "flow"  # a stage of the task's flow is done, and the next one began
 
 

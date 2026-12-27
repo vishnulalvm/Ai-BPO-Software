@@ -25,7 +25,7 @@ complete          -          completed  -          -        -       -        -  
 fail              -          failed     -          -        -       -        -       -
 handoff           queued     queued     -          queued   queued  queued   queued  -
 redo              -          -          -          -        queued  -        queued  -
-send_back         -          -          queued     -        -       -        -       -
+send_back         -          queued     queued     -        -       queued   -       -
 """
 STATUSES = [
     TaskStatus.QUEUED,

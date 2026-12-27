@@ -40,7 +40,7 @@ from opsdesk_api.modules.tasks.state import Command, transition
 
 from .executors import Job
 from .messages import At, Begun, Move, Outcome, Ref, View, Work, workflow_id
-from .plan import ACTION, CONDITION, LOOK, MESSAGE, STEP, Plan, linear_plan
+from .plan import ACTION, CHECKING, CONDITION, LOOK, MESSAGE, STEP, Plan, linear_plan
 
 # Rows a task's table of fields holds at most. A workflow with many actions must not grow it without end.
 MAX_FIELDS = 40
@@ -222,6 +222,8 @@ class RunService:
             if move.outcome.detail is not None:
                 cursor.detail = move.outcome.detail
             self._keep(task, move.outcome)
+            if move.done == CHECKING and task.stage is not None:
+                task.stage.wrong = None  # it is right now, or a person let it through
             if move.outcome.skipped and move.outcome.detail is not None:
                 # Its workflow says it may be left out. When a person said so, the log has their name already.
                 self.tasks.log(task, f"“{cursor.label}” was left out. {move.outcome.detail}", EventTone.WARNING)
@@ -476,6 +478,30 @@ class RunService:
             return "The parts of this step changed while their reports were read. Retry the task."
         step.detail = f"Sent back: {', '.join(refs)}"
         return None
+
+    async def return_to_stage(self, at: At) -> View | None:
+        """The agent of the stage the task is in checked the work of those before it, and it is not right
+        (``at.text`` says what must change): it goes back to the stage the flow names. After ``MOST_CORRECTIONS``
+        times the task stops instead, and a person decides.
+
+        Done twice it sends back once: the task waits in the queue then. A task that was paused while its agent
+        checked stays where it is, and is checked again after the resume.
+        """
+        found = await self._task()
+        if found is None:
+            return None
+        task, agent = found
+        cursor, check = self._cursor(task), task.stage
+        here = task.status is TaskStatus.RUNNING and cursor is not None and cursor.key == at.node
+        if not here or check is None or check.back_to is None:
+            return await self._view(task, agent)
+        check.wrong = at.text
+        if check.sent_back >= MOST_CORRECTIONS:
+            text = f"Still not right after {MOST_CORRECTIONS} corrections. {at.text}"
+            return await self.fail(At(at.ref, at.node, text, outcome=Outcome(missing=text, worn_out=True)))
+        check.sent_back += 1
+        await self.tasks.back_from_check(task, by=HandoffBy.AGENT, note=at.text)
+        return await self._view(task, agent)
 
     async def escalate(self, at: At) -> View | None:
         """Nobody answered the request at this step in the time the step gives: it goes one level up, once."""

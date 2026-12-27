@@ -7,9 +7,20 @@ from pydantic import Field, StringConstraints, model_validator
 from opsdesk_api.core.schemas import ApiInput, ApiModel
 from opsdesk_api.modules.approvals.enums import Approver
 
+from .enums import AfterFix
+
 # One stage is an agent with a task. More than ten is not read on one screen any more.
 MIN_STAGES, MAX_STAGES = 2, 10
 FlowName = Annotated[str, StringConstraints(min_length=1, max_length=80)]
+
+
+class CheckIn(ApiInput):
+    """The stage's agent checks the work of the stages before it, and may send it back."""
+
+    # Where work that is not right goes: the place of an earlier stage in the flow, from 0.
+    back_to: int = Field(ge=0, lt=MAX_STAGES)
+    # When stages lie in between: whether they are done again, or the work comes straight back to this check.
+    after: AfterFix = AfterFix.AGAIN
 
 
 class StageIn(ApiInput):
@@ -22,6 +33,8 @@ class StageIn(ApiInput):
     # A person looks at what the stage left before the task goes on: the least role that may. Null: nobody
     # does, and the task goes on by itself.
     looks: Approver | None = None
+    # Before that: its agent checks what the stages before it left. Null: it does not.
+    checks: CheckIn | None = None
 
 
 class FlowIn(ApiInput):
@@ -39,10 +52,22 @@ class FlowIn(ApiInput):
             names.add(stage.name.casefold())
         return self
 
+    @model_validator(mode="after")
+    def work_goes_back(self) -> Self:
+        for position, stage in enumerate(self.stages):
+            if stage.checks is not None and stage.checks.back_to >= position:
+                raise ValueError(f"“{stage.name}” can send work back only to a stage before it.")
+        return self
+
 
 class FlowUpdate(FlowIn):
     # The version you read. 409 when someone saved the flow since.
     version: int
+
+
+class CheckOut(ApiModel):
+    back_to: int
+    after: AfterFix
 
 
 class StageOut(ApiModel):
@@ -50,6 +75,7 @@ class StageOut(ApiModel):
     agent_id: UUID
     leaves: str
     looks: Approver | None
+    checks: CheckOut | None = None
 
 
 class FlowOut(ApiModel):

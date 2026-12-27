@@ -1,6 +1,6 @@
 """What doing a step means, by kind of step.
 
-An action, a message and a condition are done by the agent's AI model (``runtime.agent``). A notification step
+An action, a message, a condition and a check are done by the agent's AI model (``runtime.agent``). A notification step
 tells the people it names, in Opsdesk and by email (``tell_people``).
 
 A step is done, or it says what is missing (``Outcome.missing``): no provider is set up, a file is not there, a
@@ -29,7 +29,7 @@ from opsdesk_api.modules.tasks.enums import StepState
 from opsdesk_api.modules.tasks.models import Task
 
 from .messages import Outcome
-from .plan import ACTION, CONDITION, HANDOFF, LOOP, MESSAGE, NOTIFICATION, STEP, Node
+from .plan import ACTION, CHECK, CONDITION, HANDOFF, LOOP, MESSAGE, NOTIFICATION, STEP, Node
 
 
 class StepFailedError(Exception):
@@ -77,6 +77,8 @@ class Doer(Protocol):
     async def write(self, job: Job) -> Outcome: ...
 
     async def judge(self, job: Job) -> Outcome: ...
+
+    async def check(self, job: Job) -> Outcome: ...
 
 
 def not_yet(reason: str) -> Executor:
@@ -176,6 +178,7 @@ def executors_with(doer: Doer, *, mail_ready: bool = False) -> dict[str, Executo
         STEP: doer.act,
         MESSAGE: doer.write,
         CONDITION: doer.judge,
+        CHECK: doer.check,
         NOTIFICATION: tell_people(mail_ready=mail_ready),
         LOOP: not_yet("Opsdesk cannot repeat a step for every line of a list yet. Take the loop out of the workflow."),
         HANDOFF: hand_over,

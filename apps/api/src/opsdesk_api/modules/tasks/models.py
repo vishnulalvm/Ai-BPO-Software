@@ -10,7 +10,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column, utcnow
 from opsdesk_api.modules.approvals.enums import Approver
 from opsdesk_api.modules.files.models import Attachment, File
+from opsdesk_api.modules.flows.enums import AfterFix
 from opsdesk_api.modules.flows.models import Flow
+from opsdesk_api.modules.flows.schemas import CheckOut
 
 from .enums import (
     Difficulty,
@@ -133,8 +135,7 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
     @property
     def next_stage(self) -> "TaskStage | None":
         """The stage that follows the one the task is in."""
-        here = self.stage
-        return next((one for one in self.stages if here is not None and one.position == here.position + 1), None)
+        return stage_after(self.stages)
 
     @property
     def round(self) -> int:
@@ -198,7 +199,11 @@ class TaskStage(IdMixin, TenantMixin, Base):
     """A stage of the flow a task goes through, as the flow had it when the task started, and what it left."""
 
     __tablename__ = "task_stages"
-    __table_args__ = (sa.UniqueConstraint("task_id", "position"),)
+    __table_args__ = (
+        sa.UniqueConstraint("task_id", "position"),
+        sa.CheckConstraint("back_to < position", name="back_to_before"),
+        sa.CheckConstraint("(back_to IS NULL) = (after_fix IS NULL)", name="check_is_whole"),
+    )
 
     task_id: Mapped[UUID] = mapped_column(sa.ForeignKey("tasks.id", ondelete="CASCADE"))
     position: Mapped[int] = mapped_column(sa.SmallInteger)  # from 0
@@ -209,6 +214,14 @@ class TaskStage(IdMixin, TenantMixin, Base):
     leaves: Mapped[str]
     # A person looks at what it left before the task goes on: the least role that may. None: nobody does.
     looks: Mapped[Approver | None] = mapped_column(enum_column(Approver, "looks"))
+    # Before that its agent checks the work of the stages before it. What is not right goes to the stage at this
+    # position, and comes back by ``after_fix``. None: it checks nothing.
+    back_to: Mapped[int | None] = mapped_column(sa.SmallInteger)
+    after_fix: Mapped[AfterFix | None] = mapped_column(enum_column(AfterFix, "after_fix"))
+    # How often its check sent the work back since a person last had a hand in it (``MOST_CORRECTIONS`` at most).
+    sent_back: Mapped[int] = mapped_column(sa.SmallInteger, default=0, server_default="0")
+    # What its check found wrong, until the check passes or a person lets the work through.
+    wrong: Mapped[str | None]
     state: Mapped[StageState] = mapped_column(enum_column(StageState, "state"), default=StageState.WAITING)
     # How often it was begun. More than 1: the work came back to it, or it was asked for again.
     round: Mapped[int] = mapped_column(sa.SmallInteger, default=0, server_default="0")
@@ -216,6 +229,22 @@ class TaskStage(IdMixin, TenantMixin, Base):
     result: Mapped[str | None]
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
+
+    @property
+    def checks(self) -> CheckOut | None:
+        if self.back_to is None or self.after_fix is None:
+            return None
+        return CheckOut(back_to=self.back_to, after=self.after_fix)
+
+
+def stage_after(stages: Sequence[TaskStage]) -> TaskStage | None:
+    """The stage that follows the current one: the first after it that is still to be done. After a correction
+    that comes straight back to the check, the stages in between are done already and are gone past."""
+    here = next((stage for stage in stages if stage.state is StageState.CURRENT), None)
+    if here is None:
+        return None
+    waiting = (stage for stage in stages if stage.position > here.position and stage.state is StageState.WAITING)
+    return min(waiting, key=lambda stage: stage.position, default=None)
 
 
 class MessageDraft(IdMixin, TenantMixin, Base):
@@ -308,13 +337,15 @@ class TaskHandoff(IdMixin, TenantMixin, Base):
 def pass_start(handoffs: Sequence[TaskHandoff]) -> tuple[int, datetime | None]:
     """The round in which the present pass over a task began, and when (None: with the task itself).
 
-    A pass begins when a person gives the task to an agent, asks for it again or sends it back, and when a lead
-    sends a part back: the work is then done anew, over what the last pass left. A workflow that hands the task
-    on, and a flow that goes on with its next stage, go on with the same pass."""
+    A pass begins when a person gives the task to an agent, asks for it again or sends it back, and when an agent
+    sends work back, a lead a part or a check a stage: the work is then done anew, over what the last pass left. A
+    workflow that hands the task on, and a flow that goes on with its next stage, go on with the same pass."""
     start: tuple[int, datetime | None] = (1, None)
     for number, handoff in enumerate(handoffs, start=2):
         if handoff.by is HandoffBy.FLOW:
             continue  # the next stage, which the same agent may do
-        if handoff.by is HandoffBy.PERSON or handoff.from_agent_id == handoff.to_agent_id:
+        # An agent passes a task on by itself outside a flow only. In a flow it is a check that sent it back.
+        sent_back = handoff.stage is not None or handoff.from_agent_id == handoff.to_agent_id
+        if handoff.by is HandoffBy.PERSON or sent_back:
             start = (number, handoff.at)
     return start

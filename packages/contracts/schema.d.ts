@@ -1714,6 +1714,12 @@ export interface components {
          * @enum {string}
          */
         ActivityType: "task" | "approval" | "agent" | "integration" | "system";
+        /**
+         * AfterFix
+         * @description The way back to a check that sent work to an earlier stage, once that stage has corrected it.
+         * @enum {string}
+         */
+        AfterFix: "again" | "straight";
         /** AgentChangeOut */
         AgentChangeOut: {
             agent: components["schemas"]["AgentOut"];
@@ -2315,6 +2321,22 @@ export interface components {
              * @default 0
              */
             tokensOut: number;
+        };
+        /**
+         * CheckIn
+         * @description The stage's agent checks the work of the stages before it, and may send it back.
+         */
+        CheckIn: {
+            /** @default again */
+            after: components["schemas"]["AfterFix"];
+            /** Backto */
+            backTo: number;
+        };
+        /** CheckOut */
+        CheckOut: {
+            after: components["schemas"]["AfterFix"];
+            /** Backto */
+            backTo: number;
         };
         /** ChoiceIn */
         ChoiceIn: {
@@ -3553,6 +3575,7 @@ export interface components {
              * Format: uuid
              */
             agentId: string;
+            checks?: components["schemas"]["CheckIn"] | null;
             /** Leaves */
             leaves: string;
             looks?: components["schemas"]["Approver"] | null;
@@ -3566,6 +3589,7 @@ export interface components {
              * Format: uuid
              */
             agentId: string;
+            checks?: components["schemas"]["CheckOut"] | null;
             /** Leaves */
             leaves: string;
             looks: components["schemas"]["Approver"] | null;
@@ -3863,6 +3887,7 @@ export interface components {
              * Format: uuid
              */
             agentId: string;
+            checks: components["schemas"]["CheckOut"] | null;
             /** Finishedat */
             finishedAt: string | null;
             /** Leaves */
@@ -3876,9 +3901,13 @@ export interface components {
             result: string | null;
             /** Round */
             round: number;
+            /** Sentback */
+            sentBack: number;
             /** Startedat */
             startedAt: string | null;
             state: components["schemas"]["StageState"];
+            /** Wrong */
+            wrong: string | null;
         };
         /**
          * TaskStatus

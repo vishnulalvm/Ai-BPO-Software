@@ -92,6 +92,9 @@ class Outcome:
     # ``runtime/leading.py``), or the reports to send back. The step is not done: it runs again with the reports.
     pieces: list[dict[str, str]] | None = None
     returns: list[dict[str, str]] | None = None
+    # A check of the stages before this one: what is not right with their work and must change. It goes back to
+    # the stage the flow names.
+    back: str | None = None
     # The step could not be done, and why, as a sentence for people: something it needs is not there. The task
     # stops here and waits for a person, unless the step may be left out. What else the outcome holds (a message
     # that was written and could not be sent) is kept.

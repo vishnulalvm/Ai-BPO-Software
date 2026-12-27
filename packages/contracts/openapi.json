@@ -84,6 +84,15 @@
         "title": "ActivityType",
         "type": "string"
       },
+      "AfterFix": {
+        "description": "The way back to a check that sent work to an earlier stage, once that stage has corrected it.",
+        "enum": [
+          "again",
+          "straight"
+        ],
+        "title": "AfterFix",
+        "type": "string"
+      },
       "AgentChangeOut": {
         "properties": {
           "agent": {
@@ -1875,6 +1884,44 @@
           "ms"
         ],
         "title": "ChatStepOut",
+        "type": "object"
+      },
+      "CheckIn": {
+        "additionalProperties": false,
+        "description": "The stage's agent checks the work of the stages before it, and may send it back.",
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/AfterFix",
+            "default": "again"
+          },
+          "backTo": {
+            "exclusiveMaximum": 10.0,
+            "minimum": 0.0,
+            "title": "Backto",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "backTo"
+        ],
+        "title": "CheckIn",
+        "type": "object"
+      },
+      "CheckOut": {
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/AfterFix"
+          },
+          "backTo": {
+            "title": "Backto",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "backTo",
+          "after"
+        ],
+        "title": "CheckOut",
         "type": "object"
       },
       "ChoiceIn": {
@@ -5369,6 +5416,16 @@
             "title": "Agentid",
             "type": "string"
           },
+          "checks": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "leaves": {
             "maxLength": 500,
             "minLength": 1,
@@ -5406,6 +5463,16 @@
             "format": "uuid",
             "title": "Agentid",
             "type": "string"
+          },
+          "checks": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "leaves": {
             "title": "Leaves",
@@ -6337,6 +6404,16 @@
             "title": "Agentid",
             "type": "string"
           },
+          "checks": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "finishedAt": {
             "anyOf": [
               {
@@ -6386,6 +6463,10 @@
             "title": "Round",
             "type": "integer"
           },
+          "sentBack": {
+            "title": "Sentback",
+            "type": "integer"
+          },
           "startedAt": {
             "anyOf": [
               {
@@ -6400,6 +6481,17 @@
           },
           "state": {
             "$ref": "#/components/schemas/StageState"
+          },
+          "wrong": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wrong"
           }
         },
         "required": [
@@ -6408,6 +6500,9 @@
           "agentId",
           "leaves",
           "looks",
+          "checks",
+          "sentBack",
+          "wrong",
           "state",
           "round",
           "result",

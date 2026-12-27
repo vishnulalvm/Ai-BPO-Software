@@ -8,6 +8,7 @@ from opsdesk_api.core.schemas import ApiInput, ApiModel
 from opsdesk_api.modules.approvals.enums import Approver
 from opsdesk_api.modules.approvals.schemas import ApprovalOut
 from opsdesk_api.modules.files.schemas import FileOut
+from opsdesk_api.modules.flows.schemas import CheckOut
 
 from .enums import Difficulty, EventTone, HandoffBy, Priority, RepeatEvery, StageState, StepState, Stopped, TaskStatus
 
@@ -58,6 +59,11 @@ class TaskStageOut(ApiModel):
     leaves: str
     # A person looks at what it left before the task goes on: the least role that may. Null: nobody does.
     looks: Approver | None
+    # Before that its agent checks the work of the stages before it, and sends it back when it is not right.
+    checks: CheckOut | None
+    # How often it did, and what is wrong while that is being corrected.
+    sent_back: int
+    wrong: str | None
     # How the work in the current one goes is the task's status.
     state: StageState
     # How often it was begun. More than 1: the work came back to it, or was asked for again.

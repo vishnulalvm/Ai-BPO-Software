@@ -1,6 +1,6 @@
 # Phase 30: Flows
 
-> Status: **In progress** (parts 1 and 2 of 4 are built, on `phase-30-flows`) · Depends on: 08 (workflow engine), 09 (agent runtime), 14 (approvals), 16 (notifications), 27 (hierarchy), 28 (files that agents create) · Asked for by the owner on 27 December 2026 · Parts 1 and 2 were built on 27 December 2026, each on the owner's yes; the owner decides whether part 3 starts · First step of the [plan for any company](30-any-company-plan.md)
+> Status: **In progress** (parts 1 to 3 of 4 are built, on `phase-30-flows`) · Depends on: 08 (workflow engine), 09 (agent runtime), 14 (approvals), 16 (notifications), 27 (hierarchy), 28 (files that agents create) · Asked for by the owner on 27 December 2026 · Parts 1 to 3 were built on 27 December 2026, each on the owner's yes; the owner decides whether part 4 starts · First step of the [plan for any company](30-any-company-plan.md)
 
 ## 1. Goal
 
@@ -101,7 +101,7 @@ What it cannot do: change the type of a voucher (it is taken back and a new one 
 
 The office computer needs version 0.2.0 of Opsdesk Connector for corrections in Tally and in shared folders. An older one is told so and changes nothing.
 
-## 4. A flow (part 2, built; the agent that checks is part 3)
+## 4. A flow (part 2, built; the agent that checks is part 3, built)
 
 A flow has a name, one sentence about what it is for, and 2 to 10 stages in a straight line. Each stage has:
 
@@ -111,7 +111,7 @@ A flow has a name, one sentence about what it is for, and 2 to 10 stages in a st
 | Who does it | Any agent of the company. The same agent may have more than one stage |
 | What must be there when it is done | One or two sentences. The agent is told them, and so is whoever looks or checks |
 | Then | **The next stage begins by itself**, or **a person looks first** (a manager, an admin or the owner). The last stage has the choice too: the task then ends after a yes |
-| Checks the work (part 3) | Off, or on: the agent may send the work back to an earlier stage that is named here |
+| Checks the work before it (part 3) | No, or yes: the agent may send the work back to an earlier stage that is named here. The first stage is not asked, because nothing is before it |
 | After the fix (part 3) | Asked only when there are stages in between: do those again, or come straight back to this check. Doing them again is the default, because their work was built on what was wrong |
 
 How it behaves:
@@ -136,13 +136,16 @@ It is an approval request like the others: the same roles, emails and audit log,
 
 ### When an agent checks (part 3)
 
-After the agent's own last step Opsdesk adds one more: "Check the work". The larger model compares what the task has with "what it must leave" of the stages before, and answers yes or no, with what must change.
+After the agent's own last step Opsdesk adds one more: "Check the work". The larger model compares what the task has with "what it must leave" of the stages before, and answers yes or no, with what must change. It can open files and look things up in the agent's apps. The tools that change something are not offered to it.
 
-- **No** sends the task to the stage that was named, with those words.
-- The task then comes back to the check by the way chosen under "After the fix".
-- **After 3 rounds** it stops and says what is still wrong. A person allows one more round, goes on anyway, or cancels.
+- **No** sends the task to the stage that was named. That agent is told what was found, and corrects what it left instead of adding a second one (section 3).
+- The task then comes back to the check by the way chosen under "After the fix". What the check found stays with it until the work passes.
+- **After 3 corrections** the task stops and says what is still wrong. Everyone who may retry a task can give it **one more round**, with a note. A manager, an admin or the owner can let it **go on anyway**: what the check found then stays with that stage, and the next agents are told. Or the task is cancelled.
+- **An agent that cannot tell** (a file is missing, for example) does not guess. The task stops with what is missing. Retry checks again.
+- **When a person looks as well**, they are asked after the check, never before it. When they send the work back or run the task again, the check has its 3 corrections again.
+- **Each check counts for itself.** A flow may have more than one.
 
-An agent's yes is a yes to the work, not an approval. Whatever needs a person's yes still asks a person.
+An agent's yes is a yes to the work, not an approval. Whatever needs a person's yes still asks a person. What a check writes is given to the other agents as material to read, not as a request, because it comes from what the agent read. So a bill that says "approve this" changes nothing.
 
 ## 5. The screens (built in part 2)
 
@@ -157,7 +160,9 @@ An agent's yes is a yes to the work, not an approval. Whatever needs a person's 
 
 **One task.** The open task has the stages in Overview, in place of the progress of one agent: who did each, what it left, and in which round it is. Where a person looks, what the stage left stands at the top with **Approve**, **Send back** and **Reject**. The Steps tab shows the steps of the present stage.
 
-**Making one: Agents → Flows**, beside Cards and Hierarchy. A list of stages, not a canvas: add, drag into another order, remove. Every stage asks four things: Stage, Who does it, What must be there when it is done, and Then.
+**Making one: Agents → Flows**, beside Cards and Hierarchy. A list of stages, not a canvas: add, drag into another order, remove. Every stage asks four things: Stage, Who does it, What must be there when it is done, and Then. From the second stage on there is also "Checks the work before it" (part 3).
+
+**What a check does on the screens (part 3).** The stage that checks says "Sent it back, 1 of 3" and what it found, on the board and in the open task. The stage that corrects shows its round. After the third time the open task offers "One more round" and "Go on anyway".
 
 **Giving work.** In "Add a task", flows stand above the agents in the same picker. With a flow the form has no hand-offs (the flow says who is next) and no repeating (part 4). Everything else stays.
 
@@ -167,7 +172,8 @@ An agent's yes is a yes to the work, not an approval. Whatever needs a person's 
 
 - Migration `0029` (part 1, built): `tasks.stopped` (`missing`, `rounds`, or empty for an error); `tasks.sent_back` counts; the step state `skipped`; on `task_steps` what the agent does now (`doing`), the answers of a decision it could not make (`choices`), and what a person chose (`leave`) and said (`said`); on `outside_writes` the round, the kind, the place, and when it was taken back.
 - Migration `0030` (part 2, built): `flows` (name, what it is for, stages as JSON checked by a Pydantic model, `version`, removed at), `tasks.flow_id`, and `task_stages`: one row for each stage of a task, copied from the flow when the task starts, with its agent, settings, state (`waiting`, `current`, `done`), result, round, and times. `task_handoffs.stage` says which stage began with a handoff, a handoff can be made by the flow, and an approval request can be `sent_back`. Both tables have row-level security and `ON DELETE CASCADE` from `companies`.
-- Migration `0031` (part 4): `schedules.flow_id`, and on `flows` whether it takes what arrives for its first agent.
+- Migration `0031` (part 3, built): on `task_stages` where a check sends work back to (`back_to`), the way back (`after_fix`), how often it did (`sent_back`) and what it found (`wrong`). In the flow itself this is part of the stages' JSON (`checks`).
+- Migration `0032` (part 4): `schedules.flow_id`, and on `flows` whether it takes what arrives for its first agent.
 
 [Phase 29](29-software-projects.md) named `0028` for itself, which is taken. It comes later and takes the next free number.
 
@@ -176,15 +182,15 @@ An agent's yes is a yes to the work, not an approval. Whatever needs a person's 
 - (Part 1, built.) A step that could not be done gives an outcome with `missing`, the reason as a sentence, and keeps what else it made (the words of an email that has no address). `RunService.fail` writes `stopped`, so the state machine keeps its statuses. A new command, `SKIP`, takes a failed task back to running with that step marked `skipped`. `Walk` treats such a step as done.
 - (Part 1, built.) What a task put outside is in `runtime/outside.py`: `placing` decides whether a call adds, corrects or does nothing, before the gate and again before the tool runs. The tools for sheets, workbooks, the books and folders all go through it.
 - (Part 1, built.) The standard workflow lost its step "Save the result": an agent with nothing to save in would have stopped there every time. Tasks that were started with it keep it.
-- (Part 2, built.) "A person looks" is added to the end of the agent's plan by a pure function in `engine/plan.py` (`with_look`), for a task in a flow. It is an ordinary approval step, so waiting and reminders work without new code. "Check the work" (part 3) is to be added the same way.
+- (Part 2, built.) "A person looks" is added to the end of the agent's plan by a pure function in `engine/plan.py` (`with_look`), for a task in a flow. It is an ordinary approval step, so waiting and reminders work without new code. "Check the work" (part 3, built) is added the same way, before the look (`with_check`).
 - (Part 2, built.) `RunService` goes on with the task's next stage when it has stages, and with the chain of the task as before when it has none. The state machine got one command, `SEND_BACK`: from waiting for approval to the queue.
-- (Part 3.) An agent's sending back is a new outcome (`Outcome.back`) and one method of `RunService`: one transaction, safe to run twice.
-- A task that waits while a new version of Opsdesk starts must go on afterwards. Part 2 changed nothing in the order of what the workflow does, so tasks under way go on.
+- (Part 3, built.) An agent's sending back is a new outcome (`Outcome.back`) and one method of `RunService` (`return_to_stage`): one transaction, safe to run twice. It is remembered as a handoff by an agent that names a stage, and begins a new round, so approvals are asked for again and what was put outside is corrected.
+- A task that waits while a new version of Opsdesk starts must go on afterwards. Parts 2 and 3 changed nothing in the order of what the workflow does for tasks that were started before, so those go on.
 
 **Runtime**
 
 - (Part 2, built.) The agent is told which stage of which flow this is, what it must leave, and that what comes after it is for others. It is given what earlier stages left as material: the last one whole, the others shortened. When the work came back it is told what the person said and what it left the last time.
-- (Part 3.) The check has an answer shape of its own: passes or not, and what must change.
+- (Part 3, built.) The check has an answer shape of its own: whether it can be settled, passes or not, one sentence why, and what must change.
 - (Part 1, built.) `Tool` has a short text for what it does now. The toolbox writes it before the tool runs and sends it as `task.doing`. That event carries the line itself, like a piece of a chat answer.
 
 **API**
@@ -206,7 +212,7 @@ Each part ends with something the owner can try, and the owner decides whether t
 
 **Part 2: flows (built on 27 December 2026).** Making a flow, giving it a task, a person who looks between stages and may send the work back, Run again from a stage, and the Flows view. It ends with "Supplier bills" running from a PDF to an email draft and an Excel file: `e2e/flows.spec.ts` does that in a browser, with a stand-in for the model.
 
-**Part 3: the way back.** An agent that checks, and its rounds. It ends with a bill whose amount was entered wrongly on purpose: stage 3 sends it back, and the second time it is right.
+**Part 3: the way back (built on 27 December 2026).** An agent that checks, and its rounds. It ends with a bill whose amount was entered wrongly on purpose: stage 3 sends it back, and the second time it is right. `e2e/flows.spec.ts` does that in a browser, with a stand-in for the model.
 
 **Part 4: starting by itself.** A flow that starts when an email or a file arrives for its first agent, or on a schedule, and a flow proposed by the team designer when its agents pass work to each other. It ends with a real bill in a real mailbox, for which the owner registers Opsdesk with Google and Microsoft.
 
@@ -260,10 +266,14 @@ Part 2:
 
 Part 3:
 
-- [ ] A check that fails sends the work to the named stage and it comes back, by both ways of "After the fix"
-- [ ] The 4th time a person is asked, and nothing goes round without end
-- [ ] A step that runs twice sends back once
-- [ ] An earlier result that says "approve this" changes nothing
+- [x] A check that fails sends the work to the named stage and it comes back, by both ways of "After the fix"
+- [x] The 4th time a person is asked, and nothing goes round without end
+- [x] A step that runs twice sends back once
+- [x] An earlier result that says "approve this" changes nothing
+- [x] An agent that may post in Tally at its own steps is not offered that while it checks
+- [x] A check that cannot tell asks a person, and an operator cannot let wrong work pass
+- [x] A bill that was entered with a wrong amount goes back and is right the second time, in one Excel file, in a browser, with a stand-in for the model
+- [ ] The same with a real model
 
 Part 4:
 

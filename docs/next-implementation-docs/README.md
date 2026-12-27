@@ -16,7 +16,7 @@
 | 27 | In progress. Not part of the original pack: the owner asked for it on 23 December 2026 ([27 — Agent hierarchy](27-agent-hierarchy.md)) |
 | 28 | In progress. Not part of the original pack: the owner asked for it on 24 December 2026 ([28 — Files that agents create](28-agent-documents.md)) |
 | 29 | Proposed. Not started: it waits for the owner's decisions in its section 2. Not part of the original pack: the owner asked for it on 26 December 2026 ([29 — Software projects](29-software-projects.md)) |
-| 30 | In progress. Parts 1 and 2 of 4 are built: a step that cannot be done stops its task, work goes back 3 times at most, what was put outside is corrected instead of doubled, and a task can go through a flow, with a person who looks between its stages. The owner asked for it on 27 December 2026 and decides whether part 3 starts ([30 — Flows](30-flows.md)) |
+| 30 | In progress. Parts 1 to 3 of 4 are built: a step that cannot be done stops its task, work goes back 3 times at most, what was put outside is corrected instead of doubled, and a task can go through a flow, with a person who looks between its stages and an agent that checks the work and sends it back. The owner asked for it on 27 December 2026 and decides whether part 4 starts ([30 — Flows](30-flows.md)) |
 | 31 to 33 | Proposed. Not started, and without a document of their own yet: see [Plan — Opsdesk for any company](30-any-company-plan.md), which the owner asked for on 27 December 2026. It also says where 29, 25, 19, 18, 17 and 04 come in the order |
 
 ## Purpose

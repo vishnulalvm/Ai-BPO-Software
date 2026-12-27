@@ -1220,7 +1220,7 @@ export interface paths {
         put?: never;
         /**
          * Create Schedule
-         * @description Make a task repeat. The next run is worked out in the company's time zone.
+         * @description Make a task repeat, for an agent or for a flow. The next run is worked out in the company's time zone.
          */
         post: operations["create_schedule_api_v1_schedules_post"];
         delete?: never;
@@ -2643,6 +2643,11 @@ export interface components {
             purpose: string;
             /** Stages */
             stages: components["schemas"]["StageIn"][];
+            /**
+             * Takesarrivals
+             * @default false
+             */
+            takesArrivals: boolean;
         };
         /** FlowOut */
         FlowOut: {
@@ -2664,6 +2669,8 @@ export interface components {
             purpose: string;
             /** Stages */
             stages: components["schemas"]["StageOut"][];
+            /** Takesarrivals */
+            takesArrivals: boolean;
             /**
              * Updatedat
              * Format: date-time
@@ -2683,6 +2690,11 @@ export interface components {
             purpose: string;
             /** Stages */
             stages: components["schemas"]["StageIn"][];
+            /**
+             * Takesarrivals
+             * @default false
+             */
+            takesArrivals: boolean;
             /** Version */
             version: number;
         };
@@ -3311,6 +3323,7 @@ export interface components {
             agents: components["schemas"]["ProposedAgent"][];
             /** Assumptions */
             assumptions?: string[];
+            flow?: components["schemas"]["ProposedFlow"] | null;
             /** Questions */
             questions?: string[];
             /**
@@ -3344,6 +3357,37 @@ export interface components {
             reportsTo?: string | null;
             /** Steps */
             steps: components["schemas"]["ProposedStep"][];
+        };
+        /**
+         * ProposedFlow
+         * @description The order in which one task goes through agents of the plan. It is made together with them. Then these
+         *     agents pass nothing on by themselves (``passes_to``): the flow says who is next.
+         */
+        ProposedFlow: {
+            /**
+             * Include
+             * @default true
+             */
+            include: boolean;
+            /** Name */
+            name: string;
+            /**
+             * Purpose
+             * @default
+             */
+            purpose: string;
+            /** Stages */
+            stages: components["schemas"]["ProposedStage"][];
+        };
+        /** ProposedStage */
+        ProposedStage: {
+            /** Agent */
+            agent: string;
+            /** Leaves */
+            leaves: string;
+            looks?: components["schemas"]["Approver"] | null;
+            /** Name */
+            name: string;
         };
         /** ProposedStep */
         ProposedStep: {
@@ -3436,16 +3480,15 @@ export interface components {
         };
         /** ScheduleCreate */
         ScheduleCreate: {
-            /**
-             * Agentid
-             * Format: uuid
-             */
-            agentId: string;
+            /** Agentid */
+            agentId?: string | null;
             /**
              * Description
              * @default
              */
             description: string;
+            /** Flowid */
+            flowId?: string | null;
             /** @default medium */
             priority: components["schemas"]["Priority"];
             repeat: components["schemas"]["RepeatRuleIn"];
@@ -3459,11 +3502,8 @@ export interface components {
         };
         /** ScheduleOut */
         ScheduleOut: {
-            /**
-             * Agentid
-             * Format: uuid
-             */
-            agentId: string;
+            /** Agentid */
+            agentId: string | null;
             /**
              * Createdat
              * Format: date-time
@@ -3471,6 +3511,8 @@ export interface components {
             createdAt: string;
             /** Description */
             description: string;
+            /** Flowid */
+            flowId: string | null;
             /**
              * Id
              * Format: uuid
@@ -3971,6 +4013,8 @@ export interface components {
              * Format: date-time
              */
             createdAt: string;
+            /** Flowid */
+            flowId: string | null;
             /**
              * Id
              * Format: uuid

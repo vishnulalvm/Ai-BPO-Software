@@ -2762,6 +2762,11 @@
             "minItems": 2,
             "title": "Stages",
             "type": "array"
+          },
+          "takesArrivals": {
+            "default": false,
+            "title": "Takesarrivals",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2802,6 +2807,10 @@
             "title": "Stages",
             "type": "array"
           },
+          "takesArrivals": {
+            "title": "Takesarrivals",
+            "type": "boolean"
+          },
           "updatedAt": {
             "format": "date-time",
             "title": "Updatedat",
@@ -2817,6 +2826,7 @@
           "name",
           "purpose",
           "stages",
+          "takesArrivals",
           "version",
           "createdAt",
           "updatedAt",
@@ -2848,6 +2858,11 @@
             "minItems": 2,
             "title": "Stages",
             "type": "array"
+          },
+          "takesArrivals": {
+            "default": false,
+            "title": "Takesarrivals",
+            "type": "boolean"
           },
           "version": {
             "title": "Version",
@@ -4604,6 +4619,16 @@
             "title": "Assumptions",
             "type": "array"
           },
+          "flow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProposedFlow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "questions": {
             "items": {
               "maxLength": 300,
@@ -4708,6 +4733,82 @@
           "steps"
         ],
         "title": "ProposedAgent",
+        "type": "object"
+      },
+      "ProposedFlow": {
+        "additionalProperties": false,
+        "description": "The order in which one task goes through agents of the plan. It is made together with them. Then these\nagents pass nothing on by themselves (``passes_to``): the flow says who is next.",
+        "properties": {
+          "include": {
+            "default": true,
+            "title": "Include",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "purpose": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Purpose",
+            "type": "string"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/ProposedStage"
+            },
+            "maxItems": 10,
+            "minItems": 2,
+            "title": "Stages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "stages"
+        ],
+        "title": "ProposedFlow",
+        "type": "object"
+      },
+      "ProposedStage": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "leaves": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Leaves",
+            "type": "string"
+          },
+          "looks": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Approver"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "agent",
+          "leaves"
+        ],
+        "title": "ProposedStage",
         "type": "object"
       },
       "ProposedStep": {
@@ -4996,15 +5097,34 @@
         "additionalProperties": false,
         "properties": {
           "agentId": {
-            "format": "uuid",
-            "title": "Agentid",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agentid"
           },
           "description": {
             "default": "",
             "maxLength": 4000,
             "title": "Description",
             "type": "string"
+          },
+          "flowId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flowid"
           },
           "priority": {
             "$ref": "#/components/schemas/Priority",
@@ -5027,7 +5147,6 @@
         },
         "required": [
           "title",
-          "agentId",
           "repeat"
         ],
         "title": "ScheduleCreate",
@@ -5036,9 +5155,16 @@
       "ScheduleOut": {
         "properties": {
           "agentId": {
-            "format": "uuid",
-            "title": "Agentid",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agentid"
           },
           "createdAt": {
             "format": "date-time",
@@ -5048,6 +5174,18 @@
           "description": {
             "title": "Description",
             "type": "string"
+          },
+          "flowId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flowid"
           },
           "id": {
             "format": "uuid",
@@ -5095,6 +5233,7 @@
           "title",
           "description",
           "agentId",
+          "flowId",
           "priority",
           "repeat",
           "paused",
@@ -6690,6 +6829,18 @@
             "title": "Createdat",
             "type": "string"
           },
+          "flowId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flowid"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -6719,7 +6870,8 @@
           "chatId",
           "createdAt",
           "updatedAt",
-          "created"
+          "created",
+          "flowId"
         ],
         "title": "TeamPlanOut",
         "type": "object"
@@ -12352,7 +12504,7 @@
         ]
       },
       "post": {
-        "description": "Make a task repeat. The next run is worked out in the company's time zone.",
+        "description": "Make a task repeat, for an agent or for a flow. The next run is worked out in the company's time zone.",
         "operationId": "create_schedule_api_v1_schedules_post",
         "parameters": [
           {

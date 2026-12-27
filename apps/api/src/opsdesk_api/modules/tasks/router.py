@@ -68,6 +68,7 @@ def schedule_out(schedule: Schedule) -> ScheduleOut:
         title=schedule.title,
         description=schedule.description,
         agent_id=schedule.agent_id,
+        flow_id=schedule.flow_id,
         priority=schedule.priority,
         repeat=RepeatRuleOut(
             every=schedule.repeat_every,
@@ -217,13 +218,14 @@ async def remove_file(task_id: UUID, file_id: UUID, context: ManagesTasks, sessi
 async def create_schedule(
     body: ScheduleCreate, context: ManagesSchedules, session: SessionDep, idempotency: IdempotencyDep
 ) -> Reply:
-    """Make a task repeat. The next run is worked out in the company's time zone."""
+    """Make a task repeat, for an agent or for a flow. The next run is worked out in the company's time zone."""
 
     async def work() -> ScheduleRunOut:
         run = await ScheduleService(session, context).create(
             title=body.title,
             description=body.description,
             agent_id=body.agent_id,
+            flow_id=body.flow_id,
             priority=body.priority,
             rule=rule_of(body.repeat),
             run_now=body.run_now,

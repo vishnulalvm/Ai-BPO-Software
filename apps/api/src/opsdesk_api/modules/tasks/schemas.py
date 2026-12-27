@@ -181,7 +181,9 @@ class ScheduleOut(ApiModel):
     id: UUID
     title: str
     description: str
-    agent_id: UUID
+    # Who gets the task each time: an agent or a flow. The other one is null.
+    agent_id: UUID | None
+    flow_id: UUID | None
     priority: Priority
     repeat: RepeatRuleOut
     paused: bool
@@ -266,7 +268,9 @@ class RepeatRuleIn(ApiInput):
 class ScheduleCreate(ApiInput):
     title: Title
     description: LongText = ""
-    agent_id: UUID
+    # Who gets it each time: one agent, or a flow. One of the two.
+    agent_id: UUID | None = None
+    flow_id: UUID | None = None
     priority: Priority = Priority.MEDIUM
     repeat: RepeatRuleIn
     # Also create the first task right away.

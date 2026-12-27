@@ -44,6 +44,7 @@ PACED = frozenset({ACTION, STEP, MESSAGE, NOTIFICATION, LOOP, CHECK})
 WHEN_MAIL_ARRIVES = "New email arrives"
 WHEN_ROW_IS_ADDED = "New row in a sheet"
 WHEN_FILE_ARRIVES = "New file in folder"
+ARRIVALS = frozenset({WHEN_MAIL_ARRIVES, WHEN_ROW_IS_ADDED, WHEN_FILE_ARRIVES})
 SAVE_AS_DRAFT = "Save as draft"
 SEND_AFTER_APPROVAL = "Send after approval"
 SEND_RIGHT_AWAY = "Send right away"
@@ -189,6 +190,15 @@ def compile_plan(graph: Mapping[str, Any] | None) -> Plan:
     loose = [node["id"] for node in raw if node["id"] not in incoming]
     start = (triggers or loose or [node["id"] for node in raw] or [None])[0]
     return Plan(start, nodes)
+
+
+def arrival_of(graph: Mapping[str, Any] | None) -> str | None:
+    """What starts this workflow by itself: an email, a row or a file that arrives. None: only a person or a
+    repeating task does."""
+    plan = compile_plan(graph)
+    start = plan.nodes.get(plan.start or "")
+    source = start.config.get("source") if start is not None and start.kind == TRIGGER else None
+    return source if source in ARRIVALS else None
 
 
 def linear_plan(steps: Sequence[tuple[str, str, bool]]) -> Plan:

@@ -29,7 +29,7 @@ from .enums import (
 
 
 class Schedule(IdMixin, TenantMixin, TimestampMixin, Base):
-    """A task template that an agent receives again and again."""
+    """A task template that an agent, or a flow, receives again and again."""
 
     __tablename__ = "schedules"
     __table_args__ = (
@@ -39,9 +39,12 @@ class Schedule(IdMixin, TenantMixin, TimestampMixin, Base):
         sa.CheckConstraint("repeat_every <> 'week' OR weekday IS NOT NULL", name="week_needs_weekday"),
         sa.CheckConstraint("repeat_every <> 'month' OR month_day IS NOT NULL", name="month_needs_month_day"),
         sa.CheckConstraint("run_count >= 0", name="run_count_not_negative"),
+        sa.CheckConstraint("(agent_id IS NULL) <> (flow_id IS NULL)", name="agent_or_flow"),
     )
 
-    agent_id: Mapped[UUID] = mapped_column(sa.ForeignKey("agents.id", ondelete="CASCADE"), index=True)
+    # Who gets the task each time: one of the two.
+    agent_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("agents.id", ondelete="CASCADE"), index=True)
+    flow_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("flows.id", ondelete="CASCADE"), index=True)
     title: Mapped[str]
     description: Mapped[str] = mapped_column(default="")
     priority: Mapped[Priority] = mapped_column(enum_column(Priority, "priority"), default=Priority.MEDIUM)

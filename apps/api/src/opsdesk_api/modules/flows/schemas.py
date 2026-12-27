@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Annotated, Self
 from uuid import UUID
@@ -12,6 +13,19 @@ from .enums import AfterFix
 # One stage is an agent with a task. More than ten is not read on one screen any more.
 MIN_STAGES, MAX_STAGES = 2, 10
 FlowName = Annotated[str, StringConstraints(min_length=1, max_length=80)]
+# What a flow is for, in one sentence.
+FlowPurpose = Annotated[str, StringConstraints(max_length=300)]
+# What must be there when a stage is done, in a sentence or two.
+Leaves = Annotated[str, StringConstraints(min_length=1, max_length=500)]
+
+
+def names_differ(names: Iterable[str]) -> None:
+    """Raises when two stages have the same name, in whatever capitals."""
+    seen: set[str] = set()
+    for name in names:
+        if name.casefold() in seen:
+            raise ValueError(f"Two stages are called “{name}”. Give each one a name of its own.")
+        seen.add(name.casefold())
 
 
 class CheckIn(ApiInput):
@@ -28,8 +42,8 @@ class StageIn(ApiInput):
     name: FlowName
     # Any agent of the company. The same agent may have more than one stage.
     agent_id: UUID
-    # What must be there when it is done, in a sentence or two. The agent is told it.
-    leaves: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    # What must be there when it is done. The agent is told it.
+    leaves: Leaves
     # A person looks at what the stage left before the task goes on: the least role that may. Null: nobody
     # does, and the task goes on by itself.
     looks: Approver | None = None
@@ -39,17 +53,15 @@ class StageIn(ApiInput):
 
 class FlowIn(ApiInput):
     name: FlowName
-    # What it is for, in one sentence.
-    purpose: Annotated[str, StringConstraints(max_length=300)] = ""
+    purpose: FlowPurpose = ""
     stages: list[StageIn] = Field(min_length=MIN_STAGES, max_length=MAX_STAGES)
+    # It also starts by itself: what arrives for the agent of the first stage (an email, a row, a file)
+    # becomes a task of the flow. That agent's workflow must begin with such an arrival.
+    takes_arrivals: bool = False
 
     @model_validator(mode="after")
-    def names_differ(self) -> Self:
-        names: set[str] = set()
-        for stage in self.stages:
-            if stage.name.casefold() in names:
-                raise ValueError(f"Two stages are called “{stage.name}”. Give each one a name of its own.")
-            names.add(stage.name.casefold())
+    def stages_differ(self) -> Self:
+        names_differ(stage.name for stage in self.stages)
         return self
 
     @model_validator(mode="after")
@@ -83,6 +95,8 @@ class FlowOut(ApiModel):
     name: str
     purpose: str
     stages: list[StageOut]
+    # Whether what arrives for its first agent starts it. False: a person or a repeating task does.
+    takes_arrivals: bool
     version: int
     created_at: datetime
     updated_at: datetime

@@ -6,6 +6,7 @@ file again starts nothing twice.
 """
 
 from collections.abc import Sequence
+from dataclasses import replace
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -17,6 +18,7 @@ from opsdesk_api.core.errors import AppError
 from opsdesk_api.core.ids import uuid7
 from opsdesk_api.modules.files.keeper import Keeper
 from opsdesk_api.modules.files.models import File
+from opsdesk_api.modules.flows.repository import flow_for_arrivals
 from opsdesk_api.modules.identity.context import EngineContext
 from opsdesk_api.modules.tasks.service import NewTask, TaskService
 
@@ -64,7 +66,9 @@ async def start(
     files: Sequence[File],
 ) -> bool:
     """Create the task of something that arrived, once. True when a task was created. Files that were
-    brought in for it and went on nothing are let go."""
+    brought in for it and went on nothing are let go.
+
+    The task is the agent's own, or it goes through the flow that takes what arrives for this agent."""
     try:
         async with db.acting_for(company_id) as session:
             item_id = await session.scalar(
@@ -75,6 +79,10 @@ async def start(
             )
             if item_id is None:  # it has its task: someone else was here first
                 raise _TakenError
+            # Waits for somebody who is taking the flow away just now: then the task is the agent's own.
+            flow = await flow_for_arrivals(session, company_id, agent_id, lock=True)
+            if flow is not None:
+                new = replace(new, agent_id=None, flow_id=flow.id)
             task = await TaskService(session, EngineContext(company_id, new.channel)).create(new)
             await session.execute(sa.update(TriggerItem).where(TriggerItem.id == item_id).values(task_id=task.id))
     except (_TakenError, AppError) as error:

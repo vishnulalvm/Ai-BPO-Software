@@ -7,6 +7,8 @@ from pydantic import Field, StringConstraints, model_validator
 from opsdesk_api.core.schemas import ApiInput, ApiModel
 from opsdesk_api.modules.agents.enums import AgentLevel, ApprovalPolicy
 from opsdesk_api.modules.agents.schemas import AgentName
+from opsdesk_api.modules.approvals.enums import Approver
+from opsdesk_api.modules.flows.schemas import MAX_STAGES, MIN_STAGES, FlowName, FlowPurpose, Leaves, names_differ
 from opsdesk_api.modules.integrations.enums import IntegrationKind
 
 from .enums import PlanStatus
@@ -46,6 +48,26 @@ class ProposedAgent(ApiInput):
     include: bool = True
 
 
+class ProposedStage(ApiInput):
+    name: FlowName
+    # The agent of this plan that does it, by name.
+    agent: str
+    leaves: Leaves
+    # The least role that looks at what it left before the task goes on. Null: nobody does.
+    looks: Approver | None = None
+
+
+class ProposedFlow(ApiInput):
+    """The order in which one task goes through agents of the plan. It is made together with them. Then these
+    agents pass nothing on by themselves (``passes_to``): the flow says who is next."""
+
+    name: FlowName
+    purpose: FlowPurpose = ""
+    stages: list[ProposedStage] = Field(min_length=MIN_STAGES, max_length=MAX_STAGES)
+    # Whether to make it. A person may want the agents without it.
+    include: bool = True
+
+
 class Proposal(ApiInput):
     # How the company works, as the designer understood it.
     summary: Annotated[str, StringConstraints(max_length=1500)] = ""
@@ -53,6 +75,8 @@ class Proposal(ApiInput):
     assumptions: list[Sentence] = Field(default_factory=list, max_length=10)
     questions: list[Sentence] = Field(default_factory=list, max_length=10)
     agents: list[ProposedAgent] = Field(min_length=1, max_length=MAX_AGENTS)
+    # Null: no task goes from one agent to the next.
+    flow: ProposedFlow | None = None
 
     @model_validator(mode="after")
     def fits_together(self) -> Self:
@@ -69,6 +93,26 @@ class Proposal(ApiInput):
             if to not in names:
                 raise ValueError(f"{agent.name} passes its work to {agent.passes_to}, which is not in this team.")
         return self
+
+    @model_validator(mode="after")
+    def flow_fits(self) -> Self:
+        if self.flow is None:
+            return self
+        names_differ(stage.name for stage in self.flow.stages)
+        names = {agent.name.casefold() for agent in self.agents}
+        for stage in self.flow.stages:
+            if stage.agent.casefold() not in names:
+                raise ValueError(f"“{stage.name}” is done by {stage.agent}, which is not in this team.")
+        return self
+
+    def stages(self) -> list[ProposedStage]:
+        """The stages of the flow that is made with the agents: those whose agent is not left out. Empty when
+        the flow is left out, or when too few stages remain for one."""
+        if self.flow is None or not self.flow.include:
+            return []
+        wanted = {agent.name.casefold() for agent in self.agents if agent.include}
+        stages = [stage for stage in self.flow.stages if stage.agent.casefold() in wanted]
+        return stages if len(stages) >= MIN_STAGES else []
 
 
 class CreatedAgent(ApiModel):
@@ -87,6 +131,8 @@ class TeamPlanOut(ApiModel):
     updated_at: datetime
     # The agents that were created from it. Empty while it is a draft.
     created: list[CreatedAgent]
+    # The flow that was made with them. Null: the plan had none.
+    flow_id: UUID | None
 
 
 class TeamPlanUpdate(ApiInput):

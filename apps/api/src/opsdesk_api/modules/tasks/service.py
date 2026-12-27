@@ -892,6 +892,7 @@ class ScheduleService:
                 title=schedule.title,
                 description=schedule.description,
                 agent_id=schedule.agent_id,
+                flow_id=schedule.flow_id,
                 priority=schedule.priority,
                 channel="Schedule",
                 category="Repeating task",
@@ -903,14 +904,38 @@ class ScheduleService:
         schedule.run_count += 1
         return task
 
+    async def _taker(self, agent_id: UUID | None, flow_id: UUID | None) -> str:
+        """Who gets the task each time, as the feed names it: an agent, or a flow. Either must be able to begin
+        now. The flow is locked, so that it is not taken away meanwhile."""
+        if flow_id is None:
+            if agent_id is None:
+                raise InvalidError("Choose who does the task: an agent or a flow.", field="agentId")
+            return (await self.tasks.agent(agent_id)).name
+        if agent_id is not None:
+            raise InvalidError("A flow names its own agents. Send the flow, or an agent, not both.", field="flowId")
+        flow = await standing_flow(self.session, self.company_id, flow_id, lock=True)
+        if flow is None:
+            raise InvalidError("Choose a flow that exists in this company.", field="flowId")
+        await self.tasks.agent(flow.first_agent_id)
+        return f"the flow “{flow.name}”"
+
     async def create(
-        self, *, title: str, description: str, agent_id: UUID, priority: Priority, rule: Rule, run_now: bool
+        self,
+        *,
+        title: str,
+        description: str,
+        agent_id: UUID | None = None,
+        flow_id: UUID | None = None,
+        priority: Priority,
+        rule: Rule,
+        run_now: bool,
     ) -> ScheduleRun:
         rule = rule.checked()
-        agent = await self.tasks.agent(agent_id)
+        taker = await self._taker(agent_id, flow_id)
         schedule = Schedule(
             company_id=self.company_id,
-            agent_id=agent.id,
+            agent_id=agent_id,
+            flow_id=flow_id,
             title=title,
             description=description,
             priority=priority,
@@ -923,10 +948,10 @@ class ScheduleService:
         await self.schedules.add(schedule)
         await self.journal.record(
             ActivityType.TASK,
-            f"{self.journal.who} set “{title}” to repeat for {agent.name}",
+            f"{self.journal.who} set “{title}” to repeat for {taker}",
             topic="schedule.created",
             entity_id=schedule.id,
-            agent_id=agent.id,
+            agent_id=agent_id,
         )
         run = ScheduleRun([schedule])
         if run_now:
@@ -983,6 +1008,13 @@ class ScheduleService:
         await self.session.flush()
         return ScheduleRun([schedule], [task])
 
+    async def _can_begin(self, schedule: Schedule, enabled: Mapping[UUID, Agent]) -> bool:
+        """An agent that is switched off gets no new work, and neither does a flow that begins with it."""
+        if schedule.flow_id is None:
+            return schedule.agent_id in enabled
+        flow = await standing_flow(self.session, self.company_id, schedule.flow_id)
+        return flow is not None and flow.first_agent_id in enabled
+
     async def run_due(self) -> ScheduleRun:
         """Create one task for every schedule whose time has come.
 
@@ -998,7 +1030,7 @@ class ScheduleService:
             schedule.next_run_at = await self._next(rule, now)
             self.journal.also("schedule.updated", schedule.id)
             run.schedules.append(schedule)
-            if schedule.agent_id in enabled:  # an agent that is switched off gets no new work
+            if await self._can_begin(schedule, enabled):
                 run.tasks.append(await self._run(schedule, created_by="its schedule"))
         await self.session.flush()
         return run

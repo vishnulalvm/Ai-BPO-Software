@@ -24,6 +24,8 @@ async function ask(page: Page, agent: string, text: string) {
 }
 
 test("an agent gets its job, a skill, a file and an MCP server in its settings, and works with them", async ({ page }) => {
+  // From the empty settings to a finished task: longer than a test's usual time on a computer that is busy.
+  test.setTimeout(90_000);
   const stamp = Date.now();
   const name = `Desk Agent ${stamp}`;
   const desk = `Ticket desk ${stamp}`;

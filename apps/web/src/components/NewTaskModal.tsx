@@ -6,6 +6,7 @@ import { useCan } from "../store/useSession";
 import { cn, pluralize } from "../lib/format";
 import { describeRule, describeWhenInline, nextRun, WEEKDAYS } from "../lib/schedule";
 import { PRIORITY_LABEL, TASK_DETAILS_MAX, taskWords } from "../lib/selectors";
+import { plainLine } from "../lib/markdown";
 import { useFileDrop } from "../lib/useFileDrop";
 import { useStore } from "../store/useStore";
 import type { Priority, RepeatEvery, RepeatRule } from "../types";
@@ -161,7 +162,7 @@ export function NewTaskModal({
                 ))}
               </Select>
               {/* What the chosen agent is for, so the task goes to the right one. Its start is enough. */}
-              {chosen?.purpose && <p className="line-clamp-2 text-caption text-ink-2">{chosen.purpose}</p>}
+              {chosen?.purpose && <p className="line-clamp-2 text-caption text-ink-2">{plainLine(chosen.purpose)}</p>}
             </>
           )}
         </Field>

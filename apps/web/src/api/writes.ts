@@ -100,6 +100,38 @@ export const decideNote = (noteId: string, approve: boolean) =>
 export const removeNote = (noteId: string) =>
   unwrap(client.DELETE("/api/v1/knowledge/{note_id}", { params: { path: { note_id: noteId } } }));
 
+// Skills
+
+export const createSkill = (body: Schemas["SkillCreate"]) => unwrap(client.POST("/api/v1/skills", { body }));
+
+export const updateSkill = (skillId: string, body: Schemas["SkillUpdate"]) =>
+  unwrap(client.PATCH("/api/v1/skills/{skill_id}", { params: { path: { skill_id: skillId } }, body }));
+
+export const removeSkill = (skillId: string) =>
+  unwrap(client.DELETE("/api/v1/skills/{skill_id}", { params: { path: { skill_id: skillId } } }));
+
+// MCP servers
+
+/** Adds a server by its address. The server is asked what it offers, so this takes a moment. */
+export const addServer = (body: Schemas["ServerCreate"]) => unwrap(client.POST("/api/v1/mcp-servers", { body }));
+
+export const updateServer = (serverId: string, body: Schemas["ServerUpdate"]) =>
+  unwrap(client.PATCH("/api/v1/mcp-servers/{server_id}", { params: { path: { server_id: serverId } }, body }));
+
+/** Asks the server again what it offers. */
+export const checkServer = (serverId: string) =>
+  unwrap(client.POST("/api/v1/mcp-servers/{server_id}/check", { params: { path: { server_id: serverId } } }));
+
+/** Begins signing in to a server. The answer is where to send the browser. */
+export const beginServerSignIn = (serverId: string) =>
+  unwrap(client.POST("/api/v1/mcp-servers/{server_id}/sign-in", { params: { path: { server_id: serverId } } }));
+
+/** Ends the sign-in with what the server's sign-in page sent the browser back with. */
+export const endServerSignIn = (answer: string) => unwrap(client.POST("/api/v1/mcp-servers/sign-in", { body: { answer } }));
+
+export const removeServer = (serverId: string) =>
+  unwrap(client.DELETE("/api/v1/mcp-servers/{server_id}", { params: { path: { server_id: serverId } } }));
+
 /** Deletes the company of this session, with everything it owns. `name`: the company's name as the person typed it. */
 export const deleteCompany = (name: string) => unwrap(client.POST("/api/v1/company/delete", { body: { name } }));
 

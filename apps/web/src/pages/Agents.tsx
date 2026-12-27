@@ -5,6 +5,7 @@ import { Button, IconButton } from "../components/ui/Button";
 import { Switch } from "../components/ui/Fields";
 import { Menu, type MenuItem } from "../components/ui/Menu";
 import { cn, pluralize } from "../lib/format";
+import { plainLine } from "../lib/markdown";
 import { href, navigate } from "../lib/route";
 import { agentStatus, AGENT_STATUS_LABEL, HUES, isOpen, PROVIDER_LABEL } from "../lib/selectors";
 import { LEVEL_LABEL } from "../lib/hierarchy";
@@ -147,7 +148,7 @@ export function Agents() {
                 </div>
 
                 <p className={cn("relative mt-3 line-clamp-2 min-h-10 flex-1 px-4 text-body", agent.enabled ? "text-ink-2" : "text-ink-3")}>
-                  {agent.description || "No description yet."}
+                  {plainLine(agent.description) || "No description yet."}
                 </p>
 
                 <dl className="relative mx-4 mt-4 grid grid-cols-3 divide-x divide-line rounded-xl bg-paper text-center">

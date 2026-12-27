@@ -102,7 +102,19 @@ const ACTIVITY_KEPT = 100;
 
 export type AgentDraft = Pick<
   Agent,
-  "name" | "description" | "departmentId" | "enabled" | "provider" | "approvalPolicy" | "tools" | "icon" | "hue" | "workflow"
+  | "name"
+  | "description"
+  | "departmentId"
+  | "enabled"
+  | "provider"
+  | "approvalPolicy"
+  | "tools"
+  | "skills"
+  | "servers"
+  | "files"
+  | "icon"
+  | "hue"
+  | "workflow"
 >;
 
 /**
@@ -267,6 +279,10 @@ interface Actions {
   knowledgeChanged: () => void;
   /** An agent suggested an improvement, or a person decided one. */
   improvementChanged: () => void;
+  /** A skill was added, changed or removed. */
+  skillChanged: () => void;
+  /** An MCP server was added, changed or removed, or needs a person. */
+  serverChanged: () => void;
   /** A proposed team of agents changed, here or elsewhere: the page that shows one reads it again. */
   teamPlanChanged: () => void;
   setLive: (status: LiveStatus) => void;
@@ -301,6 +317,9 @@ type State = Workspace & {
   knowledgeChanges: number;
   /** Goes up when an improvement was suggested or decided elsewhere. The improvements panel watches it. */
   improvementChanges: number;
+  /** Go up when a skill or an MCP server changed elsewhere. The screens that list them watch these. */
+  skillChanges: number;
+  serverChanges: number;
   teamPlanChanges: number;
   /** The live connection: changes made elsewhere arrive while it is `live`. `off` before a company has loaded. */
   live: LiveStatus;
@@ -594,6 +613,8 @@ export const useStore = create<State>()((set, get) => {
     teamChanges: 0,
     knowledgeChanges: 0,
     improvementChanges: 0,
+    skillChanges: 0,
+    serverChanges: 0,
     teamPlanChanges: 0,
     live: "off",
     drawerTaskId: null,
@@ -937,6 +958,9 @@ export const useStore = create<State>()((set, get) => {
         provider: draft.provider,
         approvalPolicy: draft.approvalPolicy,
         tools: draft.tools,
+        skills: draft.skills,
+        servers: draft.servers,
+        files: draft.files.map((file) => file.id),
         icon: draft.icon,
         hue: draft.hue,
         workflow: draft.workflow ? toGraph(draft.workflow) : null,
@@ -1338,6 +1362,8 @@ export const useStore = create<State>()((set, get) => {
     teamChanged: () => set((s) => ({ teamChanges: s.teamChanges + 1 })),
     knowledgeChanged: () => set((s) => ({ knowledgeChanges: s.knowledgeChanges + 1 })),
     improvementChanged: () => set((s) => ({ improvementChanges: s.improvementChanges + 1 })),
+    skillChanged: () => set((s) => ({ skillChanges: s.skillChanges + 1 })),
+    serverChanged: () => set((s) => ({ serverChanges: s.serverChanges + 1 })),
     teamPlanChanged: () => set((s) => ({ teamPlanChanges: s.teamPlanChanges + 1 })),
 
     setLive: (live) => set({ live }),

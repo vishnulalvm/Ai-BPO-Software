@@ -48,6 +48,11 @@ export interface Agent {
   taskPrefix?: string;
   /** Integration ids this agent may use. */
   tools: ID[];
+  /** The skills it can open, and the MCP servers whose tools it has. */
+  skills: ID[];
+  servers: ID[];
+  /** Files that stay with it: it can open them in every task and every chat. */
+  files: Attachment[];
   lastActivityAt: string;
   stats: { completedToday: number; succeeded7d: number; failed7d: number };
   /** The agent's steps, drawn on the builder canvas. Missing until one is saved; a default is generated. */
@@ -213,6 +218,8 @@ export interface Approval {
   kind?: ActionKind;
   /** The other side: the vendor or customer, or the addresses of an email. */
   counterparty?: string;
+  /** For a call to an MCP server: everything that would be sent. */
+  call?: ApprovalCall;
   /** The least role that may decide. */
   approver: Approver;
   /** How many people must approve. One rejection rejects. */
@@ -225,6 +232,13 @@ export interface Approval {
   status: ApprovalStatus;
   decidedAt?: string;
   comment?: string;
+}
+
+/** A call an agent wants to make at an MCP server. A person reads all of it before they answer. */
+export interface ApprovalCall {
+  title: string;
+  server: string;
+  values: { name: string; value: string }[];
 }
 
 /** One line of the audit log. */
@@ -669,6 +683,53 @@ export interface Improvement {
  * Something the company's agents are told with every task and chat. `suggested`: an agent wrote it down and no
  * agent is given it until a person approves it.
  */
+/** A guide agents can open: how one kind of work is done in this company. */
+export interface Skill {
+  id: ID;
+  name: string;
+  /** When agents should use it. It is all an agent sees until it opens the skill. */
+  description: string;
+  /** How long the guide is, in characters. */
+  length: number;
+  /** The agents that have it. */
+  agentIds: ID[];
+  updatedAt: string;
+  version: number;
+}
+
+/** What agents may do with one tool of an MCP server. `look`: use it freely. `change`: the approval settings count. */
+export type ToolUse = "look" | "change" | "off";
+
+export interface ServerTool {
+  /** What the server calls it. */
+  name: string;
+  title: string;
+  description: string;
+  use: ToolUse;
+  /** The server says itself that the tool changes nothing. */
+  reads: boolean;
+}
+
+/** A server outside Opsdesk that offers tools to agents over MCP. The company added it by its address. */
+export interface ToolServer {
+  id: ID;
+  name: string;
+  /** Where it is. Never the whole address, which can hold a key. */
+  host: string;
+  access: "none" | "key" | "sign-in";
+  /** `sign-in`: nobody has signed in to it yet. */
+  status: "connected" | "sign-in" | "attention";
+  /** Why it needs attention. */
+  note?: string;
+  tools: ServerTool[];
+  /** Tools it offers that agents cannot be given. Only right after a look at the server. */
+  leftOut: string[];
+  /** The agents that have it. */
+  agentIds: ID[];
+  checkedAt?: string;
+  version: number;
+}
+
 export interface KnowledgeNote {
   id: string;
   title: string;

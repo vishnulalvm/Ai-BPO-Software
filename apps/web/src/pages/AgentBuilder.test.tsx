@@ -50,7 +50,20 @@ function load(role: Role = "owner", change: (data: ReturnType<typeof replies>) =
 
 const saved = { body: { agent: { ...AGENT, version: 2 }, workflow: LINE } };
 const steps = () => screen.getByRole("complementary", { name: "Steps to add" });
-const panel = (name: "Agent settings" | "Step settings") => screen.getByRole("complementary", { name });
+const panel = () => screen.getByRole("complementary", { name: "Step settings" });
+/** What the parts of the agent's settings read themselves: a company with no skills, MCP servers or notes. */
+const NOTHING = {
+  "GET /skills": { body: { items: [], limit: 100 } },
+  "GET /mcp-servers": { body: { items: [], limit: 20, toolsLimit: 40 } },
+  "GET /knowledge": { body: { items: [], limit: 200 } },
+};
+/** Opens the agent's settings, at one of their parts. */
+async function settings(user: ReturnType<typeof userEvent.setup>, part = "Job description") {
+  if (!screen.queryByRole("dialog", { name: "Agent settings" })) await user.click(screen.getByRole("button", { name: "Agent settings" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Agent settings" }));
+  await user.click(dialog.getByRole("tab", { name: new RegExp(`^${part}`) }));
+  return dialog;
+}
 /** jsdom has no layout, so the canvas keeps its cards hidden: a card is found by its name and clicked as an element. */
 const select = (title: string) => fireEvent.click(screen.getByText(title).closest(".react-flow__node")!);
 
@@ -157,7 +170,7 @@ describe("adding steps", () => {
     expect(screen.queryByText(/^No line leads here/)).not.toBeInTheDocument();
 
     select("Book the bill");
-    await user.click(within(panel("Step settings")).getByRole("button", { name: "Step options" }));
+    await user.click(within(panel()).getByRole("button", { name: "Step options" }));
     await user.click(screen.getByRole("menuitem", { name: "Duplicate step" }));
 
     expect(screen.getByText(/^No line leads here, so a task never reaches this step\./)).toBeInTheDocument();
@@ -227,7 +240,7 @@ describe("on the diagram itself", () => {
     ).toEqual(["Edit", "Add a step after", "Duplicate", "Delete"]);
     await user.click(menu("“Book the bill”").getByRole("menuitem", { name: "Edit" }));
     // The step's settings open, whatever was selected before.
-    expect(within(panel("Step settings")).getByLabelText("Step name")).toHaveValue("Book the bill");
+    expect(within(panel()).getByLabelText("Step name")).toHaveValue("Book the bill");
 
     fireEvent.contextMenu(card("Book the bill"));
     await user.click(menu("“Book the bill”").getByRole("menuitem", { name: "Duplicate" }));
@@ -261,7 +274,7 @@ describe("on the diagram itself", () => {
 });
 
 describe("the side panels", () => {
-  it("hides the list of steps and the settings, and brings each back", async () => {
+  it("hides the list of steps and a step's settings, and brings each back", async () => {
     const user = userEvent.setup();
     renderWithQueries(<AgentBuilder agentId={AGENT.id} />);
 
@@ -270,16 +283,13 @@ describe("the side panels", () => {
     await user.click(screen.getByRole("button", { name: "Add a step" }));
     expect(steps()).toBeInTheDocument();
 
-    await user.click(within(panel("Agent settings")).getByRole("button", { name: "Hide this panel" }));
-    expect(screen.queryByRole("complementary", { name: "Agent settings" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Agent settings" }));
-    expect(panel("Agent settings")).toBeInTheDocument();
-
-    // A step's settings come when the step is clicked, and go with their Hide.
-    await user.click(within(panel("Agent settings")).getByRole("button", { name: "Hide this panel" }));
+    // Nothing stands on the right until a step is clicked. Its settings come then, and go with their Hide.
+    expect(screen.queryByRole("complementary", { name: "Step settings" })).not.toBeInTheDocument();
     select("Read the bill");
-    await user.click(within(panel("Step settings")).getByRole("button", { name: "Hide this panel" }));
-    expect(screen.queryByRole("complementary", { name: /settings$/ })).not.toBeInTheDocument();
+    await user.click(within(panel()).getByRole("button", { name: "Hide this panel" }));
+    expect(screen.queryByRole("complementary", { name: "Step settings" })).not.toBeInTheDocument();
+    select("Read the bill");
+    expect(panel()).toBeInTheDocument();
   });
 });
 
@@ -289,7 +299,7 @@ describe("a step's settings", () => {
     renderWithQueries(<AgentBuilder agentId={AGENT.id} />);
 
     select("Read the bill");
-    const step = within(panel("Step settings"));
+    const step = within(panel());
     expect(step.getByText("Work step")).toBeInTheDocument();
     expect(step.getByLabelText("What the agent should do")).toHaveValue("Read it.");
     expect(step.getByLabelText("Step name")).toHaveValue("Read the bill");
@@ -305,7 +315,7 @@ describe("a step's settings", () => {
     renderWithQueries(<AgentBuilder agentId={AGENT.id} />);
 
     select("Read the bill");
-    const step = within(panel("Step settings"));
+    const step = within(panel());
     expect(step.getByText(/^In every step the agent can use all the apps ticked under Agent settings\./)).toBeInTheDocument();
     await user.selectOptions(step.getByLabelText(/^App to use/), "Gmail (not connected)");
 
@@ -328,7 +338,7 @@ describe("a step's settings", () => {
     renderWithQueries(<AgentBuilder agentId={AGENT.id} />);
 
     select("Read the bill");
-    const step = within(panel("Step settings"));
+    const step = within(panel());
     expect(step.getByText(/^Gmail is not ticked for this agent, so this step cannot use it\./)).toBeInTheDocument();
     await user.click(step.getByRole("button", { name: "Tick Gmail for this agent" }));
 
@@ -338,39 +348,102 @@ describe("a step's settings", () => {
 });
 
 describe("the agent's settings", () => {
-  it("asks for the name and the job first, and keeps what is rarely changed under More options", async () => {
+  it("opens in a window of its own, with the name and the job first, and leaves the step's settings beside the canvas", async () => {
     const user = userEvent.setup();
+    mockApi(NOTHING);
     renderWithQueries(<AgentBuilder agentId={AGENT.id} />);
 
-    const agent = within(panel("Agent settings"));
+    select("Read the bill");
+    const agent = await settings(user);
     expect(agent.getByLabelText("Name")).toHaveValue(AGENT.name);
-    expect(agent.getByLabelText("Job description and rules")).toHaveValue(AGENT.description);
-    expect(agent.getByLabelText("Approvals")).toBeInTheDocument();
-    expect(agent.queryByLabelText("Department")).not.toBeInTheDocument();
-    await user.click(agent.getByRole("button", { name: "More options" }));
+    expect(agent.getByText("accounts-agent.md")).toBeInTheDocument();
+    expect(agent.getByRole("region", { name: "Job description" })).toHaveTextContent(AGENT.description);
+    expect(agent.getAllByRole("tab").map((tab) => tab.getAttribute("aria-label"))).toEqual([
+      "Job description",
+      "Tools and MCP 1, an app is not connected",
+      "Skills",
+      "Context",
+      "Approvals",
+      "More",
+    ]);
+    await settings(user, "More");
     expect(agent.getByLabelText("Department")).toBeInTheDocument();
     expect(agent.getByLabelText("AI provider")).toBeInTheDocument();
+
+    await user.click(agent.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(within(panel()).getByLabelText("Step name")).toHaveValue("Read the bill");
   });
 
-  it("holds More options open when the agent has no department, because it cannot be saved without one", () => {
+  it("begins with them for a new agent, and saves it from there", async () => {
+    const user = userEvent.setup();
+    const calls = mockApi({
+      "POST /agents": { status: 201, body: { agent: { ...AGENT, id: "agent-returns", name: "Returns" }, workflow: LINE } },
+    });
+    renderWithQueries(<AgentBuilder />);
+
+    const agent = within(screen.getByRole("dialog", { name: "Agent settings" }));
+    expect(agent.getByLabelText("Name")).toHaveFocus();
+    // It cannot be made without a name, and the reason stands where the name is asked for.
+    await user.click(agent.getByRole("button", { name: "Create agent" }));
+    expect(agent.getByText("Give the agent a name, for example “Returns Agent”.")).toBeInTheDocument();
+    await user.type(agent.getByLabelText("Name"), "Returns");
+    await user.click(agent.getByRole("button", { name: "Create agent" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(calls[0]!.body).toMatchObject({ name: "Returns", description: "", tools: [], skills: [], servers: [], files: [] });
+  });
+
+  it("opens at the part the address asks for", async () => {
+    mockApi(NOTHING);
+    renderWithQueries(<AgentBuilder agentId={AGENT.id} settings="tools" />);
+
+    const agent = within(screen.getByRole("dialog", { name: "Agent settings" }));
+    expect(agent.getByRole("tab", { name: /^Tools and MCP/ })).toHaveAttribute("aria-selected", "true");
+    expect(await agent.findByText("No MCP servers yet")).toBeInTheDocument();
+  });
+
+  it("opens at the department when the agent has none, because it cannot be saved without one", async () => {
+    const user = userEvent.setup();
     load("owner", (data) => {
       data.agents = [{ ...AGENT, departmentId: "dep-gone" }];
     });
     renderWithQueries(<AgentBuilder agentId={AGENT.id} />);
 
-    expect(within(panel("Agent settings")).getByLabelText("Department")).toHaveValue("");
+    const agent = await settings(user);
+    expect(agent.getByRole("tab", { name: "More, needs a department" })).toBeInTheDocument();
+    await user.type(agent.getByLabelText("Name"), " two");
+    await user.click(agent.getByRole("button", { name: "Save agent" }));
+
+    expect(agent.getByLabelText("Department")).toHaveValue("");
+    expect(agent.getByRole("alert")).toHaveTextContent(
+      "Choose a department for this agent under Agent settings, More: an agent belongs to one.",
+    );
+  });
+
+  it("says when the agent asks a person, as three choices with what each means", async () => {
+    const user = userEvent.setup();
+    const calls = mockApi({ "PATCH /agents/agent-accounts": saved });
+    renderWithQueries(<AgentBuilder agentId={AGENT.id} />);
+
+    const agent = await settings(user, "Approvals");
+    expect(agent.getByRole("radio", { name: "Ask when a rule matches" })).toBeChecked();
+    await user.click(agent.getByRole("radio", { name: "Ask before every change" }));
+    await user.click(agent.getByRole("button", { name: "Save agent" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(calls.at(-1)!.body).toMatchObject({ approvalPolicy: "always" });
   });
 
   it("shows how each app stands, and the way to connect one the agent is to use", async () => {
     const user = userEvent.setup();
     const assign = vi.fn();
     vi.stubGlobal("location", { ...window.location, hash: window.location.hash, assign });
-    const calls = mockApi({
-      "POST /integrations/int-gmail/connect": { body: { url: "https://accounts.google.test/consent?state=sealed" } },
-    });
+    const connect = { "POST /integrations/int-gmail/connect": { body: { url: "https://accounts.google.test/consent?state=sealed" } } };
+    mockApi({ ...NOTHING, ...connect });
     renderWithQueries(<AgentBuilder agentId={AGENT.id} />);
 
-    const agent = within(panel("Agent settings"));
+    const agent = await settings(user, "Tools");
     // Tally is ticked and comes through the office computer: pairing one starts here.
     expect(agent.getByRole("checkbox", { name: /^Tally/ })).toBeChecked();
     expect(agent.getByRole("button", { name: "Set up Tally" })).toBeInTheDocument();
@@ -382,14 +455,9 @@ describe("the agent's settings", () => {
     await user.click(agent.getByRole("button", { name: "Connect Gmail" }));
 
     // Connecting leaves the page, and the agent has a change: it is saved first, and the person is told so.
-    const dialog = within(await screen.findByRole("dialog"));
-    expect(dialog.getByText("Save this agent and connect Gmail?")).toBeInTheDocument();
+    const dialog = within(await screen.findByRole("dialog", { name: "Save this agent and connect Gmail?" }));
     expect(assign).not.toHaveBeenCalled();
-    calls.length = 0;
-    mockApi({
-      "PATCH /agents/agent-accounts": saved,
-      "POST /integrations/int-gmail/connect": { body: { url: "https://accounts.google.test/consent?state=sealed" } },
-    });
+    mockApi({ ...NOTHING, ...connect, "PATCH /agents/agent-accounts": saved });
     await user.click(dialog.getByRole("button", { name: "Save and connect" }));
 
     await waitFor(() => expect(assign).toHaveBeenCalledWith("https://accounts.google.test/consent?state=sealed"));
@@ -397,10 +465,14 @@ describe("the agent's settings", () => {
 
   it("pairs the office computer for Tally without leaving the builder, then says what is left to do there", async () => {
     const user = userEvent.setup();
-    mockApi({ "POST /devices/pairing-code": { body: { code: "KXTM-4821", expiresAt: new Date(Date.now() + 600_000).toISOString() } } });
+    mockApi({
+      ...NOTHING,
+      "POST /devices/pairing-code": { body: { code: "KXTM-4821", expiresAt: new Date(Date.now() + 600_000).toISOString() } },
+    });
     renderWithQueries(<AgentBuilder agentId={AGENT.id} />);
 
-    await user.click(within(panel("Agent settings")).getByRole("button", { name: "Set up Tally" }));
+    const agent = await settings(user, "Tools");
+    await user.click(agent.getByRole("button", { name: "Set up Tally" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Pair the office computer" }));
     expect(await dialog.findByTestId("pairing-code")).toHaveTextContent("KXTM-4821");
     // Nothing was changed in the agent, and the builder is still there.
@@ -413,19 +485,22 @@ describe("the agent's settings", () => {
     expect(dialog.getByText("FRONT-DESK is paired.")).toBeInTheDocument();
     await user.click(dialog.getByRole("button", { name: "Done" }));
 
-    const agent = within(panel("Agent settings"));
+    // Only the dialog on top was closed.
     expect(agent.getByText("Tally is not set up on FRONT-DESK yet. Run this at that computer:")).toBeInTheDocument();
     expect(agent.getByText("opsdesk-connector tally")).toBeInTheDocument();
     expect(agent.queryByRole("button", { name: "Set up Tally" })).not.toBeInTheDocument();
   });
 
-  it("gives someone who may not connect apps the reason instead of a button", () => {
+  it("gives someone who may not connect apps the reason instead of a button", async () => {
+    const user = userEvent.setup();
     load("manager");
+    mockApi(NOTHING);
     renderWithQueries(<AgentBuilder agentId={AGENT.id} />);
 
-    const agent = within(panel("Agent settings"));
+    const agent = await settings(user, "Tools");
     expect(agent.queryByRole("button", { name: "Set up Tally" })).not.toBeInTheDocument();
     expect(agent.getByText("Ask an admin or an owner to connect it.")).toBeInTheDocument();
+    expect(agent.getByText("Only admins and owners can change agents.")).toBeInTheDocument();
   });
 });
 
@@ -468,23 +543,29 @@ describe("undo and redo", () => {
 
   it("takes back what was typed in one box at once, and each other change by itself", async () => {
     const user = userEvent.setup();
+    mockApi(NOTHING);
     renderWithQueries(<AgentBuilder agentId={AGENT.id} />);
 
-    const agent = within(panel("Agent settings"));
+    const name = () => screen.getByRole("heading", { level: 1 });
+    let agent = await settings(user);
     await user.type(agent.getByLabelText("Name"), " two");
+    await settings(user, "Tools");
     await user.click(agent.getByRole("checkbox", { name: /^Gmail/ }));
-    expect(agent.getByLabelText("Name")).toHaveValue(`${AGENT.name} two`);
+    await user.click(agent.getByRole("button", { name: "Close" }));
 
     await user.click(undo());
+    agent = await settings(user, "Tools");
     expect(agent.getByRole("checkbox", { name: /^Gmail/ })).not.toBeChecked();
-    expect(agent.getByLabelText("Name")).toHaveValue(`${AGENT.name} two`);
+    expect(name()).toHaveTextContent(`${AGENT.name} two`);
+    await user.click(agent.getByRole("button", { name: "Close" }));
     await user.click(undo());
-    expect(agent.getByLabelText("Name")).toHaveValue(AGENT.name);
+    expect(name()).toHaveTextContent(AGENT.name);
     expect(undo()).toBeDisabled();
 
     // A new change ends what could be brought again.
     await user.click(redo());
-    expect(agent.getByLabelText("Name")).toHaveValue(`${AGENT.name} two`);
+    expect(name()).toHaveTextContent(`${AGENT.name} two`);
+    agent = await settings(user, "Tools");
     await user.click(agent.getByRole("checkbox", { name: /^Tally/ }));
     expect(redo()).toBeDisabled();
   });
@@ -493,17 +574,18 @@ describe("undo and redo", () => {
     const user = userEvent.setup();
     renderWithQueries(<AgentBuilder agentId={AGENT.id} />);
 
-    const agent = within(panel("Agent settings"));
-    await user.click(agent.getByRole("checkbox", { name: /^Gmail/ }));
-    await user.click(agent.getByLabelText("Name"));
+    const cards = () => document.querySelectorAll(".react-flow__node").length;
+    select("Read the bill");
+    await user.click(within(steps()).getByRole("button", { name: /^Approval/ }));
+    await user.click(within(panel()).getByLabelText("Step name"));
     await user.keyboard("{Control>}z{/Control}");
-    expect(agent.getByRole("checkbox", { name: /^Gmail/ })).toBeChecked();
+    expect(cards()).toBe(5);
 
     await user.click(screen.getByRole("heading", { name: AGENT.name }));
     await user.keyboard("{Control>}z{/Control}");
-    expect(agent.getByRole("checkbox", { name: /^Gmail/ })).not.toBeChecked();
+    expect(cards()).toBe(4);
     await user.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
-    expect(agent.getByRole("checkbox", { name: /^Gmail/ })).toBeChecked();
+    expect(cards()).toBe(5);
   });
 });
 

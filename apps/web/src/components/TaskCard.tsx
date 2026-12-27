@@ -212,7 +212,7 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
             {approval.amount !== undefined && <span className="num shrink-0 font-semibold text-ink">{money(approval.amount)}</span>}
           </p>
           {approvalCount(approval) && <p className="-mt-1 mb-2 text-caption text-ink-2">{approvalCount(approval)}</p>}
-          <ApprovalActions approval={approval} fill />
+          <ApprovalActions approval={approval} fill onRead={() => openTask(task.id)} />
         </div>
       )}
 

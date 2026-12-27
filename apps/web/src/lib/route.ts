@@ -11,9 +11,13 @@ export interface Route {
   query: URLSearchParams;
 }
 
+/** Where the sign-in page of an MCP server sends a person back to: `#/mcp-sign-in?answer=<what it said>`. */
+export const SERVER_SIGN_IN = "mcp-sign-in";
+
 function parse(hash: string): Route {
   const [path = "", search = ""] = hash.replace(/^#\/?/, "").split("?");
   const [first, second] = path.split("/");
+  if (first === SERVER_SIGN_IN) return { page: "settings", param: first, query: new URLSearchParams(search) };
   const page = PAGES.includes(first as PageId) ? (first as PageId) : "chat";
   return { page, param: second || undefined, query: new URLSearchParams(search) };
 }
@@ -40,4 +44,9 @@ export function href(path: string) {
 
 export function navigate(path: string) {
   window.location.hash = href(path);
+}
+
+/** The same, without a way back to where the person is now: for an address that has done its work. */
+export function replaceRoute(path: string) {
+  window.location.replace(href(path));
 }

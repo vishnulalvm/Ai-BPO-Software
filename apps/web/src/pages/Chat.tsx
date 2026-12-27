@@ -40,6 +40,7 @@ import { HUES, taskRef } from "../lib/selectors";
 import { Button, IconButton } from "../components/ui/Button";
 import { useDismiss } from "../components/ui/Menu";
 import { brief, clock, cn, count, pluralize } from "../lib/format";
+import { plainLine } from "../lib/markdown";
 import { href, navigate, teamPlanPath } from "../lib/route";
 import { useChatMessages, useTask } from "../api/details";
 import { FileCards, UploadTray } from "../components/Files";
@@ -217,7 +218,7 @@ export function AssistantMark({ size = "md" }: { size?: "sm" | "md" }) {
 
 /** One line about an agent, for the picker: the first sentence of its description. */
 function aboutAgent(agent: Agent) {
-  const text = agent.description.trim();
+  const text = plainLine(agent.description);
   const end = text.search(/[.!?](\s|$)/);
   return end > 0 ? text.slice(0, end + 1) : text;
 }
@@ -374,7 +375,7 @@ function AgentPicker({
                   <button
                     type="button"
                     onClick={() => onToggle(agent.id)}
-                    title={agent.description || undefined}
+                    title={about || undefined}
                     className={cn(
                       "flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-start transition-colors hover:bg-paper",
                       checked && "bg-accent-soft/50",
@@ -966,6 +967,7 @@ const TOOL_WORDS: Record<string, string> = {
   create_document: "Created a file",
   create_spreadsheet: "Created an Excel file",
   read_file: "Read a file",
+  open_skill: "Opened a skill",
   check_invoice: "Checked an invoice",
   suggest_note: "Suggested a note",
   suggest_improvement: "Reported an improvement",
@@ -997,8 +999,10 @@ const TOOL_WORDS: Record<string, string> = {
 
 function stepWords(step: ChatStep) {
   if (step.kind === "tool") {
-    const words = step.name.replaceAll("_", " ");
-    return TOOL_WORDS[step.name] ?? `Used ${words}`;
+    // A tool of an MCP server is named after the server: "desk__find_tickets".
+    const [from, tool] = step.name.split("__");
+    if (from && tool) return `Used ${tool.replaceAll("_", " ")} (${from.replaceAll("_", " ")})`;
+    return TOOL_WORDS[step.name] ?? `Used ${step.name.replaceAll("_", " ")}`;
   }
   return { preparing: "Getting ready", thinking: "Thinking", writing: "Writing" }[step.kind];
 }

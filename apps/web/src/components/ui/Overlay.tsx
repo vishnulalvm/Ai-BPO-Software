@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { cn } from "../../lib/format";
 import { IconButton } from "./Button";
 
@@ -53,7 +54,12 @@ interface ModalProps {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  width?: "sm" | "md" | "lg";
+  width?: "sm" | "md" | "lg" | "xl" | "full";
+  /**
+   * As tall as the window lets it be, whatever is in it, so that it does not jump when its content changes.
+   * The body then lays itself out: it has no padding and does not scroll by itself.
+   */
+  fill?: boolean;
   /**
    * At the side of the page, its whole height, with the page still to be seen beside it: for a form a person
    * fills in while looking at what is behind it. Otherwise in the middle.
@@ -61,14 +67,18 @@ interface ModalProps {
   side?: boolean;
 }
 
-const WIDTH = { sm: "max-w-md", md: "max-w-xl", lg: "max-w-2xl" };
+/** Whether something is shown inside a dialog. */
+const InDialog = createContext(false);
 
-export function Modal({ title, description, onClose, children, footer, width = "md", side = false }: ModalProps) {
+const WIDTH = { sm: "max-w-md", md: "max-w-xl", lg: "max-w-2xl", xl: "max-w-4xl", full: "max-w-7xl" };
+
+export function Modal({ title, description, onClose, children, footer, width = "md", side = false, fill = false }: ModalProps) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const nested = useContext(InDialog);
   useOverlay(ref, onClose);
 
-  return (
+  const dialog = (
     <div className={cn("fixed inset-0 z-(--z-modal)", !side && "flex items-end justify-center sm:items-center sm:p-6")}>
       <div className={cn("absolute inset-0 animate-fade-in", side ? "bg-ink/12" : "bg-ink/30")} onClick={onClose} aria-hidden="true" />
       <div
@@ -82,6 +92,7 @@ export function Modal({ title, description, onClose, children, footer, width = "
           side
             ? "absolute inset-y-0 end-0 max-w-130 animate-drawer-in shadow-drawer motion-reduce:animate-none"
             : cn("relative max-h-[92dvh] animate-pop-in rounded-t-xl border border-line shadow-pop sm:rounded-xl", WIDTH[width]),
+          fill && (width === "full" ? "h-[92dvh]" : "h-[92dvh] sm:h-[min(46rem,92dvh)]"),
         )}
       >
         <header className="flex items-start gap-4 border-b border-line px-5 py-4">
@@ -95,9 +106,14 @@ export function Modal({ title, description, onClose, children, footer, width = "
             <X className="size-4" />
           </IconButton>
         </header>
-        <div className="quiet-scroll min-h-0 flex-1 overflow-y-auto px-5 py-5">{children}</div>
+        <div className={cn("min-h-0 flex-1", fill ? "flex flex-col" : "quiet-scroll overflow-y-auto px-5 py-5")}>
+          <InDialog.Provider value={true}>{children}</InDialog.Provider>
+        </div>
         {footer && <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3">{footer}</footer>}
       </div>
     </div>
   );
+  // A dialog opened from another one is drawn at the end of the page, so that the first can neither clip nor
+  // move it, and a key pressed in it is not the first one's too.
+  return nested ? createPortal(dialog, document.body) : dialog;
 }

@@ -33,7 +33,6 @@ import {
   Settings2,
   Trash2,
   Undo2,
-  Wrench,
   X,
 } from "lucide-react";
 import {
@@ -49,17 +48,20 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { AGENT_ICONS, AGENT_ICON_LABEL, AgentMark } from "../components/Badges";
+import { AGENT_FILES_MAX } from "../components/AgentContext";
+import { AgentSettingsDialog, type AgentMeta as Meta, type SettingsTab } from "../components/AgentSettingsDialog";
+import { AppIcon, ConnectApp } from "../components/AgentTools";
+import { AgentMark } from "../components/Badges";
 import { ConfirmDialog, EmptyState } from "../components/Common";
-import { OfficeSetup } from "../components/IntegrationsPanel";
-import { TOOL_COLOR, TOOL_ICON, TOOL_STATUS } from "../components/Tools";
+import { TOOL_STATUS } from "../components/Tools";
 import { Button, IconButton } from "../components/ui/Button";
 import { Field, Select, Switch, Textarea, TextInput } from "../components/ui/Fields";
 import { Menu, MenuAt, type MenuItem } from "../components/ui/Menu";
 import { ApiError } from "../lib/api";
 import { cn, uid } from "../lib/format";
 import { href, navigate } from "../lib/route";
-import { HUES, POLICY_HELP, POLICY_LABEL, PROVIDER_LABEL } from "../lib/selectors";
+import { rememberWay } from "../lib/servers";
+import { useUploads } from "../lib/useUploads";
 import {
   defaultWorkflow,
   fieldNote,
@@ -74,11 +76,10 @@ import {
 } from "../lib/workflow";
 import { useCan } from "../store/useSession";
 import { useStore, type AgentDraft, type Saved } from "../store/useStore";
-import type { AgentHue, AgentIconKey, ApprovalPolicy, Integration, ModelProvider, Workflow, WorkflowNode } from "../types";
+import type { Integration, Workflow, WorkflowNode } from "../types";
 
 type StepData = Omit<WorkflowNode, "id" | "x" | "y">;
 type StepNode = Node<StepData, "step">;
-type Meta = Omit<AgentDraft, "workflow">;
 
 const DRAG_TYPE = "application/opsdesk-node";
 const NODE_WIDTH = 256;
@@ -128,7 +129,7 @@ const said = (moment: Moment) => JSON.stringify([fromFlow(moment.nodes, moment.e
 /* ---------- What the server found wrong with a save ---------- */
 
 interface SaveProblems {
-  /** About the agent or the workflow as a whole. Shown under the toolbar. */
+  /** About the agent or the workflow as a whole. Shown under the toolbar, and in the agent's settings while they are open. */
   general: string[];
   /** About one step, by node id. Shown on the step's card. */
   byNode: Map<string, string[]>;
@@ -340,37 +341,19 @@ function StepCard({ id, data, selected, dragging }: NodeProps<StepNode>) {
   );
 }
 
-function AppIcon({ app, className }: { app: Integration; className?: string }) {
-  const Icon = TOOL_ICON[app.kind] ?? Wrench;
-  const color = TOOL_COLOR[app.kind] ?? "#5d6b7e";
-  return (
-    <span
-      className={cn("flex shrink-0 items-center justify-center rounded-md", className)}
-      style={{ background: `${color}1a`, color }}
-      aria-hidden="true"
-    >
-      <Icon className="size-3.5" strokeWidth={2} />
-    </span>
-  );
-}
-
 const NODE_TYPES = { step: StepCard };
 
 /* ---------- Panels ---------- */
 
 interface PanelSectionProps {
   title: string;
-  about?: string;
   /** Folded at first when false: for what is rarely needed. */
-  startsOpen?: boolean;
-  /** Something inside needs the person now, so it cannot be folded. */
-  held?: boolean;
+  startsOpen: boolean;
   children: ReactNode;
 }
 
-function PanelSection({ title, about, startsOpen = true, held = false, children }: PanelSectionProps) {
-  const [chosen, setOpen] = useState(startsOpen);
-  const open = chosen || held;
+function PanelSection({ title, startsOpen, children }: PanelSectionProps) {
+  const [open, setOpen] = useState(startsOpen);
   return (
     <section className="border-t border-line px-4 py-4">
       <button
@@ -382,12 +365,7 @@ function PanelSection({ title, about, startsOpen = true, held = false, children 
         {title}
         <ChevronUp className={cn("size-4 text-ink-2 transition-transform", !open && "rotate-180")} />
       </button>
-      {open && (
-        <>
-          {about && <p className="mt-1 text-caption text-ink-2">{about}</p>}
-          <div className="mt-4 space-y-5">{children}</div>
-        </>
-      )}
+      {open && <div className="mt-4 space-y-5">{children}</div>}
     </section>
   );
 }
@@ -486,8 +464,8 @@ function HowItWorks({ onClose }: { onClose: () => void }) {
           right click (a two-finger tap on a trackpad) on a step or a line gives the same choices.
         </li>
         <li>
-          <b className="font-medium text-ink">Click a step</b> to say what it should do. The agent's own instructions and the apps it may
-          use are under “Agent settings”.
+          <b className="font-medium text-ink">Click a step</b> to say what it should do. Its job description, tools, skills and files are
+          under “Agent settings”.
         </li>
       </ul>
       <Button size="sm" variant="primary" className="mt-3" onClick={onClose}>
@@ -569,25 +547,6 @@ interface AppFieldProps {
   onChange: (v: string) => void;
   onAllow: (appId: string) => void;
   onConnect: (app: Integration) => void;
-}
-
-/**
- * The way to connect an app from here, or why there is none: signing in starts here, and so does pairing
- * the office computer for what it brings (`OfficeSetup`). Nothing sends the person to Settings.
- */
-function ConnectApp({ app, onConnect }: { app: Integration; onConnect: (app: Integration) => void }) {
-  const canManage = useCan("integrations.manage");
-  if (app.status === "connected") return null;
-  const byComputer = app.way === "computer";
-  if (canManage && !byComputer && app.connectable)
-    return (
-      <Button size="sm" variant="primary" className="self-start" onClick={() => onConnect(app)}>
-        {app.status === "attention" ? `Connect ${app.name} again` : `Connect ${app.name}`}
-      </Button>
-    );
-  if (canManage && byComputer) return <OfficeSetup app={app} />;
-  const why = app.note ?? (canManage ? app.setup : "Ask an admin or an owner to connect it.");
-  return why ? <p className="text-caption text-ink-2">{why}</p> : null;
 }
 
 /**
@@ -810,207 +769,6 @@ function NodePanel({ node, allowed, onChange, onAllow, onConnect, onRemoveBranch
   );
 }
 
-interface AgentPanelProps {
-  meta: Meta;
-  onChange: (patch: Partial<Meta>) => void;
-  error: string;
-  onConnect: (app: Integration) => void;
-  onClose: () => void;
-}
-
-/** The agent itself: who it is and what it is told first, then the apps it may use, and the rest folded away. */
-function AgentPanel({ meta, onChange, error, onConnect, onClose }: AgentPanelProps) {
-  const departments = useStore((s) => s.company.departments);
-  const integrations = useStore((s) => s.integrations);
-  const enabledProviders = useStore((s) => s.settings.enabledProviders);
-  const placed = departments.some((d) => d.id === meta.departmentId);
-
-  return (
-    <>
-      <div className="flex items-center gap-3 px-4 py-3.5">
-        <AgentMark agent={meta} size="lg" />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-heading">{meta.name || "New agent"}</p>
-          <p className="text-caption text-ink-2">Agent settings</p>
-        </div>
-        <Button size="sm" variant="ghost" aria-label="Hide this panel" icon={<PanelRightClose className="size-3.5" />} onClick={onClose}>
-          Hide
-        </Button>
-      </div>
-
-      <div className="space-y-5 border-t border-line px-4 py-4">
-        <Field label="Name">
-          {(id) => (
-            <>
-              <TextInput
-                id={id}
-                value={meta.name}
-                aria-invalid={Boolean(error)}
-                placeholder="Returns Agent"
-                onChange={(e) => onChange({ name: e.target.value })}
-              />
-              {error && <p className="text-caption text-bad">{error}</p>}
-            </>
-          )}
-        </Field>
-        <Field
-          label="Job description and rules"
-          hint="The agent reads this before every task and every chat. Write its job, the rules it must keep and how it should write, the way you would brief a new employee."
-        >
-          {(id) => (
-            <Textarea
-              id={id}
-              value={meta.description}
-              className="min-h-48"
-              placeholder={
-                "You handle customer returns.\nCheck each return against the order and the 15-day limit.\nNever promise a refund above ₹5,000: ask a person first.\nWrite short and polite."
-              }
-              onChange={(e) => onChange({ description: e.target.value })}
-            />
-          )}
-        </Field>
-      </div>
-
-      <PanelSection
-        title="Apps this agent can use"
-        about="Tick the apps it may read and write in. It reaches nothing else outside Opsdesk."
-      >
-        <fieldset>
-          <legend className="sr-only">Apps this agent can use</legend>
-          <ul className="divide-y divide-line">
-            {integrations.map((app) => {
-              const checked = meta.tools.includes(app.id);
-              return (
-                <li key={app.id} className="flex flex-col gap-2 py-1.5">
-                  <label className="flex min-h-8 cursor-pointer items-center gap-2.5">
-                    <input
-                      type="checkbox"
-                      className="size-4 shrink-0 accent-(--color-accent)"
-                      checked={checked}
-                      onChange={() => onChange({ tools: checked ? meta.tools.filter((t) => t !== app.id) : [...meta.tools, app.id] })}
-                    />
-                    <AppIcon app={app} className="size-6" />
-                    <span className="min-w-0 flex-1 truncate text-label font-normal">{app.name}</span>
-                    <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-caption font-medium", TOOL_STATUS[app.status].className)}>
-                      {TOOL_STATUS[app.status].label}
-                    </span>
-                  </label>
-                  {/* An app the agent is to use and cannot reach: the way to connect it is right here. */}
-                  {checked && app.status !== "connected" && (
-                    <div className="flex flex-col gap-2 ps-6.5 pb-1.5">
-                      <ConnectApp app={app} onConnect={onConnect} />
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </fieldset>
-      </PanelSection>
-
-      <PanelSection title="When it asks a person">
-        <Field label="Approvals" hint={POLICY_HELP[meta.approvalPolicy]}>
-          {(id) => (
-            <Select id={id} value={meta.approvalPolicy} onChange={(e) => onChange({ approvalPolicy: e.target.value as ApprovalPolicy })}>
-              {(Object.keys(POLICY_LABEL) as ApprovalPolicy[]).map((p) => (
-                <option key={p} value={p}>
-                  {POLICY_LABEL[p]}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-      </PanelSection>
-
-      {/* Folded, unless the agent has no department: it cannot be saved without one. */}
-      <PanelSection title="More options" startsOpen={false} held={!placed}>
-        <Field label="Department">
-          {(id) =>
-            departments.length === 0 ? (
-              <p id={id} className="text-caption text-ink-2">
-                This company has no departments, and an agent belongs to one.{" "}
-                <a href="#/settings?section=departments" className="font-medium text-accent hover:underline">
-                  Add a department in Settings
-                </a>
-                , then come back.
-              </p>
-            ) : (
-              <Select id={id} value={meta.departmentId} onChange={(e) => onChange({ departmentId: e.target.value })}>
-                {/* The department it had was removed, or the first one was added while this screen was open. */}
-                {!placed && <option value="">Choose a department</option>}
-                {departments.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </Select>
-            )
-          }
-        </Field>
-        <Field label="AI provider" hint="The AI that does this agent's thinking. Providers are set up under Settings, AI providers.">
-          {(id) => (
-            <Select id={id} value={meta.provider} onChange={(e) => onChange({ provider: e.target.value as ModelProvider })}>
-              {(Object.keys(PROVIDER_LABEL) as ModelProvider[]).map((p) => (
-                <option key={p} value={p} disabled={!enabledProviders[p] && p !== meta.provider}>
-                  {PROVIDER_LABEL[p]}
-                  {!enabledProviders[p] ? " (off in Settings)" : ""}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-        <div>
-          <p className="mb-1.5 text-label">Icon</p>
-          <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Icon">
-            {(Object.keys(AGENT_ICONS) as AgentIconKey[]).map((key) => {
-              const Icon = AGENT_ICONS[key];
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  role="radio"
-                  aria-checked={meta.icon === key}
-                  aria-label={AGENT_ICON_LABEL[key]}
-                  title={AGENT_ICON_LABEL[key]}
-                  onClick={() => onChange({ icon: key })}
-                  className={cn(
-                    "flex size-8 items-center justify-center rounded-md border transition-colors",
-                    meta.icon === key ? "border-accent bg-accent-soft text-accent" : "border-transparent text-ink-2 hover:bg-paper-2",
-                  )}
-                >
-                  <Icon className="size-4" />
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        <div>
-          <p className="mb-2 text-label">Colour</p>
-          <div className="flex flex-wrap gap-2.5 ps-0.5" role="radiogroup" aria-label="Colour">
-            {(Object.keys(HUES) as AgentHue[]).map((hue) => (
-              <button
-                key={hue}
-                type="button"
-                role="radio"
-                aria-checked={meta.hue === hue}
-                aria-label={HUES[hue].label}
-                title={HUES[hue].label}
-                onClick={() => onChange({ hue })}
-                className={cn("size-5 rounded-full outline-offset-2", meta.hue === hue && "outline-2 outline-ink")}
-                style={{ background: HUES[hue].pastel }}
-              />
-            ))}
-          </div>
-        </div>
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-label font-normal text-ink-2">Show on the board</span>
-          <Switch checked={meta.enabled} onChange={(enabled) => onChange({ enabled })} label="Agent enabled" />
-        </div>
-      </PanelSection>
-    </>
-  );
-}
-
 /* ---------- Scroll bars ---------- */
 
 interface ScrollBarProps {
@@ -1136,7 +894,16 @@ function CanvasScroll({ nodes, room }: { nodes: StepNode[]; room: RefObject<HTML
 
 /* ---------- Builder ---------- */
 
-export function AgentBuilder({ agentId }: { agentId?: string }) {
+const TABS: SettingsTab[] = ["job", "tools", "skills", "context", "approvals", "more"];
+
+interface AgentBuilderProps {
+  /** Left out: a new agent. */
+  agentId?: string;
+  /** The part of the agent's settings the address asks for: `#/agents/<id>?settings=tools`. */
+  settings?: string | null;
+}
+
+export function AgentBuilder({ agentId, settings }: AgentBuilderProps) {
   const exists = useStore((s) => !agentId || s.agents.some((a) => a.id === agentId));
   if (!exists) {
     return (
@@ -1151,12 +918,12 @@ export function AgentBuilder({ agentId }: { agentId?: string }) {
   }
   return (
     <ReactFlowProvider>
-      <Builder agentId={agentId} />
+      <Builder agentId={agentId} settings={settings} />
     </ReactFlowProvider>
   );
 }
 
-function Builder({ agentId }: { agentId?: string }) {
+function Builder({ agentId, settings }: AgentBuilderProps) {
   const existing = useStore((s) => s.agents.find((a) => a.id === agentId));
   const departments = useStore((s) => s.company.departments);
   const firstDepartment = departments[0]?.id ?? "";
@@ -1181,6 +948,9 @@ function Builder({ agentId }: { agentId?: string }) {
     provider: existing?.provider ?? defaultProvider,
     approvalPolicy: existing?.approvalPolicy ?? "selected",
     tools: existing?.tools ?? [],
+    skills: existing?.skills ?? [],
+    servers: existing?.servers ?? [],
+    files: existing?.files ?? [],
     icon: existing?.icon ?? "file",
     hue: existing?.hue ?? "blue",
   }));
@@ -1189,8 +959,10 @@ function Builder({ agentId }: { agentId?: string }) {
   const [saving, setSaving] = useState(false);
   const [problems, setProblems] = useState(NO_PROBLEMS);
   const [libraryOpen, setLibraryOpen] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
-  // On a wide screen the settings stand beside the canvas until the person hides them.
-  const [panelOpen, setPanelOpen] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
+  /** Whether the selected step's settings are shown. Selecting a step shows them, until the person hides them. */
+  const [panelOpen, setPanelOpen] = useState(false);
+  /** The part of the agent's settings that is open, if they are. A new agent begins with them: it needs a name and a job. */
+  const [tab, setTab] = useState<SettingsTab | null>(() => TABS.find((one) => one === settings) ?? (existing ? null : "job"));
   const panel = useRef<HTMLElement>(null);
   /** The menu that is open on the canvas, if one is: its lines are made when it is asked for. */
   const [menu, setMenu] = useState<{ at: Point; label: string; heading?: string; items: MenuItem[] } | null>(null);
@@ -1200,6 +972,9 @@ function Builder({ agentId }: { agentId?: string }) {
   const [leaving, setLeaving] = useState<string | null>(null);
   /** The app the person asked to connect while the agent has unsaved changes. */
   const [connecting, setConnecting] = useState<Integration | null>(null);
+  /** Files picked for the agent. They upload while the person goes on, and are the agent's once it is saved. */
+  const uploads = useUploads(AGENT_FILES_MAX - meta.files.length);
+  const waiting = uploads.ready.length > 0 || uploads.busy;
 
   /** What Undo goes back to, oldest first, and what Redo brings again. */
   const [past, setPast] = useState<Moment[]>([]);
@@ -1535,7 +1310,11 @@ function Builder({ agentId }: { agentId?: string }) {
     };
   }
 
-  const deselectAll = () => setNodes((nds) => nds.map((n) => (n.selected ? { ...n, selected: false } : n)));
+  const closeSettings = () => {
+    setTab(null);
+    // The address has done its work. Without it a reload does not open them again.
+    if (settings && existing) navigate(`/agents/${existing.id}`);
+  };
 
   const patchMeta = (patch: Partial<Meta>) => {
     remember(`agent:${Object.keys(patch).join()}`);
@@ -1570,44 +1349,63 @@ function Builder({ agentId }: { agentId?: string }) {
   });
 
   const canEdit = useCan("agents.edit");
-  /** Saves the agent and says whether it was saved. */
-  const save = async (): Promise<boolean> => {
-    if (saving) return false;
+  const unsaved = dirty || waiting;
+  /** Saves the agent. Gives its id, or null when it was not saved. */
+  const save = async (): Promise<string | null> => {
+    if (saving) return null;
     if (!meta.name.trim()) {
       setError("Give the agent a name, for example “Returns Agent”.");
-      deselectAll();
-      setPanelOpen(true);
-      return false;
+      setTab("job");
+      return null;
     }
     if (!departments.some((d) => d.id === meta.departmentId)) {
       // The server would only say that a field is missing.
       const what = departments.length
-        ? "Choose a department for this agent under Agent settings, More options"
+        ? "Choose a department for this agent under Agent settings, More"
         : "Add a department under Settings, Departments first";
       setProblems({ general: [`${what}: an agent belongs to one.`], byNode: new Map() });
-      deselectAll();
-      setPanelOpen(true);
-      return false;
+      setTab("more");
+      return null;
     }
-    const draft: AgentDraft = { ...meta, name: meta.name.trim(), description: meta.description.trim(), workflow: fromFlow(nodes, edges) };
+    if (uploads.busy) {
+      setProblems({ general: ["A file is still on its way. Save the agent when it has arrived."], byNode: new Map() });
+      setTab("context");
+      return null;
+    }
+    const added = uploads.uploads.filter((upload) => upload.state === "ready" && upload.file);
+    const files = [...meta.files, ...added.map((upload) => upload.file!)];
+    const draft: AgentDraft = {
+      ...meta,
+      files,
+      name: meta.name.trim(),
+      description: meta.description.trim(),
+      workflow: fromFlow(nodes, edges),
+    };
     setSaving(true);
     setProblems(NO_PROBLEMS);
     const saved = await saveAgent(existing?.id ?? null, draft);
     setSaving(false);
     if (saved.ok) {
+      // The files are the agent's now: they are not taken back when this screen goes away.
+      uploads.forget(added.map((upload) => upload.key));
+      setMeta((m) => ({ ...m, files }));
       setDirty(false);
+      setTab(null);
       if (!existing) navigate(`/agents/${saved.value}`);
-      return true;
+      else if (settings) navigate(`/agents/${existing.id}`);
+      return saved.value;
     }
     // The draft stays as it is. What the server said goes next to what it is about.
-    if (saved.error instanceof ApiError && saved.error.problem.field === "name") {
+    const field = saved.error instanceof ApiError ? saved.error.problem.field : undefined;
+    if (field === "name") {
       setError(saved.message);
-      deselectAll();
-      setPanelOpen(true);
-      return false;
+      setTab("job");
+      return null;
     }
+    if (field === "skills") setTab("skills");
+    if (field === "servers") setTab("tools");
     setProblems(problemsOf(saved));
-    return false;
+    return null;
   };
 
   /** The provider's own sign-in page. The person comes back to Settings, which says how it went. */
@@ -1618,8 +1416,16 @@ function Builder({ agentId }: { agentId?: string }) {
 
   /** Connecting leaves this page, so an agent with changes is saved first, and the person is told so. */
   const connectApp = (app: Integration) => {
-    if (dirty) setConnecting(app);
+    if (unsaved) setConnecting(app);
     else void signIn(app);
+  };
+
+  /** The sign-in page of an MCP server. The person has agreed to go, and comes back to this agent's tools. */
+  const leaveFor = async (address: string) => {
+    const id = unsaved ? await save() : (existing?.id ?? null);
+    if (!id) return;
+    rememberWay(`/agents/${id}?settings=tools`);
+    window.location.assign(address);
   };
 
   return (
@@ -1628,7 +1434,7 @@ function Builder({ agentId }: { agentId?: string }) {
         <a
           href={href("/agents")}
           onClick={(e) => {
-            if (!dirty) return;
+            if (!unsaved) return;
             e.preventDefault();
             setLeaving("/agents");
           }}
@@ -1642,7 +1448,7 @@ function Builder({ agentId }: { agentId?: string }) {
         </span>
         <AgentMark agent={meta} size="sm" />
         <h1 className="min-w-0 truncate text-label">{meta.name || "New agent"}</h1>
-        {dirty && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-caption text-warn">Unsaved</span>}
+        {unsaved && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-caption text-warn">Unsaved</span>}
         <div className="ms-auto flex items-center gap-2">
           <div className="flex items-center gap-0.5 border-e border-line pe-2">
             <IconButton label="Undo" size="sm" disabled={past.length === 0} onClick={undo}>
@@ -1665,7 +1471,7 @@ function Builder({ agentId }: { agentId?: string }) {
             size="sm"
             variant="primary"
             onClick={() => void save()}
-            disabled={!dirty || !canEdit || saving}
+            disabled={!unsaved || !canEdit || saving}
             title={canEdit ? undefined : "Only admins and owners can change agents"}
           >
             {saving ? "Saving…" : existing ? "Save" : "Create agent"}
@@ -1763,36 +1569,30 @@ function Builder({ agentId }: { agentId?: string }) {
             </Button>
           )}
 
-          {/* The way to the agent's settings, whenever they are not on screen: hidden, or a step's are shown. */}
-          {(!panelOpen || selected) && (
-            <Button
-              className="absolute end-3 top-3 z-(--z-dropdown) shadow-card"
-              icon={<Settings2 className="size-4" />}
-              onClick={() => {
-                deselectAll();
-                setPanelOpen(true);
-              }}
-            >
-              Agent settings
-            </Button>
-          )}
+          {/* The agent itself, in a window of its own. What stands beside the canvas is about one step. */}
+          <Button
+            className="absolute end-3 top-3 z-(--z-dropdown) shadow-card"
+            icon={<Settings2 className="size-4" />}
+            onClick={() => setTab("job")}
+          >
+            Agent settings
+          </Button>
 
           <CanvasScroll nodes={nodes} room={canvas} />
 
           {helpOpen && <HowItWorks onClose={closeHelp} />}
         </div>
 
-        <aside
-          ref={panel}
-          aria-label={selected ? "Step settings" : "Agent settings"}
-          // Hidden, it is not there: the step stays selected, and its Edit brings the settings back.
-          hidden={!panelOpen}
-          className={cn(
-            "plain-scroll absolute inset-y-3 end-3 z-(--z-sticky) w-80 overflow-y-auto rounded-xl border border-line bg-surface shadow-card max-sm:inset-x-3 max-sm:w-auto",
-            "lg:static lg:z-auto lg:shrink-0 lg:rounded-none lg:border-y-0 lg:border-e-0 lg:shadow-none xl:w-88",
-          )}
-        >
-          {selected ? (
+        {/* Hidden, it is not there: the step stays selected, and its Edit brings the settings back. */}
+        {selected && panelOpen && (
+          <aside
+            ref={panel}
+            aria-label="Step settings"
+            className={cn(
+              "plain-scroll absolute inset-y-3 end-3 z-(--z-sticky) w-80 overflow-y-auto rounded-xl border border-line bg-surface shadow-card max-sm:inset-x-3 max-sm:w-auto",
+              "lg:static lg:z-auto lg:shrink-0 lg:rounded-none lg:border-y-0 lg:border-e-0 lg:shadow-none xl:w-88",
+            )}
+          >
             <NodePanel
               key={selected.id}
               node={selected}
@@ -1805,11 +1605,29 @@ function Builder({ agentId }: { agentId?: string }) {
               onDelete={() => removeStep(selected.id)}
               onClose={() => setPanelOpen(false)}
             />
-          ) : (
-            <AgentPanel meta={meta} error={error} onChange={patchMeta} onConnect={connectApp} onClose={() => setPanelOpen(false)} />
-          )}
-        </aside>
+          </aside>
+        )}
       </div>
+
+      {tab && (
+        <AgentSettingsDialog
+          agentId={existing?.id}
+          meta={meta}
+          onChange={patchMeta}
+          tab={tab}
+          onTab={setTab}
+          error={error}
+          problems={problems.general}
+          uploads={uploads}
+          dirty={unsaved}
+          canSave={canEdit}
+          saving={saving}
+          onSave={() => void save()}
+          onConnect={connectApp}
+          onLeave={(address) => void leaveFor(address)}
+          onClose={closeSettings}
+        />
+      )}
 
       {menu && <MenuAt key={`${menu.label}:${menu.at.x}:${menu.at.y}`} {...menu} onClose={() => setMenu(null)} />}
 
@@ -1830,7 +1648,7 @@ function Builder({ agentId }: { agentId?: string }) {
           body={`Connecting opens the sign-in page of ${connecting.name}, away from this screen. Your changes to this agent are saved first. Afterwards you are in Settings, which says how it went.`}
           confirmLabel="Save and connect"
           onClose={() => setConnecting(null)}
-          onConfirm={() => void save().then((saved) => (saved ? signIn(connecting) : undefined))}
+          onConfirm={() => void save().then((id) => (id ? signIn(connecting) : undefined))}
         />
       )}
     </div>

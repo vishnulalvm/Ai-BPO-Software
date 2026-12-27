@@ -1,5 +1,6 @@
 import { Check, X } from "lucide-react";
 import { APPROVER_WHO, mayDecide } from "../lib/approvals";
+import { cn } from "../lib/format";
 import { useCan, useMembership, useSession } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import type { Approval } from "../types";
@@ -11,10 +12,15 @@ interface ApprovalActionsProps {
   comment?: string;
   /** Stretch the two buttons to fill the row, as on task cards. */
   fill?: boolean;
+  /**
+   * Opens the request where all of it can be read. Given where there is no room for that: a request that holds
+   * a whole call to an MCP server is then opened from here and not answered unread.
+   */
+  onRead?: () => void;
 }
 
 /** Approve and Reject for one pending approval. People whose role cannot decide see who can instead. */
-export function ApprovalActions({ approval, size = "sm", comment, fill }: ApprovalActionsProps) {
+export function ApprovalActions({ approval, size = "sm", comment, fill, onRead }: ApprovalActionsProps) {
   const decide = useStore((s) => s.decideApproval);
   const canDecide = useCan("approvals.decide");
   const role = useMembership()?.role;
@@ -23,6 +29,13 @@ export function ApprovalActions({ approval, size = "sm", comment, fill }: Approv
   // The request names the least role that may decide it. The API checks again.
   if (!canDecide || !mayDecide(role, approval.approver)) {
     return <p className="relative z-1 text-caption text-ink-2">{APPROVER_WHO[approval.approver]} can approve this.</p>;
+  }
+  if (approval.call && onRead) {
+    return (
+      <Button size={size} variant="primary" className={cn("relative z-1", fill && "w-full")} onClick={onRead}>
+        Read it and decide
+      </Button>
+    );
   }
   const approved = approval.decisions.some((decision) => decision.approved && decision.userId === me);
   return (

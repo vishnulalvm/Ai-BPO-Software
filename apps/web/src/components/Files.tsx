@@ -157,7 +157,7 @@ export function FileCard({ file, onRemove, removing }: { file: Attachment; onRem
         <button
           type="button"
           aria-label={`Remove ${file.name}`}
-          title="Remove from the task"
+          title="Remove"
           onClick={onRemove}
           disabled={removing}
           className="flex size-7 shrink-0 items-center justify-center rounded-md text-ink-2 hover:bg-paper-2 hover:text-ink disabled:opacity-45"

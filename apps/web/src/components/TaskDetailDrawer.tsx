@@ -354,6 +354,29 @@ function ApprovalPanel({ approval, task }: { approval: Approval; task: Task }) {
         )}
       </div>
 
+      {approval.call && (
+        <section aria-label="What it would send" className="mt-3 rounded-md bg-surface px-3 py-2.5">
+          <p className="text-caption font-medium text-ink">
+            What it would send to {approval.call.server}, with “{approval.call.title}”
+          </p>
+          {approval.call.values.length === 0 ? (
+            <p className="mt-1 text-caption text-ink-2">Nothing but the call itself.</p>
+          ) : (
+            <dl className="mt-1 divide-y divide-line">
+              {approval.call.values.map((one) => (
+                <div key={one.name} className="py-1.5">
+                  <dt className="text-caption break-words text-ink-2">{one.name}</dt>
+                  {/* All of it, as it would go out: a yes is for exactly this. */}
+                  <dd className="plain-scroll max-h-60 overflow-y-auto text-label font-normal break-words whitespace-pre-wrap text-ink">
+                    {one.value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </section>
+      )}
+
       {keyFields.length > 0 && (
         <dl className="mt-3 grid gap-x-6 rounded-md bg-surface px-3 sm:grid-cols-2">
           {keyFields.map((f) => (

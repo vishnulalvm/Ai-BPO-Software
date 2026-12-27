@@ -33,9 +33,11 @@ import type {
   ProviderStatus,
   Schedule,
   Settings,
+  Skill,
   Task,
   TaskEvent,
   TeamPlan,
+  ToolServer,
   Usage,
   Workflow,
 } from "../types";
@@ -85,6 +87,9 @@ export function toAgent(agent: Schemas["AgentOut"], workflow?: Schemas["Workflow
     approvalPolicy: agent.approvalPolicy,
     taskPrefix: agent.taskPrefix,
     tools: agent.tools,
+    skills: agent.skills,
+    servers: agent.servers,
+    files: agent.files.map(toFile),
     lastActivityAt: agent.lastActivityAt ?? "",
     stats: { completedToday: agent.stats.completedToday, succeeded7d: agent.stats.succeeded7d, failed7d: agent.stats.failed7d },
     workflow: workflow ? toWorkflow(workflow) : undefined,
@@ -174,6 +179,7 @@ export function toApproval(approval: Schemas["ApprovalOut"]): Approval {
     amount: approval.amountMinor === null ? undefined : rupees(approval.amountMinor),
     kind: optional(approval.kind),
     counterparty: optional(approval.counterparty),
+    call: optional(approval.call),
     approver: approval.approver,
     needed: approval.needed,
     decisions: approval.decisions.map((decision) => ({
@@ -476,6 +482,30 @@ export const toNote = (note: Schemas["NoteOut"]): KnowledgeNote => ({
   createdAt: note.createdAt,
   used: note.used,
   lastUsedAt: optional(note.lastUsedAt),
+});
+
+export const toSkill = (skill: Schemas["SkillOut"]): Skill => ({
+  id: skill.id,
+  name: skill.name,
+  description: skill.description,
+  length: skill.length,
+  agentIds: skill.agentIds,
+  updatedAt: skill.updatedAt,
+  version: skill.version,
+});
+
+export const toServer = (server: Schemas["ServerOut"]): ToolServer => ({
+  id: server.id,
+  name: server.name,
+  host: server.host,
+  access: server.access,
+  status: server.status,
+  note: optional(server.note),
+  tools: server.tools,
+  leftOut: server.leftOut ?? [],
+  agentIds: server.agentIds,
+  checkedAt: optional(server.checkedAt),
+  version: server.version,
 });
 
 export const toImprovement = (improvement: Schemas["ImprovementOut"]): Improvement => ({

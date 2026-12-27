@@ -1,11 +1,11 @@
 import ReactMarkdown, { type Components } from "react-markdown";
 
 /**
- * Text an agent wrote, shown with its formatting.
+ * Text an agent or a person wrote, shown with its formatting.
  *
  * Only what an answer in a chat needs gets through: paragraphs, emphasis, lists, code, quotes and links.
  * HTML in the text is never rendered. An image is left out (showing it would fetch an address the text
- * chose), and a heading is shown as a line in bold.
+ * chose), and a heading is shown as a line in bold. In a `document`, which has parts, headings look like them.
  */
 const ALLOWED = ["p", "br", "strong", "em", "ul", "ol", "li", "code", "pre", "blockquote", "a", "hr", "h1", "h2", "h3", "h4", "h5", "h6"];
 
@@ -26,6 +26,14 @@ const COMPONENTS: Components = {
   h6: Heading,
 };
 
+/** Under the title of the dialog or the page that shows the document, whatever level the text gives them. */
+const DOCUMENT: Components = {
+  ...COMPONENTS,
+  h1: ({ children }) => <h3 className="pt-1 text-title">{children}</h3>,
+  h2: ({ children }) => <h4 className="pt-3 text-heading">{children}</h4>,
+  h3: ({ children }) => <h5 className="pt-2 text-label">{children}</h5>,
+};
+
 const STYLE = [
   "space-y-2 text-[0.9375rem] break-words text-ink",
   "[&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:ps-5 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:ps-5",
@@ -36,10 +44,10 @@ const STYLE = [
   "[&_hr]:border-line",
 ].join(" ");
 
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text, document = false }: { text: string; document?: boolean }) {
   return (
     <div className={STYLE}>
-      <ReactMarkdown allowedElements={ALLOWED} unwrapDisallowed skipHtml components={COMPONENTS}>
+      <ReactMarkdown allowedElements={ALLOWED} unwrapDisallowed skipHtml components={document ? DOCUMENT : COMPONENTS}>
         {text}
       </ReactMarkdown>
     </div>

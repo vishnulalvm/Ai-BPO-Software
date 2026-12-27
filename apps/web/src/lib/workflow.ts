@@ -412,7 +412,7 @@ const TRIGGER_BY_TOOL: Record<string, string> = {
  * `kindOf` says what kind of system a tool is ("gmail", "tally"): an agent's tools are integration ids.
  */
 export function defaultWorkflow(
-  agent: Pick<Agent, "description" | "tools">,
+  agent: Pick<Agent, "tools">,
   kindOf: (toolId: string) => string | undefined = (toolId) => toolId,
 ): Workflow {
   const firstTool = agent.tools[0] ?? "";
@@ -421,9 +421,8 @@ export function defaultWorkflow(
   const trigger = makeNode("trigger", 0, 120, { title: starts, config: { source: starts, detail: "" } });
   const work = makeNode("action", 320, 120, {
     title: "Do the work",
-    description: agent.description,
-    showOnNode: true,
-    config: { tool: firstTool, instruction: agent.description },
+    // No instruction of its own: the agent goes by its job description, which it is told with every step.
+    config: { tool: firstTool, instruction: "" },
   });
   const save = makeNode("action", 640, 120, { title: "Save the result", config: { tool: lastTool, instruction: "" } });
   const report = makeNode("notification", 960, 120, { title: "Report back", config: { to: TO_STARTER, via: "In-app" } });

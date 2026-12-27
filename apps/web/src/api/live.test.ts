@@ -352,6 +352,22 @@ describe("live updates", () => {
     await waitFor(() => expect(state().improvementChanges).toBe(1));
   });
 
+  it("tells the lists of skills and MCP servers to load again, and reads which agents still have them", async () => {
+    const { stream, reads } = follow({
+      "GET /agents": { body: [{ ...AGENT, skills: ["skill-1"] }] },
+      "GET /workflows": { body: [WORKFLOW] },
+    });
+
+    stream.send("skill.deleted", { id: "skill-2" });
+    await waitFor(() => expect(state().skillChanges).toBe(1));
+    await waitFor(() => expect(state().agents[0]?.skills).toEqual(["skill-1"]));
+    expect(state().serverChanges).toBe(0);
+
+    stream.send("server.updated", { id: "server-1" });
+    await waitFor(() => expect(state().serverChanges).toBe(1));
+    await waitFor(() => expect(reads("/agents")).toBe(2));
+  });
+
   it("tells the page of a proposed team to load again", async () => {
     const { stream } = follow();
 

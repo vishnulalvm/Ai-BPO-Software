@@ -2,8 +2,8 @@ import type { Agent } from "../types";
 import { ago } from "./clock";
 
 /** Board order follows array order. Add, remove or reorder entries to change the workspace. */
-/** Without `version`: the API counts saved edits, and this file is the source of its seed data. */
-export const agents: Omit<Agent, "version">[] = [
+/** Without `version` (the API counts saved edits) and without skills, servers and files: the demo agents have none. */
+export const agents: Omit<Agent, "version" | "skills" | "servers" | "files">[] = [
   {
     id: "accounts",
     name: "Accounts Agent",

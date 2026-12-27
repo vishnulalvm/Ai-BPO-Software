@@ -5,7 +5,9 @@ import { navigate, useRoute } from "../lib/route";
 import { useCan } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import type { Integration, OfficeComputer, PairingCode } from "../types";
+import { rememberWay } from "../lib/servers";
 import { ConfirmDialog } from "./Common";
+import { McpServers } from "./McpServers";
 import { TOOL_COLOR, TOOL_ICON, TOOL_STATUS as STATUS } from "./Tools";
 import { Button } from "./ui/Button";
 import { Modal } from "./ui/Overlay";
@@ -495,6 +497,20 @@ export function IntegrationsPanel() {
           ))}
         </ul>
       )}
+      <section aria-labelledby="mcp-servers" className="mt-6 border-t border-line pt-6">
+        <h3 id="mcp-servers" className="text-label text-ink">
+          MCP servers
+        </h3>
+        <p className="mt-1 mb-4 max-w-[65ch] text-caption text-ink-2">
+          Tools of other services, over MCP. An agent has the servers that are ticked for it, in its settings under Tools and MCP.
+        </p>
+        <McpServers
+          onLeave={(address) => {
+            rememberWay("/settings?section=integrations");
+            window.location.assign(address);
+          }}
+        />
+      </section>
     </div>
   );
 }

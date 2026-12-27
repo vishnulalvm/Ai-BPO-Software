@@ -42,7 +42,7 @@ export const demoUsage = (): Usage => ({
 export const demoWorkspace = (): Workspace =>
   structuredClone({
     company: { ...company, version: 1 },
-    agents: agents.map((agent) => ({ ...agent, version: 1 })),
+    agents: agents.map((agent) => ({ ...agent, skills: [], servers: [], files: [], version: 1 })),
     tasks,
     olderTasks: null,
     taskCounts: countTasks(tasks),

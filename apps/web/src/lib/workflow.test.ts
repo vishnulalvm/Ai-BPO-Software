@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Workflow } from "../types";
 import { defaultWorkflow, fieldNote, NODE_KINDS, NODE_SPECS, scrollThumb, starterWorkflow, stepsFrom, stepSummary } from "./workflow";
 
-const build = (tools = ["gmail", "tally"]) => defaultWorkflow({ description: "Post invoices", tools });
+const build = (tools = ["gmail", "tally"]) => defaultWorkflow({ tools });
 
 /** Every edge must connect two nodes that exist. */
 const assertConnected = (wf: Workflow) => {
@@ -27,6 +27,12 @@ describe("defaultWorkflow", () => {
     expect(build([]).nodes[0]!.title).toBe("Started by hand");
     // Tally starts nothing by itself: such an agent's work is added by hand or as a repeating task.
     expect(build(["tally"]).nodes[0]!.title).toBe("Started by hand");
+  });
+
+  it("does not copy the job description into a step: the agent is told it with every step", () => {
+    const work = build().nodes.find((n) => n.title === "Do the work")!;
+    expect(work.description).toBe("");
+    expect(work.config).toEqual({ tool: "gmail", instruction: "" });
   });
 
   it("saves to the accounting or sheet tool when the agent has one", () => {

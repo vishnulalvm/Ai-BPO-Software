@@ -233,7 +233,12 @@ export function followCompany(position: number): () => void {
     else if (family === "notification") refresh("notifications", refreshNotifications);
     else if (family === "knowledge") store().knowledgeChanged();
     else if (family === "improvement") store().improvementChanged();
-    else if (family === "team") store().teamPlanChanged();
+    else if (family === "skill" || family === "server") {
+      // An agent's own list of what it has changes with them: a removed one is gone from it.
+      if (family === "skill") store().skillChanged();
+      else store().serverChanged();
+      refresh("agents", refreshAgents);
+    } else if (family === "team") store().teamPlanChanged();
     else if (family === "member" || family === "invitation") refresh(`team:${id ?? ""}`, refreshTeam(id ?? undefined));
     else if (type === "chat.deleted" && id) store().forgetChat(id);
     else if (type === "chat.delta") {

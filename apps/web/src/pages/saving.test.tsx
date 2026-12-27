@@ -408,7 +408,8 @@ describe("agent builder", () => {
     const calls = mockApi({ "PATCH /agents/agent-accounts": refusal });
     renderWithQueries(<AgentBuilder agentId={AGENT.id} />);
 
-    const settings = screen.getByRole("complementary", { name: "Agent settings" });
+    await user.click(screen.getByRole("button", { name: "Agent settings" }));
+    const settings = screen.getByRole("dialog", { name: "Agent settings" });
     await user.type(within(settings).getByLabelText("Name"), " two");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -441,7 +442,8 @@ describe("agent builder", () => {
     });
     renderWithQueries(<AgentBuilder agentId={AGENT.id} />);
 
-    const settings = screen.getByRole("complementary", { name: "Agent settings" });
+    await user.click(screen.getByRole("button", { name: "Agent settings" }));
+    const settings = screen.getByRole("dialog", { name: "Agent settings" });
     await user.clear(within(settings).getByLabelText("Name"));
     await user.type(within(settings).getByLabelText("Name"), "Sales agent");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -456,8 +458,9 @@ describe("agent builder", () => {
     });
     renderWithQueries(<AgentBuilder agentId={AGENT.id} />);
 
-    await user.type(within(screen.getByRole("complementary", { name: "Agent settings" })).getByLabelText("Name"), " two");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "Agent settings" }));
+    await user.type(within(screen.getByRole("dialog", { name: "Agent settings" })).getByLabelText("Name"), " two");
+    await user.click(screen.getByRole("button", { name: "Save agent" }));
 
     await waitFor(() => expect(screen.queryByText("Unsaved")).not.toBeInTheDocument());
     expect(state().agents[0]).toMatchObject({ name: `${AGENT.name} two`, version: 2 });

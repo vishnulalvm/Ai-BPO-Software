@@ -67,6 +67,39 @@ export function EmptyState({ icon, title, body, action, compact }: EmptyStatePro
   );
 }
 
+/** What is shown in place of a list that is on its way, or did not arrive. `what`: "the skills". */
+export function ListingState({ what, message, onRetry }: { what: string; message?: string; onRetry: () => void }) {
+  if (message === undefined)
+    return (
+      <p role="status" className="text-caption text-ink-2">
+        Loading {what}…
+      </p>
+    );
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <p role="alert" className="text-caption text-ink-2">
+        We couldn't load {what}. {message}
+      </p>
+      <Button size="sm" onClick={onRetry}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+
+/** Something is ticked that was removed since, by somebody else: it has no line of its own to untick. */
+export function GoneChoices({ gone, one, many, onUntick }: { gone: number; one: string; many: string; onUntick: () => void }) {
+  if (gone === 0) return null;
+  return (
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-warn-soft px-3 py-2 text-caption text-ink">
+      {gone === 1 ? `${one} this agent had was removed from the company.` : `${gone} ${many} this agent had were removed from the company.`}
+      <button type="button" className="font-medium text-accent hover:underline" onClick={onUntick}>
+        {gone === 1 ? "Untick it" : "Untick them"}
+      </button>
+    </p>
+  );
+}
+
 interface ConfirmDialogProps {
   title: string;
   body: string;

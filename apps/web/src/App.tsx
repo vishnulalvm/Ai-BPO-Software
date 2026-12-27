@@ -5,10 +5,11 @@ import { EngineNotice } from "./components/EngineNotice";
 import { UsageNotice } from "./components/UsageNotice";
 import { HandoffModal } from "./components/HandoffModal";
 import { Header } from "./components/Header";
+import { ServerSignIn } from "./components/ServerSignIn";
 import { TaskDetailDrawer } from "./components/TaskDetailDrawer";
 import { Toaster } from "./components/ui/Toaster";
 import { cn } from "./lib/format";
-import { href, TEAM, useRoute, type PageId, type Route } from "./lib/route";
+import { href, SERVER_SIGN_IN, TEAM, useRoute, type PageId, type Route } from "./lib/route";
 import { AgentBuilder } from "./pages/AgentBuilder";
 import { Agents } from "./pages/Agents";
 import { Hierarchy } from "./pages/Hierarchy";
@@ -102,13 +103,22 @@ function Workspace({ route }: { route: Route }) {
       {route.page === "agents" &&
         route.param !== TEAM &&
         (route.param ? (
-          <AgentBuilder key={route.param} agentId={route.param === "new" ? undefined : route.param} />
+          <AgentBuilder
+            key={route.param}
+            agentId={route.param === "new" ? undefined : route.param}
+            settings={route.query.get("settings")}
+          />
         ) : route.query.get("view") === "hierarchy" ? (
           <Hierarchy />
         ) : (
           <Agents />
         ))}
-      {route.page === "settings" && <Settings section={route.query.get("section")} />}
+      {route.page === "settings" &&
+        (route.param === SERVER_SIGN_IN ? (
+          <ServerSignIn answer={route.query.get("answer") ?? ""} />
+        ) : (
+          <Settings section={route.query.get("section")} />
+        ))}
       <TaskDetailDrawer />
       {/* After the task: opened from one, the chat lies over it. */}
       <AgentChatDrawer />

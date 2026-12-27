@@ -701,6 +701,9 @@ describe("agents", () => {
     provider: "claude" as const,
     approvalPolicy: "selected" as const,
     tools: ["int-tally"],
+    skills: ["skill-1"],
+    servers: ["server-1"],
+    files: [{ id: "file-1", name: "prices.pdf", size: 1200, status: "ready" as const }],
     icon: "package" as const,
     hue: "green" as const,
     workflow: { nodes: [{ id: "n1", kind: "trigger" as const, x: 0, y: 0, title: "Start", description: "", config: {} }], edges: [] },
@@ -717,6 +720,9 @@ describe("agents", () => {
     expect(calls[0]!.body).toMatchObject({
       name: "Returns agent",
       tools: ["int-tally"],
+      skills: ["skill-1"],
+      servers: ["server-1"],
+      files: ["file-1"],
       workflow: { nodes: [{ id: "n1", kind: "trigger", branches: null, showOnNode: null }], edges: [] },
     });
     expect(state().agents.map((a) => a.id)).toEqual([AGENT.id, "agent-returns"]);

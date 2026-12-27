@@ -5,12 +5,17 @@ import { toOffice, toWorkspace } from "../api/adapt";
 import type { Schemas } from "../lib/api";
 import type { Role } from "../lib/permissions";
 import { useStore } from "../store/useStore";
-import { ASHA, mockApi, problem, signInAs } from "../test/api";
+import { ASHA, mockApi as api, problem, signInAs, type Call } from "../test/api";
 import { renderWithQueries } from "../test/render";
 import { GMAIL, OFFICE, replies, TALLY } from "../test/replies";
 import { Settings } from "./Settings";
 
 const state = () => useStore.getState();
+/** The page reads the company's MCP servers when it opens: none, unless the test says otherwise. */
+const mockApi = (routes: Parameters<typeof api>[0]) =>
+  api({ "GET /mcp-servers": { body: { items: [], limit: 20, toolsLimit: 40 } }, ...routes });
+/** What was asked of the server beside reading. */
+const saves = (calls: Call[]) => calls.filter((call) => call.method !== "GET");
 const CONNECTED: Schemas["IntegrationOut"] = {
   ...GMAIL,
   status: "connected",
@@ -74,7 +79,7 @@ describe("integrations", () => {
     expect(dialog.getByText(`opsdesk-connector pair K7QM-2XFD --server ${window.location.origin}`)).toBeInTheDocument();
     expect(dialog.getByText(/Works once, for 10 minutes\./)).toBeInTheDocument();
     expect(dialog.getByRole("button", { name: "Copy the command" })).toBeInTheDocument();
-    expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual(["POST /devices/pairing-code"]);
+    expect(saves(calls).map((call) => `${call.method} ${call.path}`)).toEqual(["POST /devices/pairing-code"]);
 
     // The computer pairs. This browser hears of it through the live updates.
     act(() => state().receiveOffice(toOffice([OFFICE])));
@@ -186,7 +191,7 @@ describe("integrations", () => {
     await user.click(screen.getByRole("button", { name: "Connect Gmail" }));
 
     await waitFor(() => expect(assign).toHaveBeenCalledWith("https://accounts.google.test/consent?state=sealed"));
-    expect(calls).toHaveLength(1);
+    expect(saves(calls)).toHaveLength(1);
     // The page is on its way out: the button does not invite a second click.
     expect(screen.getByRole("button", { name: "Opening sign-in…" })).toBeDisabled();
   });
@@ -223,7 +228,7 @@ describe("integrations", () => {
     mockApi({});
     renderWithQueries(<Settings section="integrations" />);
 
-    expect(screen.getByRole(role)).toHaveTextContent(text);
+    expect(screen.getByText(text).closest(`[role="${role}"]`)).toBeInTheDocument();
     // The words leave the address, so loading the page again does not say it twice.
     await waitFor(() => expect(window.location.hash).toBe("#/settings?section=integrations"));
 
@@ -254,7 +259,7 @@ describe("integrations", () => {
 
     const dialog = screen.getByRole("dialog", { name: "Disconnect Gmail?" });
     expect(dialog).toHaveTextContent("Opsdesk forgets its access to accounts@northstar.example.");
-    expect(calls).toHaveLength(0);
+    expect(saves(calls)).toHaveLength(0);
     await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
 
     await waitFor(() => expect(state().integrations.find((one) => one.id === "int-gmail")!.status).toBe("not_connected"));
@@ -273,6 +278,44 @@ describe("integrations", () => {
     expect(gmail.getByText(note)).toBeInTheDocument();
     expect(gmail.getByRole("button", { name: "Connect Gmail again" })).toBeInTheDocument();
     expect(gmail.getByRole("button", { name: "Disconnect Gmail" })).toBeInTheDocument();
+  });
+
+  it("lists the company's MCP servers, to change here and to give to an agent in its settings", async () => {
+    const user = userEvent.setup();
+    load();
+    const server: Schemas["ServerOut"] = {
+      id: "server-desk",
+      name: "Ticket desk",
+      host: "desk.example.com",
+      access: "none",
+      status: "connected",
+      note: null,
+      tools: [{ name: "find", title: "Find tickets", description: "", use: "look", reads: true }],
+      leftOut: [],
+      agentIds: ["agent-accounts"],
+      checkedAt: new Date().toISOString(),
+      version: 1,
+    };
+    const calls = mockApi({
+      "GET /mcp-servers": { body: { items: [server], limit: 20, toolsLimit: 40 } },
+      "DELETE /mcp-servers/server-desk": { status: 204 },
+    });
+    renderWithQueries(<Settings section="integrations" />);
+
+    const servers = within(await screen.findByRole("region", { name: "MCP servers" }));
+    expect(await servers.findByText("Ticket desk")).toBeInTheDocument();
+    // An agent is given one in its own settings, not here.
+    expect(servers.queryByRole("checkbox")).not.toBeInTheDocument();
+    await user.click(servers.getByRole("button", { name: "Options for Ticket desk" }));
+    await user.click(screen.getByRole("menuitem", { name: "Remove" }));
+    expect(screen.getByRole("dialog", { name: "Remove Ticket desk?" })).toHaveTextContent(
+      /1.agent has it and will work without its tools from the next step on\./,
+    );
+    expect(saves(calls)).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Remove server" }));
+
+    await waitFor(() => expect(servers.queryByText("Ticket desk")).not.toBeInTheDocument());
+    expect(saves(calls)).toHaveLength(1);
   });
 
   it("lets someone who may not manage integrations only look", () => {

@@ -21,6 +21,8 @@ export interface NoteDraft {
 interface NoteDialogProps {
   /** The note to change. Left out: a new note. */
   note?: KnowledgeNote;
+  /** Who a new note is for at first: an agent's id. Left out: every agent. */
+  forAgent?: string;
   agents: Agent[];
   onSave: (draft: NoteDraft) => Promise<Saved<unknown>>;
   onRemove?: () => Promise<Saved<unknown>>;
@@ -28,10 +30,10 @@ interface NoteDialogProps {
 }
 
 /** One note of the company's knowledge: what it says and which agents are given it. */
-export function NoteDialog({ note, agents, onSave, onRemove, onClose }: NoteDialogProps) {
+export function NoteDialog({ note, forAgent, agents, onSave, onRemove, onClose }: NoteDialogProps) {
   const [title, setTitle] = useState(note?.title ?? "");
   const [text, setText] = useState(note?.text ?? "");
-  const [agentId, setAgentId] = useState(note?.agentId ?? "");
+  const [agentId, setAgentId] = useState((note ? note.agentId : forAgent) ?? "");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);

@@ -107,6 +107,47 @@ describe("approval buttons", () => {
   });
 });
 
+describe("a request to use a tool of an MCP server", () => {
+  const CALL: Schemas["ApprovalOut"] = {
+    ...APPROVAL,
+    action: "Use “Close a ticket” on Ticket desk",
+    amountMinor: null,
+    counterparty: null,
+    call: {
+      server: "Ticket desk",
+      title: "Close a ticket",
+      values: [
+        { name: "ticket", value: "TD-118" },
+        { name: "message", value: "Paid today.\n**Thank you.**" },
+      ],
+    },
+  };
+
+  it("shows everything that would be sent, as it would be sent", async () => {
+    load("owner", CALL);
+    mockApi({ "GET /tasks/task-1": { body: TASK_DETAIL }, "GET /approvals": { body: { items: [], nextCursor: null } } });
+    state().openTask(CALL.taskId);
+    renderWithQueries(<TaskDetailDrawer />);
+
+    const sent = within(await screen.findByRole("region", { name: "What it would send" }));
+    expect(sent.getByText("What it would send to Ticket desk, with “Close a ticket”")).toBeInTheDocument();
+    expect(sent.getAllByRole("term").map((term) => term.textContent)).toEqual(["ticket", "message"]);
+    expect(sent.getAllByRole("definition").map((value) => value.textContent)).toEqual(["TD-118", "Paid today.\n**Thank you.**"]);
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
+  });
+
+  it("is read before it is decided: a card offers to open it, not to approve it", async () => {
+    const user = userEvent.setup();
+    const read = vi.fn();
+    load("owner", CALL);
+    renderWithQueries(<ApprovalActions approval={toApproval(CALL)} onRead={read} />);
+
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Read it and decide" }));
+    expect(read).toHaveBeenCalledOnce();
+  });
+});
+
 describe("approval rules in Settings", () => {
   it("says in one line what each rule asks for", () => {
     renderWithQueries(<Settings section="rules" />);

@@ -1,8 +1,8 @@
 name: Desktop app
 
 # Builds Opsdesk for the desktop: a disk image for macOS (Apple Silicon) and an installer for Windows.
-# Run by hand (Actions, "Run workflow") or by pushing a tag `desktop-v<version>`. This is the only place the
-# app is built: the development computer has no Rust.
+# Run by hand (Actions, "Run workflow") or by pushing a tag `desktop-v<version>`. The Mac
+# app can also be built on a Mac with Xcode and Rust (see the README); the Windows app is built only here.
 #
 # The app talks to one API, named when it is built: the `api_url` asked for here, or the repository
 # variable OPSDESK_API_URL. OPSDESK_DESKTOP_ALSO names more sites its window may send to, separated by

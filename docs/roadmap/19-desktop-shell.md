@@ -74,6 +74,7 @@ The owner started this phase before Phases 17 and 18, and decided three things a
 | Planned above | Decided | Why |
 | --- | --- | --- |
 | Rust toolchain on the development computer | No Rust is installed there. The app is built in GitHub Actions only | The owner's decision. The computer has 8 GB, and a Rust build is heavy on it. Nothing is on GitHub yet, so the app has not been built or run in this phase |
+| No Rust on the development computer (the row above) | Changed on 26 December 2026: Rust is installed there with `rustup`, and the Mac app is built there. The Windows app is still built in GitHub Actions only | The owner asked for the app on their own Mac. With the libraries compiled, a build takes about a minute |
 | Sign-in through the system browser and a deep-link callback | The desktop app signs in the way the web app does today: the development sign-in, against an API without Clerk. Sign-in through the browser comes with the Clerk keys (Phase 04) | The owner's decision. There is no Clerk application to try it against |
 | Auto-update, a signed release feed, code signing and notarisation | Left out. The workflow builds installers that are not signed | The owner's decision. There is no Apple Developer ID, no Windows certificate and no release to update from. They come with Phase 18 |
 | The tray, the links and the closing of the window written in Rust | Written in TypeScript (`apps/web/src/platform/desktop.ts`) with Tauri's JavaScript packages. The Rust program is about 40 lines: it starts the plugins and brings the window back | Nothing here can compile Rust. TypeScript is checked against Tauri's own types and tested with the web app's tests |
@@ -88,7 +89,9 @@ The owner started this phase before Phases 17 and 18, and decided three things a
 
 ## 9. Outcome (as delivered)
 
-The code is written. **The app has never been built or run**: there is no Rust on the development computer, and the workflow that builds it has not been run (the code is on GitHub since 12 December 2026). The phase stays In progress until the steps below are done.
+The code is written. The phase stays In progress until the steps below are done.
+
+**First build, 26 December 2026**, on the development computer (macOS 27, Apple Silicon, Rust 1.101): `VITE_API_URL=http://localhost:8000 pnpm --filter @opsdesk/desktop bundle --bundles app,dmg --ci`. One thing had to be fixed: `serde_json` was missing in `Cargo.toml`. Checked in the built app, against an API on the same computer with the demo company: the window loads the whole company, the live connection opens, plain `http://localhost` is not refused, and `opsdesk://task/<id>` opens the task in the app that runs already. Not checked: everything else in step 5, installing from the disk image, and Windows. The workflow has not been run. What this document says below about an app that was never built was written on 11 December.
 
 ### Before this phase is Done
 
@@ -96,7 +99,7 @@ The first two steps are the owner's.
 
 1. Put the repository on GitHub. Done on 12 December 2026: `main` holds everything.
 2. Decide the app's identifier. It is `com.opsdesk.desktop` in `apps/desktop/src-tauri/tauri.conf.json`. The systems keep the app's settings, its permission for notifications and its start at login under it, so it should not change after people have installed the app.
-3. Run the "Desktop app" workflow with the API's address. This is the first time the Rust program is compiled: fix what the compiler says. Commit the `Cargo.lock` the workflow keeps as an artifact to `apps/desktop/src-tauri/`.
+3. Run the "Desktop app" workflow with the API's address. This is the first time the Rust program is compiled for Windows: fix what the compiler says. `Cargo.lock` is in `apps/desktop/src-tauri/` since the first build on the Mac.
 4. Add `"tauri://localhost"` and `"http://tauri.localhost"` to that API's `OPSDESK_CORS_ORIGINS`.
 5. Install the app on macOS (Apple Silicon) and on Windows 11, and check on each:
    - the screens load and follow changes made elsewhere;

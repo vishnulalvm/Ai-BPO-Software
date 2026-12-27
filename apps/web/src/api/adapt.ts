@@ -31,6 +31,7 @@ import type {
   NotificationChoices,
   OfficeComputer,
   ProposedAgent,
+  ProposedFlow,
   ProviderStatus,
   Schedule,
   Settings,
@@ -233,6 +234,7 @@ export const toFlow = (flow: Schemas["FlowOut"]): Flow => ({
     looks: optional(stage.looks),
     checks: optional(stage.checks),
   })),
+  takesArrivals: flow.takesArrivals,
   finishedThisWeek: flow.finishedThisWeek,
   version: flow.version,
 });
@@ -433,12 +435,21 @@ export function toTeamPlan(plan: Schemas["TeamPlanOut"]): TeamPlan {
       reportsTo: optional(agent.reportsTo),
       include: agent.include ?? true,
     })),
+    flow: proposal.flow
+      ? {
+          name: proposal.flow.name,
+          purpose: proposal.flow.purpose ?? "",
+          stages: proposal.flow.stages.map((stage) => ({ ...stage, looks: optional(stage.looks) })),
+          include: proposal.flow.include ?? true,
+        }
+      : undefined,
     created: plan.created,
+    flowId: optional(plan.flowId),
   };
 }
 
 /** A plan as the server takes it back. What the designer understood is not a person's to change here. */
-export const fromTeamPlan = (plan: TeamPlan, agents: ProposedAgent[]): Schemas["Proposal"] => ({
+export const fromTeamPlan = (plan: TeamPlan, agents: ProposedAgent[], flow?: ProposedFlow): Schemas["Proposal"] => ({
   summary: plan.summary,
   assumptions: plan.assumptions,
   questions: plan.questions,
@@ -449,6 +460,18 @@ export const fromTeamPlan = (plan: TeamPlan, agents: ProposedAgent[]): Schemas["
     passesTo: agent.passesTo ?? null,
     reportsTo: agent.reportsTo ?? null,
   })),
+  flow: flow
+    ? {
+        ...flow,
+        name: flow.name.trim(),
+        stages: flow.stages.map((stage) => ({
+          name: stage.name.trim(),
+          agent: stage.agent.trim(),
+          leaves: stage.leaves.trim(),
+          looks: stage.looks ?? null,
+        })),
+      }
+    : null,
 });
 
 export function toSchedule(schedule: Schemas["ScheduleOut"]): Schedule {
@@ -456,7 +479,8 @@ export function toSchedule(schedule: Schemas["ScheduleOut"]): Schedule {
     id: schedule.id,
     title: schedule.title,
     description: schedule.description,
-    agentId: schedule.agentId,
+    agentId: optional(schedule.agentId),
+    flowId: optional(schedule.flowId),
     priority: schedule.priority,
     repeat: {
       every: schedule.repeat.every,

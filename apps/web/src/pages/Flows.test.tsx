@@ -6,7 +6,8 @@ import type { Role } from "../lib/permissions";
 import { useStore } from "../store/useStore";
 import { ASHA, mockApi, problem, signInAs } from "../test/api";
 import { renderWithQueries } from "../test/render";
-import { AGENT, CHECKED_FLOW, FLOW, MAIL_AGENT, flowTask, replies } from "../test/replies";
+import { AGENT, CHECKED_FLOW, FLOW, GMAIL, MAIL_AGENT, MAIL_STARTS, flowTask, replies } from "../test/replies";
+import { SchedulesModal } from "../components/SchedulesModal";
 import { Flows } from "./Flows";
 
 const state = () => useStore.getState();
@@ -19,6 +20,13 @@ function load(role: Role, change: (data: ReturnType<typeof replies>) => void = (
   data.tasks = [flowTask("a", 0, { status: "waiting_approval" }), flowTask("b", 1)];
   change(data);
   state().hydrate(own.company.id, toWorkspace(data, ASHA, own));
+}
+
+/** The first agent of the flow starts when an email arrives, and Gmail is connected. */
+function withMail(data: ReturnType<typeof replies>) {
+  data.agents = [{ ...AGENT, tools: [GMAIL.id] }, MAIL_AGENT];
+  data.workflows = [MAIL_STARTS];
+  data.integrations = [{ ...GMAIL, status: "connected" }];
 }
 
 const stages = () => within(screen.getByRole("list")).getAllByRole("listitem");
@@ -60,10 +68,9 @@ describe("the list of flows", () => {
     await user.click(screen.getByRole("button", { name: "Give it a task" }));
     const form = within(screen.getByRole("dialog"));
     expect(form.getByRole("combobox", { name: "Flow or agent" })).toHaveDisplayValue("Supplier bills");
-    // The flow says who does what, so nothing is asked about it. And it cannot repeat yet.
+    // The flow says who does what, so nothing is asked about it.
     await user.click(form.getByRole("button", { name: /^More options/ }));
     expect(form.queryByText("Then hand off to")).not.toBeInTheDocument();
-    expect(form.queryByRole("radiogroup", { name: "Repeat" })).not.toBeInTheDocument();
     await user.type(form.getByRole("textbox", { name: "What should be done?" }), "Check bill 118");
     await user.click(form.getByRole("button", { name: "Add task" }));
 
@@ -72,6 +79,70 @@ describe("the list of flows", () => {
 
     await user.click(screen.getByRole("button", { name: "See its tasks" }));
     expect(window.location.hash).toBe(`#/board?flow=${FLOW.id}`);
+  });
+
+  it("repeats a task for a flow, and lists it by the flow's name", async () => {
+    const user = userEvent.setup();
+    load("operator");
+    const made = { ...replies().schedules[0]!, id: "sch-2", title: "Check yesterday's bills", agentId: null, flowId: FLOW.id };
+    const calls = mockApi({ "POST /schedules": { status: 201, body: { schedules: [made], tasks: [] } } });
+    const { unmount } = renderWithQueries(<Flows flowId={null} />);
+
+    await user.click(screen.getByRole("button", { name: "Give it a task" }));
+    const form = within(screen.getByRole("dialog"));
+    await user.click(form.getByRole("button", { name: /^More options/ }));
+    await user.click(form.getByRole("radio", { name: "Daily" }));
+    await user.type(form.getByRole("textbox", { name: "What should be done?" }), "Check yesterday's bills");
+    expect(screen.getByRole("dialog")).toHaveTextContent("The flow gets a fresh copy of this task on every run.");
+    await user.click(form.getByRole("button", { name: "Schedule task" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(calls[0]!.body).toMatchObject({ title: "Check yesterday's bills", flowId: FLOW.id, repeat: { every: "day" }, runNow: true });
+    expect(calls[0]!.body).not.toHaveProperty("agentId");
+    expect(screen.getByText(/repeats for it/)).toHaveTextContent(/^1\stask repeats for it$/);
+    unmount();
+
+    renderWithQueries(<SchedulesModal onNew={() => undefined} onClose={() => undefined} />);
+    expect(screen.getByText("Check yesterday's bills").closest("li")).toHaveTextContent("Supplier bills");
+  });
+
+  it("says what starts it by itself, or why nothing does", () => {
+    load("owner", (data) => {
+      withMail(data);
+      data.flows = [{ ...FLOW, takesArrivals: true }];
+    });
+    const { unmount } = renderWithQueries(<Flows flowId={null} />);
+    expect(screen.getByText("Starts by itself when a new email arrives for Accounts agent")).toBeInTheDocument();
+    unmount();
+
+    load("owner", (data) => {
+      withMail(data);
+      data.integrations = [GMAIL];
+      data.flows = [{ ...FLOW, takesArrivals: true }];
+    });
+    renderWithQueries(<Flows flowId={null} />);
+    expect(screen.getByText("Nothing starts it by itself now: Gmail is not connected.")).toBeInTheDocument();
+    expect(screen.queryByText(/^Starts by itself/)).not.toBeInTheDocument();
+  });
+
+  it("says before a flow is removed what stops with it", async () => {
+    const user = userEvent.setup();
+    load("owner", (data) => {
+      withMail(data);
+      data.flows = [{ ...FLOW, takesArrivals: true }];
+      data.schedules = [{ ...data.schedules[0]!, id: "sch-2", agentId: null, flowId: FLOW.id }, data.schedules[0]!];
+    });
+    mockApi({ [`DELETE /flows/${FLOW.id}`]: { status: 204 } });
+    renderWithQueries(<Flows flowId={null} />);
+
+    await user.click(screen.getByRole("button", { name: "Supplier bills actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Remove flow" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("The task that repeats for it will stop.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("What arrives for Accounts agent becomes a task of that agent alone again.");
+    await user.click(screen.getByRole("button", { name: "Remove flow" }));
+
+    await waitFor(() => expect(state().schedules.map((schedule) => schedule.id)).toEqual(["sch-1"]));
+    expect(state().flows).toEqual([]);
   });
 
   it("offers no change to someone who may not make one, and says who can when there is none", () => {
@@ -150,6 +221,7 @@ describe("the form for a flow", () => {
     expect(calls[0]!.body).toEqual({
       name: "Supplier bills",
       purpose: "",
+      takesArrivals: false,
       stages: [
         { name: "Check the bill", agentId: AGENT.id, leaves: "What is wrong.", looks: "owner", checks: null },
         { name: "Write to the supplier", agentId: MAIL_AGENT.id, leaves: "The email.", looks: null, checks: null },
@@ -200,6 +272,37 @@ describe("the form for a flow", () => {
         { name: "Update the books", checks: { backTo: 0, after: "again" } },
       ],
     });
+  });
+
+  it("lets what arrives for the first agent start it", async () => {
+    const user = userEvent.setup();
+    load("owner", withMail);
+    const calls = mockApi({ [`PUT /flows/${FLOW.id}`]: { body: { ...FLOW, takesArrivals: true, version: 4 } } });
+    renderWithQueries(<Flows flowId={FLOW.id} />);
+
+    const starts = screen.getByRole("combobox", { name: "When it starts" });
+    expect(starts).toHaveDisplayValue("When it is given a task");
+    await user.selectOptions(starts, "Also when a new email arrives for Accounts agent");
+    expect(starts).toHaveAccessibleDescription("What arrives then becomes a task of this flow, and not of Accounts agent alone.");
+
+    // Another agent does the first stage now, and nothing arrives for that one: the form does not save it so.
+    await user.selectOptions(stage("Check the bill").getByRole("combobox", { name: "Who does it" }), "Mail agent");
+    expect(starts).toHaveAccessibleDescription(/^Mail agent does not start when something arrives\./);
+    await user.click(screen.getByRole("button", { name: "Save flow" }));
+    expect(calls).toHaveLength(0);
+
+    await user.selectOptions(stage("Check the bill").getByRole("combobox", { name: "Who does it" }), "Accounts agent");
+    await user.click(screen.getByRole("button", { name: "Save flow" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]!.body).toMatchObject({ takesArrivals: true });
+  });
+
+  it("says how a flow could start by itself when nothing arrives for its first agent", () => {
+    load("owner");
+    renderWithQueries(<Flows flowId={FLOW.id} />);
+    const starts = screen.getByRole("combobox", { name: "When it starts" });
+    expect(within(starts).getByRole("option", { name: "Also when something arrives for its first agent" })).toBeDisabled();
+    expect(starts).toHaveAccessibleDescription(/^To start it by itself, open Accounts agent under Agents/);
   });
 
   it("moves, adds and removes stages, and keeps at least two", async () => {

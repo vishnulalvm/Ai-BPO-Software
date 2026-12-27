@@ -94,8 +94,16 @@ function letterJson(letter, format) {
     { name: "Date", value: new Date(letter.at).toUTCString() },
     { name: "Message-ID", value: `<${letter.id}@mail.example>` },
   ];
-  const payload = { mimeType: "text/plain", filename: "", headers, body: { size: letter.text.length } };
-  if (format === "full") payload.body.data = b64url(letter.text);
+  const words = { mimeType: "text/plain", filename: "", body: { size: letter.text.length } };
+  if (format === "full") words.body.data = b64url(letter.text);
+  const files = letter.files.map(({ name, type, data }, n) => ({
+    mimeType: type,
+    filename: name,
+    body: { attachmentId: `e2e-file-${n}`, size: Buffer.from(data, "base64").length },
+  }));
+  const payload = files.length
+    ? { mimeType: "multipart/mixed", filename: "", headers, body: { size: 0 }, parts: [{ ...words, headers: [] }, ...files] }
+    : { ...words, headers };
   return {
     id: letter.id,
     threadId: letter.thread,
@@ -160,6 +168,13 @@ function gmail(request, response, path, query, body) {
     const letter = state.letters.find((one) => one.id === parts[1]);
     if (letter) return send(response, 200, letterJson(letter, query.get("format") ?? "full"));
   }
+  if (parts[0] === "messages" && parts[2] === "attachments") {
+    const file = state.letters.find((one) => one.id === parts[1])?.files[Number(parts[3]?.replace("e2e-file-", ""))];
+    if (file) {
+      const bytes = Buffer.from(file.data, "base64");
+      return send(response, 200, { size: bytes.length, data: bytes.toString("base64url") });
+    }
+  }
   if (parts[0] === "drafts" && parts.length === 1 && request.method === "POST") {
     const id = `e2e-draft-${state.drafts.size + state.sent.length + 1}`;
     const thread = body.message.threadId ?? `e2e-thread-${id}`;
@@ -194,6 +209,8 @@ function control(request, response, path, body) {
       from: body.from,
       subject: body.subject,
       text: body.text ?? "",
+      // Each as { name, type, data }, the bytes in base64.
+      files: body.files ?? [],
     };
     state.letters.push(letter);
     return send(response, 200, { id: letter.id, thread: letter.thread });

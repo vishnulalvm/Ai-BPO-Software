@@ -1,7 +1,7 @@
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type Modifier } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowDown, ArrowLeft, ArrowUp, Ellipsis, Eye, GripVertical, Pencil, Plus, Trash2, Waypoints } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Ellipsis, Eye, GripVertical, Pencil, Plus, Trash2, Waypoints, Zap } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 import { ConfirmDialog, EmptyState } from "../components/Common";
 import { FlowChain } from "../components/FlowChain";
@@ -12,6 +12,7 @@ import { Menu } from "../components/ui/Menu";
 import {
   AFTER_FIX,
   AFTER_STAGE,
+  arrivesFor,
   backToOf,
   draftsOf,
   handoffWords,
@@ -24,6 +25,7 @@ import {
   problemsOf,
   shownFlows,
   STAGE_NAME_MAX,
+  startWords,
   stagesOf,
   type StageDraft,
 } from "../lib/flows";
@@ -31,7 +33,7 @@ import { cn, pluralize } from "../lib/format";
 import { navigate } from "../lib/route";
 import { useCan } from "../store/useSession";
 import { useStore } from "../store/useStore";
-import type { Approver, Flow } from "../types";
+import type { Agent, Approver, Flow } from "../types";
 import { AgentsHeader } from "./AgentsHeader";
 
 const LIST = "/agents?view=flows";
@@ -54,7 +56,11 @@ function FlowList() {
   const [giving, setGiving] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Flow | null>(null);
   const removeFlow = useStore((s) => s.removeFlow);
+  const schedules = useStore((s) => s.schedules);
+  const agents = useStore((s) => s.agents);
   const shown = shownFlows(flows, tasks);
+  const repeating = schedules.filter((schedule) => schedule.flowId === removing?.id).length;
+  const starter = removing?.takesArrivals && agents.find((agent) => agent.id === removing.stages[0]?.agentId);
 
   return (
     <div className="min-h-full bg-paper">
@@ -113,7 +119,13 @@ function FlowList() {
       {removing && (
         <ConfirmDialog
           title={`Remove the flow “${removing.name}”?`}
-          body="No new task can be given to it. Tasks that are on their way go on to their end, and its agents stay."
+          body={[
+            "No new task can be given to it. Tasks that are on their way go on to their end, and its agents stay.",
+            ...(repeating > 0
+              ? [`${repeating === 1 ? "The task that repeats" : `The ${repeating} tasks that repeat`} for it will stop.`]
+              : []),
+            ...(starter ? [`What arrives for ${starter.name} becomes a task of that agent alone again.`] : []),
+          ].join(" ")}
           confirmLabel="Remove flow"
           danger
           onConfirm={() => void removeFlow(removing.id)}
@@ -136,7 +148,10 @@ function FlowCard({ flow, open, needYou, onGive, onRemove }: FlowCardProps) {
   const agents = useStore((s) => s.agents);
   const canEdit = useCan("agents.edit");
   const canCreate = useCan("tasks.create");
+  const integrations = useStore((s) => s.integrations);
+  const repeating = useStore((s) => s.schedules.filter((schedule) => schedule.flowId === flow.id && !schedule.paused).length);
   const off = offWords(flow.stages, agents);
+  const starts = startWords(flow, agents, integrations);
   return (
     <li className="flex flex-col rounded-2xl border border-line bg-surface p-4 shadow-card">
       <div className="flex items-start justify-between gap-3">
@@ -159,6 +174,16 @@ function FlowCard({ flow, open, needYou, onGive, onRemove }: FlowCardProps) {
         )}
       </div>
       <FlowChain flow={flow} className="mt-3" />
+      {((starts && !starts.trouble) || repeating > 0) && (
+        <p className="mt-3 flex items-start gap-1.5 text-caption text-ink-2">
+          <Zap className="mt-px size-3.5 shrink-0 text-accent" aria-hidden="true" />
+          {[
+            ...(starts && !starts.trouble ? [starts.words] : []),
+            ...(repeating > 0 ? [`${pluralize(repeating, "task")} ${repeating === 1 ? "repeats" : "repeat"} for it`] : []),
+          ].join(". ")}
+        </p>
+      )}
+      {starts?.trouble && <p className="mt-3 rounded-md bg-warn-soft px-3 py-2 text-caption text-warn">{starts.words}</p>}
       {off && <p className="mt-3 rounded-md bg-warn-soft px-3 py-2 text-caption text-warn">{off}</p>}
       <div className="mt-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-3 pt-4">
         <p className="text-caption text-ink-2">
@@ -190,6 +215,7 @@ interface Draft {
   name: string;
   purpose: string;
   stages: StageDraft[];
+  takesArrivals: boolean;
   version: number;
 }
 
@@ -200,6 +226,7 @@ const newStage = (): StageDraft => ({ key: `new-${++keys}`, name: "", agentId: "
 const draftOf = (flow: Flow): Draft => ({
   name: flow.name,
   purpose: flow.purpose,
+  takesArrivals: flow.takesArrivals,
   version: flow.version,
   stages: draftsOf(flow.stages),
 });
@@ -210,6 +237,7 @@ function FlowForm({ flow, gone = false }: { flow?: Flow; gone?: boolean }) {
   const [empty] = useState<Draft>(() => ({
     name: "",
     purpose: "",
+    takesArrivals: false,
     version: 0,
     stages: Array.from({ length: MIN_STAGES }, newStage),
   }));
@@ -231,7 +259,9 @@ function FlowForm({ flow, gone = false }: { flow?: Flow; gone?: boolean }) {
     change({ stages: draft.stages.map((stage) => (stage.key === key ? { ...stage, ...patch } : stage)) });
 
   const problems = problemsOf(draft.name, draft.stages);
-  const wrong = Boolean(problems.name) || Object.keys(problems.stages).length > 0;
+  const first = useStore((s) => s.agents.find((agent) => agent.id === draft.stages[0]?.agentId));
+  const cannotStart = draft.takesArrivals && Boolean(first) && !arrivesFor(first);
+  const wrong = Boolean(problems.name) || cannotStart || Object.keys(problems.stages).length > 0;
 
   const leave = () => (changed ? setLeaving(true) : navigate(LIST));
   const submit = async (event: FormEvent) => {
@@ -247,6 +277,7 @@ function FlowForm({ flow, gone = false }: { flow?: Flow; gone?: boolean }) {
     const saved = await saveFlow(flow?.id ?? null, {
       name: draft.name.trim(),
       purpose: draft.purpose.trim(),
+      takesArrivals: draft.takesArrivals,
       version: draft.version,
       stages: stagesOf(draft.stages),
     });
@@ -328,6 +359,7 @@ function FlowForm({ flow, gone = false }: { flow?: Flow; gone?: boolean }) {
               />
             )}
           </Field>
+          <StartField first={first} takesArrivals={draft.takesArrivals} onChange={(takesArrivals) => change({ takesArrivals })} />
         </div>
 
         <h2 className="mt-8 mb-3 text-heading">Stages</h2>
@@ -391,6 +423,52 @@ function FlowForm({ flow, gone = false }: { flow?: Flow; gone?: boolean }) {
         />
       )}
     </div>
+  );
+}
+
+interface StartFieldProps {
+  /** The agent of the first stage, once one is chosen. */
+  first?: Agent;
+  takesArrivals: boolean;
+  onChange: (takesArrivals: boolean) => void;
+}
+
+/** Whether what arrives for the first agent starts the flow. What that is, is set in the agent's own workflow. */
+function StartField({ first, takesArrivals, onChange }: StartFieldProps) {
+  const agents = useStore((s) => s.agents);
+  const integrations = useStore((s) => s.integrations);
+  const when = arrivesFor(first);
+  const starts = first && when ? startWords({ stages: [{ agentId: first.id }], takesArrivals }, agents, integrations) : null;
+  const wrong = takesArrivals && Boolean(first) && !when;
+  let hint = "You can also let a task repeat for it: choose Repeat when you give the flow a task.";
+  if (!first) hint = "Choose the agent of the first stage to see whether something that arrives can start the flow as well.";
+  else if (wrong)
+    hint = `${first.name} does not start when something arrives. Choose “When it is given a task”, or change what starts the agent.`;
+  else if (!when) hint = `To start it by itself, open ${first.name} under Agents and let it start with an email, a new row or a new file.`;
+  else if (starts?.trouble) hint = starts.words;
+  else if (takesArrivals) hint = `What arrives then becomes a task of this flow, and not of ${first.name} alone.`;
+  const attention = wrong || starts?.trouble;
+  return (
+    <Field label="When it starts">
+      {(id) => (
+        <>
+          <Select
+            id={id}
+            value={takesArrivals ? "arrivals" : ""}
+            aria-describedby={`${id}-hint`}
+            onChange={(e) => onChange(e.target.value === "arrivals")}
+          >
+            <option value="">When it is given a task</option>
+            <option value="arrivals" disabled={!when}>
+              {when ? `Also when ${when} for ${first?.name}` : "Also when something arrives for its first agent"}
+            </option>
+          </Select>
+          <p id={`${id}-hint`} className={cn("text-caption", wrong ? "text-bad" : attention ? "text-warn" : "text-ink-2")}>
+            {hint}
+          </p>
+        </>
+      )}
+    </Field>
   );
 }
 

@@ -245,10 +245,25 @@ export const FLOW: Schemas["FlowOut"] = {
     { name: "Write to the supplier", agentId: MAIL_AGENT.id, leaves: "The email, as a draft.", looks: null, checks: null },
     { name: "Update the books", agentId: AGENT.id, leaves: "The bill in the sheet.", looks: null, checks: null },
   ],
+  takesArrivals: false,
   version: 3,
   createdAt: AT,
   updatedAt: AT,
   finishedThisWeek: 4,
+};
+
+/** The workflow of an agent that starts when an email arrives. */
+export const MAIL_STARTS: Schemas["WorkflowOut"] = {
+  id: "wf-mail",
+  agentId: AGENT.id,
+  version: 1,
+  createdAt: AT,
+  graph: {
+    nodes: [
+      { id: "t", kind: "trigger", x: 0, y: 0, title: "New email", description: "", config: { source: "New email arrives", detail: "" } },
+    ],
+    edges: [],
+  },
 };
 
 /** The same flow, whose last stage checks the work and sends what is wrong back to the first. */
@@ -435,6 +450,7 @@ export const replies = (): WorkspaceReplies =>
         title: "Send the weekly cash report",
         description: "",
         agentId: AGENT.id,
+        flowId: null,
         priority: "medium",
         repeat: { every: "week", time: "09:00", weekday: 1, monthDay: null },
         paused: false,

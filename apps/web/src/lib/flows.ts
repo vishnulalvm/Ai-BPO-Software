@@ -4,7 +4,7 @@
  * A stage's place in the work is on the task (`stages`); how the work in the present one goes is the task's
  * status. What a cell says is worked out here from the two, so it can never disagree with the board.
  */
-import type { Agent, Approver, Flow, FlowStage, StageCheck, Task, TaskStage } from "../types";
+import type { Agent, Approver, Flow, FlowStage, Integration, IntegrationKind, StageCheck, Task, TaskStage } from "../types";
 import { isOpen, needsHelp, needsPerson } from "./selectors";
 
 /** The least and the most stages a flow has. The server checks the same (`modules/flows/schemas.py`). */
@@ -198,6 +198,44 @@ export function offWords(stages: FlowStage[], agents: Agent[]): string {
   if (first) return `${first.name} is switched off, so this flow takes no new tasks.`;
   const later = stages.find((stage) => off(stage));
   return later ? `Tasks wait at “${later.name}”: ${off(later)?.name} is switched off.` : "";
+}
+
+/**
+ * What starts an agent's own workflow by itself, and the app it needs for it. The triggers are those of the
+ * builder (`NODE_SPECS.trigger` in `lib/workflow.ts`); the server knows them as `ARRIVALS` (`engine/plan.py`).
+ */
+const ARRIVALS: Record<string, { when: string; app: string; kind: IntegrationKind }> = {
+  "New email arrives": { when: "a new email arrives", app: "Gmail", kind: "gmail" },
+  "New row in a sheet": { when: "a row is added to its sheet", app: "Google Sheets", kind: "sheets" },
+  "New file in folder": { when: "a new file is put in its folder", app: "Local folders", kind: "folders" },
+};
+
+const arrivalOf = (agent: Agent | undefined) =>
+  ARRIVALS[agent?.workflow?.nodes.find((node) => node.kind === "trigger")?.config.source ?? ""];
+
+/** "a new email arrives": what would start a flow that begins with this agent. Nothing: only a person can. */
+export const arrivesFor = (agent: Agent | undefined): string | undefined => arrivalOf(agent)?.when;
+
+/**
+ * What starts a flow by itself, or why nothing does although it should. Nothing for a flow that people give its
+ * tasks. A flow must not say that it starts by itself while no email could reach it.
+ */
+export function startWords(
+  flow: { stages: Pick<FlowStage, "agentId">[]; takesArrivals: boolean },
+  agents: Agent[],
+  integrations: Integration[],
+): { words: string; trouble: boolean } | null {
+  if (!flow.takesArrivals) return null;
+  const agent = agents.find((one) => one.id === flow.stages[0]?.agentId);
+  const arrival = arrivalOf(agent);
+  const trouble = (why: string) => ({ words: `Nothing starts it by itself now: ${why}`, trouble: true });
+  if (!agent) return trouble("its first stage has no agent.");
+  if (!arrival) return trouble(`${agent.name} no longer starts when something arrives.`);
+  const app = integrations.find((one) => one.kind === arrival.kind && agent.tools.includes(one.id));
+  if (!app) return trouble(`${arrival.app} is not among the apps of ${agent.name}.`);
+  if (app.status === "not_connected") return trouble(`${arrival.app} is not connected.`);
+  if (app.status === "attention") return trouble(`${arrival.app} must be connected again.`);
+  return { words: `Starts by itself when ${arrival.when} for ${agent.name}`, trouble: false };
 }
 
 /** What a flow does with the hand-off steps in an agent's own workflow. Empty when it has none. */

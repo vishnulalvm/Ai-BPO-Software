@@ -110,7 +110,7 @@ export type AgentDraft = Pick<
 >;
 
 /** A flow as its form holds it. `version`: the one the form was opened with; 0 for a new flow. */
-export type FlowDraft = Pick<Flow, "name" | "purpose" | "stages" | "version">;
+export type FlowDraft = Pick<Flow, "name" | "purpose" | "stages" | "takesArrivals" | "version">;
 
 /**
  * How a save ended. A form that stays open shows `message` next to the field; `error` carries the API's
@@ -214,7 +214,9 @@ interface Actions {
   addSchedule: (input: {
     title: string;
     description: string;
-    agentId: string;
+    /** Who gets the task each time: one of the two. */
+    agentId?: string;
+    flowId?: string;
     priority: Priority;
     repeat: RepeatRule;
     runNow: boolean;
@@ -225,7 +227,7 @@ interface Actions {
 
   /** Saves a flow: a new one when flowId is null. Gives back its id. The form shows the reason when it fails. */
   saveFlow: (flowId: string | null, draft: FlowDraft) => Promise<Saved<string>>;
-  /** Takes a flow away. Its tasks that are under way go on to their end. */
+  /** Takes a flow away. Its tasks that are under way go on to their end, those that repeat for it stop. */
   removeFlow: (flowId: string) => Promise<Saved>;
 
   /** Saves the builder's draft: a new agent when agentId is null. Gives back the agent's id. */
@@ -924,6 +926,7 @@ export const useStore = create<State>()((set, get) => {
         const body = {
           name: draft.name,
           purpose: draft.purpose,
+          takesArrivals: draft.takesArrivals,
           stages: draft.stages.map(({ looks, checks, ...stage }) => ({ ...stage, looks: looks ?? null, checks: checks ?? null })),
         };
         try {
@@ -943,6 +946,7 @@ export const useStore = create<State>()((set, get) => {
       set((s) => ({ flows: s.flows.filter((one) => one.id !== flowId) }));
       try {
         await inOrder(`flow:${flowId}`, () => api.removeFlow(flowId));
+        set((s) => ({ schedules: s.schedules.filter((schedule) => schedule.flowId !== flowId) }));
         get().toast(`${flow.name} removed`, "info");
         return ok(undefined);
       } catch (error) {
@@ -951,9 +955,9 @@ export const useStore = create<State>()((set, get) => {
       }
     },
 
-    addSchedule: async ({ title, description, agentId, priority, repeat, runNow }) => {
+    addSchedule: async ({ repeat, ...input }) => {
       try {
-        const run = await api.createSchedule({ title, description, agentId, priority, repeat: toRepeat(repeat), runNow });
+        const run = await api.createSchedule({ ...input, repeat: toRepeat(repeat) });
         const [schedule] = run.schedules.map(toSchedule);
         putSchedules(run.schedules.map(toSchedule));
         putTasks(run.tasks.map(toTaskDetail));
@@ -1000,7 +1004,8 @@ export const useStore = create<State>()((set, get) => {
         putTasks(run.tasks.map(toTaskDetail));
         for (const task of run.tasks) {
           const agent = get().agents.find((a) => a.id === task.agentId);
-          get().toast(`Added “${task.title}” to ${agent ? `${agent.name}'s queue` : "the queue"}`);
+          const queue = task.flow ? `the flow “${task.flow.name}”` : agent ? `${agent.name}'s queue` : "the queue";
+          get().toast(`Added “${task.title}” to ${queue}`);
         }
       } catch (error) {
         failed(error);

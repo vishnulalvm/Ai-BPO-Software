@@ -50,12 +50,10 @@ export function NewTaskModal({
   /** Everything the person asks for, in one box. The task's name comes from it unless they give one. */
   const [request, setRequest] = useState("");
   const [name, setName] = useState("");
-  // A flow cannot repeat yet, so a repeating task is offered agents only.
   const flows = useStore((s) => s.flows);
-  const offered = initialRepeat === "none" ? flows : [];
   /** Who does it: an agent, or a flow (`FLOW` and its id). */
   const [who, setWho] = useState(flowId ? FLOW + flowId : (agentId ?? agents[0]?.id ?? ""));
-  const flow = offered.find((one) => FLOW + one.id === who);
+  const flow = flows.find((one) => FLOW + one.id === who);
   // A flow that was removed while the form is open leaves the first agent chosen.
   const agent = flow ? "" : who.startsWith(FLOW) ? (agents[0]?.id ?? "") : who;
   const [priority, setPriority] = useState<Priority>("medium");
@@ -88,7 +86,7 @@ export function NewTaskModal({
   const [more, setMore] = useState(initialRepeat !== "none");
   const moreId = useId();
 
-  const rule: RepeatRule | null = repeat === "none" || flow ? null : { every: repeat, time, weekday, monthDay };
+  const rule: RepeatRule | null = repeat === "none" ? null : { every: repeat, time, weekday, monthDay };
   const next = useMemo(() => (rule ? nextRun(rule).toISOString() : null), [rule?.every, time, weekday, monthDay]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const words = taskWords(request, name);
@@ -128,10 +126,10 @@ export function NewTaskModal({
     }
     setSaving(true);
     setRefusal("");
-    const input = { ...words, priority };
+    const input = { ...words, priority, ...(flow ? { flowId: flow.id } : { agentId: agent }) };
     const saved = rule
-      ? await addSchedule({ ...input, agentId: agent, repeat: rule, runNow })
-      : await addTask({ ...input, ...(flow ? { flowId: flow.id } : { agentId: agent, route: chain }), files: files.ready });
+      ? await addSchedule({ ...input, repeat: rule, runNow })
+      : await addTask({ ...input, ...(flow ? {} : { route: chain }), files: files.ready });
     if (saved.ok) {
       // The files are the task's now. For a repeating task they are left behind and taken back.
       if (!rule) files.forget();
@@ -147,7 +145,7 @@ export function NewTaskModal({
       title={rule ? "Add a repeating task" : "Add a task"}
       description={
         rule
-          ? "The agent gets a fresh copy of this task on every run."
+          ? `The ${flow ? "flow" : "agent"} gets a fresh copy of this task on every run.`
           : flow
             ? "It goes from stage to stage by itself, and waits where a person looks first."
             : "The agent starts when its turn comes, and asks for approval where its workflow or your approval rules say so."
@@ -170,7 +168,7 @@ export function NewTaskModal({
             {refusal}
           </p>
         )}
-        <Field label={offered.length ? "Flow or agent" : "Agent"}>
+        <Field label={flows.length ? "Flow or agent" : "Agent"}>
           {(id) => {
             const names = agents.map((a) => (
               <option key={a.id} value={a.id}>
@@ -180,16 +178,16 @@ export function NewTaskModal({
             return (
               <>
                 <Select id={id} value={flow ? who : agent} onChange={(e) => setWho(e.target.value)}>
-                  {offered.length > 0 && (
+                  {flows.length > 0 && (
                     <optgroup label="Flows">
-                      {offered.map((one) => (
+                      {flows.map((one) => (
                         <option key={one.id} value={FLOW + one.id}>
                           {one.name}
                         </option>
                       ))}
                     </optgroup>
                   )}
-                  {offered.length > 0 ? <optgroup label="Agents">{names}</optgroup> : names}
+                  {flows.length > 0 ? <optgroup label="Agents">{names}</optgroup> : names}
                 </Select>
                 {/* What the chosen agent is for, so the task goes to the right one. Its start is enough. */}
                 {chosen?.purpose && <p className="line-clamp-2 text-caption text-ink-2">{chosen.purpose}</p>}
@@ -378,8 +376,7 @@ export function NewTaskModal({
               </fieldset>
             )}
 
-            {/* Hidden, not taken away: the choice is still there when an agent is chosen again. */}
-            <fieldset className="sm:col-span-2" hidden={Boolean(flow)}>
+            <fieldset className="sm:col-span-2">
               <legend className="mb-1.5 flex items-center gap-1.5 text-label">
                 <Repeat className="size-3.5 text-ink-2" />
                 Repeat

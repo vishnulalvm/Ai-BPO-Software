@@ -203,6 +203,8 @@ export interface Flow {
   /** What it is for, in one sentence. */
   purpose: string;
   stages: FlowStage[];
+  /** What arrives for its first agent (an email, a row, a file) becomes its task. */
+  takesArrivals: boolean;
   /** How many of its tasks were completed in the last 7 days. */
   finishedThisWeek: number;
   /** Goes up with every saved edit. Sent back when saving, so nobody's edit is overwritten unseen. */
@@ -613,6 +615,25 @@ export interface ProposedAgent {
   include: boolean;
 }
 
+export interface ProposedStage {
+  name: string;
+  /** The agent of the same team that does it, by name. */
+  agent: string;
+  /** What must be there when it is done. */
+  leaves: string;
+  /** The least role that looks before the task goes on. */
+  looks?: Approver;
+}
+
+/** The way of one task through agents of a proposed team. It is made together with them. */
+export interface ProposedFlow {
+  name: string;
+  purpose: string;
+  stages: ProposedStage[];
+  /** Whether to make it. */
+  include: boolean;
+}
+
 /** A team of agents the team designer proposed in a chat. Agents exist only once a person created them. */
 export interface TeamPlan {
   id: ID;
@@ -624,8 +645,10 @@ export interface TeamPlan {
   assumptions: string[];
   questions: string[];
   agents: ProposedAgent[];
-  /** The agents that were created of it. */
+  flow?: ProposedFlow;
+  /** The agents that were created of it, and the flow that was made with them. */
   created: { name: string; agentId: ID }[];
+  flowId?: ID;
 }
 
 export interface Chat {
@@ -655,7 +678,9 @@ export interface Schedule {
   id: ID;
   title: string;
   description: string;
-  agentId: ID;
+  /** Who gets the task each time: an agent or a flow, never both. */
+  agentId?: ID;
+  flowId?: ID;
   priority: Priority;
   repeat: RepeatRule;
   paused: boolean;

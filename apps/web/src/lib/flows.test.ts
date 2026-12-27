@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { toAgent, toFlow, toTask } from "../api/adapt";
+import { toAgent, toFlow, toIntegration, toTask, toWorkflow } from "../api/adapt";
 import type { Schemas } from "./api";
-import { AGENT, CHECKED_FLOW, FLOW, MAIL_AGENT, flowTask } from "../test/replies";
+import { AGENT, CHECKED_FLOW, FLOW, GMAIL, MAIL_AGENT, MAIL_STARTS, flowTask } from "../test/replies";
 import {
+  arrivesFor,
   backToOf,
   byUrgency,
   cellOf,
@@ -20,6 +21,7 @@ import {
   shownFlows,
   stagesOf,
   stageWords,
+  startWords,
   type StageDraft,
 } from "./flows";
 
@@ -219,6 +221,28 @@ describe("making a flow", () => {
     expect(offWords(flow.stages, [{ ...books, enabled: false }, mail])).toBe(
       "Accounts agent is switched off, so this flow takes no new tasks.",
     );
+  });
+
+  it("says that it starts by itself only when something can reach it", () => {
+    const [books, mail] = agents as [(typeof agents)[0], (typeof agents)[0]];
+    const gmail = toIntegration({ ...GMAIL, status: "connected" });
+    const reader = { ...books, tools: [gmail.id], workflow: toWorkflow(MAIL_STARTS) };
+    const itself = { ...flow, takesArrivals: true };
+    expect(arrivesFor(reader)).toBe("a new email arrives");
+    expect(arrivesFor(books)).toBeUndefined();
+
+    expect(startWords(flow, [reader, mail], [gmail])).toBeNull();
+    expect(startWords(itself, [reader, mail], [gmail])).toEqual({
+      words: "Starts by itself when a new email arrives for Accounts agent",
+      trouble: false,
+    });
+    const why = (who: typeof reader, app = gmail) => startWords(itself, [who, mail], [app])?.words;
+    expect(why({ ...reader, workflow: { nodes: [], edges: [] } })).toBe(
+      "Nothing starts it by itself now: Accounts agent no longer starts when something arrives.",
+    );
+    expect(why({ ...reader, tools: [] })).toBe("Nothing starts it by itself now: Gmail is not among the apps of Accounts agent.");
+    expect(why(reader, { ...gmail, status: "not_connected" })).toBe("Nothing starts it by itself now: Gmail is not connected.");
+    expect(why(reader, { ...gmail, status: "attention" })).toBe("Nothing starts it by itself now: Gmail must be connected again.");
   });
 
   it("says that an agent's own hand-off is left out", () => {

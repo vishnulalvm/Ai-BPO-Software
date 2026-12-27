@@ -172,6 +172,61 @@ test("a supplier's bill goes from a PDF to an email draft and an Excel file, wit
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+test("the team designer proposes agents with a flow through them, and a repeating task goes through it", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const stamp = Date.now();
+  const flow = `Supplier invoices ${stamp}`;
+  await page.goto("/#/chat?to=designer");
+  await page.getByLabel("Message to the team designer").fill(`Propose a team with a flow for our invoices ${stamp}.`);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText(/I propose a flow through two agents/)).toBeVisible();
+  await page.getByRole("link", { name: /Review the proposed team/ }).click();
+
+  // The person reads the flow with the agents, and changes who looks.
+  const proposed = page.getByRole("region", { name: "The flow" });
+  await expect(proposed.getByLabel("Name of the flow")).toHaveValue(flow);
+  await expect(proposed.getByLabel("Who does it").first()).toHaveValue(`Invoice Intake Agent ${stamp}`);
+  await proposed.getByLabel("Then", { exact: true }).first().selectOption({ label: "The owner looks first" });
+  await page.screenshot({ path: "test-results/flow-proposed.png", fullPage: true });
+  await page.getByRole("button", { name: /^Create 2\sagents and the flow$/ }).click();
+  await expect(page.getByText(`The flow “${flow}” takes a task through them.`)).toBeVisible();
+  await page.screenshot({ path: "test-results/flow-proposed-made.png" });
+  const headers = await asCompany(request);
+  for (const one of (await (await request.get(api("/agents"), { headers })).json()) as { id: string; name: string; version: number }[])
+    if (one.name.endsWith(String(stamp))) made.push(one);
+
+  // A task that repeats every day for the flow, with the first one now.
+  await page.getByRole("link", { name: "Open the flows" }).click();
+  const card = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: flow }) });
+  await card.getByRole("button", { name: "Give it a task" }).click();
+  const form = page.getByRole("dialog", { name: "Add a task" });
+  const title = `Yesterday's invoices ${stamp}`;
+  await form.getByLabel("What should be done?").fill(title);
+  await form.getByRole("button", { name: /^More options/ }).click();
+  await form.getByRole("radio", { name: "Daily" }).click();
+  await page.getByRole("radiogroup", { name: "Repeat" }).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400); // the panel has slid in
+  await page.screenshot({ path: "test-results/flow-repeat.png" });
+  await page.getByRole("button", { name: "Schedule task" }).click();
+  await expect(card).toContainText(/1\stask repeats for it/);
+  await card.getByRole("button", { name: "See its tasks" }).click();
+  const row = page.getByRole("row", { name: new RegExp(title) });
+  await expect(row.getByRole("cell").first()).toContainText("Waits for you", RUN);
+
+  // The repeating tasks name the flow. It stops with the flow, and the person is told so before.
+  await page.getByRole("button", { name: /^Repeating/ }).click();
+  await expect(page.getByRole("dialog", { name: "Repeating tasks" }).getByRole("listitem").filter({ hasText: title })).toContainText(flow);
+  await page.waitForTimeout(400); // the list has come in
+  await page.screenshot({ path: "test-results/flow-repeating.png" });
+  await page.keyboard.press("Escape");
+  await page.goto("/#/agents?view=flows");
+  await page.getByRole("button", { name: `${flow} actions` }).click();
+  await page.getByRole("menuitem", { name: "Remove flow" }).click();
+  await expect(page.getByRole("dialog")).toContainText("The task that repeats for it will stop.");
+  await page.getByRole("button", { name: "Remove flow" }).click();
+  await expect(card).toHaveCount(0);
+});
+
 test("a bill that was entered with a wrong amount is found by the agent that checks, goes back, and is right the second time", async ({
   page,
   request,

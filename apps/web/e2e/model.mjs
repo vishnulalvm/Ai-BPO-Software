@@ -271,7 +271,8 @@ const NUMBERS =
  *
  * The team designer (its instructions begin with "You are the team designer") proposes a team of two agents
  * when the message has "propose" in it, named after the number in the message, and asks a question otherwise.
- * With "lead" in that message too, the team is a lead and two agents that report to it.
+ * With "lead" in that message too, the team is a lead and two agents that report to it. With "flow" in it the two
+ * agents come with a flow through them, called "Supplier invoices" and the number.
  *
  * The Opsdesk assistant (its instructions begin with "You are the Opsdesk assistant") proposes to change the
  * company's location for "Move the company to <place>", says the first lines of what it was told about the
@@ -366,7 +367,7 @@ function designerAnswer(body, opened) {
   if (opened.asked) {
     return opened.told.includes("Kept as a proposal")
       ? {
-          text: `I propose ${opened.told.includes("Store Lead") ? "a lead and two agents that report to it" : "two agents: one takes the invoices in, the other prepares the payments"}. Open the proposal below.`,
+          text: `I propose ${opened.told.includes("and the flow “") ? "a flow through " : ""}${opened.told.includes("Store Lead") ? "a lead and two agents that report to it" : "two agents: one takes the invoices in, the other prepares the payments"}. Open the proposal below.`,
         }
       : { text: `The stand-in model's proposal was not kept: ${opened.told.trim()}` };
   }
@@ -393,8 +394,18 @@ function designerAnswer(body, opened) {
       agent("Shelf Agent", { reports_to: lead, steps: steps("Count the shelves") }),
       agent("Returns Agent", { reports_to: lead, steps: steps("Check the returns") }),
     ];
-    return { tool: { name: "propose_team", input: { summary: "A store with a lead.", assumptions: [], questions: [], agents } } };
+    const summary = "A store with a lead.";
+    return { tool: { name: "propose_team", input: { summary, assumptions: [], questions: [], agents, flow: null } } };
   }
+  const through = (name, who, leaves, looks) => ({ name, agent: `${who} ${mark}`.trim(), leaves, looks });
+  const flow = {
+    name: `Supplier invoices ${mark}`.trim(),
+    purpose: "From an invoice to a payment.",
+    stages: [
+      through("Check the invoice", "Invoice Intake Agent", "What is wrong with the invoice, or that it is right.", "manager"),
+      through("Prepare the payment", "Payment Agent", "What is paid, and when.", null),
+    ],
+  };
   return {
     tool: {
       name: "propose_team",
@@ -412,6 +423,7 @@ function designerAnswer(body, opened) {
             steps: [{ title: "Prepare the payment", instruction: "List what is to be paid and when." }],
           }),
         ],
+        flow: /\bflow\b/i.test(asked) ? flow : null,
       },
     },
   };

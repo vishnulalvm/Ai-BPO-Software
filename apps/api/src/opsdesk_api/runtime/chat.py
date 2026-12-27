@@ -19,6 +19,9 @@ class ToolSpec:
     description: str
     # JSON Schema of the arguments: an object with every property required and no others allowed.
     schema: dict[str, Any]
+    # Whether the provider is asked to guarantee that shape. Not for a schema somebody else wrote (an MCP
+    # server's): it can have what a guarantee does not allow, such as fields that may be left out.
+    strict: bool = True
 
 
 @dataclass(frozen=True)

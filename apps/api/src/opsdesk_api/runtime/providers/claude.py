@@ -80,7 +80,10 @@ def held_to_schema(tools: Sequence[ToolSpec], answer: dict[str, Any] | None = No
     """
     unions = _unions(answer) if answer is not None else 0
     held: set[str] = set()
-    for tool in sorted(tools, key=lambda tool: (-len(json.dumps(tool.schema, sort_keys=True)), tool.name)):
+    for tool in sorted(
+        (tool for tool in tools if tool.strict),
+        key=lambda tool: (-len(json.dumps(tool.schema, sort_keys=True)), tool.name),
+    ):
         more = _unions(tool.schema)
         if len(held) < STRICT_TOOLS and unions + more <= STRICT_UNIONS:
             held.add(tool.name)
@@ -96,7 +99,7 @@ REMEMBERED = 500
 
 def _together(tools: Sequence[ToolSpec], answer: dict[str, Any] | None) -> str:
     """One word for these tools and this answer's shape, the same whenever they are the same."""
-    said = json.dumps([[tool.name, tool.schema] for tool in tools] + [answer], sort_keys=True)
+    said = json.dumps([[tool.name, tool.schema] for tool in tools if tool.strict] + [answer], sort_keys=True)
     return hashlib.sha256(said.encode()).hexdigest()
 
 

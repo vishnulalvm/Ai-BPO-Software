@@ -25,6 +25,7 @@ from .modules.files.service import Intake
 from .modules.files.storage import storage_from
 from .modules.identity.invitation_email import invitation_mailer
 from .modules.integrations.service import Connections
+from .modules.mcp.service import Servers
 from .modules.system.live import Hub, Relay, closing_on_exit_signals
 from .runtime.connectors import Hands
 
@@ -88,6 +89,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     # Connects companies' accounts at outside providers (Gmail, Google Sheets) and keeps the connections alive.
     app.state.connections = Connections(app.state.db, settings, app.state.vault)
+    # The MCP servers companies added: their addresses and keys, and calls to them.
+    app.state.servers = Servers(app.state.db, settings, app.state.vault)
     # Writes the agents' answers in chats. The API calls the model itself here: an answer must begin within
     # a second or two, and what takes long becomes a task for the worker.
     # What agents reach outside Opsdesk when they answer in a chat: the same connections, the same file check.
@@ -98,6 +101,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         connections=app.state.connections,
         intake=app.state.intake,
         office=app.state.office,
+        servers=app.state.servers,
     )
     # A file the office computer finds in a watched folder becomes a task.
     app.state.arrivals = Arrivals(app.state.db, app.state.hands.keeper)

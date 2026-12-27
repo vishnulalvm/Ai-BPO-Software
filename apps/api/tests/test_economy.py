@@ -191,13 +191,16 @@ async def test_a_change_is_proposed_by_the_larger_model(demo: Member, app: FastA
 
 
 def test_which_action_steps_are_simple() -> None:
-    def tier(apps: list[str], files: list[str]) -> Tier:
-        return step_tier(SimpleNamespace(tools=apps), SimpleNamespace(files=files, difficulty=None))  # type: ignore[arg-type]
+    def tier(apps: list[str], files: list[str], skills: Sequence[str] = (), servers: Sequence[str] = ()) -> Tier:
+        agent = SimpleNamespace(tools=apps, skills=skills, servers=servers)
+        return step_tier(agent, SimpleNamespace(files=files, difficulty=None))  # type: ignore[arg-type]
 
     assert tier([], []) is Tier.FAST  # it reads Opsdesk's own tasks and writes words
     assert tier(["Gmail"], []) is Tier.STANDARD  # it can reach something outside
     assert tier([], ["invoice.pdf"]) is Tier.STANDARD  # it has a document to read
     assert tier(["Tally"], ["invoice.pdf"]) is Tier.STANDARD
+    assert tier([], [], skills=["Payment reminders"]) is Tier.STANDARD  # it has a guide to follow
+    assert tier([], [], servers=["Linear"]) is Tier.STANDARD
 
 
 async def test_a_step_of_an_agent_with_no_apps_and_no_files_is_the_smaller_models(

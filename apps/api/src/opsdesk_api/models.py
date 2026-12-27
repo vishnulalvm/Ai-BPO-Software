@@ -7,7 +7,7 @@ and that relationships between modules can resolve.
 
 from .core.db import Base
 from .modules.activity.models import ActivityEvent
-from .modules.agents.models import Agent, AgentTool
+from .modules.agents.models import Agent, AgentServer, AgentSkill, AgentTool
 from .modules.ai.models import ModelCall, ProviderKey
 from .modules.approvals.models import Approval, ApprovalDecision, ApprovalRule, Counterparty
 from .modules.assistant.models import ChatChange
@@ -20,12 +20,14 @@ from .modules.identity.models import Invitation, Membership, User
 from .modules.improvements.models import Improvement
 from .modules.integrations.models import Integration
 from .modules.knowledge.models import KnowledgeNote
+from .modules.mcp.models import McpServer, McpSignIn
 from .modules.notifications.models import (
     Notification,
     NotificationDelivery,
     NotificationDigest,
     NotificationPreference,
 )
+from .modules.skills.models import Skill
 from .modules.system.models import EngineStatus, IdempotencyKey, OutboxEvent
 from .modules.tasks.models import (
     GoneTask,
@@ -43,6 +45,8 @@ from .modules.usage.models import UsageNotice, UsageRecord
 __all__ = [
     "ActivityEvent",
     "Agent",
+    "AgentServer",
+    "AgentSkill",
     "AgentTool",
     "Approval",
     "ApprovalDecision",
@@ -67,6 +71,8 @@ __all__ = [
     "Integration",
     "Invitation",
     "KnowledgeNote",
+    "McpServer",
+    "McpSignIn",
     "Membership",
     "ModelCall",
     "Notification",
@@ -77,6 +83,7 @@ __all__ = [
     "PairingCode",
     "ProviderKey",
     "Schedule",
+    "Skill",
     "Task",
     "TaskEvent",
     "TaskHandoff",

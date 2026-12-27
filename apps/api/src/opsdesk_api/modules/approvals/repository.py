@@ -28,6 +28,7 @@ def request_facts(approval: Approval) -> dict[str, object]:
         "amountMinor": approval.amount_minor,
         "kind": approval.kind.value if approval.kind else None,
         "counterparty": approval.counterparty,
+        "call": approval.call,
         "approver": approval.approver.value,
         "needed": approval.needed,
     }

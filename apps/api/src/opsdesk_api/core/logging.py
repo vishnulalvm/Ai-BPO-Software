@@ -57,5 +57,5 @@ def configure_logging(settings: Settings) -> None:
     # The HTTP clients write every address they call. For a connected account that is the words a mailbox
     # is searched with and the id of a spreadsheet, which opens it for anyone it is shared with by link.
     # Our own lines say what was called and how it went, without them.
-    for name in ("httpx", "httpx2", "httpcore"):
+    for name in ("httpx", "httpx2", "httpcore", "httpcore2", "mcp"):
         logging.getLogger(name).setLevel(max(logging.WARNING, root.level))

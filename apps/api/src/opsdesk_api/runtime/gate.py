@@ -36,7 +36,7 @@ class Hold:
             "reasons": list(self.verdict.reasons),
             "approver": self.verdict.approver.value,
             "needed": self.verdict.needed,
-        }
+        } | ({"call": dict(self.risk.call)} if self.risk.call is not None else {})
 
     @property
     def told(self) -> str:

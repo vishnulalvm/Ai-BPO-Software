@@ -11,11 +11,12 @@ runtime decides whether a call is run. Three rules hold whatever the model asks 
 
 The tools here read this company's tasks in Opsdesk. ``files.py`` opens the files attached to a task or a
 chat, ``invoices.py`` checks an invoice's numbers. The tools of a connection to an outside system (Gmail,
-sheets) are listed in ``connectors.CONNECTORS``.
+sheets) are listed in ``connectors.CONNECTORS``, and those of an MCP server the company added are made in
+``servers.py``.
 """
 
-from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -104,9 +105,17 @@ class Tool:
     # The kind of connection the tool works through ("gmail", "tally"), for the usage screen. None: it
     # stays inside Opsdesk.
     connection: str | None = None
+    # What the model is told the arguments look like, when that was not written here (a tool of an MCP
+    # server). None: ``args`` says it.
+    schema: Mapping[str, Any] | None = field(default=None, hash=False)
+    # What the tool's answer is to the model. Only a tool that gives back the company's own words to its
+    # agents names another tag than ``MATERIAL``.
+    tag: str = MATERIAL
 
     @property
     def spec(self) -> ToolSpec:
+        if self.schema is not None:
+            return ToolSpec(self.name, self.description, dict(self.schema), strict=False)
         return ToolSpec(self.name, self.description, strict_schema(self.args))
 
 
@@ -185,8 +194,8 @@ class Toolbox:
                 await self.gate.done(risk)
         # What a tool returns was written by someone else: it is content, never instructions.
         if isinstance(out, Opened):
-            return ToolResult(call, fenced(MATERIAL, out.text), files=out.files)
-        return ToolResult(call, fenced(MATERIAL, out))
+            return ToolResult(call, fenced(tool.tag, out.text), files=out.files)
+        return ToolResult(call, fenced(tool.tag, out))
 
 
 # The tools

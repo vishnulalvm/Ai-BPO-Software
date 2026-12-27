@@ -186,7 +186,8 @@ class RunService:
         the run passed right before it, which is a yes to the step as a whole."""
         here = await self.approvals.approved_at_step(task, node_id)
         covered = [
-            Covered(request.kind, request.amount_minor, request.counterparty, request.action) for request in here
+            Covered(request.kind, request.amount_minor, request.counterparty, request.action, request.call)
+            for request in here
         ]
         done = [step.key for step in task.steps if step.state is StepState.DONE]
         for step in done[-1:]:
@@ -332,6 +333,7 @@ class RunService:
                     amount_minor=gate.get("amount_minor"),
                     kind=ActionKind(gate["kind"]) if gate.get("kind") else None,
                     counterparty=gate.get("counterparty"),
+                    call=gate.get("call"),
                     approver=Approver(gate.get("approver") or at.approver or Approver.MANAGER),
                     needed=2 if gate.get("needed") == 2 else 1,
                     requested_at=self.tasks.now(),

@@ -226,6 +226,17 @@ class Settings(BaseSettings):
         description="Where people open Opsdesk. Invitations link there, and a provider sends people back there "
         "after they connected an account.",
     )
+    mcp_timeout_seconds: float = Field(
+        default=60.0,
+        gt=0,
+        le=240,
+        description="How long one call to an MCP server that a company added may take.",
+    )
+    mcp_local: bool | None = Field(
+        default=None,
+        description="Whether an MCP server may be on this computer or the local network, and without https. "
+        "Without it: in the local and test environments only. Refused in staging and production.",
+    )
     dev_login_email: str | None = Field(
         default=None,
         description="Local development without an identity provider: every request with no token acts as the "
@@ -288,6 +299,12 @@ class Settings(BaseSettings):
     def authorized_parties(self) -> list[str]:
         return self.cors_origins if self.auth_authorized_parties is None else self.auth_authorized_parties
 
+    @property
+    def mcp_anywhere(self) -> bool:
+        """Whether an MCP server may be at any address: this computer, the local network, without https.
+        Outside development a company could reach the server's own network that way."""
+        return self.env in ("local", "test") if self.mcp_local is None else self.mcp_local
+
     @model_validator(mode="after")
     def _check_production(self) -> Self:
         # First, so that nothing else in a deployed configuration can hide it.
@@ -309,6 +326,8 @@ class Settings(BaseSettings):
             raise ValueError("OPSDESK_CLAMAV_ADDRESS must be host:port, for example localhost:3310")
         if self.integration_base_urls and self.env in ("staging", "production"):
             raise ValueError("OPSDESK_INTEGRATION_BASE_URLS is for tests: it must be empty in staging and production")
+        if self.mcp_local and self.env in ("staging", "production"):
+            raise ValueError("OPSDESK_MCP_LOCAL is for development: it must not be on in staging or production")
         if bool(self.smtp_host) != bool(self.mail_from):
             raise ValueError("OPSDESK_SMTP_HOST and OPSDESK_MAIL_FROM go together: set both or neither")
         if self.mail_from and "@" not in self.mail_from:

@@ -310,6 +310,19 @@ class Notifier:
             managing(await self.people(), Permission.INTEGRATIONS_MANAGE),
         )
 
+    async def server_attention(self, server_id: UUID, title: str, problem: str, *, day: date) -> None:
+        """An MCP server stopped accepting Opsdesk: the people who can put it right hear, once a day at most."""
+        await self.tell(
+            Note(
+                NotificationKind.INTEGRATION_ATTENTION,
+                title,
+                sentence(problem),
+                EventTone.WARNING,
+                key=f"mcp:{server_id}:{day.isoformat()}",
+            ),
+            managing(await self.people(), Permission.INTEGRATIONS_MANAGE),
+        )
+
     async def usage(self, line: str, *, month: date, percent: int, stopped: bool) -> None:
         """A share of the month's actions is used: the people who look after the company's settings hear."""
         await self.tell(

@@ -1,13 +1,14 @@
-import { ChevronRight, Eye } from "lucide-react";
+import { ChevronRight, Eye, Undo2 } from "lucide-react";
 import { cn } from "../lib/format";
 import { APPROVER_WHO } from "../lib/approvals";
+import { checkWords } from "../lib/flows";
 import { useStore } from "../store/useStore";
 import type { Approver, Flow } from "../types";
 import { AgentMark } from "./Badges";
 
 const lookWords = (who: Approver) => `${APPROVER_WHO[who]} looks at what it left before the task goes on`;
 
-/** A flow at a glance: its stages in order, who does each, and where a person looks before it goes on. */
+/** A flow at a glance: its stages in order, who does each, which one checks, and where a person looks first. */
 export function FlowChain({ flow, className }: { flow: Pick<Flow, "name" | "stages">; className?: string }) {
   const agents = useStore((s) => s.agents);
   return (
@@ -25,6 +26,13 @@ export function FlowChain({ flow, className }: { flow: Pick<Flow, "name" | "stag
               <span className="truncate">{stage.name}</span>
               {agent && <span className="sr-only">, done by {agent.name}</span>}
             </span>
+            {stage.checks && (
+              <span className="flex shrink-0 items-center gap-1 ps-0.5 text-caption text-ink-2" title={checkWords(stage, flow.stages)}>
+                <Undo2 className="size-3.5" aria-hidden="true" />
+                Checks
+                <span className="sr-only">, wrong work goes back to {flow.stages[stage.checks.backTo]?.name}</span>
+              </span>
+            )}
             {stage.looks && (
               <span className="flex shrink-0 items-center gap-1 ps-0.5 text-caption text-warn" title={lookWords(stage.looks)}>
                 <Eye className="size-3.5" aria-hidden="true" />A person looks

@@ -17,7 +17,9 @@
  * that an earlier step read as a purchase from Sharma Traders, and reports what the tool answered.
  *
  * Flows: at a step with "as an Excel file" in its own name (e2e/flows.spec.ts) the stand-in creates that file from
- * what the stages before it left. When a person sent the work back, its result says what it was told.
+ * what the stages before it left. When a person sent the work back, its result says what it was told. For a task
+ * with "entered wrongly" in its title that file has a wrong amount, until a check has named the right one. At a
+ * check the stand-in opens the Excel file and compares its amount with the total that was read from the bill.
  *
  * Hierarchy: at a step where it can `delegate`, on a task whose title begins with "Split", the stand-in gives a
  * part to each of two agents that report to it (leads first), and writes one result when they have reported.
@@ -46,7 +48,7 @@ const WRITES = {
   pdf: (name) => ({ name: "create_document", input: { name: `${name}.pdf`, title: name, text: QUOTATION } }),
   word: (name) => ({ name: "create_document", input: { name: `${name}.docx`, title: name, text: QUOTATION } }),
   text: (name) => ({ name: "create_document", input: { name: `${name}.txt`, title: name, text: QUOTATION } }),
-  excel: (name) => ({
+  excel: (name, rows = [bill("Sharma Traders", "125000"), bill("Shree Balaji", "31000.50")]) => ({
     name: "create_spreadsheet",
     input: {
       name: `${name}.xlsx`,
@@ -58,7 +60,7 @@ const WRITES = {
             { title: "Date", kind: "date", total: false },
             { title: "Amount", kind: "rupees", total: true },
           ],
-          rows: [bill("Sharma Traders", "125000"), bill("Shree Balaji", "31000.50")],
+          rows,
         },
         { name: "Notes", columns: [{ title: "Note", kind: "text", total: false }], rows: [["Two bills are open."]] },
       ],
@@ -102,6 +104,17 @@ function invoiceIn({ told, documents }) {
 
 const toolUse = (name, input) => ({ type: "tool_use", id: `toolu_e2e_${Date.now()}`, name, input });
 
+/** A check in a flow: the amount in the Excel file against the total of the bill, which the agent read before. */
+function checkOf(said, opened) {
+  const file = /“([^”]+\.xlsx)” \(/.exec(said)?.[1];
+  if (file && !opened.asked) return { tool: toolUse("read_file", { name: file, part: 1 }) };
+  const entered = /Sharma Traders.*?([\d,]+(?:\.\d+)?)\s*$/m.exec(opened.told)?.[1];
+  const total = /^Total: Rs ([\d,.]*\d)/m.exec(said)?.[1];
+  const passes = Number(entered?.replaceAll(",", "")) === Number(total?.replaceAll(",", ""));
+  const reason = `The file says Rs ${entered} and the bill says Rs ${total}.`;
+  return { json: { settled: Boolean(entered && total), passes, reason, change: passes ? null : `${reason} Enter what the bill says.` } };
+}
+
 /** One answer of a step: a call of a tool, or the step's result as `{ json }`. */
 function answerTo(body) {
   const said = body.messages
@@ -127,12 +140,16 @@ function answerTo(body) {
     const result = `The stand-in model put ${from.length} reports together: ${from.join(" and ")}.`;
     return { json: { done: true, summary: "Read the reports of the team.", result, fields: [], check: null } };
   }
+  if (shape.passes) return checkOf(said, opened);
   const step = /The step to do now: “([^”]*)”/.exec(said)?.[1] ?? "";
   if (/\bas an Excel file\b/.test(step) && (body.tools ?? []).some((tool) => tool.name === "create_spreadsheet")) {
     const file = /(Created|Replaced) “([^”]+)”/.exec(opened.told)?.[2];
     if (opened.asked && file)
       return { json: { done: true, summary: `Created “${file}”.`, result: `The bill is in “${file}”.`, fields: [], check: null } };
-    if (!opened.asked) return { tool: toolUse("create_spreadsheet", WRITES.excel(`Bills ${/\d+/.exec(title)?.[0] ?? ""}`.trim()).input) };
+    const amount = /the bill says Rs ([\d,.]*\d)/.exec(said)?.[1].replaceAll(",", "") ?? "18100";
+    const rows = title.includes("entered wrongly") ? [bill("Sharma Traders", amount)] : undefined;
+    const input = WRITES.excel(`Bills ${/\d+/.exec(title)?.[0] ?? ""}`.trim(), rows).input;
+    if (!opened.asked) return { tool: toolUse("create_spreadsheet", input) };
   }
   const wanted = /\bas an? (PDF|Word|text|Excel) file\b/i.exec(title)?.[1]?.toLowerCase();
   if (wanted && shape.fields && !opened.asked && (body.tools ?? []).some((tool) => tool.name === "create_document")) {

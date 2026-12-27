@@ -640,7 +640,8 @@ function ProvidersSection({ settings, update }: SectionProps) {
           answers questions in a chat, takes the yes-or-no decisions of a workflow, and does the steps of an agent that has no apps on a
           task with no files. The larger model does everything else: work you ask for in a chat, changes, files, and every step that can
           reach one of your apps. In a hierarchy, a lead or manager plans and checks with the larger model, and says for each part it gives
-          away whether it is simple (smaller model) or difficult (larger model). A part that is sent back goes to the larger model.
+          away whether it is simple (smaller model) or difficult (larger model). A part that is sent back goes to the larger model. In a
+          flow, the larger model checks the work of the other stages.
         </p>
       </div>
       <OpenModels />

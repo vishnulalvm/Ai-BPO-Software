@@ -10,16 +10,21 @@ import { Button, IconButton } from "../components/ui/Button";
 import { Field, Select, Textarea, TextInput } from "../components/ui/Fields";
 import { Menu } from "../components/ui/Menu";
 import {
+  AFTER_FIX,
   AFTER_STAGE,
+  backToOf,
+  draftsOf,
   handoffWords,
   LEAVES_MAX,
   MAX_STAGES,
   MIN_STAGES,
+  MOST_CORRECTIONS,
   moveStage,
   offWords,
   problemsOf,
   shownFlows,
   STAGE_NAME_MAX,
+  stagesOf,
   type StageDraft,
 } from "../lib/flows";
 import { cn, pluralize } from "../lib/format";
@@ -196,7 +201,7 @@ const draftOf = (flow: Flow): Draft => ({
   name: flow.name,
   purpose: flow.purpose,
   version: flow.version,
-  stages: flow.stages.map((stage, i) => ({ ...stage, key: `saved-${i}` })),
+  stages: draftsOf(flow.stages),
 });
 
 function FlowForm({ flow, gone = false }: { flow?: Flow; gone?: boolean }) {
@@ -243,7 +248,7 @@ function FlowForm({ flow, gone = false }: { flow?: Flow; gone?: boolean }) {
       name: draft.name.trim(),
       purpose: draft.purpose.trim(),
       version: draft.version,
-      stages: draft.stages.map(({ name, agentId, leaves, looks }) => ({ name: name.trim(), agentId, leaves: leaves.trim(), looks })),
+      stages: stagesOf(draft.stages),
     });
     setSaving(false);
     if (saved.ok) navigate(LIST);
@@ -339,9 +344,8 @@ function FlowForm({ flow, gone = false }: { flow?: Flow; gone?: boolean }) {
               {draft.stages.map((stage, i) => (
                 <StageCard
                   key={stage.key}
-                  stage={stage}
+                  stages={draft.stages}
                   at={i}
-                  count={draft.stages.length}
                   problem={tried ? problems.stages[stage.key] : undefined}
                   onChange={(patch) => changeStage(stage.key, patch)}
                   onMove={(by) => {
@@ -393,22 +397,26 @@ function FlowForm({ flow, gone = false }: { flow?: Flow; gone?: boolean }) {
 /** Stages only slide up and down while they are dragged. */
 const upAndDown: Modifier = ({ transform }) => ({ ...transform, x: 0 });
 
+const titleOf = (stage: StageDraft, at: number) => stage.name.trim() || `Stage ${at + 1}`;
+
 interface StageCardProps {
-  stage: StageDraft;
+  stages: StageDraft[];
+  /** Which of them this is. */
   at: number;
-  count: number;
   problem?: string;
   onChange: (patch: Partial<StageDraft>) => void;
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
 }
 
-function StageCard({ stage, at, count, problem, onChange, onMove, onRemove }: StageCardProps) {
+function StageCard({ stages, at, problem, onChange, onMove, onRemove }: StageCardProps) {
+  const stage = stages[at]!;
+  const count = stages.length;
   const agents = useStore((s) => s.agents);
   const agent = agents.find((one) => one.id === stage.agentId);
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: stage.key });
   const last = at === count - 1;
-  const title = stage.name.trim() || `Stage ${at + 1}`;
+  const title = titleOf(stage, at);
   const notes = [
     ...(agent && !agent.enabled
       ? [
@@ -487,6 +495,7 @@ function StageCard({ stage, at, count, problem, onChange, onMove, onRemove }: St
             />
           )}
         </Field>
+        {at > 0 && <CheckFields stages={stages} at={at} onChange={(checks) => onChange({ checks })} />}
         <Field label="Then">
           {(id) => (
             <Select
@@ -534,5 +543,60 @@ function StageCard({ stage, at, count, problem, onChange, onMove, onRemove }: St
         ]}
       />
     </li>
+  );
+}
+
+/** Whether the stage checks the work before it, where wrong work goes back to, and what is done after the fix. */
+function CheckFields({ stages, at, onChange }: { stages: StageDraft[]; at: number; onChange: (checks: StageDraft["checks"]) => void }) {
+  const { checks } = stages[at]!;
+  const backTo = backToOf(stages, at);
+  return (
+    <div className="grid gap-4 sm:grid-cols-2">
+      <Field label="Checks the work before it" className={checks && backTo >= 0 && backTo < at - 1 ? undefined : "sm:col-span-2"}>
+        {(id) => (
+          <Select
+            id={id}
+            value={checks?.backTo ?? ""}
+            onChange={(e) => onChange(e.target.value ? { backTo: e.target.value, after: checks?.after ?? "again" } : undefined)}
+          >
+            <option value="">No</option>
+            {/* The stage it named was removed, or now comes after it. */}
+            {checks && backTo < 0 && (
+              <option value={checks.backTo} disabled>
+                Choose the stage that wrong work goes back to
+              </option>
+            )}
+            {stages.slice(0, at).map((one, i) => (
+              <option key={one.key} value={one.key}>
+                Yes, back to {i + 1}. {titleOf(one, i)}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
+      {checks && backTo >= 0 && backTo < at - 1 && (
+        <Field label="After the fix">
+          {(id) => (
+            <Select
+              id={id}
+              value={checks.after}
+              onChange={(e) => onChange({ ...checks, after: e.target.value as NonNullable<StageDraft["checks"]>["after"] })}
+            >
+              {AFTER_FIX.map((choice) => (
+                <option key={choice.value} value={choice.value}>
+                  {choice.label}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+      )}
+      {checks && (
+        <p className="-mt-2 text-caption text-ink-2 sm:col-span-2">
+          When its own work is done, the agent compares everything with what each stage must leave. What is wrong goes back to the stage you
+          choose here. After {MOST_CORRECTIONS} corrections a person decides.
+        </p>
+      )}
+    </div>
   );
 }

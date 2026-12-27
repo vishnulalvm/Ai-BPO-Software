@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { toAgent, toFlow, toTask } from "../api/adapt";
 import type { Schemas } from "./api";
-import { AGENT, FLOW, MAIL_AGENT, flowTask } from "../test/replies";
+import { AGENT, CHECKED_FLOW, FLOW, MAIL_AGENT, flowTask } from "../test/replies";
 import {
+  backToOf,
   byUrgency,
   cellOf,
+  checkWords,
+  draftsOf,
   flowToShow,
   handoffWords,
   lanesOf,
@@ -12,8 +15,10 @@ import {
   moveStage,
   moveWords,
   offWords,
+  onceMoreTo,
   problemsOf,
   shownFlows,
+  stagesOf,
   stageWords,
   type StageDraft,
 } from "./flows";
@@ -55,6 +60,20 @@ describe("where a task is", () => {
     again.stages![1]!.round = 1;
     expect(cell(again, 0).round).toBe(2);
     expect(cell(again, 1).words).toBe("To be done again");
+  });
+
+  it("says what a check found, how often it sent the work back, and what a person may do after the third time", () => {
+    const sent = task("a", 0);
+    Object.assign(sent.stages![2]!, { round: 1, sentBack: 1, wrong: "The amount is ₹1,18,000.", checks: { backTo: 0, after: "again" } });
+    expect(cell(sent, 2)).toMatchObject({ kind: "waiting", words: "Sent it back, 1 of 3", detail: "The amount is ₹1,18,000." });
+    expect(onceMoreTo(sent)).toBeUndefined();
+
+    const stuck = task("b", 2, { status: "failed", stopped: "rounds", failure: "Still not right after 3 corrections." });
+    // A lead whose agents could not get their parts right stops a task the same way. There the step is done again.
+    expect(onceMoreTo(stuck)).toBeUndefined();
+    Object.assign(stuck.stages![2]!, { sentBack: 3, wrong: "The amount is ₹1,18,000.", checks: { backTo: 0, after: "again" } });
+    expect(cell(stuck, 2)).toMatchObject({ kind: "you", words: "Needs you", detail: "Still not right after 3 corrections." });
+    expect(onceMoreTo(stuck)?.name).toBe("Check the bill");
   });
 
   it("says why a stage that should have begun has not", () => {
@@ -109,7 +128,7 @@ describe("the flows on the board", () => {
 });
 
 it("says how a task moved from stage to stage", () => {
-  const move = (id: string, from: string, to: string, by: "flow" | "person", stage: number | null) => ({
+  const move = (id: string, from: string, to: string, by: "agent" | "flow" | "person", stage: number | null) => ({
     id,
     fromAgentId: from,
     toAgentId: to,
@@ -124,13 +143,19 @@ it("says how a task moved from stage to stage", () => {
       move("2", MAIL_AGENT.id, AGENT.id, "person", 0),
       move("3", AGENT.id, MAIL_AGENT.id, "person", 0),
       move("4", MAIL_AGENT.id, AGENT.id, "person", null),
+      move("5", AGENT.id, MAIL_AGENT.id, "flow", 1),
+      move("6", MAIL_AGENT.id, AGENT.id, "agent", 0),
+      move("7", AGENT.id, MAIL_AGENT.id, "agent", null),
     ],
   });
-  expect([0, 1, 2, 3].map((at) => moveWords(moved, at))).toEqual([
+  expect([0, 1, 2, 3, 4, 5, 6].map((at) => moveWords(moved, at))).toEqual([
     "The flow went on with “Write to the supplier”",
     "A person had “Check the bill” done again",
     "A person gave it the stage “Check the bill”",
     "Moved by a person",
+    "The flow went on with “Write to the supplier”",
+    "“Write to the supplier” sent it back to “Check the bill”",
+    "Passed on by the agent",
   ]);
 });
 
@@ -155,6 +180,27 @@ describe("making a flow", () => {
     expect(problems.name).toMatch(/^Give the flow a name/);
     expect(Object.keys(problems.stages)).toEqual(["a", "c", "d", "e"]);
     expect(problems.stages.c).toMatch(/^Another stage has this name/);
+  });
+
+  it("keeps the stage that wrong work goes back to when the order changes, and asks again when it is no longer before the check", () => {
+    const saved = toFlow(CHECKED_FLOW).stages;
+    expect(checkWords(saved[2]!, saved)).toBe("Checks the work before it. What is wrong goes back to “Check the bill”.");
+    expect(checkWords(saved[1]!, saved)).toBe("");
+    const drafts = draftsOf(saved);
+    expect(stagesOf(drafts)).toEqual(saved);
+
+    // Write, Check, Update: still "Check the bill", which is the second stage now and right before the check.
+    const straight = drafts.map((one) => (one.checks ? { ...one, checks: { ...one.checks, after: "straight" as const } } : one));
+    expect(stagesOf(straight)[2]!.checks).toEqual({ backTo: 0, after: "straight" });
+    expect(stagesOf(moveStage(straight, "saved-0", "saved-1"))[2]!.checks).toEqual({ backTo: 1, after: "again" });
+
+    const without = drafts.slice(1);
+    expect(backToOf(without, 1)).toBe(-1);
+    expect(problemsOf("Bills", without).stages).toEqual({ "saved-2": "Choose the stage that wrong work goes back to." });
+    // The first stage has nothing before it. The form does not ask there, so nothing is wrong and nothing is saved.
+    const first = moveStage(drafts, "saved-2", "saved-0");
+    expect(problemsOf("Bills", first).stages).toEqual({});
+    expect(stagesOf(first).map((one) => one.checks)).toEqual([undefined, undefined, undefined]);
   });
 
   it("moves a stage to the place of another", () => {

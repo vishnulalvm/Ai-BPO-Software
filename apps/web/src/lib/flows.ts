@@ -4,7 +4,7 @@
  * A stage's place in the work is on the task (`stages`); how the work in the present one goes is the task's
  * status. What a cell says is worked out here from the two, so it can never disagree with the board.
  */
-import type { Agent, Approver, Flow, FlowStage, Task, TaskStage } from "../types";
+import type { Agent, Approver, Flow, FlowStage, StageCheck, Task, TaskStage } from "../types";
 import { isOpen, needsHelp, needsPerson } from "./selectors";
 
 /** The least and the most stages a flow has. The server checks the same (`modules/flows/schemas.py`). */
@@ -12,6 +12,8 @@ export const MIN_STAGES = 2;
 export const MAX_STAGES = 10;
 export const STAGE_NAME_MAX = 80;
 export const LEAVES_MAX = 500;
+/** How often a check may send work back before a person decides (`modules/tasks/enums.py`). */
+export const MOST_CORRECTIONS = 3;
 
 // Where a task stands
 
@@ -48,6 +50,10 @@ const OFF = "Waits: the agent is switched off";
 export function cellOf(task: Task, stage: TaskStage, agents: Agent[]): Cell {
   const round = stage.round > 1 ? stage.round : undefined;
   if (stage.state === "done") return { kind: "done", words: "Done", detail: stage.result, since: stage.finishedAt, round };
+  // Its check found something wrong, and that is being corrected.
+  if (stage.state === "waiting" && stage.wrong) {
+    return { kind: "waiting", words: `Sent it back, ${stage.sentBack} of ${MOST_CORRECTIONS}`, detail: stage.wrong };
+  }
   if (stage.state === "waiting") {
     // It was done once, and what it was built on is being corrected.
     return stage.round > 0
@@ -77,6 +83,19 @@ export function cellOf(task: Task, stage: TaskStage, agents: Agent[]): Cell {
       return { kind: "queued", words: "In the queue", since: task.updatedAt, round };
     }
   }
+}
+
+/** "Checks the work before it. What is wrong goes back to “Check the bill”." Empty for a stage that does not. */
+export function checkWords(stage: Pick<FlowStage, "checks">, stages: readonly Pick<FlowStage, "name">[]): string {
+  const to = stage.checks && stages[stage.checks.backTo];
+  return to ? `Checks the work before it. What is wrong goes back to “${to.name}”.` : "";
+}
+
+/** Where a stopped task may be sent once more: its check sent the work back there as often as an agent may. */
+export function onceMoreTo(task: Task): TaskStage | undefined {
+  const check = task.stopped === "rounds" ? stageNow(task) : undefined;
+  if (!check?.wrong || check.sentBack < MOST_CORRECTIONS) return undefined;
+  return task.stages?.find((stage) => stage.position === check.checks?.backTo);
 }
 
 /** How long something goes on: "less than a minute", "4 min", "2 h 10 min", "3 days". */
@@ -160,11 +179,12 @@ export function flowToShow(shown: Shown[], was?: string | null): string | null {
 export function moveWords(task: Task, at: number): string {
   const move = task.handoffs?.[at];
   if (!move) return "";
-  if (move.by === "agent") return "Passed on by the agent";
-  const name = task.stages?.find((stage) => stage.position === move.stage)?.name;
+  const called = (position?: number) => task.stages?.find((stage) => stage.position === position)?.name;
+  const name = called(move.stage);
+  const before = task.handoffs?.[at - 1]?.stage ?? 0;
+  if (move.by === "agent") return name === undefined ? "Passed on by the agent" : `“${called(before)}” sent it back to “${name}”`;
   if (name === undefined) return "Moved by a person";
   if (move.by === "flow") return `The flow went on with “${name}”`;
-  const before = task.handoffs?.[at - 1]?.stage ?? 0;
   return move.from !== move.to && before === move.stage ? `A person gave it the stage “${name}”` : `A person had “${name}” done again`;
 }
 
@@ -195,21 +215,58 @@ export const AFTER_STAGE: { value: Approver | ""; label: string }[] = [
   { value: "owner", label: "The owner looks first" },
 ];
 
-/** A stage in the form, with a key of its own so that it stays itself while it is moved. */
-export interface StageDraft extends FlowStage {
+/** What happens once the work is corrected. Asked only where stages stand between the check and the one it names. */
+export const AFTER_FIX: { value: StageCheck["after"]; label: string }[] = [
+  { value: "again", label: "The stages in between are done again" },
+  { value: "straight", label: "It comes straight back to this check" },
+];
+
+/**
+ * A stage in the form, with a key of its own so that it stays itself while it is moved. The stage its check sends
+ * work back to is held by that key too, so it is still the same one when the order changes.
+ */
+export interface StageDraft extends Omit<FlowStage, "checks"> {
   key: string;
+  checks?: { backTo: string; after: StageCheck["after"] };
 }
+
+export const draftsOf = (stages: FlowStage[]): StageDraft[] =>
+  stages.map((stage, i) => ({
+    ...stage,
+    key: `saved-${i}`,
+    checks: stage.checks && { ...stage.checks, backTo: `saved-${stage.checks.backTo}` },
+  }));
+
+/** The place of the stage that a check sends work back to. -1 when it is gone, or no longer before the check. */
+export function backToOf(stages: StageDraft[], at: number): number {
+  const to = stages.findIndex((stage) => stage.key === stages[at]?.checks?.backTo);
+  return to < at ? to : -1;
+}
+
+/** The stages as they are saved. The first one has nothing before it to check. */
+export const stagesOf = (drafts: StageDraft[]): FlowStage[] =>
+  drafts.map(({ name, agentId, leaves, looks, checks }, i) => {
+    const backTo = backToOf(drafts, i);
+    return {
+      name: name.trim(),
+      agentId,
+      leaves: leaves.trim(),
+      looks,
+      checks: checks && backTo >= 0 ? { backTo, after: backTo < i - 1 ? checks.after : "again" } : undefined,
+    };
+  });
 
 /** What is wrong with a flow before it is sent: the stage's key and what to do. The server checks it again. */
 export function problemsOf(name: string, stages: StageDraft[]): { name?: string; stages: Record<string, string> } {
   const problems: Record<string, string> = {};
   const seen = new Set<string>();
-  for (const stage of stages) {
+  for (const [i, stage] of stages.entries()) {
     const called = stage.name.trim();
     if (!called) problems[stage.key] = "Give this stage a name, for example “Check the bill”.";
     else if (seen.has(called.toLowerCase())) problems[stage.key] = "Another stage has this name. Choose a different one.";
     else if (!stage.agentId) problems[stage.key] = "Choose the agent that does this stage.";
     else if (!stage.leaves.trim()) problems[stage.key] = "Say what must be there when this stage is done.";
+    else if (i > 0 && stage.checks && backToOf(stages, i) < 0) problems[stage.key] = "Choose the stage that wrong work goes back to.";
     seen.add(called.toLowerCase());
   }
   return { ...(name.trim() ? {} : { name: "Give the flow a name, for example “Supplier bills”." }), stages: problems };

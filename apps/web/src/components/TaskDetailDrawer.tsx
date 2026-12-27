@@ -30,7 +30,7 @@ import { useUploads, type Uploads } from "../lib/useUploads";
 import { useCan, useMembership } from "../store/useSession";
 import { APPROVER_WHO, approvalCount, mayDecide } from "../lib/approvals";
 import { cn, fullTime, money, pluralize, relative } from "../lib/format";
-import { moveWords, stageNow } from "../lib/flows";
+import { moveWords, onceMoreTo, stageNow } from "../lib/flows";
 import { useTask, useTaskLog } from "../api/details";
 import { href, navigate } from "../lib/route";
 import { CLOSED_STATUSES, hasReported, needsHelp, stepsOf, taskRef } from "../lib/selectors";
@@ -579,6 +579,8 @@ function StoppedPanel({ task, note, onNote }: { task: Task; note: string; onNote
   const wornOut = task.stopped === "rounds";
   // Work that agents could not get right is let pass by someone who may approve things.
   const mayPass = !wornOut || mayDecide(role, "manager");
+  // In a flow: a check sent the work back three times. It is not the check that is done again, but the work.
+  const back = onceMoreTo(task);
   const choices = step?.choices ?? [];
   const Icon = help ? Hand : CircleAlert;
 
@@ -614,7 +616,7 @@ function StoppedPanel({ task, note, onNote }: { task: Task; note: string; onNote
           </Field>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Button variant="primary" icon={<RotateCcw className="size-4" />} onClick={() => void run(task.id, "retry", { note })}>
-              Retry
+              {back ? "One more round" : "Retry"}
             </Button>
             {mayPass &&
               (choices.length > 0
@@ -625,16 +627,19 @@ function StoppedPanel({ task, note, onNote }: { task: Task; note: string; onNote
                   ))
                 : step && (
                     <Button icon={<SkipForward className="size-4" />} onClick={() => void run(task.id, "skip", { note })}>
-                      Go on without it
+                      {back ? "Go on anyway" : "Go on without it"}
                     </Button>
                   ))}
           </div>
           <p className="mt-2 text-caption text-ink-2">
-            {!mayPass
-              ? "A manager, an admin or the owner can let the task go on as it is."
-              : choices.length > 0
-                ? "Retry asks the agent again. Or answer it yourself."
-                : "Add what is missing (a file, an app or a note), then retry. The steps before this one are not done again."}
+            {back && `One more round sends it back to “${back.name}”. `}
+            {back && mayPass
+              ? "Go on anyway lets the work pass as it is. What the check found is kept with it."
+              : !mayPass
+                ? "A manager, an admin or the owner can let the task go on as it is."
+                : choices.length > 0
+                  ? "Retry asks the agent again. Or answer it yourself."
+                  : "Add what is missing (a file, an app or a note), then retry. The steps before this one are not done again."}
           </p>
         </>
       )}
@@ -1186,7 +1191,7 @@ function DrawerBody({ task }: { task: Task }) {
             {/* On the first tab Retry stands beside the reason. From the other tabs, where a file was just added, it is here. */}
             {can.retry && !(stopped && tab === "overview") && (
               <Button icon={<RotateCcw className="size-4" />} onClick={() => void run(task.id, "retry", { note })}>
-                Retry
+                {onceMoreTo(task) ? "One more round" : "Retry"}
               </Button>
             )}
             {can.handoff && (

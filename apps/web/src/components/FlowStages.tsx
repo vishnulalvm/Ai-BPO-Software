@@ -1,5 +1,5 @@
 import { Check, CircleAlert, Clock3, Hand, Pause, RotateCcw, type LucideIcon } from "lucide-react";
-import { cellOf, lasting, stageNow, type Cell, type CellKind } from "../lib/flows";
+import { cellOf, checkWords, lasting, stageNow, type Cell, type CellKind } from "../lib/flows";
 import { cn, fullTime, relative } from "../lib/format";
 import { useNow } from "../lib/useNow";
 import { useStore } from "../store/useStore";
@@ -71,7 +71,7 @@ export function FlowStages({ task }: { task: Task }) {
           <li
             key={stage.position}
             aria-current={stage === here ? "step" : undefined}
-            className={cn("relative flex gap-3", !last && "pb-5", cell.kind === "waiting" && "opacity-75")}
+            className={cn("relative flex gap-3", !last && "pb-5", cell.kind === "waiting" && !stage.wrong && "opacity-75")}
           >
             {!last && (
               <span
@@ -90,7 +90,12 @@ export function FlowStages({ task }: { task: Task }) {
               <p className="text-caption text-ink-2">{agent?.name ?? "Removed agent"}</p>
               {stage === here && note && <p className="mt-1.5 rounded-md bg-paper px-2.5 py-1.5 text-caption text-ink">“{note}”</p>}
               {cell.kind === "working" && cell.detail && <p className="mt-1.5 text-caption text-ink-2">{cell.detail}</p>}
+              {/* What its check found. The stage that corrects it stands above, and is the one at work. */}
+              {stage.state === "waiting" && stage.wrong && (
+                <p className="mt-1.5 rounded-md bg-warn-soft px-2.5 py-1.5 text-caption text-ink">{stage.wrong}</p>
+              )}
               {stage.state !== "done" && <p className="mt-1.5 text-caption text-ink-2">Must leave: {stage.leaves}</p>}
+              {stage.state !== "done" && stage.checks && <p className="mt-0.5 text-caption text-ink-2">{checkWords(stage, stages)}</p>}
               {stage.state === "done" && stage.result && !(last && task.output) && (
                 <div className="mt-1.5">
                   <Folded text={stage.result} lines={2} className="max-w-[70ch] text-caption text-ink-2" />

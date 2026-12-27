@@ -6,8 +6,9 @@ import { showTab } from "./task";
 
 /**
  * A flow, "Supplier bills": one agent checks a bill that was uploaded as a PDF, a person looks, a second agent
- * writes to the supplier and a third puts the bill in an Excel file. What the agents say is the stand-in model's
- * (e2e/model.mjs). Change both together.
+ * writes to the supplier and a third puts the bill in an Excel file. And one whose last agent checks the others:
+ * a bill that was entered with a wrong amount goes back, and is right the second time. What the agents say is the
+ * stand-in model's (e2e/model.mjs). Change both together.
  */
 
 /** Three agents, one after the other: the worker gives each of their steps a second. */
@@ -169,4 +170,72 @@ test("a supplier's bill goes from a PDF to an email draft and an Excel file, wit
   await expect(cell(0)).toBeVisible();
   await page.screenshot({ path: "test-results/flow-phone.png" });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("a bill that was entered with a wrong amount is found by the agent that checks, goes back, and is right the second time", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(150_000);
+  const stamp = Date.now();
+  const [keeper, writer, checker] = [`Data Entry ${stamp}`, `Supplier Mail ${stamp}`, `Second Look ${stamp}`];
+  await agent(request, keeper, "action", "Enter the bill as an Excel file", { tool: "", instruction: "" });
+  await agent(request, writer, "message", "Write to the supplier", { channel: "Email", send: "Save as draft" });
+  await agent(request, checker, "action", "Read the bill", { tool: "", instruction: "" });
+
+  await page.goto("/#/agents?view=flows&flow=new");
+  await page.getByLabel("Name", { exact: true }).fill("Checked bills");
+  await page.getByRole("button", { name: "Add a stage" }).click();
+  await stage(page, 0, "Enter the bill", keeper, "An Excel file with the amount of the bill.");
+  await stage(page, 1, "Write to the supplier", writer, "The email to the supplier, as a draft.");
+  await stage(page, 2, "Compare with the bill", checker, "What the bill says.");
+  const last = page.getByRole("main").locator("form ol > li").nth(2);
+  await last.getByLabel("Checks the work before it").selectOption({ label: "Yes, back to 1. Enter the bill" });
+  await expect(last.getByLabel("After the fix")).toHaveValue("again");
+  await last.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-results/flow-check-form.png", fullPage: true });
+  await page.getByRole("button", { name: "Create flow" }).click();
+  const card = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Checked bills" }) });
+  await expect(card.getByRole("list").getByRole("listitem").last()).toContainText("Checks");
+  await page.screenshot({ path: "test-results/flow-check-list.png" });
+
+  const bill = invoice(stamp);
+  const title = `Bill ${stamp} that is entered wrongly`;
+  await card.getByRole("button", { name: "Give it a task" }).click();
+  const form = page.getByRole("dialog", { name: "Add a task" });
+  await form.getByLabel("What should be done?").fill(title);
+  await attach(form.getByLabel("Files for the task"), bill.file, form);
+  await form.getByRole("button", { name: "Add task" }).click();
+  await card.getByRole("button", { name: "See its tasks" }).click();
+
+  // All three have worked. The last one compares the file with the bill, and the first one enters it again.
+  const row = page.getByRole("row", { name: new RegExp(title) });
+  const cell = (at: number) => row.getByRole("cell").nth(at);
+  await expect(cell(2)).toContainText("Sent it back, 1 of 3", RUN);
+  await expect(cell(2)).toContainText("and the bill says Rs 11,800.00");
+  await expect(cell(0)).toContainText("Round 2");
+  await page.screenshot({ path: "test-results/flow-check-board.png" });
+  await row.getByRole("button", { name: title }).click();
+  const drawer = page.getByRole("dialog", { name: new RegExp(title) });
+  const stages = drawer.getByRole("list", { name: "Stages" }).getByRole("listitem");
+  await expect(stages.nth(2)).toContainText("What is wrong goes back to “Enter the bill”.");
+  await page.waitForTimeout(400); // the panel has slid in
+  await page.screenshot({ path: "test-results/flow-check-task.png" });
+
+  // The stage in between was done again too. Nobody was asked for anything.
+  await expect(drawer.getByRole("heading", { name: "Result" })).toBeVisible(RUN);
+  for (const at of [0, 1, 2]) await expect(stages.nth(at)).toContainText(/Done.*Round 2/);
+  await showTab(drawer, "Activity");
+  await expect(drawer.getByText(/^Sent back to the stage “Enter the bill” by .* \(1 of 3\)/)).toBeVisible();
+  await page.screenshot({ path: "test-results/flow-check-activity.png" });
+
+  // The file was corrected, not made a second time.
+  await showTab(drawer, "Overview");
+  const file = drawer.getByRole("tabpanel", { name: "Overview" }).getByRole("button", { name: new RegExp(`^Bills ${stamp}\\.xlsx`) });
+  await expect(file).toHaveCount(1);
+  await page.screenshot({ path: "test-results/flow-check-done.png" });
+  await file.click();
+  const viewer = page.getByRole("dialog", { name: `Bills ${stamp}.xlsx` });
+  await expect(viewer.getByText("₹11,800.00").first()).toBeVisible();
+  await expect(viewer.getByText("₹18,100.00")).toHaveCount(0);
 });

@@ -176,6 +176,14 @@ export interface Task {
   parts?: LinkedTask[];
 }
 
+/** A stage whose agent checks the work of the stages before it, and sends what is wrong back to one of them. */
+export interface StageCheck {
+  /** The stage it goes back to, by its place in the flow, from 0. Always one before this one. */
+  backTo: number;
+  /** After the fix the stages in between are done again, or the work comes straight back to the check. */
+  after: "again" | "straight";
+}
+
 /** One stage of a flow: who works, and what must be there when it is done. */
 export interface FlowStage {
   name: string;
@@ -184,6 +192,8 @@ export interface FlowStage {
   leaves: string;
   /** A person looks at what it left before the task goes on: the least role that may. Missing: it goes on by itself. */
   looks?: Approver;
+  /** Missing: it does its own work only. */
+  checks?: StageCheck;
 }
 
 /** A named order of stages, each done by an agent. A task is given to it as it is given to an agent. */
@@ -209,6 +219,10 @@ export interface TaskStage extends FlowStage {
   round: number;
   /** What it left the last time it was done. */
   result?: string;
+  /** How often its check sent the work back. After 3 times a person decides. */
+  sentBack: number;
+  /** What its check found wrong, for as long as that stands. */
+  wrong?: string;
   startedAt?: string;
   finishedAt?: string;
 }

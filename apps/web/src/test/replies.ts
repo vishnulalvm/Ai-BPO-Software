@@ -241,9 +241,9 @@ export const FLOW: Schemas["FlowOut"] = {
   name: "Supplier bills",
   purpose: "Checks a bill and writes to the supplier.",
   stages: [
-    { name: "Check the bill", agentId: AGENT.id, leaves: "What is wrong with the bill.", looks: "manager" },
-    { name: "Write to the supplier", agentId: MAIL_AGENT.id, leaves: "The email, as a draft.", looks: null },
-    { name: "Update the books", agentId: AGENT.id, leaves: "The bill in the sheet.", looks: null },
+    { name: "Check the bill", agentId: AGENT.id, leaves: "What is wrong with the bill.", looks: "manager", checks: null },
+    { name: "Write to the supplier", agentId: MAIL_AGENT.id, leaves: "The email, as a draft.", looks: null, checks: null },
+    { name: "Update the books", agentId: AGENT.id, leaves: "The bill in the sheet.", looks: null, checks: null },
   ],
   version: 3,
   createdAt: AT,
@@ -251,10 +251,19 @@ export const FLOW: Schemas["FlowOut"] = {
   finishedThisWeek: 4,
 };
 
+/** The same flow, whose last stage checks the work and sends what is wrong back to the first. */
+export const CHECKED_FLOW: Schemas["FlowOut"] = {
+  ...FLOW,
+  stages: FLOW.stages.map((stage, i) => (i === 2 ? { ...stage, checks: { backTo: 0, after: "again" } } : stage)),
+};
+
 /** A task that goes through that flow. `at`: the stage it is in; those before it are done. */
 export function flowTask(id: string, at: number, more: Partial<Schemas["TaskOut"]> = {}): Schemas["TaskOut"] {
   const stages = FLOW.stages.map((stage, position) => ({
     ...stage,
+    checks: stage.checks ?? null,
+    sentBack: 0,
+    wrong: null,
     position,
     state: position < at ? ("done" as const) : position === at ? ("current" as const) : ("waiting" as const),
     round: position <= at ? 1 : 0,

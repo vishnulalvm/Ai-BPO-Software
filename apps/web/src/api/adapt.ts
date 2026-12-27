@@ -177,6 +177,9 @@ export function toTask(task: Schemas["TaskOut"]): Task {
           state: stage.state,
           round: stage.round,
           result: optional(stage.result),
+          checks: optional(stage.checks),
+          sentBack: stage.sentBack,
+          wrong: optional(stage.wrong),
           startedAt: optional(stage.startedAt),
           finishedAt: optional(stage.finishedAt),
         }))
@@ -228,6 +231,7 @@ export const toFlow = (flow: Schemas["FlowOut"]): Flow => ({
     agentId: stage.agentId,
     leaves: stage.leaves,
     looks: optional(stage.looks),
+    checks: optional(stage.checks),
   })),
   finishedThisWeek: flow.finishedThisWeek,
   version: flow.version,

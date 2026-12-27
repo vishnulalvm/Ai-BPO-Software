@@ -924,7 +924,7 @@ export const useStore = create<State>()((set, get) => {
         const body = {
           name: draft.name,
           purpose: draft.purpose,
-          stages: draft.stages.map(({ name, agentId, leaves, looks }) => ({ name, agentId, leaves, looks: looks ?? null })),
+          stages: draft.stages.map(({ looks, checks, ...stage }) => ({ ...stage, looks: looks ?? null, checks: checks ?? null })),
         };
         try {
           const saving = flowId === null ? api.createFlow(body) : api.updateFlow(flowId, { ...body, version: draft.version });

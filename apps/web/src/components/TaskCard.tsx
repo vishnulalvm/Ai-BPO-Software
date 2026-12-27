@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { approvalCount } from "../lib/approvals";
-import { stageWords } from "../lib/flows";
+import { onceMoreTo, stageWords } from "../lib/flows";
 import { cn, money, pluralize, relative } from "../lib/format";
 import type { TaskAction } from "../store/useStore";
 import { hasReported, HUES, needsHelp, NEEDS_YOU, PRIORITY_LABEL, stepsOf, stepsWords, taskRef } from "../lib/selectors";
@@ -394,11 +394,16 @@ function useTaskChanges(task: Task): MenuItem[] {
   const startHandoff = useStore((s) => s.startHandoff);
   const actions = ACTIONS[task.status];
   if (!actions) return [];
+  const back = onceMoreTo(task);
   return [
     ...(task.status === "waiting_approval"
       ? []
       : [{ label: "Hand off to…", icon: <ArrowRightLeft />, hint: "Pass it to another agent", onSelect: () => startHandoff(task.id) }]),
-    ...actions.map((action) => ({ ...ACTION_ITEM[action], onSelect: () => run(task.id, action) })),
+    ...actions.map((action) => ({
+      ...ACTION_ITEM[action],
+      ...(action === "retry" && back ? { label: "One more round", hint: `Send it back to “${back.name}” once more` } : {}),
+      onSelect: () => run(task.id, action),
+    })),
   ];
 }
 

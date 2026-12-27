@@ -17,6 +17,15 @@ const AT = "2026-12-08T06:00:00Z";
 /** What was asked of the server, without what the open task reads by itself. */
 const changes = (calls: Call[]) => calls.filter((call) => call.method !== "GET");
 
+const CHECK_STEP = { id: "s9", label: "Check the work", detail: null, state: "failed", at: null, doing: null, choices: null } as const;
+
+/** A task in the flow whose last stage checks the work. `check`: how that stage stands. */
+function checkedTask(at: number, check: Partial<Schemas["TaskStageOut"]>, more: Partial<Schemas["TaskOut"]> = {}) {
+  const task = flowTask("a", at, more);
+  task.stages[2] = { ...task.stages[2]!, checks: { backTo: 0, after: "again" }, ...check };
+  return task;
+}
+
 /** Opens a task that goes through the flow, with the request that waits when `looks` is given. */
 function open(role: Role, task: Schemas["TaskOut"], looks?: Partial<Schemas["ApprovalOut"]>) {
   const own = signInAs(role);
@@ -112,6 +121,51 @@ describe("an open task that goes through a flow", () => {
     await waitFor(() => expect(stages()[0]).toHaveTextContent(/In the queueRound 2.*“The freight is missing\.”/));
     expect(changes(calls)[0]!.body).toEqual({ decision: "sent_back", comment: "The freight is missing.", stage: 0 });
     expect(state().toasts.at(-1)?.message).toBe("Sent back: Bill a");
+  });
+
+  it("shows what a check found while it is corrected", () => {
+    const task = checkedTask(0, { round: 1, sentBack: 1, wrong: "The amount is ₹1,18,000, not ₹11,800." });
+    task.stages[0]!.round = 2;
+    open("viewer", task);
+    const [checks, , books] = stages() as [HTMLElement, HTMLElement, HTMLElement];
+    expect(checks).toHaveTextContent(/Working.*Round 2/);
+    expect(books).toHaveTextContent(/Sent it back, 1 of 3.*The amount is ₹1,18,000, not ₹11,800\./);
+    expect(books).toHaveTextContent("Checks the work before it. What is wrong goes back to “Check the bill”.");
+  });
+
+  it("asks a person after the third correction: one more round, or go on anyway", async () => {
+    const user = userEvent.setup();
+    const wrong = "The amount is ₹1,18,000, not ₹11,800.";
+    const stuck = checkedTask(
+      2,
+      { sentBack: 3, wrong },
+      { status: "failed", stopped: "rounds", failure: `Still not right after 3 corrections. ${wrong}`, steps: [CHECK_STEP] },
+    );
+    open("manager", stuck);
+    const panel = within(screen.getByRole("region", { name: "Why this task stopped" }));
+    expect(panel.getByText("The agents could not get this right at “Check the work”")).toBeInTheDocument();
+    expect(panel.getByText(/^One more round sends it back to “Check the bill”\./)).toBeInTheDocument();
+    expect(panel.getByRole("button", { name: "Go on anyway" })).toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+
+    const calls = mockApi({
+      "POST /tasks/a/actions": { body: { task: { ...checkedTask(0, { sentBack: 3, wrong }), events: [] }, approvals: [] } },
+    });
+    await user.type(panel.getByRole("textbox"), "It has two pages.");
+    await user.click(panel.getByRole("button", { name: "One more round" }));
+    await waitFor(() => expect(overview().getByText("Stage 1 of 3")).toBeInTheDocument());
+    expect(changes(calls)[0]!.body).toMatchObject({ action: "retry", note: "It has two pages." });
+  });
+
+  it("lets only a manager and above pass work that its check found wrong", () => {
+    open(
+      "operator",
+      checkedTask(2, { sentBack: 3, wrong: "Wrong." }, { status: "failed", stopped: "rounds", failure: "Wrong.", steps: [CHECK_STEP] }),
+    );
+    const panel = within(screen.getByRole("region", { name: "Why this task stopped" }));
+    expect(panel.getByRole("button", { name: "One more round" })).toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: "Go on anyway" })).not.toBeInTheDocument();
+    expect(panel.getByText(/A manager, an admin or the owner can let the task go on as it is\.$/)).toBeInTheDocument();
   });
 
   it("tells who decides to someone who may not", () => {

@@ -183,6 +183,7 @@ class Relay:
                     other.wake()
                 await self._work(connection)
             except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError) as error:
+                self.connected = False  # at once, not after the wait
                 log.warning("live_relay_disconnected", error=str(error))
                 await asyncio.sleep(delay)
             finally:

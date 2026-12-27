@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import datetime, time
 from typing import Any
 from uuid import UUID
@@ -9,7 +10,17 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column, utcnow
 from opsdesk_api.modules.files.models import Attachment, File
 
-from .enums import Difficulty, DraftStatus, EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
+from .enums import (
+    Difficulty,
+    DraftStatus,
+    EventTone,
+    HandoffBy,
+    Priority,
+    RepeatEvery,
+    StepState,
+    Stopped,
+    TaskStatus,
+)
 
 
 class Schedule(IdMixin, TenantMixin, TimestampMixin, Base):
@@ -54,6 +65,7 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
             "(status IN ('completed', 'failed', 'rejected', 'cancelled')) = (finished_at IS NOT NULL)",
             name="finished_at_matches_status",
         ),
+        sa.CheckConstraint("stopped IS NULL OR status = 'failed'", name="stopped_only_when_failed"),
     )
 
     # Human-readable reference shown in the UI and in messages, e.g. "ACC-7842". Unique in the company.
@@ -72,8 +84,8 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
     parent_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("tasks.id", ondelete="SET NULL"), index=True)
     parent_step: Mapped[UUID | None] = mapped_column(index=True)
     difficulty: Mapped[Difficulty | None] = mapped_column(enum_column(Difficulty, "difficulty"))
-    # The lead sent its report back once. It does not do so twice.
-    sent_back: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
+    # How often the lead sent its report back (``MOST_CORRECTIONS`` at most).
+    sent_back: Mapped[int] = mapped_column(sa.SmallInteger, default=0, server_default="0")
     title: Mapped[str]
     description: Mapped[str] = mapped_column(default="")
     category: Mapped[str] = mapped_column(default="")
@@ -86,6 +98,8 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
     validation: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # {"ok": ..., "text": ...}
     output: Mapped[str | None]
     failure: Mapped[str | None]
+    # With ``failure``: the task waits for a person, and nothing broke. None on a failed task: an error.
+    stopped: Mapped[Stopped | None] = mapped_column(enum_column(Stopped, "stopped"))
     # Agents still to work on this task, in order. The current agent hands off to the first.
     route: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), default=list)
     # The workflow engine's execution that works on this task now. Every write the engine makes names its
@@ -144,6 +158,15 @@ class TaskStep(IdMixin, TenantMixin, Base):
     detail: Mapped[str | None]
     state: Mapped[StepState] = mapped_column(enum_column(StepState, "state"), default=StepState.PENDING)
     at: Mapped[datetime | None]
+    # What the agent does at this step right now, in Opsdesk's words ("Reading invoice.pdf").
+    doing: Mapped[str | None]
+    # A decision that could not be made: the answers a person can choose from.
+    choices: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
+    # A person said to go on without this step, which is the current one: the way out to take, 0 where a step
+    # has only one. The engine then marks it as skipped and starts the next.
+    leave: Mapped[int | None] = mapped_column(sa.SmallInteger)
+    # What the person said when they had this step tried again after it stopped. The agent is told it.
+    said: Mapped[str | None]
 
     @property
     def key(self) -> str:
@@ -234,3 +257,16 @@ class TaskHandoff(IdMixin, TenantMixin, Base):
     at: Mapped[datetime]
     by: Mapped[HandoffBy] = mapped_column(enum_column(HandoffBy, "by"))
     note: Mapped[str | None]
+
+
+def pass_start(handoffs: Sequence[TaskHandoff]) -> tuple[int, datetime | None]:
+    """The round in which the present pass over a task began, and when (None: with the task itself).
+
+    A pass begins when a person gives the task to an agent or asks for it again, and when a lead sends a part
+    back: the work is then done anew, over what the last pass left. A workflow that hands the task on goes on
+    with the same pass."""
+    start: tuple[int, datetime | None] = (1, None)
+    for number, handoff in enumerate(handoffs, start=2):
+        if handoff.by is HandoffBy.PERSON or handoff.from_agent_id == handoff.to_agent_id:
+            start = (number, handoff.at)
+    return start

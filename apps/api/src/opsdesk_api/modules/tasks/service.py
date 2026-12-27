@@ -16,8 +16,8 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from opsdesk_api.core.db import utcnow
-from opsdesk_api.core.errors import ConflictError, InvalidError, NotFoundError
-from opsdesk_api.engine.plan import TRIGGER, Plan, Walk, compile_plan, standard_graph
+from opsdesk_api.core.errors import ConflictError, ForbiddenError, InvalidError, NotFoundError
+from opsdesk_api.engine.plan import APPROVAL, CONDITION, TRIGGER, Plan, Walk, compile_plan, standard_graph
 from opsdesk_api.modules.activity.enums import ActivityType
 from opsdesk_api.modules.activity.service import Journal
 from opsdesk_api.modules.agents.models import Agent, Workflow
@@ -27,13 +27,16 @@ from opsdesk_api.modules.approvals.models import Approval
 from opsdesk_api.modules.approvals.repository import ApprovalRepository
 from opsdesk_api.modules.companies.repository import CompanyRepository
 from opsdesk_api.modules.files.enums import FileStatus
-from opsdesk_api.modules.files.models import File
+from opsdesk_api.modules.files.models import Attachment, File
 from opsdesk_api.modules.files.service import attach, claim_files, take_off
 from opsdesk_api.modules.identity.context import Acting, CompanyContext
+from opsdesk_api.modules.identity.enums import Role
+from opsdesk_api.modules.identity.permissions import ROLE_RANK
 from opsdesk_api.modules.notifications.enums import NotificationKind
 from opsdesk_api.modules.notifications.service import Notifier
 
 from .enums import (
+    MOST_CORRECTIONS,
     OPEN_STATUSES,
     TERMINAL_STATUSES,
     Difficulty,
@@ -42,6 +45,7 @@ from .enums import (
     Priority,
     RepeatEvery,
     StepState,
+    Stopped,
     TaskStatus,
 )
 from .models import Schedule, Task, TaskEvent, TaskHandoff, TaskSignal, TaskStep
@@ -189,6 +193,8 @@ class TaskService:
 
     def set_status(self, task: Task, status: TaskStatus) -> None:
         task.status = status
+        if status is not TaskStatus.FAILED:
+            task.stopped = None
         task.finished_at = self.now() if status in TERMINAL_STATUSES else None
         if task.parent_id is not None:
             # The task it is a part of shows how its parts stand, and its step waits for their reports.
@@ -201,6 +207,13 @@ class TaskService:
         workflow = await self.agents.get_active_workflow(self.company_id, agent.id)
         graph = workflow.graph if workflow else standard_graph()
         return workflow, compile_plan(graph)
+
+    async def plan_of(self, task: Task) -> Plan:
+        """The plan of a task that is under way: what its list of steps was made from. Empty when that is gone."""
+        if task.workflow_id is not None:
+            workflow = await self.agents.get_workflow(self.company_id, task.workflow_id)
+            return compile_plan(workflow.graph if workflow else None)
+        return compile_plan(standard_graph(saving=any(step.node_id == "save" for step in task.steps)))
 
     async def list_steps(self, task: Task, agent: Agent, *, origin: str | None = None, started: bool = False) -> Plan:
         """Give the task to the agent's current workflow: remember the version and list its first steps.
@@ -308,23 +321,41 @@ class TaskService:
         await self._files_changed(task, f"File attached to “{task.title}”: “{file.name}”")
         return await self.tasks.reload(task)
 
-    async def hand_over(self, task_id: UUID, file: File) -> Task:
+    async def hand_over(self, task_id: UUID, file: File, *, instead_of: UUID | None = None) -> Task:
         """Put a file on the task that its agent created. One that an agent created under this name before
-        goes: the new one takes its place."""
+        goes: the new one takes its place. So does the file ``instead_of``, one agents created when the work
+        was done before: it goes from this task, and from the tasks this one is a part of or beside."""
         task = await self.locked(task_id)
         if task.status in TERMINAL_STATUSES:
             raise ConflictError(f"“{task.title}” is {task.status.value}. A task that is over takes no more files.")
-        before = [old for old in task.files if old.made and old.name.casefold() == file.name.casefold()]
+        before = [
+            old
+            for old in task.files
+            if old.made and (old.name.casefold() == file.name.casefold() or old.id == instead_of)
+        ]
         if len(task.files) - len(before) >= TASK_FILES_MAX:
             raise InvalidError(f"A task holds at most {TASK_FILES_MAX} files.", field="fileIds")
         for old in before:
             await take_off(self.session, old, task_id=task.id)
+        if instead_of is not None:
+            before += await self._take_off_elsewhere(task, instead_of)
         attach(self.session, [file], task_id=task.id)
-        self.log(
-            task, f"{self.journal.who} {'wrote' if before else 'created'} “{file.name}”{' again' if before else ''}"
-        )
+        renamed = [old.name for old in before if old.name.casefold() != file.name.casefold()]
+        instead = f" in place of “{renamed[0]}”" if renamed else " again" if before else ""
+        self.log(task, f"{self.journal.who} {'wrote' if before else 'created'} “{file.name}”{instead}")
         await self._files_changed(task, f"File created for “{task.title}”: “{file.name}”")
         return await self.tasks.reload(task)
+
+    async def _take_off_elsewhere(self, task: Task, file_id: UUID) -> list[File]:
+        """Take a file that agents created off the other tasks that have it: the ones that did this work before."""
+        on = sa.select(File, Attachment.task_id).join(Attachment, Attachment.file_id == File.id)
+        mine = sa.and_(File.company_id == self.company_id, File.id == file_id, File.made)
+        found = (await self.session.execute(on.where(mine, Attachment.task_id != task.id))).tuples().all()
+        for file, elsewhere in found:
+            await take_off(self.session, file, task_id=elsewhere)
+            if elsewhere is not None:
+                self.journal.also("task.updated", elsewhere)
+        return [file for file, _ in found[:1]]
 
     async def pass_up(self, part: Task) -> None:
         """A part of a split task is done: the files that were created for it go onto the task it is a part
@@ -375,13 +406,24 @@ class TaskService:
             task_id=task.id,
         )
 
-    async def act(self, task_id: UUID, command: Command) -> TaskChange:
-        """Pause, resume, retry or cancel."""
+    async def act(
+        self, task_id: UUID, command: Command, *, note: str | None = None, answer: str | None = None
+    ) -> TaskChange:
+        """Pause, resume, retry, skip or cancel.
+
+        ``note``: with a retry, what the agent is told; with a skip, why. ``answer``: with a skip at a
+        decision, the answer the task goes on with.
+        """
         task = await self.locked(task_id)
         was = task.status
+        if command is Command.SKIP and task.stopped is Stopped.ROUNDS:
+            self._decides_for_agents()
         self.set_status(task, transition(was, command))
         who = self.journal.who
+        note = (note or "").strip() or None
+        failed = next((step for step in task.steps if step.state is StepState.FAILED), None)
         approvals: list[Approval] = []
+        data: dict[str, Any] | None = None
 
         if command is Command.PAUSE:
             message, tone = f"Paused by {who}", EventTone.WARNING
@@ -391,9 +433,12 @@ class TaskService:
         elif command is Command.RETRY:
             message, tone = f"Retry started by {who}", EventTone.INFO
             task.failure = None
-            for step in task.steps:
-                if step.state is StepState.FAILED:
-                    step.state, step.detail = StepState.CURRENT, "Retrying"
+            if failed is not None:
+                failed.state, failed.detail, failed.choices = StepState.CURRENT, "Retrying", None
+                failed.said = note or failed.said
+                data = {"step": failed.label, "note": note} if note else None
+        elif command is Command.SKIP:
+            message, tone, data = await self._leave_out(task, failed, note, answer)
         elif command is Command.CANCEL:
             message, tone = f"Cancelled by {who}", EventTone.FAILURE
             task.eta_minutes = None
@@ -406,10 +451,10 @@ class TaskService:
                     approval.decided_at = self.now()
                     approval.decided_by = self.journal.actor_id
                     approval.comment = f"The task was cancelled by {who}."
-        else:  # the router only lets the four commands above through
+        else:  # the router only lets the commands above through
             raise ValueError(f"Not a command for a person: {command}")
 
-        self.log(task, message, tone)
+        self.log(task, f"{message}: “{note}”" if note else message, tone)
         wake_engine(self.session, task)
         await self.journal.record(
             ActivityType.TASK,
@@ -419,15 +464,56 @@ class TaskService:
             outcome=tone,
             agent_id=task.agent_id,
             task_id=task.id,
+            data=data,
         )
         notifier = Notifier(self.session, self.company_id)
         for approval in approvals:
             self.journal.also("approval.decided", approval.id)
             await notifier.settle(approval_id=approval.id)
-        if command in (Command.RETRY, Command.CANCEL) and was is TaskStatus.FAILED:
+        if was is TaskStatus.FAILED:
             # Someone took care of the failure: the others need not read about it any more.
             await notifier.settle(task_id=task.id, kinds=[NotificationKind.TASK_FAILED])
         return TaskChange(await self.tasks.reload(task), approvals)
+
+    def _decides_for_agents(self) -> None:
+        """Work that agents could not get right after so many corrections is let pass by a manager, an admin or
+        the owner, like an approval."""
+        role = self.context.role if isinstance(self.context, CompanyContext) else None
+        if role is None or ROLE_RANK[role] < ROLE_RANK[Role.MANAGER]:
+            raise ForbiddenError(
+                f"This work was sent back {MOST_CORRECTIONS} times and is still not right. A manager, an admin or the "
+                "owner decides whether the task goes on with it."
+            )
+
+    async def _leave_out(
+        self, task: Task, step: TaskStep | None, note: str | None, answer: str | None
+    ) -> tuple[str, EventTone, dict[str, Any]]:
+        """Go on without the step that failed: say who decided that, and leave the rest to the engine, which
+        knows what comes next (``View.leave``)."""
+        plan = await self.plan_of(task)
+        node = plan.nodes.get(step.key) if step is not None else None
+        if step is None or node is None:
+            raise ConflictError("This task cannot go on without the step. Retry it, or run it again from the top.")
+        if node.kind == APPROVAL:
+            raise ConflictError("An approval cannot be left out. Retry the step and decide on the request.")
+        who, reason = self.journal.who, step.detail
+        way = 0
+        if node.kind == CONDITION and node.branches:
+            chosen = (answer or "").strip().casefold()
+            found = [index for index, name in enumerate(node.branches) if name.strip().casefold() == chosen]
+            if not found:
+                choices = ", ".join(f"“{branch}”" for branch in node.branches)
+                raise InvalidError(f"Choose the answer to go on with: {choices}.", field="answer")
+            way = found[0]
+            said = f"{who} chose “{node.branches[way]}”"
+            message, tone = f"“{step.label}” was answered by {who}: “{node.branches[way]}”", EventTone.INFO
+        else:
+            said = f"Left out by {who}"
+            message, tone = f"“{step.label}” was left out by {who}", EventTone.WARNING
+        task.failure = None
+        step.state, step.leave, step.choices = StepState.CURRENT, way, None
+        step.detail = f"{said}: “{note}”" if note else said
+        return message, tone, {"step": step.label, "missing": reason, "answer": answer, "note": note}
 
     async def _stop_parts(self, task: Task) -> None:
         """Nobody waits for the parts of this task any more: those that are not over are cancelled, and

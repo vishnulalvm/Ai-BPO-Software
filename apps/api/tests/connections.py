@@ -233,6 +233,8 @@ class FakeGoogle:
 
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
+        # How many of the next changes are made without their answer arriving.
+        self.lost = 0
         self.letters: dict[str, Letter] = {}
         # Spreadsheets by id. One that is not here is one the account cannot open.
         self.books: dict[str, Workbook] = {}
@@ -295,9 +297,19 @@ class FakeGoogle:
     def _sheets(self, request: httpx.Request, path: str) -> httpx.Response:
         query = parse_qs(request.url.query.decode())
         book_id, _, rest = path.strip("/").partition("/")
+        book_id, _, whole = book_id.partition(":")
         book = self.books.get(book_id)
         if book is None:
             return api_error(404, "Requested entity was not found.", "NOT_FOUND")
+        if whole == "batchUpdate" and request.method == "POST":
+            for asked_for in json.loads(request.content)["requests"]:
+                rows_out = asked_for["deleteDimension"]["range"]
+                names = [name for number, name in enumerate(book.tabs) if number * 111 == rows_out["sheetId"]]
+                if not names or rows_out["dimension"] != "ROWS":
+                    return api_error(400, "Invalid requests[0].deleteDimension", "INVALID_ARGUMENT")
+                # Counted from 0, the end not included. What stands below moves up.
+                del book.tabs[names[0]][rows_out["startIndex"] : rows_out["endIndex"]]
+            return httpx.Response(200, json={"spreadsheetId": book_id, "replies": [{}]})
         if not rest:
             sheets = [
                 {
@@ -505,6 +517,8 @@ class FakeMicrosoft:
 
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
+        # How many of the next changes are made without their answer arriving.
+        self.lost = 0
         self.files: dict[str, ExcelFile] = {}
         self.instead: list[httpx.Response | Exception] = []
         self.email = "accounts@northstar.example"
@@ -575,6 +589,16 @@ class FakeMicrosoft:
             width = max(len(row) for row in sheet.grid)
             if what == "range":
                 return httpx.Response(200, json={"columnCount": width, "rowCount": len(sheet.grid)})
+            if what == "dataBodyRange":
+                tab = next(key for key, value in file.sheets.items() if value is sheet)
+                below = {"rowIndex": 1, "columnIndex": 0, "rowCount": len(sheet.grid) - 1, "columnCount": width}
+                return httpx.Response(200, json={"address": f"{tab}!A2:{letters(width)}{len(sheet.grid)}", **below})
+            if what.startswith("rows/") and request.method == "DELETE":
+                number = int(what.removeprefix("rows/"))
+                if number >= len(sheet.grid) - 1:
+                    return missing
+                del sheet.grid[number + 1]
+                return httpx.Response(200)
             rows = json.loads(request.content)["values"]
             if any(len(row) != width for row in rows):
                 return graph_error(
@@ -595,13 +619,28 @@ class FakeMicrosoft:
             # An empty sheet answers with its first cell.
             size = {"rowIndex": 0, "columnIndex": 0, "rowCount": max(len(grid), 1), "columnCount": max(width, 1)}
             return httpx.Response(200, json={"address": f"{name}!A1", **size})
-        found = re.fullmatch(r"range\(address='([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?'\)", what)
+        found = re.fullmatch(r"range\(address='([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?'\)(/delete)?", what)
         if not found:
             return graph_error(400, "BadRequest", f"No stand-in for {what}")
         left, top = column(found.group(1)), int(found.group(2))
         right = column(found.group(3)) if found.group(3) else left
         bottom = int(found.group(4)) if found.group(4) else top
         address = f"{name}!{found.group(1)}{top}" + (f":{found.group(3)}{bottom}" if found.group(3) else "")
+        if found.group(5):
+            if json.loads(request.content) != {"shift": "Up"}:
+                return graph_error(400, "InvalidArgument", "No stand-in for this shift")
+            # Only these columns move up: what stands beside the deleted cells stays where it is.
+            for at in range(left - 1, right):
+                held = [row[at] if at < len(row) else "" for row in grid]
+                held = held[: top - 1] + held[bottom:]
+                for down, row in enumerate(grid):
+                    value = held[down] if down < len(held) else ""
+                    if at < len(row) or value != "":
+                        row += [""] * (at + 1 - len(row))
+                        row[at] = value
+            while grid and not any(cell not in ("", None) for cell in grid[-1]):
+                grid.pop()
+            return httpx.Response(204)
         if request.method == "PATCH":
             rows = json.loads(request.content)["values"]
             if len(rows) != bottom - top + 1 or any(len(row) != right - left + 1 for row in rows):
@@ -686,9 +725,14 @@ def connected(
     google = google or FakeGoogle()
 
     def answer(request: httpx.Request) -> httpx.Response:
+        there: FakeGoogle | FakeMicrosoft = google
         if microsoft is not None and request.url.host == urlsplit(MICROSOFT).hostname:
-            return microsoft(request)
-        return google(request)
+            there = microsoft
+        said = there(request)
+        if there.lost and request.method != "GET":
+            there.lost -= 1
+            raise httpx.ReadTimeout("the answer was lost on the way", request=request)
+        return said
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(answer))
     server = registered(settings, **more)

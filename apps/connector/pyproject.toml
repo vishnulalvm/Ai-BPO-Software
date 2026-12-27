@@ -1,6 +1,6 @@
 [project]
 name = "opsdesk-connector"
-version = "0.1.0"
+version = "0.2.0"
 description = "Opsdesk Connector: the program on a company's office computer that lets Opsdesk work in Tally and in shared folders"
 requires-python = ">=3.12"
 # The standard library only. This runs on other people's office computers: every package it does not need

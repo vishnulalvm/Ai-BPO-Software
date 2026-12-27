@@ -241,12 +241,12 @@ def test_the_days_summary() -> None:
         "Hello Meera,\n\n"
         "Today at Northstar Distribution:\n\n"
         "- 14 tasks were finished\n"
-        "- 1 task failed and waits for a retry\n"
+        "- 1 task stopped and waits for a person\n"
         "- 2 requests wait for a decision\n\n"
         "Waiting for a decision:\n"
         f"- ACC-8 Pay <Mehta>: {WEB}/t/8\n"
         f"- PUR-2 Order cartons: {WEB}/t/2\n\n"
-        "Failed:\n"
+        "Stopped:\n"
         f"- ACC-7 Reconcile the bank: {WEB}/t/7\n\n"
         "1 connection needs attention: Gmail.\n\n"
         f"Open the board: {WEB}/#/board\n\n"
@@ -1014,7 +1014,7 @@ async def test_the_days_summary_goes_once_to_the_people_who_asked_for_it(
     assert await Postman(app_db, sent, web_url=WEB, gap_seconds=GAP).send_due(at(18, 6)) == 5
     letter = next(email for email in sent.emails if email.to_address == "asha@example.com")
     assert letter.subject == "Northstar Distribution in Opsdesk, 11 December"
-    assert "- 2 tasks were finished\n- 1 task failed and waits for a retry" in letter.text
+    assert "- 2 tasks were finished\n- 1 task stopped and waits for a person" in letter.text
     assert f"{WEB}/#/board?company={team.asha.company_id}&task={failed[0].id}" in letter.text
     assert f"Open the board: {WEB}/#/board?company={team.asha.company_id}\n" in letter.text
     async with admin_db.session() as session:
@@ -1075,14 +1075,13 @@ async def test_a_step_tells_the_people_it_names_the_way_it_says(
     by_title = await notifying_agent(team.asha, "Title Agent", to="Operations manager", via="In-app")
     by_phone = await notifying_agent(team.asha, "Phone Agent", to="Owners", via="WhatsApp")
 
-    async def last_step(engine: Engine, agent: dict[str, Any]) -> str:
-        done = await engine.until(team.omar, await new_task(team.omar, agent, "Close the books"), "completed")
+    async def last_step(engine: Engine, agent: dict[str, Any], status: str = "completed") -> str:
+        done = await engine.until(team.omar, await new_task(team.omar, agent, "Close the books"), status)
         return str(done["steps"][-1]["detail"])
 
     async with running_engine(app_db, dsn, mail_ready=True) as engine:
         assert await last_step(engine, by_email) == "Told Asha, Meera Kulkarni and Nina in Opsdesk and by email"
         assert await last_step(engine, by_title) == "Told Meera Kulkarni in Opsdesk"
-        assert await last_step(engine, by_phone) == "Not run: Opsdesk cannot send WhatsApp messages yet"
     [mine] = await inbox(team.nina)
     assert mine["title"] == "Tell the team: “Close the books”"
     assert mine["body"].partition(". ")[2] == "The books are closed."
@@ -1100,6 +1099,13 @@ async def test_a_step_tells_the_people_it_names_the_way_it_says(
         "meera": 1,
         "nina": 1,
     }
+
+    # A step that can tell nobody stops its task: it does not go on as if they knew.
+    async with running_engine(app_db, dsn) as engine:
+        assert await last_step(engine, by_phone, "failed") == (
+            "Opsdesk cannot send WhatsApp messages yet. Choose Opsdesk or email in the agent's workflow."
+        )
+    assert [one["kind"] for one in await inbox(team.omar)] == ["task_failed"]
 
 
 async def test_a_task_no_person_started_reports_back_to_nobody(

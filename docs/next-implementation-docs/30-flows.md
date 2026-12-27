@@ -1,0 +1,266 @@
+# Phase 30: Flows
+
+> Status: **In progress** (part 1 of 4 is built, on `phase-30-flows`) · Depends on: 08 (workflow engine), 09 (agent runtime), 14 (approvals), 16 (notifications), 27 (hierarchy), 28 (files that agents create) · Asked for by the owner on 27 December 2026 · Part 1 was started on 27 December 2026, on the owner's yes; the owner decides whether part 2 starts · First step of the [plan for any company](30-any-company-plan.md)
+
+## 1. Goal
+
+A person gives a piece of work to a whole process instead of one agent, and sees on one screen where it is, what came out so far and what needs a decision.
+
+Three things are missing for that today:
+
+- **A flow**: a named order of stages, each done by an agent. The process is then one thing that can be drawn up, started and watched.
+- **The truth about progress**: "Completed" must mean that everything was done.
+- **A way back**: work that is not good enough goes back to the agent that must fix it.
+
+### The example it is built around
+
+The flow "Supplier bills" of a logistics company:
+
+| Stage | Agent | What it must leave | Then |
+| --- | --- | --- | --- |
+| 1. Check the bill | Bill checker | Supplier, bill number, date, amount, and whether the sums are right | A person looks |
+| 2. Write to the supplier | Email writer | The email, sent or as a draft | Go on |
+| 3. Enter it in Excel | Data entry | The new row, and that its amount is the one on the bill | Check. If it is wrong, back to stage 1 |
+
+### What stands in the way
+
+| When this was written | Where |
+| --- | --- |
+| **Repaired by part 1.** A step that could not be done said "Not run", and the task went on. Its card then said "All steps done" and 100%. In the owner's trial that was so for 9 of 25 steps | `AgentRuntime.act` and `write` in `runtime/agent.py`; `TaskCard.tsx` |
+| A hand-off deletes the steps of the agent before, and the next agent's result replaces the last one. Nothing shows what each agent did | `TaskService.list_steps`, `RunService._keep` |
+| An agent that had the task is skipped when the task should return to it | `hand_over` in `engine/executors.py` |
+| An agent that is switched off is passed over without a word | `RunService._next_agent` |
+
+### Repaired already: "Run again" used the old yes
+
+This was a fault in what existed. It was found on 27 December 2026 while this document was written, and repaired the same day, before the phase, because it was a matter of safety:
+
+- A task that had been approved and was run again asked nobody the second time. In a test, a changed voucher for the same vendor and amount was posted on the old yes.
+- It showed the first round's email and did not write a new one.
+- A task that had been rejected and was run again stayed "running" for ever.
+
+Approvals and messages now belong to a **round** of the task (migration `0028`; `Task.round` counts the handoffs, so it needs no column of its own). This also holds for a task that is handed on and for a part that a lead sends back. Where a step already sent an email in an earlier round, the next one waits for a person's yes, also when the agent works on its own.
+
+## 2. What the owner decides
+
+| Question | Decided, or proposed |
+| --- | --- |
+| Does a step that cannot be done stop the task? | **Decided on 27 December 2026:** yes, in every task, also outside a flow. The task shows the reason and waits for a person. It is the default: a step can be marked "Leave it out and go on" in the builder |
+| What happens to what was put outside when a task is run again? | **Decided on 27 December 2026:** a wrong voucher, row or file is corrected or replaced. Nothing is put there twice (section 3) |
+| Does an earlier yes count when the work is done again? | **Decided on 27 December 2026:** no. Each round asks again |
+| How often may an agent send work back? | **Decided on 27 December 2026:** 3 times. Then the task stops and a person decides. Part 1 does this for the parts a lead gives out, part 3 for each stage that checks |
+| Who may make and change flows? | Admins and owners, like agents |
+| Who may give work to a flow? | Everyone who may add a task today |
+| Who may say "go on without it"? | Everyone who may retry a task today. Never for an approval. **Decided on 27 December 2026:** after 3 corrections only managers and above |
+| May the work start before the Google and Microsoft registrations? | Yes. Until then the email stays a draft in the task, and the data entry agent makes an Excel file (Phase 28) |
+
+## 3. A task tells the truth (part 1, built)
+
+This part is for every task, with or without a flow.
+
+**A step must be done.** When an agent says that it could not do a step, the task stops there and says what is missing: "No bank statement is attached". The same goes for an email that should have been sent and was not, for a step or a decision for which no AI provider is set up, for a hand-off to an agent that is switched off, and for a kind of step Opsdesk cannot do yet (a loop, a WhatsApp message). The person can:
+
+- add what is missing (a file, an app, or a note to the agent) and press **Retry**: the task goes on from that step, and the steps before it are not done again;
+- press **Go on without it**: the step is marked as left out, with the person's name, and the task goes on;
+- cancel the task.
+
+**A decision the agent cannot make** is answered by a person: "Go on with “Yes”" or "Go on with “No”". The agent says that it cannot settle it instead of guessing.
+
+**A step the task can do without** is marked in the builder, under "More options": "If this step cannot be done: Leave it out and go on". The default is "Stop and ask a person". A decision and an approval do not have this choice: what follows depends on them.
+
+A task that stopped because something is missing is shown as "Needs you", not as an error. An error (the provider does not answer, a file cannot be opened) stays "Failed", and can also be retried or passed over.
+
+**Three corrections, then a person.** A lead that checks the reports of its agents may send a part back 3 times. If the work is still not right, the task stops with the lead's reason. Letting it pass then needs a manager, an admin or the owner.
+
+**The card counts what was done.** "6 of 7 steps, 1 left out" instead of "All steps done". The task's result begins with what was left out, and later steps are told, so that they take nothing for done that was not.
+
+**What it does now.** While a step works, the card and the open task show one line under the step: "Reading invoice.pdf", "Writing in the sheet Bills". The words are Opsdesk's own, with the name of the file or the app, never the model's thoughts.
+
+**Each round stands alone.** When a task is run again, sent back or handed on, a new round begins, with its own approvals and email drafts (section 1, done). What was done outside stays done, and is corrected where it is wrong.
+
+### What was put outside is corrected, not doubled
+
+Opsdesk remembers everything a task puts outside: rows and cells in Google Sheets and Excel, vouchers in Tally, files in a shared folder, files on the task. Each has a name within the task: W1, W2 and so on.
+
+| When the work is done again | What happens |
+| --- | --- |
+| It comes out the same | Nothing is written. What is there stays |
+| It comes out different | The agent must say what it corrects. The row, voucher or file is changed where it stands. The voucher keeps its number |
+| The agent does not say | Nothing is written. It is shown what is there and must choose |
+| It says that this is a further one | A person is asked first, always, also for an agent that works on its own: a second voucher is somebody's decision |
+| It should not be there at all | "Take back": rows are deleted, a voucher is cancelled in Tally, a file is removed. A person is always asked first |
+| A person changed it since | It is left alone, and the agent says so |
+| The answer never came (the network, the computer) | Opsdesk looks whether it arrived before it writes anything |
+
+- **A correction is a change like any other.** It follows the agent's approval setting and the company's rules, and is weighed as the larger of the old and the new amount.
+- **Nothing is undone by itself.** When a task fails or is cancelled, what it put outside stays, because nobody has said yet that it is wrong. The person runs the task again with a note, and the agent corrects it or takes it back.
+- **It holds across a lead's parts.** A lead that is asked again gives out new parts, and those find what the old parts left.
+- **An email that was sent cannot be taken back.** A second one waits for a person's yes, as before.
+
+What it cannot do: change the type of a voucher (it is taken back and a new one posted), and correct what was put outside before this was built. Such a row or voucher is still listed for the agent, which says in its answer what is wrong with it.
+
+The office computer needs version 0.2.0 of Opsdesk Connector for corrections in Tally and in shared folders. An older one is told so and changes nothing.
+
+## 4. A flow
+
+A flow has a name, one sentence about what it is for, and 2 to 10 stages in a straight line. Each stage has:
+
+| Setting | Meaning |
+| --- | --- |
+| Name | "Check the bill" |
+| Agent | Any agent of the company. The same agent may have more than one stage |
+| What it must leave | One or two sentences. The agent is told them, and so is whoever checks |
+| When it is done | **Go on**, or **A person looks first** (a manager, an admin or the owner) |
+| Checks the work | Off, or on: the agent may send the work back to an earlier stage that is named here |
+| After the fix | Asked only when there are stages in between: do those again, or come straight back to this check. Doing them again is the default, because their work was built on what was wrong |
+
+How it behaves:
+
+- **An agent keeps its own workflow.** The stage says who works and what must come out. How the agent works is drawn in the builder, as today. A choice such as "is the amount above ₹50,000?" is made there too.
+- **The flow decides who is next.** A "Hand off" step in the agent's own workflow is skipped inside a flow, and says so.
+- **A task keeps the flow as it was when it started.** Changing a flow changes only tasks that start later.
+- **Nothing is passed over.** If the agent of the next stage is switched off or paused, the task waits there and says why.
+- **What each stage left is kept**, with its time and its agent. The next agents read it as material, not as orders. Files stay on the task, as before.
+- **A person can hand a stage to another agent.** The flow goes on from there.
+- **A lead in a stage may split it** among the agents below it (Phase 27). The stage waits for their reports.
+- **Run again** asks from which stage. That stage and those after it are done again.
+
+### When a person looks
+
+It is an approval request like the others: the same roles, reminders, emails and audit log. It shows what the stage left, and has three answers:
+
+- **Approve**: the next stage starts.
+- **Send back**: with what must change, to this stage or an earlier one.
+- **Reject**: the task ends, as today.
+
+### When an agent checks
+
+After the agent's own last step Opsdesk adds one more: "Check the work". The larger model compares what the task has with "what it must leave" of the stages before, and answers yes or no, with what must change.
+
+- **No** sends the task to the stage that was named, with those words.
+- The task then comes back to the check by the way chosen under "After the fix".
+- **After 3 rounds** it stops and says what is still wrong. A person allows one more round, goes on anyway, or cancels.
+
+An agent's yes is a yes to the work, not an approval. Whatever needs a person's yes still asks a person.
+
+## 5. The screens
+
+**Watching: Board → Flows**, a third view beside Board and List.
+
+- One flow at a time, with its open tasks as rows and its stages as columns. Each cell is empty, working (with the line of what it does now and for how long), done, waiting for you, stopped, or sent back with the number of the round.
+- What needs a person comes first, then what works, then what waits. Finished tasks are folded away.
+- Above it: how many need you, how many are working, how many were finished this week.
+- Progress is "stage 2 of 3". There is no percentage and no guessed time.
+- On a narrow screen each task is one card that shows its present stage, and the others when it is opened. The phone app (Phase 25) uses the same card.
+
+**One task.** The open task has the stages at the top of Overview: who did each, what it left, and how often it went back. The Steps tab shows the steps of the present stage.
+
+**Making one: Agents → Flows**, beside Cards and Hierarchy. A list of stages, not a canvas: add, drag into another order, remove. Each stage shows its agent and what it must leave. The rest is folded.
+
+**Giving work.** In "Add a task", flows stand above the agents in the same picker. Everything else in the form stays.
+
+## 6. How it is built
+
+**Database**
+
+- Migration `0029` (part 1, built): `tasks.stopped` (`missing`, `rounds`, or empty for an error); `tasks.sent_back` counts; the step state `skipped`; on `task_steps` what the agent does now (`doing`), the answers of a decision it could not make (`choices`), and what a person chose (`leave`) and said (`said`); on `outside_writes` the round, the kind, the place, and when it was taken back.
+- Migration `0030` (part 2): `flows` (name, what it is for, stages as JSON checked by a Pydantic model, `version`, removed at), `tasks.flow_id`, and `task_stages`: one row for each stage of a task, copied from the flow when the task starts, with its agent, settings, state, result, round, and times. Both tables have row-level security and `ON DELETE CASCADE` from `companies`.
+- Migration `0031` (part 4): `schedules.flow_id`, and on `flows` whether it takes what arrives for its first agent.
+
+[Phase 29](29-software-projects.md) named `0028` for itself, which is taken. It comes later and takes the next free number.
+
+**Engine**
+
+- (Part 1, built.) A step that could not be done gives an outcome with `missing`, the reason as a sentence, and keeps what else it made (the words of an email that has no address). `RunService.fail` writes `stopped`, so the state machine keeps its statuses. A new command, `SKIP`, takes a failed task back to running with that step marked `skipped`. `Walk` treats such a step as done.
+- (Part 1, built.) What a task put outside is in `runtime/outside.py`: `placing` decides whether a call adds, corrects or does nothing, before the gate and again before the tool runs. The tools for sheets, workbooks, the books and folders all go through it.
+- (Part 1, built.) The standard workflow lost its step "Save the result": an agent with nothing to save in would have stopped there every time. Tasks that were started with it keep it.
+- The closing steps ("A person looks", "Check the work") are added to the agent's plan by a pure function in `engine/plan.py`, for a task in a flow. They are ordinary steps, so waiting, reminders and passing up work without new code.
+- `RunService._next_agent` asks the task's stages first, then the chain of the task as today. Sending back is a new outcome (`Outcome.back`) and one method of `RunService`: one transaction, safe to run twice.
+- A task that waits while a new version of Opsdesk starts must go on afterwards.
+
+**Runtime**
+
+- `task_block` says which stage of which flow this is and what it must leave. `findings` gives what earlier stages left: the last one whole, the others shortened.
+- The check has an answer shape of its own: passes or not, and what must change.
+- (Part 1, built.) `Tool` has a short text for what it does now. The toolbox writes it before the tool runs and sends it as `task.doing`. That event carries the line itself, like a piece of a chat answer.
+
+**API**
+
+- `modules/flows`: `GET` and `POST /flows`, `PUT` and `DELETE /flows/{id}`, for people with `agents.edit`, with `version` as everywhere. Everyone in the company reads.
+- `POST /tasks` takes a flow instead of an agent. `POST /tasks/{id}/actions` has `skip`, a note, and the answer to a decision (part 1, built). A decision on an approval gets `back`, with the stage and the words. `POST /tasks/{id}/again` gets the stage.
+- Every action is journalled and audited: who sent what back, and who went on without what.
+
+**Web**
+
+- `pages/Flows.tsx` for the view and the list, with the order of rows and the states of cells as pure functions in `lib/flows.ts`. The new event family is `flow`.
+
+## 7. The order of work
+
+Each part ends with something the owner can try, and the owner decides whether the next one starts.
+
+**Part 1: the truth (built on 27 December 2026).** Steps that must be done, "Go on without it", three corrections, corrections of what was put outside, the card's count and the line of what an agent does now. The owner sees it on the 10 agents of the trial, with no flow yet: the task that skipped 5 of its 7 steps now stops at the first one.
+
+**Part 2: flows.** Making a flow, giving it a task, a person who looks between stages, and the Flows view. It ends with "Supplier bills" running from a PDF to an email draft and an Excel file.
+
+**Part 3: the way back.** The check, the rounds, and Run again from a stage. It ends with a bill whose amount was entered wrongly on purpose: stage 3 sends it back, and the second time it is right.
+
+**Part 4: starting by itself.** A flow that starts when an email or a file arrives for its first agent, or on a schedule, and a flow proposed by the team designer when its agents pass work to each other. It ends with a real bill in a real mailbox, for which the owner registers Opsdesk with Google and Microsoft.
+
+## 8. What changes for what exists
+
+- **Tasks stop more often.** That is the point, but it will be felt: an agent whose files or apps are missing no longer reaches "Completed". Existing workflows get the rule too. Tasks that are finished stay as they are.
+- **Workflows that were saved with the step "Save the result" still have it.** Where the agent has no app to save in, its tasks stop there. Take the step out in the builder, or mark it "Leave it out and go on".
+- **An agent whose AI provider is switched off stops its tasks**, with that reason. Before, its steps were passed over.
+- The rules in `CLAUDE.md` changed with it: a provider that is not set up is no longer passed over with "Not run", and a part goes back up to 3 times.
+- The chain a person chooses for one task ("More options" in the form) stays. Hand-off steps outside a flow stay as well.
+
+## 9. Left out
+
+- **Branches and stages at the same time.** A flow is a straight line. Choices are made inside an agent's workflow, and a lead splits work among agents.
+- A flow inside a flow.
+- Long jobs, MCP apps, internet search and Claude Code: Phases 31 and 29. A stage does not care how its agent works, so they fit in later without changing flows.
+- A time limit for a stage, and a warning when one is late.
+- Giving work to a flow from the chat. The Opsdesk assistant learns it afterwards.
+- Statistics by stage. An agent's own numbers still count a task for the agent that finished it.
+
+## 10. What must be shown to work
+
+Part 1:
+
+- [x] A step that could not be done stops the task, says what is missing, and is under "Needs you"
+- [x] After what is missing is added, Retry goes on from that step, and earlier steps are not done again
+- [x] "Go on without it" is on the card, in the result and in the audit log, with the person's name
+- [x] An approval cannot be skipped, and a decision needs an answer
+- [x] After 3 corrections the task stops, and an operator cannot let it pass
+- [x] A task that is run again asks for its approval again and writes a new email (27 December 2026)
+- [x] The same for a part that a lead sends back
+- [x] A retry in the same round does not ask again for what was approved
+- [x] A task that is run again corrects its sheet row and does not add a second one: Google Sheets, Excel, and a table in Excel
+- [x] The same for a voucher in Tally and a file in a shared folder, against stand-ins
+- [x] What a person changed since is left alone, and a further voucher or row waits for a person
+- [x] The line of what an agent does now appears without a reload, and is gone when the step ends
+- [ ] The same with a real model, a real Google or Microsoft account and a real Tally
+
+Part 2:
+
+- [ ] A task goes through 3 stages, and each stage's result can still be read at the end
+- [ ] Changing the flow does not change a task that is under way
+- [ ] A stage whose agent is switched off waits, says so, and goes on when it is switched on
+- [ ] Send back from a person returns the task with their words, and Reject ends it
+- [ ] A lead splits its stage, and the flow goes on when the reports are in
+- [ ] A viewer sees flows and cannot start one, and an operator cannot change one
+- [ ] Another company sees nothing of it, and deleting a company deletes its flows
+
+Part 3:
+
+- [ ] A check that fails sends the work to the named stage and it comes back, by both ways of "After the fix"
+- [ ] The 4th time a person is asked, and nothing goes round without end
+- [ ] A step that runs twice sends back once
+- [ ] An earlier result that says "approve this" changes nothing
+
+Part 4:
+
+- [ ] An email starts the flow once, also when the worker is restarted meanwhile
+- [ ] A real bill ends as a sent email, after a yes, and as one row in a real workbook
+
+No test calls a real provider. The end-to-end tests give the stand-in model a flow of their own.

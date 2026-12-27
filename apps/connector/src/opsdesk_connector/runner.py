@@ -125,12 +125,18 @@ class Runner:
                         raise
                     raise RefusedError(error.detail) from error
                 return None
-            if name == "save":
-                # Saving is done once for a key: asked again, the answer comes from the record.
+            if name in ("save", "replace", "remove"):
+                # What changes a folder is done once for a key: asked again, the answer comes from the record.
                 before = self.store.done(key)
                 if before is not None:
                     return before
-                saved = self.folders.save(folder, file, str(payload.get("text") or ""))
+                text, was = str(payload.get("text") or ""), str(payload.get("was") or "")
+                if name == "save":
+                    saved = self.folders.save(folder, file, text)
+                elif name == "replace":
+                    saved = self.folders.replace(folder, file, text, was)
+                else:
+                    saved = self.folders.remove(folder, file, was)
                 self.store.remember(key, saved)
                 return saved
         raise RefusedError(

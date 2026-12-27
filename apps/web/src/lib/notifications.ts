@@ -10,8 +10,8 @@ export const GROUP_WORDS: Record<NotificationGroup, { label: string; detail: str
     detail: "An agent stopped and needs a decision you can make, or a request is still waiting.",
   },
   failures: {
-    label: "Failed tasks",
-    detail: "A task could not be finished and waits for a retry.",
+    label: "Stopped tasks",
+    detail: "A task stopped because something is missing or went wrong, and waits for a person.",
   },
   integration_alerts: {
     label: "Integration alerts",
@@ -23,7 +23,7 @@ export const GROUP_WORDS: Record<NotificationGroup, { label: string; detail: str
   },
   daily_digest: {
     label: "Daily summary",
-    detail: "What was finished, what failed and what still waits. Not sent on a day when nothing happened.",
+    detail: "What was finished, what stopped and what still waits. Not sent on a day when nothing happened.",
   },
 };
 

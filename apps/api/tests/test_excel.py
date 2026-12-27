@@ -272,7 +272,7 @@ async def test_rows_are_added_below_what_a_sheet_holds_and_only_once(
 
     added = await book.call("append_workbook_rows", sheet="Orders", rows=rows)
 
-    assert added == "Added 2 rows to “Orders” of “Orders.xlsx”: A4:D5."
+    assert added == "Added 2 rows to “Orders” of “Orders.xlsx”: A4:D5. Its name is W1."
     assert grid(microsoft, "Orders")[3:] == [
         ["ORD-5522", "Asha Rao", 3100.5, "New"],
         # What looks like a formula is text. The cells the shorter row does not name are left as they are.
@@ -283,13 +283,14 @@ async def test_rows_are_added_below_what_a_sheet_holds_and_only_once(
 
     again = await book.call("append_workbook_rows", sheet="Orders", rows=rows)
     assert again == (
-        "These rows are already in “Orders” (A4:D5): this step added them when it ran before. Nothing was added again."
+        "These rows are already in “Orders” of “Orders.xlsx” (A4:D5): this task added them before. "
+        "Nothing was added again."
     )
     assert len(grid(microsoft, "Orders")) == 5
 
     # A sheet with nothing in it is filled from its first cell.
     assert await book.call("append_workbook_rows", sheet="Empty", rows=[["Order", "Customer"]]) == (
-        "Added 1 row to “Empty” of “Orders.xlsx”: A1:B1."
+        "Added 1 row to “Empty” of “Orders.xlsx”: A1:B1. Its name is W2."
     )
     assert grid(microsoft, "Empty") == [["Order", "Customer"]]
 
@@ -297,7 +298,7 @@ async def test_rows_are_added_below_what_a_sheet_holds_and_only_once(
 async def test_rows_are_added_to_a_sheets_table(book: Book, microsoft: FakeMicrosoft) -> None:
     added = await book.call("append_workbook_rows", sheet="Price list", rows=[["Plug", "45"], ["Tape"]])
 
-    assert added == "Added 2 rows to “Price list” of “Orders.xlsx”: the table “Prices”."
+    assert added == "Added 2 rows to “Price list” of “Orders.xlsx”: the table “Prices”, A3:B4. Its name is W1."
     assert grid(microsoft, "Price list")[2:] == [["Plug", 45], ["Tape", ""]]  # every row as wide as the table
     assert microsoft.calls("POST") == ["POST /v1.0/me/drive/items/01NORTHSTAR0001/workbook/tables/Prices/rows"]
 
@@ -367,4 +368,8 @@ async def test_an_agent_with_excel_is_told_what_it_can_do_and_does_it(
     assert grid(microsoft, "Orders")[-1] == ["ORD-5522", "Asha Rao"]
     system = at.model.asked[0].system
     assert f"The company's Microsoft Excel ({ACCOUNT}) is connected for you: find_workbooks finds a workbook" in system
-    assert [spec.name for spec in at.model.asked[0].tools][-2:] == ["append_workbook_rows", "update_workbook_cells"]
+    assert [spec.name for spec in at.model.asked[0].tools][-3:] == [
+        "append_workbook_rows",
+        "update_workbook_cells",
+        "take_back",
+    ]

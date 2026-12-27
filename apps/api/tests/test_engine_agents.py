@@ -17,7 +17,8 @@ from opsdesk_api.runtime.chat import ChatReply, ChatRequest, Hear, KeyRejectedEr
 from .ai import Mine, assistant, did, says
 from .conftest import Member
 from .engine import running_engine
-from .test_engine_runs import act, agent_named, approvals_of, at, careful_agent, log, new_task, steps
+from .test_engine_runs import act, agent_named, approvals_of, at, careful_agent, log, new_agent, new_task, steps
+from .test_workspace_writes import ACTION, TRIGGER, graph
 
 pytestmark = pytest.mark.usefixtures("clean_database")
 
@@ -28,20 +29,23 @@ SCORED = did(
     fields=[{"label": "Leads", "value": "14"}, {"label": "Worth a call", "value": "3"}],
     check={"ok": True, "text": "Every lead has a phone number."},
 )
-NOT_SAVED = says(
-    {
-        "done": False,
-        "summary": "Nothing is connected to save the scores to.",
-        "result": None,
-        "fields": [],
-        "check": None,
-    }
-)
+CHECKED = did("Read the scores once more: all 14 are there.")
 
 
 def worker(request: ChatRequest) -> ChatReply:
-    """Does the work, and says of the saving that it cannot be done."""
-    return NOT_SAVED if "The step to do now: “Save the result”" in request.turns[0].text else SCORED
+    """Does the work, and then the step that follows it."""
+    return CHECKED if "The step to do now: “Check the scores”" in request.turns[0].text else SCORED
+
+
+async def scoring_agent(member: Member) -> dict[str, Any]:
+    """An agent of two steps, on the provider that is on in the demo company."""
+    drawn = graph(
+        TRIGGER | {"id": "start"},
+        ACTION | {"id": "work", "title": "Do the work", "config": {"instruction": "Score every lead."}},
+        ACTION | {"id": "check", "title": "Check the scores"},
+        {"id": "report", "kind": "notification", "title": "Report back"},
+    )
+    return await new_agent(member, "Scoring Agent", drawn)
 
 
 async def test_an_agent_does_its_steps_and_the_task_shows_what_it_found(
@@ -49,37 +53,35 @@ async def test_an_agent_does_its_steps_and_the_task_shows_what_it_found(
 ) -> None:
     model = Mine(LEADS, worker)
     async with running_engine(app_db, dsn, model=model) as engine:
-        sales = await agent_named(demo, "Sales Operations Agent")
-        task_id = await new_task(demo, sales, title=LEADS)
+        scoring = await scoring_agent(demo)
+        task_id = await new_task(demo, scoring, title=LEADS)
         done = await engine.until(demo, task_id, "completed")
 
     assert [(step["label"], step["state"], step["detail"]) for step in done["steps"]] == [
         ("Task received", "done", "Added by hand"),
         ("Do the work", "done", "Scored 14 leads from the enquiry list."),
-        ("Save the result", "done", "Not run: Nothing is connected to save the scores to."),
+        ("Check the scores", "done", "Read the scores once more: all 14 are there."),
         ("Report back", "done", "Told Asha in Opsdesk"),
     ]
     assert done["output"] == "14 leads scored. 3 are worth a call this week."
     assert [(row["label"], row["value"]) for row in done["fields"]] == [("Leads", "14"), ("Worth a call", "3")]
     assert done["validation"] == {"ok": True, "text": "Every lead has a phone number."}
     # The second step read what the first one found.
-    work, save = model.asked
-    # The step says nothing of its own: the agent goes by its job description.
-    assert "The step to do now: “Do the work”" in work.turns[0].text
-    assert "\nInstruction: " not in work.turns[0].text
-    assert "Step “Do the work”: Scored 14 leads from the enquiry list." in save.turns[0].text
-    assert "Leads: 14" in save.turns[0].text
-    assert "Result so far: 14 leads scored." in save.turns[0].text
+    work, check = model.asked
+    assert "The step to do now: “Do the work”\nInstruction: " in work.turns[0].text
+    assert "Step “Do the work”: Scored 14 leads from the enquiry list." in check.turns[0].text
+    assert "Leads: 14" in check.turns[0].text
+    assert "Result so far: 14 leads scored." in check.turns[0].text
     async with admin_db.session() as session:
         calls = (
             await session.scalars(sa.select(ModelCall).where(ModelCall.task_id == UUID(task_id)).order_by(ModelCall.at))
         ).all()
         used = (await session.scalars(sa.select(UsageRecord).where(UsageRecord.task_id == UUID(task_id)))).all()
     assert [(call.step, call.purpose, call.provider, str(call.agent_id)) for call in calls] == [
-        ("work", "action", ModelProvider.CLAUDE, sales["id"]),
-        ("save", "action", ModelProvider.CLAUDE, sales["id"]),
+        ("work", "action", ModelProvider.CLAUDE, scoring["id"]),
+        ("check", "action", ModelProvider.CLAUDE, scoring["id"]),
     ]
-    assert sorted(record.step or "" for record in used) == ["Do the work", "Save the result"]
+    assert sorted(record.step or "" for record in used) == ["Check the scores", "Do the work"]
     assert {record.actions for record in used} == {1}
 
 
@@ -89,7 +91,7 @@ async def test_the_agent_decides_whether_a_person_is_asked(
 ) -> None:
     def careful(request: ChatRequest) -> ChatReply:
         if request.answer_name == "Decision":
-            return says({"answer": answer, "reason": "The amount is ₹18,400 and the vendor is known."})
+            return says({"settled": True, "answer": answer, "reason": "The amount is ₹18,400 and the vendor is known."})
         return assistant(request)
 
     async with running_engine(app_db, dsn, model=Mine("Post the invoice", careful)) as engine:
@@ -131,7 +133,7 @@ async def test_a_provider_that_refuses_the_key_stops_the_task_until_it_is_mended
     assert failed["failure"] == sentence
     assert steps(failed)[1] == ("Do the work", "failed")
     assert f"Failed at “Do the work”: {sentence}" in log(failed)
-    assert len(model.asked) == 3  # asked once, not three times: the same key would be refused again
+    assert len(model.asked) == 2  # asked once, not three times: the same key would be refused again
     assert (done["failure"], done["steps"][1]["detail"]) == (None, "Scored 14 leads from the enquiry list.")
 
 

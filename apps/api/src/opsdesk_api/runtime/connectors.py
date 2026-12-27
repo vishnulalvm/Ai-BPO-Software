@@ -29,13 +29,14 @@ from opsdesk_api.modules.integrations.service import Connections
 from opsdesk_api.modules.integrations.sheets import Sheets
 from opsdesk_api.modules.mcp.service import Servers
 
-from .books import book_tools
+from .books import book_tools, undo_voucher
 from .mail import mail_tools
-from .office import folder_tools
+from .office import folder_tools, undo_file
+from .outside import Undo, take_back_tool
 from .servers import ServerLink, server_words
-from .sheets import sheet_tools
+from .sheets import sheet_tools, undo_sheet
 from .tools import Tool
-from .workbooks import workbook_tools
+from .workbooks import undo_workbook, workbook_tools
 
 
 @dataclass(frozen=True)
@@ -122,6 +123,14 @@ CONNECTORS: Mapping[IntegrationKind, Callable[[Hands, Link, Agent, bool], Sequen
     IntegrationKind.TALLY: _tally,
 }
 
+# How what a task put outside is taken back, by the name of the app as it is kept with it.
+UNDO: Mapping[IntegrationKind, Callable[[Hands, Agent], tuple[str, Undo]]] = {
+    IntegrationKind.SHEETS: lambda hands, agent: ("Google Sheets", undo_sheet(hands.sheets, agent.name)),
+    IntegrationKind.EXCEL: lambda hands, agent: ("Excel", undo_workbook(hands.excel, agent.name)),
+    IntegrationKind.TALLY: lambda hands, agent: ("Tally", undo_voucher(hands.office, agent.name)),
+    IntegrationKind.FOLDERS: lambda hands, agent: ("Local folders", undo_file(hands.office, agent.name)),
+}
+
 # What the agent is told it can do with a connection that works. ``in_task`` picks the sentence.
 WORDS: Mapping[IntegrationKind, tuple[str, str]] = {
     IntegrationKind.GMAIL: (
@@ -152,8 +161,9 @@ WORDS: Mapping[IntegrationKind, tuple[str, str]] = {
         "find_ledgers, find_stock_items and find_vouchers read the company's books in Tally: read before you "
         "state what the books hold. post_voucher posts one voucher there: use it only where the step asks for "
         "it, take every ledger's exact name from find_ledgers, check with find_vouchers that it is not posted "
-        "already, and say in your answer what you posted, with its number. You cannot change or delete a "
-        "voucher, and you cannot create a ledger: when one is missing, say which.",
+        "already, and say in your answer what you posted, with its number. A voucher this task posted can be "
+        "corrected with post_voucher, and cancelled with take_back. You cannot change any other voucher, and "
+        "you cannot create a ledger: when one is missing, say which.",
         "find_ledgers, find_stock_items and find_vouchers read the company's books in Tally: read before you "
         "state what the books hold. Vouchers are posted in a task, not here.",
     ),
@@ -161,7 +171,7 @@ WORDS: Mapping[IntegrationKind, tuple[str, str]] = {
         "list_folder lists the files of a shared folder on the office computer, and fetch_folder_file brings "
         "one to this task's files, where read_file opens it. save_to_folder saves a new text file there: use "
         "it only where the step asks for it, and say in your answer what you saved and where. You cannot "
-        "change, move or delete a file, and you reach no folder that is not shared.",
+        "change, move or delete a file that this task did not save, and you reach no folder that is not shared.",
         "list_folder lists the files of a shared folder on the office computer. Files are fetched and saved "
         "in a task, not here.",
     ),
@@ -195,12 +205,14 @@ def tools_for(hands: Hands | None, agent: Agent, *, in_task: bool) -> list[Tool]
     """The tools of the agent's connections that work."""
     if hands is None:
         return []
-    return [
+    usable = [link for link in links(agent, hands) if not link.idle]
+    tools = [
         replace(tool, connection=link.kind.value)
-        for link in links(agent, hands)
-        if not link.idle
+        for link in usable
         for tool in CONNECTORS[link.kind](hands, link, agent, in_task)
     ]
+    undo = dict(UNDO[link.kind](hands, agent) for link in usable if link.kind in UNDO)
+    return [*tools, take_back_tool(undo)] if in_task and undo else tools
 
 
 def reach_words(found: Sequence[Link], servers: Sequence[ServerLink] = (), *, in_task: bool) -> str:

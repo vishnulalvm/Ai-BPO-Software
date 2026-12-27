@@ -250,7 +250,6 @@ async def test_a_lead_splits_a_task_and_writes_one_result(demo: Member, app_db: 
         ),
         did("Gave out two parts."),
         did("Put the reports together.", result="Two sales invoices and two bills are open."),
-        did("Saved."),
     )
     async with office(app_db, dsn, model, sparing=True) as engine:
         task_id = await new_task(demo, agents["Month-end Lead"], TITLE, priority="high")
@@ -267,14 +266,13 @@ async def test_a_lead_splits_a_task_and_writes_one_result(demo: Member, app_db: 
     # The report goes to the lead, not to the person: they hear from the lead.
     assert part["steps"][-1]["detail"] == "Reported to Month-end Lead"
 
-    first, _, again, later = model.led
+    first, _, again = model.led
     assert "delegate" in {tool.name for tool in first.tools}
     assert "- Receivables Agent:" in first.turns[0].text
     assert "These agents report to you: " in first.system
-    # The second time it reads the reports, and cannot split again; nor can a later step.
+    # The second time it reads the reports, and cannot split again.
     assert "Two invoices are open." in again.turns[0].text
     assert {"delegate", "send_back"} & {tool.name for tool in again.tools} == {"send_back"}
-    assert not {"delegate", "send_back"} & {tool.name for tool in later.tools}
     # The lead plans and checks with the larger model, and says which one each part gets.
     assert {first.model, again.model} == {LARGER}
     by_title = {re.search(r"Title: (.*)", asked.turns[0].text)[1]: asked for asked in model.parts}  # type: ignore[index]
@@ -285,9 +283,7 @@ async def test_a_lead_splits_a_task_and_writes_one_result(demo: Member, app_db: 
     assert "You report to Month-end Lead." in by_title["Check bills"].system
 
 
-async def test_a_report_is_sent_back_once_and_done_by_the_larger_model(
-    demo: Member, app_db: Database, dsn: str
-) -> None:
+async def test_a_report_that_is_sent_back_is_done_by_the_larger_model(demo: Member, app_db: Database, dsn: str) -> None:
     agents = await three(demo)
     model = Office(
         TITLE,
@@ -296,20 +292,19 @@ async def test_a_report_is_sent_back_once_and_done_by_the_larger_model(
         asks(("send_back", {"note": "The amounts are missing."})),
         did("Sent it back."),
         did("Used the new report.", result="All done."),
-        did("Saved."),
     )
     async with office(app_db, dsn, model, sparing=True) as engine:
         task_id = await new_task(demo, agents["Month-end Lead"], TITLE)
         done = await engine.until(demo, task_id, "completed")
 
     [part] = done["parts"]
-    assert (part["sentBack"], part["difficulty"], part["status"]) == (True, "difficult", "completed")
+    assert (part["sentBack"], part["difficulty"], part["status"]) == (1, "difficult", "completed")
     redone = next(asked for asked in model.parts if "The amounts are missing." in asked.turns[0].text)
     assert "read your report and sent it back" in redone.turns[0].text
     assert redone.model == LARGER
-    # Once: the third time there is no way to send it back again.
+    # The lead knows that it did, and may do so again: three times at most (`test_task_stops.py`).
     assert "after you sent it back" in model.led[4].turns[0].text
-    assert "send_back" not in {tool.name for tool in model.led[4].tools}
+    assert "send_back" in {tool.name for tool in model.led[4].tools}
 
 
 async def test_a_part_that_was_sent_back_asks_for_its_approval_again(demo: Member, app_db: Database, dsn: str) -> None:
@@ -330,7 +325,6 @@ async def test_a_part_that_was_sent_back_asks_for_its_approval_again(demo: Membe
         asks(("send_back", {"note": "The amounts are missing."})),
         did("Sent it back."),
         did("Used the new report.", result="All done."),
-        did("Saved."),
     )
     async with office(app_db, dsn, model) as engine:
         task_id = await new_task(demo, (await by_name(demo))["Month-end Lead"], TITLE)
@@ -342,7 +336,7 @@ async def test_a_part_that_was_sent_back_asks_for_its_approval_again(demo: Membe
         await demo.post(f"/approvals/{first['id']}/decision", {"decision": "approved"})
 
         await engine.task(
-            demo, task_id, lambda t: [(p["sentBack"], p["status"]) for p in t["parts"]] == [(True, "waiting_approval")]
+            demo, task_id, lambda t: [(p["sentBack"], p["status"]) for p in t["parts"]] == [(1, "waiting_approval")]
         )
         second, _ = await approvals_of(demo, part_id)
         assert second["status"] == "pending"
@@ -474,7 +468,6 @@ async def test_run_again_splits_the_task_anew(demo: Member, app_db: Database, ds
         split(("Payables Agent", "Check bills", "simple")),
         did("Gave out one part."),
         did(result="Checked."),
-        did(),
     )
     model = Office(TITLE, *once, *once)
     async with office(app_db, dsn, model) as engine:
@@ -483,4 +476,4 @@ async def test_run_again_splits_the_task_anew(demo: Member, app_db: Database, ds
         await demo.post(f"/tasks/{task_id}/again", {"note": "Include December."})
         done = await engine.task(demo, task_id, lambda t: t["status"] == "completed" and len(t["parts"]) == 2)
     assert [part["status"] for part in done["parts"]] == ["completed", "completed"]
-    assert "delegate" in {tool.name for tool in model.led[4].tools}
+    assert "delegate" in {tool.name for tool in model.led[3].tools}

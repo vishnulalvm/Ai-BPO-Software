@@ -371,7 +371,8 @@ class ServerService:
             if unknown := set(data.uses) - {tool.name for tool in tools}:
                 raise InvalidError(f"{server.name} offers no tool called {sorted(unknown)[0]}.", field="uses")
             for tool in tools:
-                tool.use = data.uses.get(tool.name, tool.use)
+                if tool.name in data.uses:
+                    tool.use, tool.changed = data.uses[tool.name], False
             if sum(tool.use is not ToolUse.OFF for tool in tools) > ON_AT_MOST:
                 raise InvalidError(
                     f"Agents work with {ON_AT_MOST} tools of one server at most. Set some to “Not used”.", field="uses"
@@ -505,7 +506,12 @@ def _out(server: McpServer, agent_ids: "Sequence[UUID]", left_out: "Sequence[str
         note=server.note,
         tools=[
             ServerToolOut(
-                name=tool.name, title=tool.title, description=tool.description, use=tool.use, reads=tool.reads
+                name=tool.name,
+                title=tool.title,
+                description=tool.description,
+                use=tool.use,
+                reads=tool.reads,
+                changed=tool.changed,
             )
             for tool in tools_of(server)
         ],

@@ -39,7 +39,7 @@
 Temporal activity "perform" (engine/activities.py), heartbeating so a cancelled task stops its call
   executor of the step's kind (engine/executors.py)  ─▶  AgentRuntime.act | write | judge (runtime/agent.py)
      ├─ access:   is the provider switched on for the company, and whose key pays?  (modules/ai/access.py)
-     │            none ─▶ the step says "Not run: <what is missing and where to fix it>" and the run goes on
+     │            none ─▶ the step says what is missing and where to fix it, and the task stops (since Phase 30)
      ├─ prompt:   who the agent is, what it can and cannot reach, whose instructions count  (system)
      │            the task in <task> tags, what earlier steps found and tool results in <material> tags (guard.py)
      ├─ tools:    only those offered for the step; arguments checked; a tool that changes something outside
@@ -51,6 +51,7 @@ Temporal activity "perform" (engine/activities.py), heartbeating so a cancelled 
   ModelRouter.settle ─▶ one usage_records row for the step
 ```
 
+- **Changed in Phase 30:** a step that could not be done stops its task and waits for a person; it does not say "Not run" and go on, as the next line describes. See [30 — Flows](../next-implementation-docs/30-flows.md), section 3.
 - **Nothing is pretended.** A step whose provider is not set up says "Not run" with the reason. A step the model says it cannot do with what it has (`done: false`, `ready: false`) says "Not run" with the model's sentence. A condition that cannot be judged takes its first branch, which in the standard workflow leads to a person.
 - **A provider that fails is a failed step, not a failed sentence.** The router's errors become a line people can act on ("Claude is busy or cannot be reached right now. Retry the task in a few minutes."), the task is `failed` and can be retried.
 - **Keys.** The server's own keys are environment variables of the worker. A company's own key is sealed before it is stored, opened only in the worker at the moment of a call, and never returned by any endpoint: the API answers with the last four characters and the day it was saved.

@@ -309,6 +309,32 @@ describe("a step's settings", () => {
     expect(step.getByLabelText(/^Anything else it should know/)).toBeInTheDocument();
   });
 
+  it("stops the task at a step that cannot be done, and lets a person mark one the task can do without", async () => {
+    const user = userEvent.setup();
+    const calls = mockApi({ "PATCH /agents/agent-accounts": saved });
+    renderWithQueries(<AgentBuilder agentId={AGENT.id} />);
+
+    select("Read the bill");
+    const step = within(panel());
+    await user.click(step.getByRole("button", { name: "More options" }));
+    const otherwise = step.getByLabelText(/^If this step cannot be done/);
+    // What happens when nobody chose anything.
+    expect(otherwise).toHaveValue("Stop and ask a person");
+    expect(step.getByText(/^The task waits, and says what is missing\./)).toBeInTheDocument();
+
+    await user.selectOptions(otherwise, "Leave it out and go on");
+    expect(step.getByText(/^The task goes on with the next step/)).toBeInTheDocument();
+    const sent = await save(user, calls);
+    expect(sent.workflow.nodes.find((n) => n.id === "read")).toMatchObject({ config: { otherwise: "Leave it out and go on" } });
+    expect(sent.workflow.nodes.find((n) => n.id === "book")).not.toHaveProperty("config.otherwise");
+
+    // A choice that was made is not hidden the next time.
+    select("Book the bill");
+    expect(step.queryByLabelText(/^If this step cannot be done/)).not.toBeInTheDocument();
+    select("Read the bill");
+    expect(step.getByLabelText(/^If this step cannot be done/)).toHaveValue("Leave it out and go on");
+  });
+
   it("ticks an app for the agent when a step names it, because a step can use no other", async () => {
     const user = userEvent.setup();
     const calls = mockApi({ "PATCH /agents/agent-accounts": saved });

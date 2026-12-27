@@ -7,9 +7,10 @@
 - ``attachments.agent_id``: a file can stay with an agent, which opens it in every task and chat.
 - ``claim_files_to_tidy``: the company's time for keeping files is about the files of its work. One that
   stays with an agent is kept until a person takes it away.
+- ``outside_writes.kind``: also a call of an MCP server's tool.
 
-Revision ID: 0030
-Revises: 0028
+Revision ID: 0031
+Revises: 0029
 Create Date: 2026-12-26 22:00:00
 """
 
@@ -20,8 +21,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0030"
-down_revision: str | Sequence[str] | None = "0028"
+revision: str = "0031"
+down_revision: str | Sequence[str] | None = "0029"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -29,6 +30,8 @@ APP_ROLE = "opsdesk_app"
 # In the order they are made: each may point to the ones before it.
 TABLES = ("skills", "mcp_servers", "agent_skills", "agent_servers", "mcp_sign_ins")
 ONE_OWNER = "ck_attachments_one_owner"
+WRITE_KIND = "ck_outside_writes_kind"
+WRITE_KINDS = ("rows", "cells", "voucher", "file")
 TIDY = """
 CREATE OR REPLACE FUNCTION claim_files_to_tidy(batch integer)
 RETURNS TABLE (id uuid, company_id uuid, storage_key text, purged boolean)
@@ -89,7 +92,13 @@ def _dates() -> tuple[sa.Column[datetime], sa.Column[datetime]]:
     )
 
 
+def _write_kinds(*kinds: str) -> None:
+    op.drop_constraint(op.f(WRITE_KIND), "outside_writes", type_="check")
+    op.create_check_constraint(op.f(WRITE_KIND), "outside_writes", sa.column("kind").in_(kinds))
+
+
 def upgrade() -> None:
+    _write_kinds(*WRITE_KINDS, "call")
     op.create_table(
         "skills",
         sa.Column("name", sa.Text(), nullable=False),
@@ -199,6 +208,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DELETE FROM outside_writes WHERE kind = 'call'")
+    _write_kinds(*WRITE_KINDS)
     op.execute(TIDY.format(unless=""))
     op.execute("DELETE FROM attachments WHERE agent_id IS NOT NULL")
     op.drop_constraint(op.f(ONE_OWNER), "attachments", type_="check")

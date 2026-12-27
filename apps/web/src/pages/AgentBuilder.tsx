@@ -627,8 +627,13 @@ function NodePanel({ node, allowed, onChange, onAllow, onConnect, onRemoveBranch
   const Icon = spec.icon;
   const branches = data.branches ?? [];
   const setConfig = (key: string, v: string) => onChange({ config: { ...data.config, [key]: v } });
-  // A note that was written is not hidden behind a fold.
-  const [noted] = useState(() => Boolean(data.description.trim()));
+  const folded = spec.fields.filter((field) => field.more);
+  // A note that was written and a choice that was made are not hidden behind a fold.
+  const [opened] = useState(
+    () =>
+      (spec.note.place === "more" && Boolean(data.description.trim())) ||
+      folded.some((field) => (data.config[field.key] ?? field.options?.[0]) !== field.options?.[0]),
+  );
 
   const note = (
     <div className="space-y-2">
@@ -654,6 +659,24 @@ function NodePanel({ node, allowed, onChange, onAllow, onConnect, onRemoveBranch
       )}
     </div>
   );
+
+  const asked = (field: NodeField) => {
+    const { hint, ...named } = fieldNote(data.kind, field.key, data.config);
+    const value = data.config[field.key] ?? "";
+    return field.type === "tool" ? (
+      <AppField
+        key={field.key}
+        label={field.label}
+        value={value}
+        allowed={allowed}
+        onChange={(v) => setConfig(field.key, v)}
+        onAllow={onAllow}
+        onConnect={onConnect}
+      />
+    ) : (
+      <ConfigField key={field.key} field={{ ...field, ...named }} value={value} hint={hint} onChange={(v) => setConfig(field.key, v)} />
+    );
+  };
 
   return (
     <>
@@ -685,29 +708,7 @@ function NodePanel({ node, allowed, onChange, onAllow, onConnect, onRemoveBranch
       <div className="space-y-5 border-t border-line px-4 py-4">
         {spec.note.place === "first" && note}
 
-        {spec.fields.map((field) => {
-          const { hint, ...named } = fieldNote(data.kind, field.key, data.config);
-          const value = data.config[field.key] ?? "";
-          return field.type === "tool" ? (
-            <AppField
-              key={field.key}
-              label={field.label}
-              value={value}
-              allowed={allowed}
-              onChange={(v) => setConfig(field.key, v)}
-              onAllow={onAllow}
-              onConnect={onConnect}
-            />
-          ) : (
-            <ConfigField
-              key={field.key}
-              field={{ ...field, ...named }}
-              value={value}
-              hint={hint}
-              onChange={(v) => setConfig(field.key, v)}
-            />
-          );
-        })}
+        {spec.fields.filter((field) => !field.more).map(asked)}
 
         {data.kind === "condition" && (
           <div>
@@ -760,9 +761,10 @@ function NodePanel({ node, allowed, onChange, onAllow, onConnect, onRemoveBranch
         </Field>
       </div>
 
-      {spec.note.place === "more" && (
-        <PanelSection title="More options" startsOpen={noted}>
-          {note}
+      {(spec.note.place === "more" || folded.length > 0) && (
+        <PanelSection title="More options" startsOpen={opened}>
+          {spec.note.place === "more" && note}
+          {folded.map(asked)}
         </PanelSection>
       )}
     </>

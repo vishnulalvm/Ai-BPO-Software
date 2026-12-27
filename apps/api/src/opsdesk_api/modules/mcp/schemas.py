@@ -19,8 +19,12 @@ class ServerToolOut(ApiModel):
     description: str
     # What the company said about it.
     use: ToolUse
-    # The server's own word for it that the tool changes nothing.
+    # The server's own word for it that the tool changes nothing. A hint: a new tool counts as changing
+    # something until a person says otherwise.
     reads: bool
+    # The server describes the tool otherwise than when a person last said what agents may do with it. It is
+    # off until someone says so again.
+    changed: bool
 
 
 class ServerOut(ApiModel):

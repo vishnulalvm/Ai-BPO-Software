@@ -8,7 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column, utcnow
 
-from .enums import IntegrationKind, IntegrationStatus
+from .enums import IntegrationKind, IntegrationStatus, WriteKind
 
 
 class Integration(IdMixin, TenantMixin, TimestampMixin, Base):
@@ -64,20 +64,45 @@ class TriggerItem(IdMixin, TenantMixin, Base):
 
 
 class OutsideWrite(IdMixin, TenantMixin, Base):
-    """Something an agent added outside Opsdesk at a step of a task, where adding it twice would be wrong
-    (rows at the end of a sheet). A step that runs again, after a retry or a worker that stopped, finds
-    it here and does not add it a second time."""
+    """Something an agent put outside Opsdesk at a step of a task: rows at the end of a sheet, a voucher, a
+    file in a shared folder.
+
+    A step that runs again, after a retry or a worker that stopped, finds it here and does not add it a second
+    time. A task that is run again finds it here too, and corrects it where it stands instead of putting a
+    second one beside it (``runtime/outside.py``). The row then says what is there now: a write that was
+    corrected stays one row, and one that was taken back keeps its row with ``gone_at``.
+    """
 
     __tablename__ = "outside_writes"
-    __table_args__ = (sa.UniqueConstraint("task_id", "node_id", "key"),)
+    __table_args__ = (
+        sa.Index(
+            "uq_outside_writes_standing",
+            "task_id",
+            "node_id",
+            "key",
+            unique=True,
+            postgresql_where=sa.text("gone_at IS NULL"),
+        ),
+    )
 
     task_id: Mapped[UUID] = mapped_column(sa.ForeignKey("tasks.id", ondelete="CASCADE"))
     node_id: Mapped[str]
+    # The round of the task it was written in, or last corrected in (``Task.round``).
+    round: Mapped[int] = mapped_column(default=1, server_default="1")
+    # Which doing of the step wrote it (``Job.run`` and the attempt). Another doing of the same step in the
+    # same round is a retry. None on rows from before this was kept.
+    doing: Mapped[str | None]
     # A digest of what was added and where.
     key: Mapped[str]
     # Where it went, in words for the model and the log ("Orders!A14:C15").
     summary: Mapped[str]
+    # What it is and where to find it again (``Place`` in ``runtime/outside.py``). None on rows from before
+    # this was kept: Opsdesk knows of them and cannot correct them by itself.
+    kind: Mapped[WriteKind | None] = mapped_column(enum_column(WriteKind, "kind"))
+    place: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(default=utcnow, server_default=sa.func.now())
+    # When it was taken back.
+    gone_at: Mapped[datetime | None]
 
 
 class IntegrationCredential(IdMixin, TenantMixin, TimestampMixin, Base):

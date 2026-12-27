@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { cn, initials } from "../lib/format";
 import { ROLE_LABEL } from "../lib/permissions";
 import { href, type PageId } from "../lib/route";
+import { needsHelp } from "../lib/selectors";
 import { useCan, useMembership, useSession } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import { CompanyForm } from "./CompanyForm";
@@ -186,8 +187,9 @@ export function Header({ page }: { page: PageId }) {
   // While another company's data loads, the store still holds the last one's. Do not count it.
   const loaded = useStore((s) => s.workspaceId) === membership?.company.id;
   const pendingCount = useStore((s) => s.approvals.filter((a) => a.status === "pending").length) * (loaded ? 1 : 0);
-  // "Waiting for you" is only true for people who can decide.
-  const pending = useCan("approvals.decide") ? pendingCount : 0;
+  const stoppedCount = useStore((s) => s.tasks.filter(needsHelp).length) * (loaded ? 1 : 0);
+  // What this person can do something about: requests to decide, and tasks that lack something.
+  const waiting = (useCan("approvals.decide") ? pendingCount : 0) + (useCan("tasks.manage") ? stoppedCount : 0);
   // The assistant is asked from any page. On the Chat page it is the page itself.
   const canChat = useCan("chat.use");
   const askAssistant = useStore((s) => s.openAssistantChat);
@@ -212,12 +214,12 @@ export function Header({ page }: { page: PageId }) {
 
       <div className="ms-auto flex items-center gap-1.5">
         <LiveStatus />
-        {pending > 0 && (
+        {waiting > 0 && (
           <a
             href={href("/board?filter=approval")}
             className="flex h-8 items-center gap-1.5 rounded-md bg-warn-soft px-3 text-caption font-medium text-warn transition-colors hover:bg-warn-soft/70 max-sm:hidden"
           >
-            {pending} waiting for you
+            {waiting} waiting for you
           </a>
         )}
         {canChat && loaded && page !== "chat" && (

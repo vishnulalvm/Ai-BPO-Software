@@ -144,6 +144,8 @@ export function toTask(task: Schemas["TaskOut"]): Task {
       detail: optional(step.detail),
       state: step.state,
       at: optional(step.at),
+      doing: optional(step.doing),
+      choices: optional(step.choices),
     })),
     // The log is fetched when the task is opened.
     log: [],
@@ -154,6 +156,7 @@ export function toTask(task: Schemas["TaskOut"]): Task {
     attachments: task.files.length ? task.files.map(toFile) : undefined,
     output: optional(task.output),
     failure: optional(task.failure),
+    stopped: optional(task.stopped),
     scheduleId: optional(task.scheduleId),
     handoffs: task.handoffs.length
       ? task.handoffs.map((h) => ({ id: h.id, from: h.fromAgentId, to: h.toAgentId, at: h.at, by: h.by, note: optional(h.note) }))

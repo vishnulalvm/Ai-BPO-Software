@@ -413,7 +413,7 @@ async def test_an_approval_step_names_who_decides(demo: Member, engine: Engine, 
     assert current(done) is None
 
 
-async def test_a_yes_to_a_voucher_does_not_count_when_the_task_is_run_again(
+async def test_a_task_that_is_run_again_corrects_its_voucher_after_a_new_yes(
     app: FastAPI,
     app_db: Database,
     dsn: str,
@@ -427,11 +427,13 @@ async def test_a_yes_to_a_voucher_does_not_count_when_the_task_is_run_again(
         WAITS,
         asks(("post_voucher", LARGE)),
         did("Posted voucher 1."),
-        # Again: the same vendor and the same amount, which the first yes would have covered.
+        # Again: the same vendor and the same amount, which the first yes would have covered. A plain call posts
+        # nothing beside the first voucher: it names it.
         asks(("post_voucher", corrected)),
+        asks(("post_voucher", corrected | {"replaces": "W1"})),
         WAITS,
-        asks(("post_voucher", corrected)),
-        did("Posted voucher 2."),
+        asks(("post_voucher", corrected | {"replaces": "W1"})),
+        did("Corrected voucher 1."),
     )
     agent = await books_agent(demo)
     async with running_engine(app_db, dsn, model=model, hands=app.state.hands) as engine:
@@ -448,6 +450,17 @@ async def test_a_yes_to_a_voucher_does_not_count_when_the_task_is_run_again(
 
         second, _ = await approvals_of(demo, task_id)
         assert second["status"] == "pending"
+        assert second["action"].startswith("Correct in Tally: Purchase voucher 1 of 2026-12-01 for ₹150000.00")
+        # The person who decides reads what is there, and what it becomes.
+        assert [reason[:12] for reason in second["reasons"][-2:]] == ["In Tally now", "It becomes: "]
+        assert "ref. INV-2041 /" in second["reasons"][-2]
+        assert "ref. INV-2041-A /" in second["reasons"][-1]
         await decide(demo, second)
-        await engine.until(demo, task_id, "completed")
-    assert len(tally.vouchers) == 2
+        done = await engine.until(demo, task_id, "completed")
+    [voucher] = tally.vouchers
+    assert (voucher["number"], voucher["reference"]) == ("1", "INV-2041-A")
+    assert "Books Agent corrected Purchase voucher 1" in " ".join(log(done))
+    # What the task put there before was told to the agent from the start.
+    asked = model.asked[4]
+    assert "What this task already put outside Opsdesk" in asked.turns[0].text
+    assert "- W1: Purchase voucher 1" in asked.turns[0].text

@@ -41,8 +41,11 @@ class Offered(BaseModel):
     description: str
     parameters: dict[str, Any] = Field(default_factory=dict)
     use: ToolUse
-    # The server's own word for it that the tool changes nothing. Only a hint.
+    # The server's own word for it that the tool changes nothing. Only a hint: a person decides.
     reads: bool = False
+    # The server says something else about this tool than when a person last looked at it. It is off until
+    # one has.
+    changed: bool = False
 
 
 def prefix_of(name: str, taken: set[str]) -> str:
@@ -105,11 +108,13 @@ def _text(value: str | None, limit: int) -> str:
 def offer(tools: Sequence[McpTool], prefix: str, before: Sequence[Offered] = ()) -> tuple[list[Offered], list[str]]:
     """What a server offers now, and the names of the tools that cannot be used.
 
-    A tool the company has seen before keeps what was said about it. A new one that the server marks as
-    reading only looks things up; every other new one changes things, until a person says otherwise. When
-    agents have ``ON_AT_MOST`` tools of the server already, the rest are off.
+    A new tool changes things until a person says that it only looks things up: what the server says about
+    that is a hint and no proof. A tool the company has seen before keeps what was said about it, as long as
+    the server describes it the same way. One it now describes otherwise is off until a person has looked,
+    because those words go to the agents. When agents have ``ON_AT_MOST`` tools of the server already, the
+    rest are off.
     """
-    said = {tool.name: tool.use for tool in before}
+    known = {tool.name: tool for tool in before}
     found: list[Offered] = []
     left_out: list[str] = []
     taken: set[str] = set()
@@ -129,10 +134,14 @@ def offer(tools: Sequence[McpTool], prefix: str, before: Sequence[Offered] = ())
                 title=_text(tool.title or (hints.title if hints else None) or tool.name, 120),
                 description=_text(tool.description, DESCRIPTION_CHARS),
                 parameters=parameters,
-                use=said.get(tool.name, ToolUse.LOOK if reads else ToolUse.CHANGE),
+                use=ToolUse.CHANGE,
                 reads=reads,
             )
         )
+        if (was := known.get(found[-1].name)) is not None:
+            one = found[-1]
+            one.changed = was.changed or (was.description, was.parameters) != (one.description, one.parameters)
+            one.use = ToolUse.OFF if one.changed else was.use
     on = 0
     for one in found:
         if one.use is not ToolUse.OFF:

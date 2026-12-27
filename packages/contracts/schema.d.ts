@@ -1553,10 +1553,11 @@ export interface paths {
         put?: never;
         /**
          * Act On Task
-         * @description Pause, resume, retry or cancel. 409 when the task's status does not allow it.
+         * @description Pause, resume, retry, skip or cancel. 409 when the task's status does not allow it.
          *
-         *     Pause takes hold at once: the step that is running is given up and done again after resume. Retry starts
-         *     the failed step again. Cancelling a task that waits for approval also closes its approval request.
+         *     Pause takes hold after the step that is running. Retry starts the failed step again. Skip goes on without
+         *     it, or, at a decision, with the answer you give. An approval cannot be skipped. Cancelling a task that
+         *     waits for approval also closes its approval request.
          */
         post: operations["act_on_task_api_v1_tasks__task_id__actions_post"];
         delete?: never;
@@ -2991,7 +2992,7 @@ export interface components {
             /** Ref */
             ref: string;
             /** Sentback */
-            sentBack: boolean;
+            sentBack: number;
             status: components["schemas"]["TaskStatus"];
             /** Title */
             title: string;
@@ -3622,6 +3623,8 @@ export interface components {
         ServerStatus: "connected" | "sign-in" | "attention";
         /** ServerToolOut */
         ServerToolOut: {
+            /** Changed */
+            changed: boolean;
             /** Description */
             description: string;
             /** Name */
@@ -3809,7 +3812,13 @@ export interface components {
          * StepState
          * @enum {string}
          */
-        StepState: "done" | "current" | "pending" | "failed";
+        StepState: "done" | "current" | "pending" | "failed" | "skipped";
+        /**
+         * Stopped
+         * @description Why a failed task waits for a person, when it is no error.
+         * @enum {string}
+         */
+        Stopped: "missing" | "rounds";
         /** StreamPosition */
         StreamPosition: {
             /** Position */
@@ -3832,7 +3841,11 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "pause" | "resume" | "retry" | "cancel";
+            action: "pause" | "resume" | "retry" | "skip" | "cancel";
+            /** Answer */
+            answer?: string | null;
+            /** Note */
+            note?: string | null;
         };
         /** TaskAgainIn */
         TaskAgainIn: {
@@ -3932,6 +3945,7 @@ export interface components {
             status: components["schemas"]["TaskStatus"];
             /** Steps */
             steps: components["schemas"]["TaskStepOut"][];
+            stopped: components["schemas"]["Stopped"] | null;
             /** Title */
             title: string;
             /**
@@ -4035,6 +4049,7 @@ export interface components {
             status: components["schemas"]["TaskStatus"];
             /** Steps */
             steps: components["schemas"]["TaskStepOut"][];
+            stopped: components["schemas"]["Stopped"] | null;
             /** Title */
             title: string;
             /**
@@ -4060,8 +4075,12 @@ export interface components {
         TaskStepOut: {
             /** At */
             at: string | null;
+            /** Choices */
+            choices: string[] | null;
             /** Detail */
             detail: string | null;
+            /** Doing */
+            doing: string | null;
             /**
              * Id
              * Format: uuid

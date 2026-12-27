@@ -34,7 +34,7 @@ class Access:
 
 @dataclass(frozen=True)
 class NoAccess:
-    """Why the provider cannot be used. Written for people: it ends a step's "Not run: …" line."""
+    """Why the provider cannot be used. Written for people: it is why a step could not be done."""
 
     reason: str
 

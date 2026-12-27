@@ -25,7 +25,7 @@ from opsdesk_api.runtime.agent import AgentRuntime
 from opsdesk_api.runtime.chat import ChatModel
 from opsdesk_api.runtime.connectors import Hands
 
-from .ai import router_with
+from .ai import Scripted, assistant, router_with
 from .conftest import NO_KEYS, Member, with_keys
 
 
@@ -80,6 +80,13 @@ class Engine:
         return description.status is WorkflowExecutionStatus.RUNNING
 
 
+async def switch_on_every_provider(member: Member) -> None:
+    """The demo company keeps Gemini off, and an agent of it stops its tasks for that."""
+    settings = await member.get("/settings")
+    providers = dict.fromkeys(settings["enabledProviders"], True)
+    await member.patch("/settings", {"version": settings["version"], "enabledProviders": providers})
+
+
 async def forget_engine(admin_db: Database) -> None:
     """As if no worker had ever run: the test database keeps the last heartbeat from one run to the next."""
     async with admin_db.session() as session:
@@ -97,13 +104,16 @@ async def running_engine(
     storage: Storage | None = None,
     hands: Hands | None = None,
     mail_ready: bool = False,
+    accounts: bool = True,
 ) -> AsyncIterator[Engine]:
-    """``model``: what every provider answers with. Without one the server has no account with any provider,
-    as on a machine where nobody added a key, and the steps that need a model say that they were not run.
+    """``model``: what every provider answers with. Without one, a model that does every step in the plainest
+    way (``assistant``). ``accounts=False``: the server has no account with any provider, as on a machine
+    where nobody added a key, and a step that needs a model stops its task.
 
     ``replace``: executors of the test's own, by kind of step. ``mail_ready``: as on a server that has a
     mail server, so a notification step may say "by email".
     """
+    model = model or (Scripted(assistant) if accounts else None)
     settings = Settings(env="test", _env_file=None, **NO_KEYS)
     if model is not None:
         settings = with_keys(settings)

@@ -32,7 +32,8 @@ class View:
     after everything it does and after every wake, and goes on from what it says."""
 
     status: str
-    # The step that runs now (or the one that failed), and the steps that are done, oldest first.
+    # The step that runs now (or the one that failed), and the steps the run is past, oldest first: those that
+    # are done, and those that were left out.
     cursor: str | None = None
     done: list[str] = field(default_factory=list)
     # The approval request made at the current step: "pending", "approved", "rejected". None: not asked.
@@ -44,6 +45,8 @@ class View:
     reports: str | None = None
     # Queued, and its agent is paused or switched off: nothing starts until that changes.
     held: bool = False
+    # A person said to go on without the current step: the way out of it to take. None: the step is to be done.
+    leave: int | None = None
 
 
 @dataclass(frozen=True)
@@ -89,6 +92,14 @@ class Outcome:
     # ``runtime/leading.py``), or the reports to send back. The step is not done: it runs again with the reports.
     pieces: list[dict[str, str]] | None = None
     returns: list[dict[str, str]] | None = None
+    # The step could not be done, and why, as a sentence for people: something it needs is not there. The task
+    # stops here and waits for a person, unless the step may be left out. What else the outcome holds (a message
+    # that was written and could not be sent) is kept.
+    missing: str | None = None
+    # With ``missing``: the work of others was sent back as often as an agent may, and is still not right.
+    worn_out: bool = False
+    # The task goes on without this step.
+    skipped: bool = False
 
 
 @dataclass(frozen=True)
@@ -115,5 +126,6 @@ class At:
     text: str = ""
     # Asking at an approval step: who the step says may decide ("manager", "admin", "owner").
     approver: str = ""
-    # Asking for approval: what the step has done so far, to show while the request waits.
+    # Asking for approval, and stopping because something is missing: what the step has done so far, to show
+    # while the task waits.
     outcome: Outcome | None = None

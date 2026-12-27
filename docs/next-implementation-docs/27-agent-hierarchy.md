@@ -20,7 +20,7 @@ Agents can work the way a company does. An agent does its job and reports to a l
 - A task is split once, at one step, into 6 parts at most. A part can be split once more by the lead that gets it (manager, lead, agent), and no further.
 - A part is a task of its own: on the board, with its agent's workflow, approval setting and log. It gets the lead's written instructions and the task's files, not the text of the main task.
 - Parts run at the same time. The step of the main task waits until every part is completed, rejected or cancelled. A part that failed is not a report: a person retries or cancels it.
-- The lead reads the reports and may send each part back once, with what must change. If it is still not usable and the work cannot be done without it, the main task stops with the reason, and a person looks at it.
+- The lead reads the reports and may send each part back 3 times at most (once, until Phase 30), with what must change. If it is still not usable and the work cannot be done without it, the main task stops with the reason, and a person looks at it.
 - Cancelling the main task or handing it to another agent cancels the parts that are still open. Pausing it does not stop them.
 - Approvals stay with people. No agent, whatever its level, approves anything.
 - The person who started the main task is told when a part fails.

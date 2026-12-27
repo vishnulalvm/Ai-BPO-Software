@@ -47,6 +47,22 @@ class StepState(StrEnum):
     CURRENT = "current"
     PENDING = "pending"
     FAILED = "failed"
+    SKIPPED = "skipped"  # the task went on without it: a person said so, or its workflow does
+
+
+# The task is past a step in one of these states.
+PASSED_STATES = frozenset({StepState.DONE, StepState.SKIPPED})
+
+
+class Stopped(StrEnum):
+    """Why a failed task waits for a person, when it is no error."""
+
+    MISSING = "missing"  # a step could not be done: something it needs is not there
+    ROUNDS = "rounds"  # work was sent back ``MOST_CORRECTIONS`` times and is still not right
+
+
+# How often an agent may send the same work back to be corrected. After that a person decides.
+MOST_CORRECTIONS = 3
 
 
 class EventTone(StrEnum):

@@ -290,7 +290,7 @@ describe("integrations", () => {
       access: "none",
       status: "connected",
       note: null,
-      tools: [{ name: "find", title: "Find tickets", description: "", use: "look", reads: true }],
+      tools: [{ name: "find", title: "Find tickets", description: "", use: "look", reads: true, changed: false }],
       leftOut: [],
       agentIds: ["agent-accounts"],
       checkedAt: new Date().toISOString(),

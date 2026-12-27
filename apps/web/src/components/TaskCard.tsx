@@ -6,6 +6,7 @@ import {
   CircleAlert,
   Clock3,
   Flag,
+  Hand,
   ListChecks,
   Network,
   PanelRight,
@@ -14,13 +15,14 @@ import {
   Play,
   Repeat,
   RotateCcw,
+  SkipForward,
   Wrench,
 } from "lucide-react";
 import { useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { approvalCount } from "../lib/approvals";
 import { cn, money, pluralize, relative } from "../lib/format";
 import type { TaskAction } from "../store/useStore";
-import { hasReported, HUES, PRIORITY_LABEL, taskRef } from "../lib/selectors";
+import { hasReported, HUES, needsHelp, NEEDS_YOU, PRIORITY_LABEL, stepsOf, stepsWords, taskRef } from "../lib/selectors";
 import { useStore } from "../store/useStore";
 import type { Agent, Approval, Priority, Task, TaskStatus } from "../types";
 import { ApprovalActions } from "./ApprovalActions";
@@ -63,6 +65,14 @@ export function barColor(status: TaskStatus, agentColor: string) {
 
 export function StatusChip({ task, agent, label }: { task: Task; agent: Agent; label: string }) {
   const hue = HUES[agent.hue];
+  if (needsHelp(task)) {
+    return (
+      <span className="inline-flex h-6 items-center gap-1 rounded-md bg-warn-soft px-1.5 text-caption font-medium text-warn">
+        <Hand className="size-3" strokeWidth={2.5} />
+        {NEEDS_YOU}
+      </span>
+    );
+  }
   switch (task.status) {
     case "running":
       return (
@@ -127,12 +137,16 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
   const label = useStore((s) => s.settings.statusLabels[task.status]);
   const hue = HUES[agent.hue];
 
-  const total = task.steps.length;
-  const done = task.steps.filter((s) => s.state === "done").length;
+  const { done, total, percent } = stepsOf(task);
   const current = task.steps.find((s) => s.state === "current" || s.state === "failed");
   const finished = task.status === "completed";
-  const percent = finished ? 100 : total ? Math.round((done / total) * 100) : task.progress;
-  const stepText = finished ? "All steps done" : current ? current.label : done === 0 ? "Waiting to start" : "In progress";
+  const stepText = finished
+    ? stepsWords(task)
+    : current
+      ? (task.status === "running" && current.doing) || current.label
+      : done === 0
+        ? "Waiting to start"
+        : "In progress";
   const pending = approval?.status === "pending";
   const muted = task.status === "cancelled" || task.status === "rejected";
   const options = useTaskMenu(task);
@@ -187,7 +201,7 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
             </span>
           </span>
           <span className="tnum shrink-0 font-medium text-ink">
-            {finished ? total : done}/{total}
+            {done}/{total}
           </span>
         </div>
         <div
@@ -200,7 +214,10 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
         >
           <div
             className={cn("h-full rounded-full transition-[width] duration-700 ease-out", task.status === "running" && "bar-shimmer")}
-            style={{ width: `${Math.max(percent, task.status === "queued" ? 0 : 4)}%`, background: barColor(task.status, hue.pastel) }}
+            style={{
+              width: `${Math.max(percent, task.status === "queued" ? 0 : 4)}%`,
+              background: needsHelp(task) ? barColor("waiting_approval", hue.pastel) : barColor(task.status, hue.pastel),
+            }}
           />
         </div>
       </div>
@@ -216,7 +233,9 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
         </div>
       )}
 
-      {task.status === "failed" && task.failure && <p className="mt-2.5 line-clamp-2 text-caption text-bad">{task.failure}</p>}
+      {task.status === "failed" && task.failure && (
+        <p className={cn("mt-2.5 line-clamp-2 text-caption", needsHelp(task) ? "text-ink" : "text-bad")}>{task.failure}</p>
+      )}
 
       <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-line pt-3">
         <ToolsControl toolIds={agent.tools} />
@@ -349,7 +368,8 @@ const ACTIONS: Partial<Record<TaskStatus, TaskAction[]>> = {
 const ACTION_ITEM: Record<TaskAction, Omit<MenuItem, "onSelect">> = {
   pause: { label: "Pause", icon: <Pause />, hint: "Stop after the current step" },
   resume: { label: "Resume", icon: <Play />, hint: "Carry on from where it stopped" },
-  retry: { label: "Retry", icon: <RotateCcw />, hint: "Run the failed step again" },
+  retry: { label: "Retry", icon: <RotateCcw />, hint: "Do the step that stopped again" },
+  skip: { label: "Go on without it", icon: <SkipForward />, hint: "Leave out the step that stopped" },
   cancel: { label: "Cancel task", icon: <Ban />, danger: true },
 };
 
@@ -413,7 +433,7 @@ function StatusControl({ task, agent, label }: { task: Task; agent: Agent; label
         <button
           type="button"
           {...props}
-          aria-label={`Status: ${label}. Hand off, pause, resume or cancel`}
+          aria-label={`Status: ${needsHelp(task) ? NEEDS_YOU : label}. Hand off, pause, resume or cancel`}
           className={cn("flex", PRESSABLE)}
         >
           <StatusChip task={task} agent={agent} label={label} />

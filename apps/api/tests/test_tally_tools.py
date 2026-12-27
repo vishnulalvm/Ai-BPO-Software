@@ -124,7 +124,9 @@ async def test_the_books_are_read(ledgers: Ledgers, tally: FakeTally) -> None:
 async def test_a_voucher_is_posted_once(ledgers: Ledgers, tally: FakeTally, demo: Member, admin_db: Database) -> None:
     posted = await ledgers.call("post_voucher", **PURCHASE)
 
-    assert posted == "Posted: Purchase voucher 1 of 2026-12-01 for ₹1050.00 in Tally (Northstar Distribution)."
+    assert posted == (
+        "Posted: Purchase voucher 1 of 2026-12-01 for ₹1050.00 in Tally (Northstar Distribution). Its name is W1."
+    )
     [kept] = tally.vouchers
     assert kept["lines"] == [
         ("Mehta Traders", Decimal("1050.00")),
@@ -141,8 +143,8 @@ async def test_a_voucher_is_posted_once(ledgers: Ledgers, tally: FakeTally, demo
     asked = len(tally.requests)
     again = await ledgers.call("post_voucher", **PURCHASE)
     assert again == (
-        "Already posted: Purchase voucher 1 of 2026-12-01 for ₹1050.00 in Tally (Northstar Distribution). This step "
-        "posted it when it ran before; nothing was posted again."
+        "Already posted: Purchase voucher 1 of 2026-12-01 for ₹1050.00 in Tally (Northstar Distribution). This task "
+        "posted it before; nothing was posted again."
     )
     assert len(tally.requests) == asked
 
@@ -155,7 +157,9 @@ async def test_a_voucher_is_posted_once(ledgers: Ledgers, tally: FakeTally, demo
 
     # Another invoice is another voucher.
     other = await ledgers.call("post_voucher", **PURCHASE | {"reference": "INV-2042"})
-    assert other == "Posted: Purchase voucher 2 of 2026-12-01 for ₹1050.00 in Tally (Northstar Distribution)."
+    assert other == (
+        "Posted: Purchase voucher 2 of 2026-12-01 for ₹1050.00 in Tally (Northstar Distribution). Its name is W2."
+    )
 
 
 async def test_what_tally_will_not_take_comes_back_in_words(ledgers: Ledgers, tally: FakeTally, demo: Member) -> None:
@@ -223,6 +227,6 @@ async def test_an_agent_with_tally_posts_the_invoice_it_was_given(
     system = at.model.asked[0].system
     assert "The company's Tally (Northstar Distribution on OFFICE-PC) is connected for you: find_ledgers" in system
     offered = [spec.name for spec in at.model.asked[0].tools]
-    assert offered[-4:] == ["find_ledgers", "find_stock_items", "find_vouchers", "post_voucher"]
+    assert offered[-5:] == ["find_ledgers", "find_stock_items", "find_vouchers", "post_voucher", "take_back"]
     # The voucher is in the task's log, for the people who read it later.
     assert "Sales Operations Agent posted Purchase voucher 1" in " ".join(log(await demo.get(f"/tasks/{at.task_id}")))

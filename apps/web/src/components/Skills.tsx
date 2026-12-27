@@ -57,7 +57,6 @@ interface SkillEditorProps {
 function SkillEditor({ skill, start, onSaved, onClose }: SkillEditorProps) {
   const [name, setName] = useState(skill?.name ?? start?.name ?? "");
   const [when, setWhen] = useState(skill?.description ?? start?.description ?? "");
-  const toast = useStore((s) => s.toast);
 
   const save = async (body: string): Promise<string | undefined> => {
     if (name.trim().length < 2) return "Give the skill a name, for example “Check a GST invoice”.";
@@ -66,7 +65,6 @@ function SkillEditor({ skill, start, onSaved, onClose }: SkillEditorProps) {
     const fields = { name: name.trim(), description: when.trim(), body: body.trim() };
     try {
       const saved = skill ? await updateSkill(skill.id, { ...fields, version: skill.version }) : await createSkill(fields);
-      toast(skill ? "Skill saved. Agents read the new words from their next step on." : "Skill added");
       onSaved(toSkill(saved));
       return undefined;
     } catch (failure) {
@@ -91,7 +89,7 @@ function SkillEditor({ skill, start, onSaved, onClose }: SkillEditorProps) {
       doneLabel={skill ? "Save skill" : "Add skill"}
       note={
         skill && skill.agentIds.length > 0
-          ? `${pluralize(skill.agentIds.length, "agent")} ${skill.agentIds.length === 1 ? "has" : "have"} this skill.`
+          ? `${pluralize(skill.agentIds.length, "agent")} ${skill.agentIds.length === 1 ? "has" : "have"} this skill and will read the new words from the next step on.`
           : undefined
       }
       onOpen={(text) => {
@@ -186,7 +184,6 @@ export function Skills({ chosen, onChoose }: SkillsProps) {
       await removeSkill(skill.id);
       patch((value) => ({ ...value, skills: value.skills.filter((one) => one.id !== skill.id) }));
       if (chosen.includes(skill.id)) untick(skill.id);
-      toast(`The skill “${skill.name}” was removed`);
     } catch (failure) {
       toast(errorMessage(failure), "failure");
     }

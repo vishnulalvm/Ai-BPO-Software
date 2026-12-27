@@ -40,6 +40,7 @@ def mail(*to: str, files: tuple[str, ...] = ()) -> Risk:
 QUOTE = mail("a@customer.example", files=("quote.pdf",))
 PRICES = mail("a@customer.example", files=("quote.pdf", "prices.xlsx"))
 ROWS = Risk(ActionKind.SHEET, "Add 2 rows to the tab “Orders” in Google Sheets")
+FURTHER = Risk(ActionKind.POSTING, "Post another voucher for Sharma Traders", 50_000, ("Sharma Traders",), exact=True)
 
 
 @pytest.mark.parametrize(
@@ -247,6 +248,11 @@ def test_a_reason_can_be_put_first() -> None:
             Risk(ActionKind.SHEET, "Change the cells Prices!A1:C40 in Google Sheets"),
             False,
         ),
+        # A further voucher beside the one from last time: only a yes to exactly that, not one to the first
+        # voucher, nor to the step as a whole.
+        ((Covered(ActionKind.POSTING, 50_000_00, "Sharma Traders", "Post a voucher"),), FURTHER, False),
+        ((Covered(None, None, None),), FURTHER, False),
+        ((Covered(ActionKind.POSTING, 50_000_00, "Sharma Traders", FURTHER.summary),), FURTHER, True),
     ],
 )
 def test_what_a_yes_covers(approved: tuple[Covered, ...], risk: Risk, covered: bool) -> None:

@@ -43,10 +43,11 @@ test("a company that pays its provider itself saves its key once, and its agents
   const claude = claudeRow(page);
   await expect(claude.getByText("Not ready. Add your Claude API key.")).toBeVisible();
 
-  // Without a key, an agent that uses Claude leaves its steps undone and says why. The task still ends.
-  const without = await addTask(page, `Score the leads without a key ${stamp}`);
-  await shown(without, "Not run: this company has no Claude API key. Add one in Settings, AI providers", { ...RUN });
-  await shown(without, "Task completed", { ...RUN });
+  // Without a key, an agent that uses Claude cannot do its steps. The task stops at the first one and says why.
+  const waiting = `Score the leads without a key ${stamp}`;
+  const without = await addTask(page, waiting);
+  const why = without.getByRole("region", { name: "Why this task stopped" });
+  await expect(why.getByText("This company has no Claude API key. Add one in Settings, AI providers.")).toBeVisible(RUN);
 
   await page.goto("/#/settings?section=providers");
   await page.reload();
@@ -70,6 +71,12 @@ test("a company that pays its provider itself saves its key once, and its agents
   const withKey = await addTask(page, `Score the leads with a key ${stamp}`);
   await shown(withKey, "Read the task and noted what it asks for.", { ...RUN });
   await shown(withKey, "Task completed", { ...RUN });
+
+  // The one that stopped goes on from the step it stopped at, once a person says so.
+  await withKey.getByRole("button", { name: "Close task details" }).click();
+  await page.getByRole("button", { name: waiting, exact: true }).first().click();
+  await why.getByRole("button", { name: "Retry" }).click();
+  await shown(without, "Task completed", { ...RUN });
 
   await page.goto("/#/settings?section=providers");
   await page.reload();

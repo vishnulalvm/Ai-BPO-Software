@@ -194,17 +194,37 @@ test("a company pairs its office computer, and an invoice put in a folder is pos
   ]);
   expect(posted[0]!.narration).toContain(`Invoice ${bill.number} from Sharma Traders [Opsdesk `);
 
+  // The person sees that the amount is wrong and asks for the task again. The books must not hold it twice: the agent
+  // corrects the voucher that is there, which is a change in the books like any other, so the rule asks first.
+  await showTab(drawer, "Overview");
+  await drawer.getByRole("button", { name: "Run again" }).click();
+  const again = page.getByRole("dialog", { name: "Run this task again" });
+  await again.getByLabel("What should be different?").fill("Read it again: the total is Rs 12,500.00.");
+  await again.getByRole("button", { name: "Run again" }).click();
+  await expect(approval.getByText(/^Correct in Tally: Purchase voucher \d+ .*It becomes ₹12,500 for Sharma Traders/)).toBeVisible(RUN);
+  expect(await vouchers(request, bill.number)).toEqual(posted);
+  await approval.getByRole("button", { name: "Approve" }).click();
+  await expect(drawer.getByText("Task completed")).toHaveCount(2, RUN);
+  const corrected = await vouchers(request, bill.number);
+  expect(corrected).toHaveLength(1);
+  expect(corrected[0]!.lines).toEqual([
+    ["Sharma Traders", "12500.00"],
+    ["Purchase Account", "-12500.00"],
+  ]);
+  await shown(drawer, /corrected Purchase voucher \d+ of .* for ₹11800\.00/);
+
   // The decision is in the audit log with what the person was shown, and the log is as it was written.
   await drawer.getByRole("button", { name: "Close task details" }).click();
   await page.goto("/#/settings?section=audit");
   await page.getByLabel("Kind of action").selectOption({ label: "Approvals" });
   await page.getByLabel("Search the audit log").fill(bill.file.name);
-  const decided = page
+  const decisions = page
     .getByRole("row")
     .filter({ hasText: "Meera Kulkarni" })
-    .filter({ hasText: /approved/i })
-    .first();
-  await expect(decided).toBeVisible(RUN);
+    .filter({ hasText: /approved/i });
+  // The yes to the voucher, and before it in the list, which begins with the newest, the yes to its correction.
+  await expect(decisions).toHaveCount(2, RUN);
+  const decided = decisions.last();
   await decided.getByRole("button", { name: /^Details of entry/ }).click();
   await expect(page.getByText(/"comment": "Matches the purchase order"/)).toBeVisible();
   await expect(page.getByText(/Post a Purchase voucher of ₹11,800 for Sharma Traders in Tally/).first()).toBeVisible();

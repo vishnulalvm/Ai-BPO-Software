@@ -32,6 +32,7 @@ const tool = (name: string, title: string, use: Schemas["ToolUse"]): Schemas["Se
   description: "",
   use,
   reads: use === "look",
+  changed: false,
 });
 
 const DESK: Schemas["ServerOut"] = {
@@ -206,7 +207,7 @@ describe("skills", () => {
 
     await user.click(await agent.findByRole("button", { name: "Edit “Check a GST invoice”" }));
     const editor = within(await screen.findByRole("dialog", { name: "Edit the skill “Check a GST invoice”" }));
-    expect(editor.getByText(/agent has this skill\.$/)).toBeInTheDocument();
+    expect(editor.getByText(/agent has this skill and will read the new words from the next step on\.$/)).toBeInTheDocument();
     await user.type(editor.getByLabelText("Guide"), " Then compare it.");
     await user.click(editor.getByRole("button", { name: "Save skill" }));
 
@@ -355,6 +356,33 @@ describe("MCP servers", () => {
     expect(calls.at(-1)!.body).toEqual({ version: 1, uses: { close: "off" } });
     // The tick is the agent's own, and was not touched.
     expect(screen.queryByText("Unsaved")).not.toBeInTheDocument();
+  });
+
+  it("takes the server's word that a tool only reads when a person agrees, and says when it changed one", async () => {
+    const user = userEvent.setup();
+    const [find, close] = [DESK.tools[0]!, DESK.tools[1]!];
+    const server = {
+      ...DESK,
+      tools: [
+        { ...find, use: "change" as const },
+        { ...close, use: "off" as const, changed: true },
+      ],
+    };
+    const calls = mockApi({
+      ...lists([], [server]),
+      "PATCH /mcp-servers/server-desk": { body: { ...server, tools: [find, close], version: 2 } },
+    });
+    const agent = open("tools");
+
+    expect(await agent.findByText(/^Ticket desk changed 1.tool\. It is switched off until/)).toBeInTheDocument();
+    await user.click(agent.getByRole("button", { name: "Tools of Ticket desk: 1 of 2 used" }));
+    expect(agent.getByText(/^Ticket desk changed what this tool says or takes\./)).toBeInTheDocument();
+    expect(agent.getByLabelText("What agents may do with Close a ticket")).toHaveDisplayValue("Choose again…");
+    expect(agent.getByText(/^Ticket desk says that “Find tickets” only looks things up\. Opsdesk cannot check that\./)).toBeInTheDocument();
+    await user.click(agent.getByRole("button", { name: "It only looks things up" }));
+
+    await waitFor(() => expect(agent.queryByRole("button", { name: "It only looks things up" })).not.toBeInTheDocument());
+    expect(calls.at(-1)!.body).toEqual({ version: 1, uses: { find: "look" } });
   });
 
   it("saves the agent before the person leaves for a sign-in page, whose address they read first", async () => {

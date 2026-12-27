@@ -43,14 +43,15 @@ import {
 } from "./workspace";
 
 /**
- * What an event carries: the id of what changed. Two kinds carry the change itself, because reading it again
- * would be too slow or too much: the activity feed's new line, and a piece of an answer that is being written
- * in a chat (`message`, `at`, `text`).
+ * What an event carries: the id of what changed. Three kinds carry the change itself, because reading it again
+ * would be too slow or too much: the activity feed's new line, a piece of an answer that is being written in a
+ * chat (`message`, `at`, `text`), and what an agent does at a task's step this moment (`step`, `text`).
  */
 interface EventData {
   id?: string | null;
   activity?: Schemas["ActivityEventOut"];
   message?: string;
+  step?: string;
   at?: number;
   text?: string;
 }
@@ -212,9 +213,11 @@ export function followCompany(position: number): () => void {
   };
 
   const onEvent = (type: string, data: unknown) => {
-    const { id, activity, message, at, text } = (data ?? {}) as EventData;
+    const { id, activity, message, step, at, text } = (data ?? {}) as EventData;
     const [family] = type.split(".");
-    if (family === "task" && id) {
+    if (type === "task.doing") {
+      if (id && step && typeof text === "string") store().receiveDoing(id, step, text);
+    } else if (family === "task" && id) {
       refresh(`task:${id}`, refreshTask(id));
       refresh("task-counts", refreshTaskCounts);
     } else if (family === "approval" && id) refresh(`approval:${id}`, refreshApproval(id));

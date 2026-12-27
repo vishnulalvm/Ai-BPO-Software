@@ -1,4 +1,4 @@
-import { Check, X } from "lucide-react";
+import { Check, Minus, X } from "lucide-react";
 import { clock, cn, fullTime } from "../lib/format";
 import type { TaskEvent, TaskStep } from "../types";
 import { ToneDot } from "./Badges";
@@ -16,6 +16,12 @@ function StepMarker({ state, index }: { state: TaskStep["state"]; index: number 
         <X className="size-3" strokeWidth={3} />
       </span>
     );
+  if (state === "skipped")
+    return (
+      <span className="flex size-5 items-center justify-center rounded-full bg-line-2 text-ink-2">
+        <Minus className="size-3" strokeWidth={3} />
+      </span>
+    );
   if (state === "current")
     return (
       <span className="flex size-5 items-center justify-center rounded-full border-2 border-accent bg-surface">
@@ -29,7 +35,25 @@ function StepMarker({ state, index }: { state: TaskStep["state"]; index: number 
   );
 }
 
-const STATE_WORD: Record<TaskStep["state"], string> = { done: "Done", current: "In progress", pending: "Pending", failed: "Stopped" };
+const STATE_WORD: Record<TaskStep["state"], string> = {
+  done: "Done",
+  current: "In progress",
+  pending: "Pending",
+  failed: "Stopped",
+  skipped: "Left out",
+};
+
+/** What the agent does this moment, with a dot that beats while it does. */
+export function Doing({ text, className }: { text: string; className?: string }) {
+  return (
+    <p className={cn("mt-1 flex min-w-0 items-center gap-1.5 text-caption text-ink-2", className)}>
+      <span aria-hidden="true" className="size-1.5 shrink-0 animate-pulse rounded-full bg-accent motion-reduce:animate-none" />
+      <span className="truncate" title={text}>
+        {text}
+      </span>
+    </p>
+  );
+}
 
 /** Vertical stepper: completed, current and pending steps each look different without relying on colour alone. */
 export function TaskProgressStepper({ steps }: { steps: TaskStep[] }) {
@@ -53,7 +77,7 @@ export function TaskProgressStepper({ steps }: { steps: TaskStep[] }) {
                 <p
                   className={cn(
                     "text-label",
-                    step.state === "pending"
+                    step.state === "pending" || step.state === "skipped"
                       ? "font-normal text-ink-2"
                       : step.state === "current"
                         ? "text-accent"
@@ -75,6 +99,7 @@ export function TaskProgressStepper({ steps }: { steps: TaskStep[] }) {
                 </span>
               </div>
               {step.detail && step.state !== "pending" && <p className="mt-0.5 text-caption text-ink-2">{step.detail}</p>}
+              {step.doing && step.state === "current" && <Doing text={step.doing} />}
             </div>
           </li>
         );

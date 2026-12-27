@@ -266,20 +266,19 @@ async def test_an_agent_that_cannot_do_the_step_says_so(desk: Any) -> None:
         )
     )
 
-    assert await at.act() == Outcome(detail="Not run: The invoice itself is not attached.")
+    assert await at.act() == Outcome(missing="The invoice itself is not attached.")
 
 
 async def test_without_a_provider_nothing_is_asked(desk: Any, settings: Settings, admin_db: Database) -> None:
     at: Desk = await desk(did(), server=settings)  # a server with no account with any provider
     gemini: Desk = await desk(did(), agent="Dispatch Agent", title="Plan the routes")
 
-    assert await at.act() == Outcome(detail="Not run: Opsdesk has no Claude account on this server yet")
-    assert await at.write() == Outcome(detail="Not run: Opsdesk has no Claude account on this server yet")
-    assert await at.judge() == Outcome(
-        detail="Took “Yes”: not judged. Opsdesk has no Claude account on this server yet", branch=0
-    )
+    assert await at.act() == Outcome(missing="Opsdesk has no Claude account on this server yet.")
+    assert await at.write() == Outcome(missing="Opsdesk has no Claude account on this server yet.")
+    # No branch is taken for want of an answer: a person picks one.
+    assert await at.judge() == Outcome(missing="Opsdesk has no Claude account on this server yet.")
     assert await gemini.act() == Outcome(
-        detail="Not run: Gemini is switched off for this company. Switch it on in Settings, AI providers"
+        missing="Gemini is switched off for this company. Switch it on in Settings, AI providers."
     )
     assert at.model.asked == gemini.model.asked == []
     assert await counted(admin_db, ModelCall) == 0
@@ -514,8 +513,8 @@ async def test_a_message_is_never_said_to_be_sent(desk: Any, admin_db: Database)
 
     outcome = await at.write(Node("m", "message", "Tell the team", {"channel": "Chat", "send": "Send after approval"}))
 
-    assert outcome.detail == (
-        "Not sent: Opsdesk cannot send chat messages yet. Draft saved in the task's result. Reports the count."
+    assert outcome.missing == (
+        "The message was not sent: Opsdesk cannot send chat messages yet. Draft saved in the task's result."
     )
     assert (
         outcome.output == "Counted 412 cartons.\n\nDraft chat message\n\nThe stock count is done."
@@ -534,8 +533,8 @@ async def test_a_message_that_cannot_be_written_says_what_is_missing(desk: Any) 
     empty = {"ready": True, "to": None, "subject": None, "body": "  ", "note": "Nothing to say."}
     at: Desk = await desk(says(missing), says(empty))
 
-    assert await at.write() == Outcome(detail="Not run: The task does not say who the customer is.")
-    assert await at.write() == Outcome(detail="Not run: Nothing to say.")
+    assert await at.write() == Outcome(missing="The task does not say who the customer is.")
+    assert await at.write() == Outcome(missing="Nothing to say.")
 
 
 # A condition
@@ -543,8 +542,9 @@ async def test_a_message_that_cannot_be_written_says_what_is_missing(desk: Any) 
 
 async def test_a_condition_takes_the_branch_the_agent_names(desk: Any) -> None:
     at: Desk = await desk(
-        says({"answer": " “no” ", "reason": "The amount is below\n₹1,00,000 and the vendor is known."}),
+        says({"settled": True, "answer": " “no” ", "reason": "The amount is below\n₹1,00,000, a known vendor."}),
         says({"answer": "Yes", "reason": "The vendor is new."}),
+        says({"settled": False, "answer": "Yes", "reason": "The bill does not say who the vendor is."}),
     )
     rule = Node(
         "check",
@@ -555,10 +555,12 @@ async def test_a_condition_takes_the_branch_the_agent_names(desk: Any) -> None:
         description="Count tax in.",
     )
 
-    no, yes = await at.judge(rule), await at.judge(rule)
+    no, yes, unknown = [await at.judge(rule) for _ in range(3)]
 
-    assert no == Outcome(detail="Took “No”: The amount is below ₹1,00,000 and the vendor is known.", branch=1)
+    assert no == Outcome(detail="Took “No”: The amount is below ₹1,00,000, a known vendor.", branch=1)
     assert yes == Outcome(detail="Took “Yes”: The vendor is new.", branch=0)
+    # The likely answer is not taken for the answer.
+    assert unknown == Outcome(missing="The bill does not say who the vendor is.")
     asked = at.asked
     # A short decision: the small model, little thinking, nothing to look up.
     assert (asked.model, asked.effort, list(asked.tools), asked.answer_name) == (
@@ -579,7 +581,7 @@ async def test_a_condition_takes_the_branch_the_agent_names(desk: Any) -> None:
     assert "The question to decide now: “Above the limit?”" in said
     assert "How to decide: Yes when the amount is above the limit.\nCount tax in." in said
     assert "The possible answers: “Yes”, “No”." in said
-    assert "If what you have does not settle the question, answer “Yes”" in said
+    assert "If what you have does not settle it, say settled false" in said
     assert "You have no tools in this step: decide from what the request gives you." in asked.system
 
 

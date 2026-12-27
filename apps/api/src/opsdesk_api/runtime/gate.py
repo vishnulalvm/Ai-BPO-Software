@@ -10,6 +10,7 @@ action covered.
 The decision itself is ``rules.evaluate``, which is pure. The gate only reads what it needs for it.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -69,14 +70,20 @@ class Gate:
             self.job.agent.approval_policy, rules, risk, agent=self.job.agent.name, new=new, currency=self.currency
         )
 
-    async def hold(self, risk: Risk) -> Hold | None:
-        """None: the action may happen now. Otherwise it waits, and this says for what."""
-        if self.job.agent.approval_policy is ApprovalPolicy.AUTONOMOUS or covers(self.job.covered, risk):
+    async def hold(self, risk: Risk, because: Sequence[str] = (), also: Sequence[str] = ()) -> Hold | None:
+        """None: the action may happen now. Otherwise it waits, and this says for what.
+
+        ``because``: reasons to ask that hold whatever the agent's setting and the rules say. ``also``: what
+        the person who is asked reads besides the reasons."""
+        alone = self.job.agent.approval_policy is ApprovalPolicy.AUTONOMOUS and not because
+        if alone or covers(self.job.covered, risk):
             return None
         verdict = await self.judge(risk)
+        for reason in reversed(because):
+            verdict = verdict.with_reason(reason)
         if not verdict.required:
             return None
-        hold = Hold(risk, verdict)
+        hold = Hold(risk, verdict.told_also(also))
         self.held.append(hold)
         return hold
 

@@ -75,6 +75,33 @@ describe("live updates", () => {
     expect(reads("/tasks/task-1")).toBe(1);
   });
 
+  it("shows what an agent is doing at a step as it says so, without reading the task", async () => {
+    const at = (state: "current" | "done") => ({
+      ...TASK_DETAIL,
+      status: "running" as const,
+      steps: TASK_DETAIL.steps.map((step) => (step.id === "s2" ? { ...step, state } : step)),
+    });
+    let now = at("current");
+    const { stream, reads } = follow({ "GET /tasks/task-1": () => ({ body: now }), "GET /tasks/summary": COUNTS });
+    stream.send("task.updated", { id: "task-1" });
+    await waitFor(() => expect(task().status).toBe("running"));
+
+    stream.send("task.doing", { id: "task-1", step: "s2", text: "Reading “bill.pdf”" });
+    await waitFor(() => expect(task().steps[1]!.doing).toBe("Reading “bill.pdf”"));
+    // Not for a step that is over, one that is not known here, or a task that is not.
+    stream.send("task.doing", { id: "task-1", step: "s1", text: "Late" });
+    stream.send("task.doing", { id: "task-1", step: "s9", text: "Late" });
+    stream.send("task.doing", { id: "task-9", step: "s2", text: "Late" });
+    await pause();
+    expect(task().steps.map((step) => step.doing)).toEqual([undefined, "Reading “bill.pdf”"]);
+    expect(reads("/tasks/task-1")).toBe(1);
+
+    // When the step is done, the task is read again and the line goes with it.
+    now = at("done");
+    stream.send("task.updated", { id: "task-1" });
+    await waitFor(() => expect(task().steps[1]).toMatchObject({ state: "done", doing: undefined }));
+  });
+
   it("adds a task that was created elsewhere", async () => {
     const made = { ...TASK_DETAIL, id: "task-2", ref: "ACC-7843", title: "Call the bank", status: "queued" as const };
     const { stream } = follow({ "GET /tasks/task-2": { body: made }, "GET /tasks/summary": COUNTS });

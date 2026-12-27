@@ -4,7 +4,7 @@ import { toServer } from "../api/adapt";
 import { addServer, beginServerSignIn, checkServer, removeServer, updateServer } from "../api/writes";
 import { ApiError, client, errorMessage, unwrap } from "../lib/api";
 import { cn, count, pluralize, relative } from "../lib/format";
-import { SERVER_STATUS, USE_LABEL, usedTools } from "../lib/servers";
+import { SERVER_STATUS, USE_LABEL, saidToRead, usedTools } from "../lib/servers";
 import { useListing } from "../lib/useListing";
 import { useCan } from "../store/useSession";
 import { useStore } from "../store/useStore";
@@ -239,33 +239,59 @@ interface ToolLinesProps {
   canManage: boolean;
   /** A change is on its way. */
   busy: boolean;
-  onUse: (tool: ServerTool, use: ToolUse) => void;
+  onUse: (tools: ServerTool[], use: ToolUse) => void;
 }
 
 function ToolLines({ server, canManage, busy, onUse }: ToolLinesProps) {
+  const reading = saidToRead(server.tools);
   return (
     <div className="rounded-md bg-paper px-3 py-2.5">
       {canManage && (
         <p className="mb-1.5 text-caption text-ink-2">
-          What you choose here counts for every agent that has {server.name}. A tool that changes something waits for a person when the
-          agent's approval setting says so.
+          What you choose here counts for every agent that has {server.name}. A tool that changes something waits for a person each time,
+          unless the agent works on its own.
         </p>
+      )}
+      {canManage && reading.length > 0 && (
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-md border border-line bg-surface px-3 py-2">
+          <p className="min-w-0 flex-1 basis-64 text-caption text-ink">
+            {server.name} says that{" "}
+            {reading.length === 1 ? `“${reading[0]!.title}” only looks` : `${reading.length} of its tools only look`} things up. Opsdesk
+            cannot check that. If you agree, agents can use {reading.length === 1 ? "it" : "them"} in chats too, without asking.
+          </p>
+          <Button size="sm" disabled={busy} onClick={() => onUse(reading, "look")}>
+            {reading.length === 1 ? "It only looks things up" : "They only look things up"}
+          </Button>
+        </div>
       )}
       <ul className="divide-y divide-line">
         {server.tools.map((tool) => (
           <li key={tool.name} className="flex flex-wrap items-start gap-x-4 gap-y-1.5 py-2">
             <div className="min-w-0 flex-1 basis-56">
               <p className="text-caption font-medium break-words text-ink">{tool.title}</p>
-              {tool.description && <p className="line-clamp-2 text-caption break-words text-ink-2">{tool.description}</p>}
+              {tool.description && (
+                <p className={cn("text-caption break-words text-ink-2", !tool.changed && "line-clamp-2")}>{tool.description}</p>
+              )}
+              {tool.changed && (
+                <p className="mt-0.5 text-caption text-warn">
+                  {server.name} changed what this tool says or takes. Agents do not have it until{" "}
+                  {canManage ? "you choose" : "an admin chooses"} again.
+                </p>
+              )}
             </div>
             {canManage ? (
               <Select
                 className="w-48 shrink-0"
                 aria-label={`What agents may do with ${tool.title}`}
-                value={tool.use}
+                value={tool.changed ? "" : tool.use}
                 disabled={busy}
-                onChange={(e) => onUse(tool, e.target.value as ToolUse)}
+                onChange={(e) => onUse([tool], e.target.value as ToolUse)}
               >
+                {tool.changed && (
+                  <option value="" disabled>
+                    Choose again…
+                  </option>
+                )}
                 {(Object.keys(USE_LABEL) as ToolUse[]).map((use) => (
                   <option key={use} value={use}>
                     {USE_LABEL[use]}
@@ -346,15 +372,17 @@ export function McpServers({ chosen, onChoose, onLeave, leaving }: McpServersPro
       toast(`${found.name} offers ${pluralize(found.tools.length, "tool")}`);
     });
 
-  const use = (server: ToolServer, tool: ServerTool, how: ToolUse) =>
-    void doing(server, async () => put(toServer(await updateServer(server.id, { version: server.version, uses: { [tool.name]: how } }))));
+  const use = (server: ToolServer, tools: ServerTool[], how: ToolUse) =>
+    void doing(server, async () => {
+      const uses = Object.fromEntries(tools.map((tool) => [tool.name, how]));
+      put(toServer(await updateServer(server.id, { version: server.version, uses })));
+    });
 
   const remove = (server: ToolServer) =>
     void doing(server, async () => {
       await removeServer(server.id);
       patch((value) => ({ ...value, servers: value.servers.filter((one) => one.id !== server.id) }));
       if (chosen?.includes(server.id)) onChoose?.(chosen.filter((id) => id !== server.id));
-      toast(`${server.name} was removed`);
     });
 
   const addButton = canManage && (
@@ -392,6 +420,7 @@ export function McpServers({ chosen, onChoose, onLeave, leaving }: McpServersPro
               const ticked = chosen?.includes(server.id) ?? false;
               const used = usedTools(server.tools);
               const unfolded = open === server.id;
+              const anew = server.tools.filter((tool) => tool.changed).length;
               const about = (
                 <>
                   <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-paper-2 text-ink-2" aria-hidden="true">
@@ -474,6 +503,13 @@ export function McpServers({ chosen, onChoose, onLeave, leaving }: McpServersPro
                         {server.leftOut.join(", ")}.
                       </p>
                     )}
+                    {anew > 0 && !unfolded && (
+                      <p className="flex items-start gap-2 text-caption text-warn">
+                        <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+                        {server.name} changed {pluralize(anew, "tool")}. {anew === 1 ? "It is" : "They are"} switched off until an admin or
+                        an owner has looked.
+                      </p>
+                    )}
                     {server.tools.length > 0 && (
                       <button
                         type="button"
@@ -493,7 +529,7 @@ export function McpServers({ chosen, onChoose, onLeave, leaving }: McpServersPro
                         server={server}
                         canManage={canManage}
                         busy={busy === server.id}
-                        onUse={(tool, how) => use(server, tool, how)}
+                        onUse={(tools, how) => use(server, tools, how)}
                       />
                     )}
                     {unfolded && server.tools.length > toolsLimit && (
@@ -513,26 +549,13 @@ export function McpServers({ chosen, onChoose, onLeave, leaving }: McpServersPro
             put(server);
             // A server added from an agent's settings is meant for this agent.
             if (chosen && onChoose) onChoose([...chosen, server.id]);
+            // The list says the rest: whether it is connected, and its tools. A message would cover the dialog's buttons.
             setOpen(server.id);
-            toast(
-              server.status === "sign-in"
-                ? `${server.name} was added. Sign in to it next.`
-                : `${server.name} was added with ${pluralize(server.tools.length, "tool")}`,
-            );
           }}
           onClose={() => setAdding(false)}
         />
       )}
-      {keyFor && (
-        <KeyDialog
-          server={keyFor}
-          onSaved={(server) => {
-            put(server);
-            toast(`${server.name} has the new key`);
-          }}
-          onClose={() => setKeyFor(null)}
-        />
-      )}
+      {keyFor && <KeyDialog server={keyFor} onSaved={put} onClose={() => setKeyFor(null)} />}
       {removing && (
         <ConfirmDialog
           danger

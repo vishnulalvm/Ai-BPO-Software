@@ -5,4 +5,4 @@ office opens no port and needs no fixed address. What it may touch is decided on
 Tally company, and which folders.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

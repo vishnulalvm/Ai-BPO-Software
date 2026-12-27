@@ -20,6 +20,7 @@ from opsdesk_api.modules.files.models import File
 from opsdesk_api.modules.files.storage import LocalStorage
 from opsdesk_api.modules.tasks.models import Task
 from opsdesk_api.runtime import enclosures
+from opsdesk_api.runtime.agent import OLD_DRAFT
 from opsdesk_api.runtime.guard import MATERIAL, fenced
 
 from .ai import Mine, says
@@ -198,18 +199,24 @@ async def test_a_persons_upload_is_never_sent_out(
     )
     # Kept, with what can go, and it says what is missing. Nobody is asked to approve half a message.
     where = f"Draft saved in Gmail ({BOX}), to {TO}, with “quote.pdf”. {why} {YOURSELF} {NOTE}"
-    refused = "" if node is DRAFT else "Not sent: the message does not have every file that belongs to it. "
-    assert first.detail == refused + where
+    stops = "The message was not sent: the message does not have every file that belongs to it. "
+    kept = stops + where.removesuffix(f" {YOURSELF} {NOTE}") + " " + YOURSELF
+    said = (where, None) if node is DRAFT else (None, kept)
+    assert (first.detail, first.missing) == said
     assert first.ask is None
     assert first.output is not None
     assert f"Attached: “quote.pdf”\n{why}\n\n{BODY}" in first.output
     [(draft, _)] = google.drafts.values()
     assert [name for name, _, _ in carried(draft)] == ["quote.pdf"]
 
-    # Not when the step runs again, and not when a person said yes to the step.
-    assert (await at.write(node)).detail == first.detail
-    assert (await at.write(node, approved=True)).detail == first.detail
-    assert (google.sent, len(at.model.asked), len(await drafts(admin_db))) == ([], 1, 1)
+    # Not when the step runs again, and not when a person said yes to the step. A message that stopped its task is
+    # written anew when the step is tried again: the file may be there by now.
+    again = await at.write(node)
+    assert (again.detail, again.missing) == (said if node is DRAFT else (None, f"{kept} {OLD_DRAFT}"))
+    assert len(at.model.asked) == (1 if node is DRAFT else 2)
+    after = await at.write(node, approved=True)
+    assert (after.detail, after.missing) == said
+    assert (google.sent, len(await drafts(admin_db))) == ([], 1)
 
 
 async def test_files_that_are_too_large_together_are_not_attached(
@@ -227,12 +234,13 @@ async def test_files_that_are_too_large_together_are_not_attached(
 
     outcome = await at.write(AT_ONCE)
 
-    assert outcome.detail is not None
-    assert outcome.detail.startswith(
-        f"Not sent: the message does not have every file that belongs to it. Draft saved in Gmail ({BOX}), to {TO}. "
+    assert outcome.missing is not None
+    assert outcome.missing.startswith(
+        "The message was not sent: the message does not have every file that belongs to it. "
+        f"Draft saved in Gmail ({BOX}), to {TO}. "
         "Not attached: “quote.pdf” and “copy.pdf”: 2 files, "
     )
-    assert "An email from Opsdesk carries at most 10 files and " in outcome.detail
+    assert "An email from Opsdesk carries at most 10 files and " in outcome.missing
     [(draft, _)] = google.drafts.values()
     assert (carried(draft), google.sent, [kept.file_ids for kept in await drafts(admin_db)]) == ([], [], [[]])
 
@@ -382,19 +390,19 @@ async def test_a_file_that_is_gone_before_the_sending_stops_it(
     await give(at.task_id, data=pdf("Quotation 119"))
     stopped = await at.write(ASKED, approved=True)
 
-    assert stopped.detail is not None
-    assert stopped.detail.startswith("Not sent: the message does not have every file that belongs to it. ")
-    assert "“quote.pdf” was removed or replaced after the message was written. " in stopped.detail
+    assert stopped.missing is not None
+    assert stopped.missing.startswith("The message was not sent: the message does not have every file that ")
+    assert "“quote.pdf” was removed or replaced after the message was written. " in stopped.missing
     end = "look at it before you send it yourself." if in_gmail else "with the file that belongs to it."
-    assert stopped.detail.endswith(f"{end} {NOTE}")
+    assert stopped.missing.endswith(end)
     assert google.sent == []
 
     # In time its row goes too. The message still knows that it had a file.
     async with admin_db.session() as session:
         await session.execute(sa.delete(File).where(File.id == UUID(file_id)))
     later = await at.write(ASKED, approved=True)
-    assert later.detail is not None
-    assert "A file was removed or replaced after the message was written." in later.detail
+    assert later.missing is not None
+    assert "A file was removed or replaced after the message was written." in later.missing
     assert google.sent == []
 
 
@@ -413,8 +421,8 @@ async def test_the_mailbox_is_disconnected_before_a_message_with_a_file_is_sent(
 
     outcome = await at.write(ASKED, approved=True)
 
-    assert outcome.detail is not None
-    assert outcome.detail.startswith("Not sent: Gmail cannot be used: it is not connected.")
+    assert outcome.missing is not None
+    assert outcome.missing.startswith("The message was not sent: Gmail cannot be used: it is not connected.")
     assert google.sent == []
 
 

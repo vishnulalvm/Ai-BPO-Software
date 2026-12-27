@@ -109,7 +109,9 @@ test("agents are at work: the page does not say otherwise", async ({ page }) => 
   await expect(page.getByText("Agents are not working right now.")).toBeHidden();
 });
 
-test("a task runs through its agent's workflow: it stops for a person, and finishes once approved", async ({ browser }) => {
+test("a task runs through its agent's workflow: it stops for a yes, and where something is missing, and then finishes", async ({
+  browser,
+}) => {
   const title = `Pay the electricity bill ${Date.now()}`;
   const [mine, theirs] = await Promise.all([openBoard(browser), openBoard(browser)]);
 
@@ -137,10 +139,20 @@ test("a task runs through its agent's workflow: it stops for a person, and finis
   await request.getByRole("button", { name: "Approve" }).click();
   await expect(mine.getByText(`Approved: ${title}`)).toBeVisible();
 
-  // The run goes on from the approval to its end, in both windows. A step the agent could not do says so.
-  await shown(myDrawer, "Task completed", { ...RUN });
-  await shown(myDrawer, "Not run: Nothing is connected to save the result to.");
+  // The run goes on from the approval, to a step the agent cannot do. The task stops there, and says what is missing.
+  await showTab(myDrawer, "Overview");
+  const stopped = myDrawer.getByRole("region", { name: "Why this task stopped" });
+  await expect(stopped.getByText("This task needs you at “Save the result”")).toBeVisible(RUN);
+  await expect(stopped.getByText("Nothing is connected to save the result to.")).toBeVisible();
   await shown(theirDrawer, "Approved by Meera Kulkarni: “The amount matches the bill”", { ...RUN });
+  await shown(theirDrawer, "Stopped at “Save the result”: Nothing is connected to save the result to.", { ...RUN });
+
+  // The person says what was missing. The step is done again, and the task goes on to its end.
+  await stopped.getByLabel(/^Note for the agent/).fill("Keep it with the task.");
+  await stopped.getByRole("button", { name: "Retry" }).click();
+  await expect(stopped).toBeHidden(RUN);
+  await shown(myDrawer, "Task completed", { ...RUN });
+  await shown(theirDrawer, "Retry started by Meera Kulkarni: “Keep it with the task.”", { ...RUN });
   await shown(theirDrawer, "Task completed", { ...RUN });
 
   // And it is saved: a fresh page has it among the finished tasks.
@@ -150,6 +162,23 @@ test("a task runs through its agent's workflow: it stops for a person, and finis
   await shown(again, "Task completed");
   await showTab(again, "Overview");
   await expect(again.getByRole("region", { name: "Approval request" })).toBeHidden();
+});
+
+test("a person can let a task go on without the step that could not be done, and the task says so", async ({ browser }) => {
+  const title = `Pay the water bill ${Date.now()}`;
+  const page = await openBoard(browser);
+  await addTask(page, title, CAREFUL);
+  const drawer = await openTask(page, title);
+  await drawer.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Approve" }).click(RUN);
+
+  const stopped = drawer.getByRole("region", { name: "Why this task stopped" });
+  await expect(stopped).toBeVisible(RUN);
+  await stopped.getByRole("button", { name: "Go on without it" }).click();
+
+  await shown(drawer, "Task completed without 1 of its steps", { ...RUN });
+  await showTab(drawer, "Overview");
+  await expect(drawer.getByText("One step was left out")).toBeVisible();
+  await expect(drawer.getByText("Save the result: Left out by Meera Kulkarni")).toBeVisible();
 });
 
 test("an agent hands over its work as a file, which opens on the task", async ({ browser }) => {

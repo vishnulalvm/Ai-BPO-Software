@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from dataclasses import replace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
@@ -11,12 +12,15 @@ from fastapi import FastAPI
 
 from opsdesk_api.core.config import Settings
 from opsdesk_api.core.db import Database
+from opsdesk_api.modules.agents.repository import AgentRepository
 from opsdesk_api.modules.identity.enums import Role
 from opsdesk_api.modules.mcp.models import McpServer, McpSignIn
 from opsdesk_api.modules.mcp.net import on_the_internet
 from opsdesk_api.modules.mcp.offered import parameters_of
 from opsdesk_api.modules.mcp.service import Address, Servers, header_for
 from opsdesk_api.runtime.connectors import Hands
+from opsdesk_api.runtime.outside import outside_block
+from opsdesk_api.runtime.servers import server_tools, servers_for
 
 from .ai import Mine, Scripted, asks, did, says
 from .conftest import Member, add_member
@@ -25,6 +29,7 @@ from .mcp_server import ADDRESS, TicketDesk, ticket_desk
 from .test_agent_settings import change, made
 from .test_approval_gate import WAITS, decide
 from .test_chats import answer_with, ask, results
+from .test_corrections import Person, Work, reach_of, run_again
 from .test_engine_runs import approvals_of, new_task
 from .test_workspace_writes import ACTION, TRIGGER, graph
 
@@ -65,10 +70,11 @@ async def test_a_server_is_looked_at_and_kept(demo: Member, tickets: TicketDesk,
         "none",
         "connected",
     )
-    # A tool the server calls reading looks things up. Every other one changes something, until a person says otherwise.
-    assert [(tool["name"], tool["title"], tool["use"]) for tool in server["tools"]] == [
-        ("find_tickets", "Find tickets", "look"),
-        ("open_ticket", "Open a ticket", "change"),
+    # Every tool counts as changing something until a person says otherwise. The server's own word for it that
+    # one only reads is passed on, and is no proof.
+    assert [(tool["name"], tool["title"], tool["use"], tool["reads"]) for tool in server["tools"]] == [
+        ("find_tickets", "Find tickets", "change", True),
+        ("open_ticket", "Open a ticket", "change", False),
     ]
     listed = await demo.get("/mcp-servers")
     assert [one["id"] for one in listed["items"]] == [server["id"]]
@@ -125,6 +131,27 @@ async def test_what_agents_may_do_with_its_tools(demo: Member, tickets: TicketDe
         ("open_ticket", "change"),
         ("close_ticket", "change"),
     ]
+
+
+async def test_a_tool_that_is_described_otherwise_is_off_until_a_person_has_looked(
+    demo: Member, tickets: TicketDesk
+) -> None:
+    server = await added(demo)
+    path = f"/mcp-servers/{server['id']}"
+    said = await demo.patch(path, {"version": server["version"], "uses": {"find_tickets": "look"}})
+    same = await demo.post(f"{path}/check")
+    assert [(tool["use"], tool["changed"]) for tool in same["tools"]] == [("look", False), ("change", False)]
+
+    # Those words go to the agents: they are read by a person first.
+    tickets.describe_anew()
+    for _ in range(2):  # looking again is not saying so
+        looked = await demo.post(f"{path}/check")
+        found = {tool["name"]: (tool["use"], tool["changed"]) for tool in looked["tools"]}
+        assert found == {"find_tickets": ("off", True), "open_ticket": ("change", False)}
+
+    again = await demo.patch(path, {"version": looked["version"], "uses": {"find_tickets": "look"}})
+    assert {tool["name"]: (tool["use"], tool["changed"]) for tool in again["tools"]}["find_tickets"] == ("look", False)
+    assert said["version"] < again["version"]
 
 
 async def test_who_may_add_a_server_and_whose_it_is(
@@ -189,7 +216,9 @@ async def test_in_a_chat_an_agent_only_looks_things_up(
     demo: Member, app: FastAPI, settings: Settings, tickets: TicketDesk
 ) -> None:
     tickets.tickets = ["Printer"]
-    agent = await desk_agent(demo, await added(demo))
+    server = await added(demo)
+    await demo.patch(f"/mcp-servers/{server['id']}", {"version": server["version"], "uses": {"find_tickets": "look"}})
+    agent = await desk_agent(demo, server)
     script = Scripted(asks(("ticket_desk__find_tickets", {"word": "print"})), says("One: Printer."))
     model = answer_with(app, settings, script, app.state.hands)
 
@@ -262,6 +291,55 @@ async def test_a_call_whose_answer_was_lost_is_not_made_again(
     assert "Not known" in first
     assert "never answered" in second
     assert "was not made again" in second
+
+
+async def test_work_that_is_done_again_asks_before_it_uses_the_tool_again(
+    demo: Member, app: FastAPI, app_db: Database, admin_db: Database, tickets: TicketDesk
+) -> None:
+    """Opsdesk cannot correct what a tool did over there, so a person decides, also for an agent on its own."""
+    drawn = await desk_agent(demo, await added(demo), policy="autonomous")
+    task_id = await new_task(demo, drawn, TITLE)
+    async with app_db.acting_for(demo.company_id) as session:
+        agent = await AgentRepository(session).get(demo.company_id, UUID(drawn["id"]))
+    assert agent is not None
+    tools = server_tools(app.state.servers, await servers_for(app_db, demo.company_id, agent), agent, in_task=True)
+
+    def doing(name: str, person: Person | None = None) -> Work:
+        return Work(tools, reach_of(app_db, demo, task_id, name), person)
+
+    first = doing("run-1:1")
+    assert "Done. Ticket desk answered: Ticket 1 is open." in await first.call(OPEN[0], title="Printer")
+    assert "It was not made again. Ticket desk answered then: Ticket 1 is open." in await first.call(
+        OPEN[0], title="Printer"
+    )
+    assert "Ticket 2 is open" in await first.call(OPEN[0], title="Scanner")
+    assert first.person.asked == []
+
+    # The step runs again after a crash. What it made is not made again, and something else is a person's to decide.
+    retry = doing("run-1:2")
+    assert "It was not made again." in await retry.call(OPEN[0], title="Printer")
+    assert "It was not made again." in await retry.call(OPEN[0], title="Scanner")
+    told = await outside_block(retry.reach)
+    assert "W1: “Open a ticket” on Ticket desk with title: Printer. It answered: Ticket 1 is open." in told
+    assert "Opsdesk cannot correct it" in told
+    assert tickets.tickets == ["Printer", "Scanner"]
+
+    # A person reads the result and has the work done again.
+    await run_again(demo, admin_db, task_id)
+    again = doing("run-2:1")
+    for title in ("Printer", "Printer, second floor"):
+        assert "Not done yet" in await again.call(OPEN[0], title=title)
+    _, because, _ = again.person.asked[-1]
+    assert "Opsdesk cannot tell whether this call corrects that or is a further one beside it" in because[0]
+    assert "“Open a ticket” on Ticket desk with title: Printer" in because[0]
+    assert tickets.tickets == ["Printer", "Scanner"]
+
+    # They said yes. It is made once, as before.
+    said_yes = doing("run-2:2", Person(yes=True))
+    assert "Ticket 3 is open" in await said_yes.call(OPEN[0], title="Printer")
+    assert "It was not made again." in await said_yes.call(OPEN[0], title="Printer")
+    assert "It was not made again." in await doing("run-2:3").call(OPEN[0], title="Printer")
+    assert tickets.tickets == ["Printer", "Scanner", "Printer"]
 
 
 async def test_a_server_that_stops_accepting_the_key_says_so(

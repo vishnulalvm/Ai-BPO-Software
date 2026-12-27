@@ -10,19 +10,37 @@ none. What a sheet holds is content, like a file.
 """
 
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, replace
 from typing import Any
+from uuid import UUID
 
 from pydantic import Field
 
 from opsdesk_api.modules.approvals.enums import ActionKind
 from opsdesk_api.modules.approvals.rules import Risk
+from opsdesk_api.modules.integrations.a1 import Block
 from opsdesk_api.modules.integrations.calls import ApiError
-from opsdesk_api.modules.integrations.sheets import Book, NotASheetError, Sheets, a1, book_id
+from opsdesk_api.modules.integrations.sheets import Book, Cell, NotASheetError, Sheets, Tab, a1, book_id
 
-from .grids import READ_ROWS, ROWS, added_before, cells, count, did_it, digest_of, note, numbered, problem_with
+from .grids import (
+    READ_ROWS,
+    ROWS,
+    SEARCH_ROWS,
+    SpotOf,
+    cells,
+    count,
+    did_it,
+    keep_cells,
+    numbered,
+    plan_rows,
+    problem_with,
+    undo_rows,
+)
 from .mail import careful
-from .tools import Args, Reach, Tool
+from .outside import REPLACES, Place, Undo, digest_of
+from .tools import Args, Plan, Reach, Tool, planned
 
+APP = "Google Sheets"
 LAST_COLUMN = "ZZ"
 
 SPREADSHEET = "The spreadsheet's link (https://docs.google.com/spreadsheets/d/…) or its id."
@@ -40,8 +58,10 @@ class AppendRows(Args):
     spreadsheet: str = Field(description=SPREADSHEET)
     tab: str = Field(description="The name of the tab to add to, as read_sheet lists it.")
     rows: list[list[str]] = Field(
-        description=f"The rows to add, each a list of cells in the order of the tab's columns. {ROWS}"
+        description=f"The rows to add, each a list of cells in the order of the tab's columns. {ROWS} When this "
+        "corrects rows, give all of them as they should be."
     )
+    replaces: str = Field("", description=REPLACES)
 
 
 class UpdateCells(Args):
@@ -57,14 +77,88 @@ def tabs_of(book: Book) -> str:
     return "\n".join(lines)
 
 
+@dataclass(frozen=True)
+class TabSpot:
+    """A tab of a spreadsheet, as a place for rows (``grids.Spot``)."""
+
+    sheets: Sheets
+    company_id: UUID
+    book: Book
+    tab: Tab
+    app: str = APP
+
+    @property
+    def place(self) -> Place:
+        return {"app": APP, "book": self.book.id, "tab": self.tab.id}
+
+    @property
+    def named(self) -> str:
+        return f"the tab “{self.tab.title}”"
+
+    @property
+    def words(self) -> str:
+        return f"“{self.tab.title}” of “{self.book.title}”"
+
+    async def add(self, rows: Sequence[Sequence[Cell]]) -> tuple[Block | None, str]:
+        written = await self.sheets.append(self.company_id, self.book.id, self.tab.title, rows)
+        block = Block.parse(written.range.rpartition("!")[2])
+        return (block if block and block.rows == len(rows) else None), written.range
+
+    async def shown(self, block: Block) -> list[list[str]]:
+        found = await self.sheets.read(self.company_id, self.book.id, a1(self.tab.title, block.address))
+        return found.rows
+
+    async def write(self, block: Block, rows: Sequence[Sequence[Cell]]) -> None:
+        await self.sheets.update(self.company_id, self.book.id, a1(self.tab.title, block.address), rows)
+
+    async def take(self, block: Block) -> int:
+        """The rows go as a whole where nothing else stands in them. Else only these cells are emptied."""
+        last = block.row + block.rows - 1
+        rows = await self.sheets.read(
+            self.company_id, self.book.id, a1(self.tab.title, f"A{block.row}:{LAST_COLUMN}{last}")
+        )
+        first, after = block.column - 1, block.column - 1 + block.columns
+        if any(cell.strip() for row in rows.rows for cell in [*row[:first], *row[after:]]):
+            await self.write(block, [[""] * block.columns] * block.rows)
+            return 0
+        await self.sheets.delete_rows(self.company_id, self.book.id, self.tab, block.row, block.rows)
+        return block.rows
+
+    async def whole(self) -> tuple[int, int, list[list[str]]]:
+        area = a1(self.tab.title, f"A1:{LAST_COLUMN}{SEARCH_ROWS}")
+        return 1, 1, (await self.sheets.read(self.company_id, self.book.id, area)).rows
+
+
+def spot_of(sheets: Sheets, company_id: UUID) -> SpotOf:
+    async def find(place: Place) -> TabSpot | None:
+        if place.get("app") != APP:
+            return None
+        try:
+            book = await sheets.book(company_id, str(place.get("book")))
+        except ApiError as error:
+            if error.status in (403, 404):
+                return None
+            raise
+        tab = next((tab for tab in book.tabs if tab.id == place.get("tab")), None)
+        return TabSpot(sheets, company_id, book, tab) if tab else None
+
+    return find
+
+
+def undo_sheet(sheets: Sheets, agent: str) -> Undo:
+    return undo_rows(APP, lambda reach: spot_of(sheets, reach.company_id), agent)
+
+
 def sheet_tools(sheets: Sheets, *, account: str | None, agent: str, in_task: bool) -> Sequence[Tool]:
     """The Google Sheets tools of one agent. ``in_task``: writing is offered in tasks only."""
     whose = f"the connected Google account ({account})" if account else "the connected Google account"
 
-    def guarded[A](run: Callable[[Reach, A, str], Awaitable[str]]) -> Callable[[Reach, A], Awaitable[str]]:
+    def guarded[A, R](
+        run: Callable[[Reach, A, str], Awaitable[R]],
+    ) -> Callable[[Reach, A], Awaitable[R | str]]:
         """Finds the spreadsheet the arguments name, and says in plain words when the account cannot open it."""
 
-        async def wrapped(reach: Reach, args: A) -> str:
+        async def wrapped(reach: Reach, args: A) -> R | str:
             try:
                 spreadsheet = book_id(getattr(args, "spreadsheet", ""))
             except NotASheetError as error:
@@ -108,7 +202,7 @@ def sheet_tools(sheets: Sheets, *, account: str | None, agent: str, in_task: boo
             lines.append(f"[These are the tab's first {READ_ROWS} rows. Read on with a range from row {last + 1}.]")
         return "\n".join([head, *lines])
 
-    async def append_rows(reach: Reach, args: AppendRows, spreadsheet: str) -> str:
+    async def append_rows(reach: Reach, args: AppendRows, spreadsheet: str) -> Plan | str:
         assert reach.task_id is not None  # offered in tasks only
         problem = problem_with(args.rows)
         if problem:
@@ -117,24 +211,17 @@ def sheet_tools(sheets: Sheets, *, account: str | None, agent: str, in_task: boo
         tab = book.tab(args.tab)
         if tab is None:
             return f"Not done. The spreadsheet has no tab called “{args.tab}”.\n{tabs_of(book)}"
-        values = cells(args.rows)
         # The same rows for the same tab at the same step of the same task are added once, however often
         # the step runs.
-        digest = digest_of(spreadsheet, tab.id, values)
-        before = await added_before(reach, digest)
-        if before is not None:
-            return (
-                f"These rows are already in “{tab.title}” ({before}): this step added them when it ran before. "
-                "Nothing was added again."
-            )
-        written = await sheets.append(reach.company_id, spreadsheet, tab.title, values)
-        where = f"“{tab.title}” of “{book.title}”"
-        await note(
+        return await plan_rows(
             reach,
-            f"{agent} added {count(written.rows)} to {where} in Google Sheets ({written.range})",
-            added=(digest, written.range),
+            TabSpot(sheets, reach.company_id, book, tab),
+            spot_of(sheets, reach.company_id),
+            args.rows,
+            args.replaces,
+            key=digest_of(spreadsheet, tab.id, cells(args.rows)),
+            agent=agent,
         )
-        return f"Added {count(written.rows)} to {where}: {written.range}."
 
     async def update_cells(reach: Reach, args: UpdateCells, spreadsheet: str) -> str:
         assert reach.task_id is not None  # offered in tasks only
@@ -143,13 +230,21 @@ def sheet_tools(sheets: Sheets, *, account: str | None, agent: str, in_task: boo
             return f"Not done. {problem}"
         if "!" not in args.range:
             return "Not done. Name the tab and the cells, such as Orders!E14."
+        title, _, named = args.range.rpartition("!")
+        first = Block.parse(named)
         try:
+            before: list[list[str]] = []
+            if first is not None:
+                area = replace(first, columns=max(len(row) for row in args.rows), rows=len(args.rows))
+                asked = f"{title}!{area.address}"
+                before = (await sheets.read(reach.company_id, spreadsheet, asked)).rows
             written = await sheets.update(reach.company_id, spreadsheet, args.range, cells(args.rows))
         except ApiError as error:
             if error.status != 400:
                 raise
             return f"Not done. Sheets does not accept this for the range {args.range!r}: {error.reason}"
-        await note(reach, f"{agent} changed {written.range} in Google Sheets")
+        place = {"app": APP, "book": spreadsheet}
+        await keep_cells(reach, place, written.range, before, args.rows, agent=agent)
         return f"Wrote {count(written.rows)} into {written.range}."
 
     def tool(
@@ -159,15 +254,17 @@ def sheet_tools(sheets: Sheets, *, account: str | None, agent: str, in_task: boo
         run: Callable[[Reach, Any, str], Awaitable[str]],
         *,
         risk: Callable[[Any], Risk] | None = None,
+        doing: Callable[[Any], str] | None = None,
     ) -> Tool:
         return Tool(
             name,
             description,
             args,
-            careful("Google Sheets", guarded(run)),
+            careful(APP, guarded(run)),
             changes_things=risk is not None,
             risk=risk,
             did=did_it,
+            doing=doing,
         )
 
     tools = [
@@ -178,19 +275,21 @@ def sheet_tools(sheets: Sheets, *, account: str | None, agent: str, in_task: boo
             "state what a sheet holds.",
             ReadSheet,
             read_sheet,
+            doing=lambda args: f"Reading the sheet {args.range}".strip(),
         )
     ]
     if in_task:
         tools += [
-            tool(
+            Tool(
                 "append_rows",
-                "Add rows after the last row of a tab of a Google Sheets spreadsheet. Read the tab's first row "
-                "first, so every cell goes under the right heading. This changes the company's sheet.",
+                "Add rows after the last row of a tab of a Google Sheets spreadsheet, or correct rows this task "
+                "added before (replaces). Read the tab's first row first, so every cell goes under the right "
+                "heading. This changes the company's sheet.",
                 AppendRows,
-                append_rows,
-                risk=lambda args: Risk(
-                    ActionKind.SHEET, f"Add {count(len(args.rows))} to the tab “{args.tab}” in Google Sheets"
-                ),
+                plan=planned(lambda run: careful(APP, run), guarded(append_rows)),
+                changes_things=True,
+                did=did_it,
+                doing=lambda args: f"Writing in the sheet “{args.tab}”",
             ),
             tool(
                 "update_cells",
@@ -199,6 +298,7 @@ def sheet_tools(sheets: Sheets, *, account: str | None, agent: str, in_task: boo
                 UpdateCells,
                 update_cells,
                 risk=lambda args: Risk(ActionKind.SHEET, f"Change the cells {args.range} in Google Sheets"),
+                doing=lambda args: f"Writing {args.range} in the sheet",
             ),
         ]
     return tools

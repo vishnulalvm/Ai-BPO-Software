@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Agent, Task, TaskStatus } from "../types";
-import { agentStatus, byBoardOrder, isOpen, taskWords } from "./selectors";
+import type { Agent, StepState, Task, TaskStatus } from "../types";
+import { agentStatus, byBoardOrder, isOpen, needsHelp, needsPerson, stepsOf, stepsWords, taskWords } from "./selectors";
 
 const agent = (patch: Partial<Agent> = {}): Agent => ({ id: "acc", enabled: true, paused: false, ...patch }) as Agent;
 
@@ -49,6 +49,31 @@ describe("isOpen", () => {
     ["cancelled", false],
   ])("%s → %s", (status, open) => {
     expect(isOpen(task(status))).toBe(open);
+  });
+});
+
+describe("a task that stopped", () => {
+  it("needs a person when something is missing, and is told apart from an error", () => {
+    expect(needsHelp(task("failed", { stopped: "missing" }))).toBe(true);
+    expect(needsHelp(task("failed", { stopped: "rounds" }))).toBe(true);
+    expect(needsHelp(task("failed"))).toBe(false);
+    expect(needsPerson(task("failed", { stopped: "missing" }))).toBe(true);
+    expect(needsPerson(task("waiting_approval"))).toBe(true);
+    expect(needsPerson(task("running"))).toBe(false);
+  });
+});
+
+describe("how far a task is", () => {
+  const having = (status: TaskStatus, ...states: StepState[]) =>
+    task(status, { steps: states.map((state, id) => ({ id: `s${id}`, label: "Step", state })) });
+
+  it("does not count a step that was left out as done", () => {
+    const done = having("completed", "done", "skipped", "done");
+    expect(stepsOf(done)).toEqual({ done: 2, leftOut: 1, total: 3, percent: 100 });
+    expect(stepsWords(done)).toBe("2 of 3 steps, 1 left out");
+    expect(stepsWords(having("completed", "done", "done"))).toBe("All steps done");
+    expect(stepsOf(having("running", "done", "skipped", "current", "pending"))).toMatchObject({ done: 1, percent: 50 });
+    expect(stepsWords(having("running", "done", "current"))).toBe("1 of 2 steps");
   });
 });
 

@@ -174,7 +174,7 @@ async def test_what_it_reads(demo: Member, app: FastAPI, settings: Settings) -> 
     assert about.startswith("Name: Returns Agent\nDepartment: Finance\nState: working\n")
     assert "Workflow (none saved: it runs the steps every agent starts with)" in about
     assert "start | Task received | “Started by hand” | source: Started by hand | then: Do the work" in about
-    assert "work | Work | “Do the work” | nothing set | then: Save the result" in about
+    assert "work | Work | “Do the work” | nothing set | then: Report back" in about
     assert "report | Notification | “Report back” | to: Whoever started the task; via: In-app | then: the workflow" in (
         about
     )
@@ -417,7 +417,7 @@ async def test_the_steps_of_an_agent_are_changed(demo: Member, app: FastAPI, set
                         "instruction": "",
                         "kind": "work",
                     },
-                    {"do": "remove", "step": "save", "title": "", "instruction": "", "kind": "work"},
+                    {"do": "remove", "step": "report", "title": "", "instruction": "", "kind": "work"},
                 ],
             },
         ),
@@ -436,7 +436,7 @@ async def test_the_steps_of_an_agent_are_changed(demo: Member, app: FastAPI, set
             "after": "Ask before refunding: Waits for a person to approve",
         },
         {"label": "Step “Do the work”", "before": "Do the work", "after": "Read the return"},
-        {"label": "Remove step", "before": "Save the result", "after": ""},
+        {"label": "Remove step", "before": "Report back", "after": ""},
     ]
     # Nothing is saved until the person confirms.
     await demo.get(f"/agents/{agent['id']}/workflow", expect=404)
@@ -452,7 +452,6 @@ async def test_the_steps_of_an_agent_are_changed(demo: Member, app: FastAPI, set
         "“Read the return”",
         "“Check the order”",
         "“Ask before refunding”",
-        "“Report back”",
     ]
     asks_person = next(node for node in nodes.values() if node["kind"] == "approval")
     assert asks_person["description"] == "The refund and its amount."

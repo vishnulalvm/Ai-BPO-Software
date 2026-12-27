@@ -113,7 +113,7 @@ function answerTo(body) {
   const books = (body.tools ?? []).some((tool) => tool.name === "post_voucher") && /The step to do now: “[^”]*Tally[^”]*”/.test(said);
   if (books && !opened.asked) return { tool: toolUse("post_voucher", purchaseFrom(said)) };
   if (books) {
-    const posted = /Posted: [^\n]*/.exec(opened.told)?.[0];
+    const posted = /(Posted|Corrected): [^\n]*/.exec(opened.told)?.[0];
     const told = opened.told.replace(/<\/?material>/g, "").trim();
     return { json: { done: Boolean(posted), summary: posted ?? told, result: posted ?? null, fields: [], check: null } };
   }
@@ -153,11 +153,15 @@ function partsFor(said, title) {
   }));
 }
 
-/** The purchase voucher for the invoice an earlier step read: what is owed to the supplier, and what was bought. */
+/**
+ * The purchase voucher for the invoice an earlier step read: what is owed to the supplier, and what was bought. A person
+ * who asks for the task again can say "the total is Rs …": the voucher that is in the books then (W1) is corrected.
+ */
 function purchaseFrom(said) {
   const number = /Invoice number: (\S+)/.exec(said)?.[1] ?? "";
-  const total = (/Total: Rs ([\d,.]+)/.exec(said)?.[1] ?? "0").replaceAll(",", "");
+  const total = (/the total is Rs ([\d,]+\.\d\d)/.exec(said) ?? /Total: Rs ([\d,.]+)/.exec(said))?.[1].replaceAll(",", "") ?? "0";
   return {
+    replaces: /^- W1: /m.test(said) ? "W1" : "",
     type: "Purchase",
     date: new Date().toISOString().slice(0, 10),
     party: "Sharma Traders",
@@ -189,7 +193,7 @@ function stepResult(said, shape, title, name, opened) {
     };
   }
   // A condition: the first way out, which in the standard workflow leads to a person.
-  if (shape.answer) return { answer: shape.answer.enum[0], reason: "The stand-in model sends every task to a person." };
+  if (shape.answer) return { settled: true, answer: shape.answer.enum[0], reason: "The stand-in model sends every task to a person." };
   if (shape.body) {
     return {
       ready: true,
@@ -200,7 +204,8 @@ function stepResult(said, shape, title, name, opened) {
       note: "A draft from the stand-in model.",
     };
   }
-  if (said.includes("The step to do now: “Save the result”")) {
+  // Saving lacks a place to save in. The task stops there, until a person has it tried again and says something.
+  if (said.includes("The step to do now: “Save the result”") && !said.includes("had it tried again and said: ")) {
     return { done: false, summary: "Nothing is connected to save the result to.", result: null, fields: [], check: null };
   }
   return {

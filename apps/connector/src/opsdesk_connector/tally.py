@@ -11,6 +11,10 @@ A voucher is never posted twice. Three things see to it, each on its own:
 3. The voucher's id for Tally (``REMOTEID``) comes from the key: Tally writes a voucher with an id it
    knows over the earlier one and does not add a second.
 
+A voucher Opsdesk posted can be corrected (Tally's ``Alter``) and cancelled (``Cancel``; Tally keeps its
+number), and no other: it is found by its mark, and touched only while it still is what Opsdesk posted. A
+voucher someone changed in Tally since is left to people. Both are read back afterwards.
+
 Tally does one thing at a time, so one request is open at a time. Its answers are read forgivingly: in
 the encoding they come in, without the character references that are not XML, numbers with spaces around.
 """
@@ -23,7 +27,8 @@ import threading
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -44,6 +49,7 @@ MOST_LINES = 60
 MOST_AMOUNT = Decimal("9999999999999.99")
 MOST_DAYS = 366
 NOTHING = ("", "Not Applicable", "Primary")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 SWITCH_ON = (
     "Open Tally on this computer and check that it takes requests: in Tally, F1 (Help), Settings, Connectivity, "
@@ -70,6 +76,7 @@ def decode(data: bytes) -> str:
 
 
 _REFERENCE = re.compile(r"&#(x[0-9A-Fa-f]{1,8}|[0-9]{1,10});")
+_MARK = re.compile(r"\[Opsdesk [0-9a-f]{10}\]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
 
 
@@ -148,6 +155,11 @@ def day(text: str | None) -> date | None:
 
 def tally_day(when: date) -> str:
     return f"{when:%Y%m%d}"
+
+
+def written_day(when: date) -> str:
+    """ "02-Apr-2008": the way Tally's samples name the day of the voucher that is to be changed."""
+    return f"{when.day:02d}-{MONTHS[when.month - 1]}-{when.year}"
 
 
 # Building a request
@@ -292,10 +304,14 @@ def remote_id(key: str) -> str:
     return f"opsdesk-{hashlib.sha256(key.encode()).hexdigest()[:32]}"
 
 
-def voucher_import(voucher: Voucher, company: str, key: str) -> ET.Element:
+def voucher_import(voucher: Voucher, company: str, key: str, *, over: dict[str, Any] | None = None) -> ET.Element:
     """One voucher in accounting mode. A debit is ISDEEMEDPOSITIVE Yes with a negative AMOUNT, a credit is
-    No with a positive one: Tally's own samples, for every voucher type."""
-    made = element("VOUCHER", REMOTEID=remote_id(key), VCHTYPE=voucher.kind, ACTION="Create")
+    No with a positive one: Tally's own samples, for every voucher type. ``over``: the voucher in Tally
+    that this one is written over; it keeps the mark it was posted with (``key`` is its first key)."""
+    if over is None:
+        made = element("VOUCHER", REMOTEID=remote_id(key), VCHTYPE=voucher.kind, ACTION="Create")
+    else:
+        made = known_voucher(over, "Alter")
     made.set("OBJVIEW", "Accounting Voucher View")
     made.append(element("DATE", text=tally_day(voucher.on)))
     made.append(element("EFFECTIVEDATE", text=tally_day(voucher.on)))
@@ -332,6 +348,22 @@ def voucher_import(voucher: Voucher, company: str, key: str) -> ET.Element:
                 )
             )
         made.append(entry)
+    return imported(made, company)
+
+
+def known_voucher(there: dict[str, Any], action: str) -> ET.Element:
+    """A voucher that is in Tally, named the way Tally wants it for a change: its day, its type, its id."""
+    return element(
+        "VOUCHER",
+        DATE=written_day(date.fromisoformat(there["date"])),
+        TAGNAME="MASTER ID",
+        TAGVALUE=there["master"],
+        VCHTYPE=there["type"],
+        ACTION=action,
+    )
+
+
+def imported(made: ET.Element, company: str) -> ET.Element:
     message = element("TALLYMESSAGE", made)
     message.set("xmlns:UDF", "TallyUDF")
     return element(
@@ -364,7 +396,7 @@ def why_not(root: ET.Element, voucher: Voucher, company: str) -> str | None:
 
     "No errors" is not enough: Tally can refuse a voucher and count it as an exception only."""
     said = "; ".join(words(error.text) for error in root.iter("LINEERROR") if words(error.text))
-    taken = counted(root, "CREATED") + counted(root, "ALTERED")
+    taken = counted(root, "CREATED") + counted(root, "ALTERED") + counted(root, "CANCELLED")
     if not said and not counted(root, "ERRORS") and not counted(root, "EXCEPTIONS") and taken >= 1:
         return None
     if not said:
@@ -382,6 +414,34 @@ def why_not(root: ET.Element, voucher: Voucher, company: str) -> str | None:
             "and post it again."
         )
     return f"Tally did not take the voucher. It says: {said[:600] or 'nothing about why'}"
+
+
+def same(there: dict[str, Any], voucher: Voucher) -> bool:
+    """Whether the voucher in Tally is this one, as far as Tally shows it. Its party counts only where the
+    voucher names one: without, Tally fills in its own."""
+
+    def sums(lines: Sequence[tuple[str, Decimal | None]]) -> dict[str, Decimal]:
+        found: dict[str, Decimal] = {}
+        for ledger, number in lines:
+            found[ledger.casefold()] = found.get(ledger.casefold(), Decimal(0)) + (number or Decimal(0))
+        return found
+
+    kept = _MARK.sub("", there["narration"])
+    return (
+        there["type"].casefold() == voucher.kind.casefold()
+        and there["date"] == voucher.on.isoformat()
+        and sums([(line["ledger"], amount(line["amount"])) for line in there["lines"]])
+        == sums([(line.ledger, -line.debit) for line in voucher.lines])
+        and there["reference"].casefold() == voucher.reference.casefold()
+        and words(kept) == words(voucher.narration)
+        and (not voucher.party or there["party"].casefold() == voucher.party.casefold())
+        and (not voucher.number or there["number"] == voucher.number)
+    )
+
+
+def called(there: dict[str, Any]) -> str:
+    """ "Purchase voucher 12 of 2026-12-01": what a person looks for in Tally."""
+    return f"{there['type']} voucher {there['number']}".strip() + f" of {there['date']}"
 
 
 class TallyBooks:
@@ -427,8 +487,8 @@ class TallyBooks:
         )
         if writing:
             return TallyError(
-                f"{waited} Whether the voucher was posted is not known. Trying again is safe: the same voucher "
-                "is not posted twice."
+                f"{waited} Whether it was done is not known. Trying again is safe: the same voucher is not "
+                "posted twice."
             )
         return TallyError(waited)
 
@@ -489,7 +549,15 @@ class TallyBooks:
             return self.find_vouchers(payload)
         if command == "post_voucher":
             return self.post_voucher(payload, key)
-        raise TallyError(f"This version of Opsdesk Connector does not know how to do “{command}” in Tally.")
+        if command == "find_posted":
+            return self.find_posted(payload)
+        if command == "correct_voucher":
+            return self.correct_voucher(payload, key)
+        if command == "cancel_voucher":
+            return self.cancel_voucher(payload, key)
+        raise TallyError(
+            f"This version of Opsdesk Connector does not know how to do “{command}” in Tally. It needs to be updated."
+        )
 
     def _ledgers(self, company: str) -> list[dict[str, str]]:
         fields = "NAME, PARENT, OPENINGBALANCE, CLOSINGBALANCE, PARTYGSTIN, LEDGSTREGDETAILS.LIST"
@@ -567,10 +635,11 @@ class TallyBooks:
                     "number": value(row, "VOUCHERNUMBER"),
                     "party": value(row, "PARTYLEDGERNAME"),
                     "reference": value(row, "REFERENCE"),
-                    "narration": value(row, "NARRATION")[:500],
+                    "narration": value(row, "NARRATION"),
                     "amount": f"{sum((abs(one) for one in debits if one is not None), Decimal(0)):.2f}",
                     "lines": lines[:MOST_LINES],
                     "id": value(row, "MASTERID") or value(row, "GUID"),
+                    "master": value(row, "MASTERID"),
                     "cancelled": value(row, "ISCANCELLED").casefold() == "yes",
                     "optional": value(row, "ISOPTIONAL").casefold() == "yes",
                 }
@@ -601,6 +670,9 @@ class TallyBooks:
             )
         ]
         found.sort(key=lambda voucher: voucher["date"], reverse=True)
+        for voucher in found:
+            voucher["narration"] = voucher["narration"][:500]
+            del voucher["master"]
         return {"company": company, "from": first.isoformat(), "to": last.isoformat()} | page(
             found, payload, "vouchers"
         )
@@ -662,18 +734,162 @@ class TallyBooks:
             return found
 
         lines = tuple(Line(spelled(line.ledger), line.debit) for line in voucher.lines)
-        party = spelled(voucher.party) if voucher.party else ""
-        return Voucher(
-            voucher.kind,
-            voucher.on,
-            lines,
-            party=party,
-            reference=voucher.reference,
-            reference_date=voucher.reference_date,
-            narration=voucher.narration,
-            number=voucher.number,
-            bill=voucher.bill,
+        return replace(voucher, lines=lines, party=spelled(voucher.party) if voucher.party else "")
+
+    def find_posted(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Whether the voucher of this key (``first``) is in Tally on this day (``date``): asked when an answer
+        got lost."""
+        when, first = day(str(payload.get("date") or "")), str(payload.get("first") or "")
+        if when is None or not first:
+            raise TallyError("The request does not say which voucher is meant.")
+        return {"found": self._marked(self._company(), when, mark_of(first)) is not None}
+
+    # Correcting and cancelling what was posted
+
+    def correct_voucher(self, payload: dict[str, Any], key: str) -> dict[str, Any]:
+        """Write a corrected voucher over one that Opsdesk posted. ``first``: the key it was posted with;
+        ``was``: what Opsdesk last wrote there; ``now``: what it should be."""
+        before, first = self._again(payload, key)
+        if before is not None:
+            return before
+        was, now = voucher_from(_part(payload, "was")), voucher_from(_part(payload, "now"))
+        if was.kind != now.kind:
+            raise TallyError(
+                f"A {was.kind} voucher is not made a {now.kind} voucher. Nothing was changed. The {was.kind} voucher "
+                f"has to be cancelled first, and the {now.kind} voucher posted after that."
+            )
+        company = self._company()
+        now = self._as_in_tally(now, company)
+        mark = mark_of(first)
+        days = (was.on, now.on)
+        there = self._ours(company, days, mark)
+        already = same(there, now) and not same(there, was)
+        if not already:
+            self._untouched(there, was)
+            root = self._ask(voucher_import(now, company, first, over=there), seconds=WRITE_SECONDS, writing=True)
+            refusal = why_not(root, now, company)
+            if refusal is not None:
+                raise TallyError(refusal)
+        wrong = None if already else self._read_back(company, days, mark, now)
+        shown = there | {"date": now.on.isoformat(), "number": now.number or there["number"]}
+        result = self._result(company, shown, now.total, already=already, wrong=wrong)
+        self.store.remember(key, result)
+        return result
+
+    def cancel_voucher(self, payload: dict[str, Any], key: str) -> dict[str, Any]:
+        """Cancel a voucher that Opsdesk posted: Tally keeps its number and takes its amounts out of the
+        books. ``first`` and ``was`` as in ``correct_voucher``; ``reason``: what its narration then says."""
+        before, first = self._again(payload, key)
+        if before is not None:
+            return before
+        was = voucher_from(_part(payload, "was"))
+        company = self._company()
+        mark = mark_of(first)
+        there = self._ours(company, (was.on,), mark, cancelled=True)
+        already, wrong = bool(there["cancelled"]), None
+        if not already:
+            self._untouched(there, was)
+            reason = words(str(payload.get("reason") or ""))[:200]
+            made = known_voucher(there, "Cancel")
+            narration = " ".join(
+                part for part in (was.narration, f"Cancelled: {reason}" if reason else "", mark) if part
+            )
+            made.append(element("NARRATION", text=narration))
+            root = self._ask(imported(made, company), seconds=WRITE_SECONDS, writing=True)
+            refusal = why_not(root, was, company)
+            if refusal is not None:
+                raise TallyError(refusal)
+            wrong = self._cancelled(company, there)
+        result = self._result(company, there, was.total, already=already, wrong=wrong)
+        self.store.remember(key, result)
+        return result
+
+    def _again(self, payload: dict[str, Any], key: str) -> tuple[dict[str, Any] | None, str]:
+        first = str(payload.get("first") or "")
+        if not key or not first:
+            raise TallyError("A voucher is changed only with a key that says which piece of work it belongs to.")
+        return self.store.done(key), first
+
+    def _ours(self, company: str, days: tuple[date, ...], mark: str, *, cancelled: bool = False) -> dict[str, Any]:
+        """The voucher Opsdesk posted, found by its mark on the day it was posted to. Raises when it is not
+        there any more: what happened to it is for a person to say."""
+        marked = [
+            voucher
+            for when in dict.fromkeys(days)
+            for voucher in self._vouchers(company, when, when)
+            if mark in voucher["narration"]
+        ]
+        standing = [voucher for voucher in marked if not voucher["cancelled"]]
+        if len(standing) > 1:
+            raise TallyError(
+                f"Tally has {len(standing)} vouchers with Opsdesk's mark {mark}: "
+                f"{', '.join(called(one) for one in standing)}. Nothing was changed. A person has to look at them."
+            )
+        if standing or (cancelled and marked):
+            there = (standing or marked)[0]
+            if not there["master"]:
+                raise TallyError(f"Tally does not say the id of the {called(there)}. Nothing was changed.")
+            return there
+        if marked:
+            raise TallyError(f"The {called(marked[0])} is cancelled in Tally. Nothing was changed.")
+        raise TallyError(
+            f"The voucher Opsdesk posted is not in Tally on {days[0].isoformat()} any more: someone deleted it, or "
+            "gave it another date or narration. Nothing was changed."
         )
+
+    @staticmethod
+    def _untouched(there: dict[str, Any], was: Voucher) -> None:
+        if not same(there, was):
+            raise TallyError(
+                f"The {called(there)} is not as Opsdesk posted it: someone changed it in Tally since. Nothing was "
+                "changed. A person has to correct it in Tally."
+            )
+
+    def _read_back(self, company: str, days: tuple[date, ...], mark: str, now: Voucher) -> str | None:
+        """What is wrong in Tally after a correction, as a sentence. None: it holds the corrected voucher, once."""
+        try:
+            standing = [
+                voucher
+                for when in dict.fromkeys(days)
+                for voucher in self._vouchers(company, when, when)
+                if mark in voucher["narration"] and not voucher["cancelled"]
+            ]
+        except TallyError:
+            return "Tally took the correction, and could not be asked afterwards how the voucher is now."
+        if len(standing) == 1 and same(standing[0], now):
+            return None
+        if len(standing) > 1:
+            return (
+                f"Tally added a voucher in place of correcting the first. It has {len(standing)} now: "
+                f"{', '.join(called(one) for one in standing)}."
+            )
+        return "Tally took the correction, and the voucher is not as it should be."
+
+    def _cancelled(self, company: str, there: dict[str, Any]) -> str | None:
+        when = date.fromisoformat(there["date"])
+        try:
+            now = [one for one in self._vouchers(company, when, when) if one["master"] == there["master"]]
+        except TallyError:
+            return "Tally took the cancellation, and could not be asked afterwards how the voucher is now."
+        if all(one["cancelled"] for one in now):
+            return None
+        return "Tally took the cancellation, and the voucher is still not cancelled."
+
+    @staticmethod
+    def _result(
+        company: str, there: dict[str, Any], total: Decimal, *, already: bool, wrong: str | None
+    ) -> dict[str, Any]:
+        return {
+            "company": company,
+            "type": there["type"],
+            "date": there["date"],
+            "number": there["number"],
+            "id": there["id"],
+            "amount": f"{total:.2f}",
+            "already": already,
+            # Not None: a person has to open the voucher in Tally.
+            "wrong": f"{wrong} Open the voucher in Tally and check it." if wrong else None,
+        }
 
     def _marked(self, company: str, when: date, mark: str, *, gently: bool = False) -> dict[str, Any] | None:
         """The voucher of that day whose narration carries the mark. ``gently``: the voucher is posted, so a
@@ -687,6 +903,13 @@ class TallyBooks:
         return next(
             (voucher for voucher in vouchers if mark in voucher["narration"] and not voucher["cancelled"]), None
         )
+
+
+def _part(payload: dict[str, Any], name: str) -> dict[str, Any]:
+    found = payload.get(name)
+    if not isinstance(found, dict):
+        raise TallyError("The request does not say which voucher is meant.")
+    return found
 
 
 def matches(asked: str, *texts: str) -> bool:

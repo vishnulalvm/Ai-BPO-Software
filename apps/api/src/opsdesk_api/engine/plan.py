@@ -7,6 +7,7 @@ A plan never fails to be made. Whatever was saved in the builder runs: a step ru
 several next steps runs them one after the other from top to bottom, and a path that leads nowhere ends.
 """
 
+import itertools
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -43,6 +44,9 @@ WHEN_FILE_ARRIVES = "New file in folder"
 SAVE_AS_DRAFT = "Save as draft"
 SEND_AFTER_APPROVAL = "Send after approval"
 SEND_RIGHT_AWAY = "Send right away"
+# What the builder's "If this step cannot be done" says. Anything else, and nothing: the task stops there.
+LEAVE_IT_OUT = "Leave it out and go on"
+MAY_BE_LEFT_OUT = frozenset({ACTION, MESSAGE, NOTIFICATION, HANDOFF})
 UNIT_SECONDS = {"minutes": 60.0, "hours": 3600.0, "days": 86400.0}
 MAX_DELAY_SECONDS = 365 * 86400.0
 # The builder's choices for an approval nobody answers: what happens, and after how long.
@@ -80,6 +84,12 @@ class Node:
         """Whether the workflow itself says that a person must say yes before this step is done. The
         company's approval rules may ask for one at other steps too: that is decided when the step runs."""
         return self.kind == APPROVAL or (self.kind == MESSAGE and self.config.get("send") == SEND_AFTER_APPROVAL)
+
+    @property
+    def may_be_left_out(self) -> bool:
+        """Whether the run goes on by itself when this step cannot be done. A decision and an approval always
+        wait for a person: what follows depends on them."""
+        return self.kind in MAY_BE_LEFT_OUT and self.config.get("otherwise") == LEAVE_IT_OUT
 
     @property
     def approver(self) -> str:
@@ -164,7 +174,7 @@ def linear_plan(steps: Sequence[tuple[str, str, bool]]) -> Plan:
     return Plan(steps[0][0] if steps else None, nodes)
 
 
-def standard_graph() -> dict[str, Any]:
+def standard_graph(*, saving: bool = False) -> dict[str, Any]:
     """The workflow of an agent that has none saved.
 
     The same flow as the builder draws for such an agent (``defaultWorkflow`` in ``apps/web/src/lib/workflow.ts``):
@@ -175,6 +185,9 @@ def standard_graph() -> dict[str, Any]:
 
     It has no approval step. Whether something waits for a person is decided where it is about to happen:
     by the agent's approval setting and the company's rules, when a step is about to change something outside.
+
+    ``saving``: with the step "Save the result", which it had until steps had to be done. Tasks that were
+    started then still list it.
     """
 
     def node(node_id: str, kind: str, title: str, x: int, **config: str) -> dict[str, Any]:
@@ -183,15 +196,14 @@ def standard_graph() -> dict[str, Any]:
     def edge(source: str, target: str) -> dict[str, Any]:
         return {"id": f"{source}-{target}", "source": source, "target": target, "sourceHandle": None}
 
-    return {
-        "nodes": [
-            node("start", TRIGGER, "Started by hand", 0, source="Started by hand", detail=""),
-            node("work", ACTION, "Do the work", 320, tool="", instruction=""),
-            node("save", ACTION, "Save the result", 640, tool="", instruction=""),
-            node("report", NOTIFICATION, "Report back", 960, to="Whoever started the task", via="In-app"),
-        ],
-        "edges": [edge("start", "work"), edge("work", "save"), edge("save", "report")],
-    }
+    save = [node("save", ACTION, "Save the result", 640, tool="", instruction="")] if saving else []
+    nodes = [
+        node("start", TRIGGER, "Started by hand", 0, source="Started by hand", detail=""),
+        node("work", ACTION, "Do the work", 320, tool="", instruction=""),
+        *save,
+        node("report", NOTIFICATION, "Report back", 320 * (2 + len(save)), to="Whoever started the task", via="In-app"),
+    ]
+    return {"nodes": nodes, "edges": [edge(a["id"], b["id"]) for a, b in itertools.pairwise(nodes)]}
 
 
 class Walk:

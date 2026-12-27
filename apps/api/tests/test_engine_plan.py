@@ -203,11 +203,13 @@ def test_an_agent_without_a_workflow_of_its_own_does_its_work_and_reports() -> N
     # The same steps whatever the agent's approval setting: the rules stop an action, not the workflow.
     plan = compile_plan(standard_graph())
 
-    assert order(plan) == ["start", "work", "save", "report"]
+    assert order(plan) == ["start", "work", "report"]
     # The agent is told its job description at every step anyway, so the step does not repeat it.
     assert plan.nodes["work"].config["instruction"] == ""
-    assert [plan.nodes[step].label for step in Walk(plan).ahead()] == ["Do the work", "Save the result", "Report back"]
+    assert [plan.nodes[step].label for step in Walk(plan).ahead()] == ["Do the work", "Report back"]
     assert not any(node.gated for node in plan.nodes.values())
+    # A task that was started when there was a step more still finds it.
+    assert order(compile_plan(standard_graph(saving=True))) == ["start", "work", "save", "report"]
 
 
 # A run's walk

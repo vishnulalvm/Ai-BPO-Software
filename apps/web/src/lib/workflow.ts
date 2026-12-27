@@ -10,6 +10,8 @@ export interface NodeField {
   placeholder?: string;
   /** A select whose saved value may be none of the options (it was typed before there were options): it stays a choice. */
   keepsOther?: boolean;
+  /** Folded away under "More options": right as it is for most steps. */
+  more?: boolean;
 }
 
 /** What a step's own text (`description`) is called on the screen, and what becomes of it. */
@@ -38,6 +40,21 @@ export interface NodeSpec {
 }
 
 const TO_STARTER = "Whoever started the task";
+
+/**
+ * What becomes of the task when a step cannot be done. A task stops unless its step says otherwise. The server reads the
+ * second choice (`LEAVE_IT_OUT` in `apps/api/src/opsdesk_api/engine/plan.py`): change both. A decision and an approval
+ * do not have it: what follows depends on them, so they always wait for a person.
+ */
+export const STOP_AND_ASK = "Stop and ask a person";
+export const LEAVE_IT_OUT = "Leave it out and go on";
+const OTHERWISE: NodeField = {
+  key: "otherwise",
+  label: "If this step cannot be done",
+  type: "select",
+  options: [STOP_AND_ASK, LEAVE_IT_OUT],
+  more: true,
+};
 
 /** A step whose text no agent reads. */
 const FOR_PEOPLE: StepNote = { label: "Note for your team", hint: "Only people read this. The agent does not.", place: "more" };
@@ -81,6 +98,7 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
         placeholder: "Read the invoice and pull out the vendor, amount and due date.",
       },
       { key: "tool", label: "App to use", type: "tool" },
+      OTHERWISE,
     ],
     defaults: { tool: "", instruction: "" },
   },
@@ -132,6 +150,7 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
     // step for the server, which reads it.
     fields: [
       { key: "send", label: "After it is written", type: "select", options: ["Save as draft", "Send after approval", "Send right away"] },
+      OTHERWISE,
     ],
     defaults: { channel: "Email", send: "Save as draft" },
   },
@@ -157,6 +176,7 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
         keepsOther: true,
       },
       { key: "via", label: "How", type: "select", options: ["In-app", "Email"], keepsOther: true },
+      OTHERWISE,
     ],
     defaults: { to: TO_STARTER, via: "In-app" },
   },
@@ -175,7 +195,7 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
   loop: {
     label: "Loop",
     help: "Repeat for each item",
-    about: "Opsdesk cannot repeat steps yet. A task goes past this step and says that it was not run.",
+    about: "Opsdesk cannot repeat steps yet. A task stops when it comes to this step, so take the step out of the workflow.",
     note: FOR_PEOPLE,
     icon: Repeat,
     fields: [{ key: "over", label: "For each", type: "text", placeholder: "Attachment in the email" }],
@@ -195,6 +215,7 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
         type: "textarea",
         placeholder: "Invoice is posted. Raise the payment for the vendor.",
       },
+      OTHERWISE,
     ],
     defaults: { agent: "", note: "" },
   },
@@ -263,10 +284,18 @@ const VIA: Record<string, string> = {
   "In-app": "They see it under the bell in Opsdesk.",
   Email: "Under the bell, and as an email to the address each person signs in with. While Opsdesk cannot send email, the step says so.",
   // No longer offered. A workflow that was saved with it still says what happens.
-  WhatsApp: "Opsdesk cannot send WhatsApp messages. The step tells nobody and says so in the task. Choose In-app or Email.",
+  WhatsApp: "Opsdesk cannot send WhatsApp messages, so a task stops at this step. Choose In-app or Email.",
+};
+
+const CANNOT_BE_DONE: Record<string, string> = {
+  [STOP_AND_ASK]:
+    "The task waits, and says what is missing. A person adds it and has the step done again, or lets the task go on without it.",
+  [LEAVE_IT_OUT]:
+    "The task goes on with the next step and says that this one was left out. Only for a step that nothing after it depends on.",
 };
 
 export function fieldNote(kind: NodeKind, key: string, config: Record<string, string>): FieldNote {
+  if (key === OTHERWISE.key) return { hint: CANNOT_BE_DONE[config.otherwise ?? ""] ?? CANNOT_BE_DONE[STOP_AND_ASK] };
   if (kind === "trigger" && key === "detail") return TRIGGER_DETAIL[config.source ?? ""] ?? {};
   if (kind === "message" && key === "send") {
     // Saved when the builder still offered it.
@@ -337,13 +366,13 @@ export function stepSummary(step: Pick<WorkflowNode, "kind" | "config">, names: 
       return amount ? `Waits ${amount} ${amount === "1" ? unit.replace(/s$/, "") : unit}` : "No waiting time yet";
     }
     case "loop":
-      return "Not run: Opsdesk cannot repeat steps yet";
+      return "Stops here: Opsdesk cannot repeat steps yet";
     case "handoff":
       return `Passes the task to ${names.agent(said("agent")) ?? "an agent you have not chosen yet"}`;
   }
 }
 
-/** What the list of steps offers. A loop step does no work (the engine says "Not run"), so it is not offered; one that
+/** What the list of steps offers. A task stops at a loop step, which Opsdesk cannot do, so it is not offered; one that
  * was saved is still drawn, from its entry in `NODE_SPECS`. */
 export const NODE_KINDS = (Object.keys(NODE_SPECS) as NodeKind[]).filter((kind) => kind !== "loop");
 
@@ -416,7 +445,6 @@ export function defaultWorkflow(
   kindOf: (toolId: string) => string | undefined = (toolId) => toolId,
 ): Workflow {
   const firstTool = agent.tools[0] ?? "";
-  const lastTool = agent.tools.find((t) => ["tally", "sheets", "excel"].includes(kindOf(t) ?? "")) ?? firstTool;
   const starts = TRIGGER_BY_TOOL[kindOf(firstTool) ?? ""] ?? "Started by hand";
   const trigger = makeNode("trigger", 0, 120, { title: starts, config: { source: starts, detail: "" } });
   const work = makeNode("action", 320, 120, {
@@ -424,11 +452,10 @@ export function defaultWorkflow(
     // No instruction of its own: the agent goes by its job description, which it is told with every step.
     config: { tool: firstTool, instruction: "" },
   });
-  const save = makeNode("action", 640, 120, { title: "Save the result", config: { tool: lastTool, instruction: "" } });
-  const report = makeNode("notification", 960, 120, { title: "Report back", config: { to: TO_STARTER, via: "In-app" } });
+  const report = makeNode("notification", 640, 120, { title: "Report back", config: { to: TO_STARTER, via: "In-app" } });
   return {
-    nodes: [trigger, work, save, report],
-    edges: [link(trigger.id, work.id), link(work.id, save.id), link(save.id, report.id)],
+    nodes: [trigger, work, report],
+    edges: [link(trigger.id, work.id), link(work.id, report.id)],
   };
 }
 

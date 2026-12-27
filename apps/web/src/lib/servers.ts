@@ -14,6 +14,9 @@ export const USE_LABEL: Record<ToolUse, string> = {
   off: "Not used",
 };
 
+/** The tools that only look things up by the server's own word, and count as changing something until a person agrees. */
+export const saidToRead = (tools: ServerTool[]) => tools.filter((tool) => tool.reads && tool.use === "change");
+
 /** How many of a server's tools agents are given. */
 export const usedTools = (tools: ServerTool[]) => tools.filter((tool) => tool.use !== "off").length;
 

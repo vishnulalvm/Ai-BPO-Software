@@ -132,6 +132,90 @@ describe("an open task", () => {
   });
 });
 
+describe("a task that stopped", () => {
+  const steps = (last: Partial<Schemas["TaskOut"]["steps"][number]>) => [
+    TASK.steps[0]!,
+    { ...TASK.steps[1]!, label: "Enter the bill", ...last },
+  ];
+  const STOPPED: Partial<Schemas["TaskOut"]> = {
+    status: "failed",
+    stopped: "missing",
+    failure: "The bill is not attached.",
+    steps: steps({ state: "failed", detail: "The bill is not attached." }),
+  };
+  const why = () => within(screen.getByRole("region", { name: "Why this task stopped" }));
+  const buttons = () =>
+    why()
+      .queryAllByRole("button")
+      .map((button) => button.textContent);
+  /** Presses a button of the panel, and gives what the server was sent. */
+  async function press(name: string, note?: string) {
+    const user = userEvent.setup();
+    const calls = mockApi({ "POST /tasks/task-1/actions": { body: { task: { ...TASK_DETAIL, status: "running" }, approvals: [] } } });
+    if (note) await user.type(why().getByLabelText(/^Note for the agent/), note);
+    await user.click(why().getByRole("button", { name }));
+    await waitFor(() => expect(calls.find((call) => call.method === "POST")).toBeDefined());
+    return calls.find((call) => call.method === "POST")!.body;
+  }
+
+  it("says what is missing and at which step, and tries again with what the person adds", async () => {
+    open("operator", STOPPED);
+
+    expect(why().getByText("This task needs you at “Enter the bill”")).toBeInTheDocument();
+    expect(why().getByText("The bill is not attached.")).toBeInTheDocument();
+    expect(buttons()).toEqual(["Retry", "Go on without it"]);
+    expect(await press("Retry", "It is in the shared folder.")).toEqual({ action: "retry", note: "It is in the shared folder." });
+  });
+
+  it("goes on without the step when a person says so", async () => {
+    open("operator", STOPPED);
+
+    expect(await press("Go on without it")).toEqual({ action: "skip" });
+  });
+
+  it("asks for the answer the agent could not give, because the next step depends on it", async () => {
+    open("operator", { ...STOPPED, steps: steps({ state: "failed", label: "Above the limit?", choices: ["Yes", "No"] }) });
+
+    expect(buttons()).toEqual(["Retry", "Go on with “Yes”", "Go on with “No”"]);
+    expect(await press("Go on with “No”", "Tax is not counted.")).toEqual({ action: "skip", answer: "No", note: "Tax is not counted." });
+  });
+
+  it("leaves work that agents could not get right to someone who may approve", () => {
+    const wornOut = { ...STOPPED, stopped: "rounds" as const, failure: "The amounts are still wrong." };
+    open("operator", wornOut);
+    expect(why().getByText("The agents could not get this right at “Enter the bill”")).toBeInTheDocument();
+    expect(buttons()).toEqual(["Retry"]);
+    expect(why().getByText("A manager, an admin or the owner can let the task go on as it is.")).toBeInTheDocument();
+  });
+
+  it("offers a manager to let it pass", () => {
+    open("manager", { ...STOPPED, stopped: "rounds" });
+    expect(buttons()).toEqual(["Retry", "Go on without it"]);
+  });
+
+  it("tells an error apart from something that is missing, and gives a viewer only the reason", () => {
+    open("viewer", { ...STOPPED, stopped: null, failure: "Claude is busy." });
+    expect(why().getByText("This task stopped at “Enter the bill”")).toBeInTheDocument();
+    expect(why().getByText("Claude is busy.")).toBeInTheDocument();
+    expect(buttons()).toEqual([]);
+  });
+
+  it("says before the result which steps were left out, and by whom", () => {
+    const detail = "Left out by Vikram: “We have it on paper.”";
+    open("owner", { status: "completed", progress: 100, output: "Paid.", steps: steps({ state: "skipped", detail }) });
+
+    const overview = within(screen.getByRole("tabpanel", { name: "Overview" }));
+    expect(overview.getByText("One step was left out")).toBeInTheDocument();
+    expect(overview.getByText(/Left out by Vikram/)).toHaveTextContent(`Enter the bill: ${detail}`);
+  });
+
+  it("shows what the agent is doing while it works", () => {
+    open("owner", { status: "running", steps: steps({ state: "current", doing: "Reading “bill.pdf”" }) });
+
+    expect(within(screen.getByRole("tabpanel", { name: "Overview" })).getByText("Reading “bill.pdf”")).toBeInTheDocument();
+  });
+});
+
 describe("the result of a task", () => {
   const DONE: Partial<Schemas["TaskOut"]> = {
     status: "completed",

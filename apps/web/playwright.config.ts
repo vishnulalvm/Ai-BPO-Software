@@ -4,6 +4,7 @@ import {
   API_URL,
   GOOGLE_PORT,
   MAILBOX_PORT,
+  MCP_PORT,
   MODEL_PORT,
   SMTP_PORT,
   TALLY_PORT,
@@ -29,11 +30,16 @@ export default defineConfig({
   },
   // Chromium only: keeps local disk and RAM use low on the 8 GB dev machine.
   projects: [
-    { name: "chromium", use: CHROMIUM, testIgnore: /(engine|team|hierarchy|notifications|providers|connections|office|usage)\.spec\.ts/ },
+    {
+      name: "chromium",
+      use: CHROMIUM,
+      testIgnore: /(engine|team|settings|hierarchy|notifications|providers|connections|office|usage)\.spec\.ts/,
+    },
     // Tasks that agents run make and close approval requests by themselves. They run after the tests that
     // count requests on screen, not next to them.
-    // team.spec.ts adds agents to the company and lets them work: with these, not next to the tests that list agents.
-    { name: "engine", use: CHROMIUM, testMatch: /(engine|team)\.spec\.ts/, dependencies: ["chromium"] },
+    // team.spec.ts and settings.spec.ts add agents to the company and let them work: with these, not next to the
+    // tests that list agents.
+    { name: "engine", use: CHROMIUM, testMatch: /(engine|team|settings)\.spec\.ts/, dependencies: ["chromium"] },
     // Arranges every agent of the company and is refused when one changes meanwhile: after the tests that add agents.
     { name: "hierarchy", use: CHROMIUM, testMatch: /hierarchy\.spec\.ts/, dependencies: ["engine"] },
     // Changes how the whole company pays its AI providers, which every agent's work depends on: last, and alone.
@@ -84,6 +90,14 @@ export default defineConfig({
       command: `uv run python tests/mailbox.py ${SMTP_PORT} ${MAILBOX_PORT}`,
       cwd: "../api",
       port: MAILBOX_PORT,
+      reuseExistingServer: !process.env.CI,
+      timeout: 30_000,
+    },
+    {
+      // Stands in for a service that offers its tools over MCP. The API and the worker reach it as they reach a real one.
+      command: `uv run python tests/mcp_server.py ${MCP_PORT}`,
+      cwd: "../api",
+      port: MCP_PORT,
       reuseExistingServer: !process.env.CI,
       timeout: 30_000,
     },

@@ -16,6 +16,9 @@
  * Tally: at a step with "Tally" in its name and `post_voucher` among its tools, the stand-in posts the invoice
  * that an earlier step read as a purchase from Sharma Traders, and reports what the tool answered.
  *
+ * MCP: at a step of a task whose title begins with "Open a ticket for", the stand-in opens a ticket with the rest
+ * of the title at the agent's ticket desk (apps/api/tests/mcp_server.py), and reports what the tool answered.
+ *
  * Hierarchy: at a step where it can `delegate`, on a task whose title begins with "Split", the stand-in gives a
  * part to each of two agents that report to it (leads first), and writes one result when they have reported.
  */
@@ -97,6 +100,9 @@ function invoiceIn({ told, documents }) {
   return { number: /^Invoice No: (.+)$/m.exec(text)?.[1], total: /^Total: (.+)$/m.exec(text)?.[1] };
 }
 
+/** The name of a tool of the agent's ticket desk, whatever the company called the server. */
+const deskTool = (body, name) => (body.tools ?? []).find((tool) => tool.name.endsWith(`__${name}`))?.name;
+
 const toolUse = (name, input) => ({ type: "tool_use", id: `toolu_e2e_${Date.now()}`, name, input });
 
 /** One answer of a step: a call of a tool, or the step's result as `{ json }`. */
@@ -116,6 +122,13 @@ function answerTo(body) {
     const posted = /(Posted|Corrected): [^\n]*/.exec(opened.told)?.[0];
     const told = opened.told.replace(/<\/?material>/g, "").trim();
     return { json: { done: Boolean(posted), summary: posted ?? told, result: posted ?? null, fields: [], check: null } };
+  }
+  const ticket = /^Open a ticket for (.+)$/.exec(title)?.[1];
+  if (ticket && deskTool(body, "open_ticket") && shape.fields) {
+    if (!opened.asked) return { tool: toolUse(deskTool(body, "open_ticket"), { title: ticket }) };
+    const told = opened.told.replace(/<\/?material>/g, "").trim();
+    const done = told.startsWith("Done.");
+    return { json: { done, summary: told, result: done ? told : null, fields: [], check: null } };
   }
   const canDelegate = (body.tools ?? []).some((tool) => tool.name === "delegate");
   if (canDelegate && title.startsWith("Split") && !opened.asked) return { tool: toolUse("delegate", { parts: partsFor(said, title) }) };
@@ -236,6 +249,7 @@ const NUMBERS =
  * - "Your description should say …" is something that should change: it reports it as an improvement, with the
  *   rest of the message as its new instructions.
  * - "What is your job …" is answered with its job as it stands in its instructions.
+ * - "Which tickets are about …" is looked up at the agent's ticket desk, a server it has over MCP.
  * - a message the person wrote about a task (Opsdesk says "while looking at task …"): it reads that task and
  *   says which one it is.
  * - "… slowly …" is answered a word at a time, slowly enough for a test to stop it.
@@ -261,6 +275,12 @@ function chatAnswer(body) {
   return handsOver ? { tool: { name: "hand_over", input: {} } } : answer;
 }
 
+/** What the person wrote last. */
+function personSaid(body) {
+  const theirs = body.messages.filter((message) => message.role === "user" && typeof message.content === "string");
+  return [...String(theirs.at(-1)?.content).matchAll(/<task>\n([\s\S]*?)\n<\/task>/g)].at(-1)?.[1] ?? "";
+}
+
 function chatAnswerWithEveryTool(body) {
   const opened = given(body);
   if (systemOf(body).startsWith("You are the team designer")) return designerAnswer(body, opened);
@@ -276,13 +296,16 @@ function chatAnswerWithEveryTool(body) {
     if (opened.told.includes("under Settings, Improvements"))
       return { text: "I reported that. Someone decides about it under Settings, Improvements." };
     if (opened.told.includes("Kept as a suggestion")) return { text: "I suggested a note for that. It counts once it is approved." };
+    if (/^Which tickets are about /m.test(String(personSaid(body)))) {
+      return { text: `The ticket desk says: ${opened.told.replace(/<\/?material>/g, "").trim()}` };
+    }
     const read = /^Reference: (\S+)\nTitle: (.*)\nStatus: (\S+)/m.exec(opened.told);
     if (read) return { text: `I read task ${read[1]}: “${read[2]}”. Its status is ${read[3]}.` };
     return { text: `The stand-in model's tool answered: ${opened.told.trim() || "nothing"}` };
   }
   // What the person wrote is the last thing in <task> tags, and the files it came with are named before it.
   const last = String(body.messages.at(-1).content);
-  const asked = [...last.matchAll(/<task>\n([\s\S]*?)\n<\/task>/g)].at(-1)?.[1] ?? "";
+  const asked = personSaid(body);
   const files = fileNames(/^Note from Opsdesk: the message came with these files: (.*)$/m.exec(last)?.[1] ?? "");
   const about = /^Note from Opsdesk: the person wrote this while looking at task (\S+), /m.exec(last)?.[1];
   if (about) return { tool: { name: "read_task", input: { reference: about } } };
@@ -302,7 +325,13 @@ function chatAnswerWithEveryTool(body) {
     const input = { kind: "instructions", title: text.slice(0, 60), problem: asked, suggestion: `Say: ${text}`, new_instructions: text };
     return { tool: { name: "suggest_improvement", input } };
   }
-  if (/^what is your job\b/i.test(asked)) return { text: /^Your job: .*$/m.exec(systemOf(body))?.[0] ?? "I was told no job." };
+  if (/^what is your job\b/i.test(asked)) {
+    // A few words stand in a sentence, a document in a tag.
+    const job = /<job_description>\n([\s\S]*?)\n<\/job_description>/.exec(systemOf(body))?.[1];
+    return { text: job ?? /^Your job: .*$/m.exec(systemOf(body))?.[0] ?? "I was told no job." };
+  }
+  const word = /^which tickets are about (.+?)\??$/i.exec(asked)?.[1];
+  if (word && deskTool(body, "find_tickets")) return { tool: { name: deskTool(body, "find_tickets"), input: { word } } };
   if (/^what do you know\b/i.test(asked)) {
     const notes = /<company_notes>\n([\s\S]*?)\n<\/company_notes>/.exec(systemOf(body))?.[1];
     return { text: notes ? `The company's notes say:\n\n${notes}` : "The company has no notes for me." };

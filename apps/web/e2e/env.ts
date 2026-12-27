@@ -23,6 +23,10 @@ export const TALLY_URL = `http://localhost:${TALLY_PORT}`;
 export const SMTP_PORT = 8018;
 export const MAILBOX_PORT = 8020;
 export const MAILBOX_URL = `http://127.0.0.1:${MAILBOX_PORT}/e2e/mail`;
+// A stand-in for a service that offers its tools over MCP (apps/api/tests/mcp_server.py): a small ticket desk,
+// the same one the API's own tests use.
+export const MCP_PORT = 8022;
+export const MCP_URL = `http://127.0.0.1:${MCP_PORT}/mcp`;
 // Where the API under test keeps uploaded files, and the worker reads them. Not a developer's own `.files`.
 export const FILES_DIR = join(tmpdir(), "opsdesk-e2e-files");
 

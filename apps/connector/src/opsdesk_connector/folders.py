@@ -143,19 +143,13 @@ class Folders:
     def save(self, folder: str, name: str, text: str) -> dict[str, Any]:
         """Write a new text file. One that is there is never written over."""
         target = self.file(folder, name)
-        if not name.lower().endswith(WRITABLE):
-            kinds = ", ".join(WRITABLE)
-            raise RefusedError(f"“{name}” was not saved: only text files are written here ({kinds}).")
-        if len(text) > SAVE_CHARS:
-            raise RefusedError(f"“{name}” was not saved: it is longer than {SAVE_CHARS:,} characters.")
+        data = self._written(name, text)
         if target.exists():
             raise RefusedError(f"“{name}” was not saved: the folder “{folder}” already has a file of that name.")
-        # Excel opens a CSV file as UTF-8 only when it begins with the mark that says so.
-        encoding = "utf-8-sig" if name.lower().endswith(".csv") else "utf-8"
         handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=".opsdesk-", suffix=".tmp")
         try:
-            with os.fdopen(handle, "w", encoding=encoding, newline="") as file:
-                file.write(text)
+            with os.fdopen(handle, "wb") as file:
+                file.write(data)
             # Fails when a file of that name appeared meanwhile, where the system can tell (not on Windows,
             # where the check above is all there is).
             os.link(temporary, target) if hasattr(os, "link") and os.name != "nt" else os.replace(temporary, target)
@@ -166,7 +160,72 @@ class Folders:
         finally:
             with contextlib.suppress(OSError):
                 os.unlink(temporary)
-        return {"folder": self.path(folder)[0], "name": name, "size": target.stat().st_size}
+        return self._saved(folder, name, data)
+
+    def replace(self, folder: str, name: str, text: str, was: str) -> dict[str, Any]:
+        """Write a file over the one Opsdesk saved under this name. ``was``: its mark when it was saved. A
+        file someone changed since is left alone."""
+        target = self.file(folder, name)
+        data = self._written(name, text)
+        if self._as_saved(folder, name, target, was, or_as=mark_of(data)):
+            handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=".opsdesk-", suffix=".tmp")
+            try:
+                with os.fdopen(handle, "wb") as file:
+                    file.write(data)
+                os.replace(temporary, target)
+            except OSError as error:
+                raise RefusedError(
+                    f"“{name}” could not be replaced ({error.strerror or error}). Is it open in a program?"
+                ) from error
+            finally:
+                with contextlib.suppress(OSError):
+                    os.unlink(temporary)
+        return self._saved(folder, name, data)
+
+    def remove(self, folder: str, name: str, was: str) -> dict[str, Any]:
+        """Take away a file Opsdesk saved, unless someone changed it since. One that is gone stays gone."""
+        target = self.file(folder, name)
+        if target.exists():
+            self._as_saved(folder, name, target, was)
+            try:
+                target.unlink(missing_ok=True)
+            except OSError as error:
+                raise RefusedError(
+                    f"“{name}” could not be taken away ({error.strerror or error}). Is it open in a program?"
+                ) from error
+        return {"folder": self.path(folder)[0], "name": name}
+
+    def _written(self, name: str, text: str) -> bytes:
+        """The bytes of a text file that may be written here."""
+        if not name.lower().endswith(WRITABLE):
+            kinds = ", ".join(WRITABLE)
+            raise RefusedError(f"“{name}” was not saved: only text files are written here ({kinds}).")
+        if len(text) > SAVE_CHARS:
+            raise RefusedError(f"“{name}” was not saved: it is longer than {SAVE_CHARS:,} characters.")
+        # Excel opens a CSV file as UTF-8 only when it begins with the mark that says so.
+        return text.encode("utf-8-sig" if name.lower().endswith(".csv") else "utf-8")
+
+    def _saved(self, folder: str, name: str, data: bytes) -> dict[str, Any]:
+        return {"folder": self.path(folder)[0], "name": name, "size": len(data), "mark": mark_of(data)}
+
+    @staticmethod
+    def _as_saved(folder: str, name: str, target: Path, was: str, *, or_as: str = "") -> bool:
+        """True: the file is as Opsdesk saved it. False: it already is ``or_as``. Raises when it is neither."""
+        try:
+            if target.stat().st_size > MAX_BYTES:
+                raise RefusedError(f"“{name}” is not as Opsdesk saved it: someone changed it since. It was left alone.")
+            now = mark_of(target.read_bytes())
+        except FileNotFoundError as error:
+            raise RefusedError(
+                f"“{name}” is not in the folder “{folder}” any more: someone moved or deleted it. Nothing was changed."
+            ) from error
+        except OSError as error:
+            raise RefusedError(f"“{name}” cannot be read ({error.strerror or error}).") from error
+        if or_as and now == or_as:
+            return False
+        if not was or now != was:
+            raise RefusedError(f"“{name}” is not as Opsdesk saved it: someone changed it since. It was left alone.")
+        return True
 
 
 def mark_of(data: bytes) -> str:

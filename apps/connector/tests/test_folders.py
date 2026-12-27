@@ -1,6 +1,7 @@
 """The shared folders: what the connector reads and writes there, and what it never touches."""
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -79,9 +80,10 @@ def test_a_new_text_file_is_saved_and_nothing_is_written_over(config: Config, sh
 
     saved = folders.save("Invoices", "posted.csv", "Voucher,Amount\r\nPUR-12,12400.50\r\n")
 
-    assert saved == {"folder": "Invoices", "name": "posted.csv", "size": 36}
+    held = b"\xef\xbb\xbfVoucher,Amount\r\nPUR-12,12400.50\r\n"
+    assert saved == {"folder": "Invoices", "name": "posted.csv", "size": 36, "mark": mark_of(held)}
     # A CSV begins with the mark that makes Excel read it as UTF-8, and its line ends are kept as given.
-    assert (shared / "posted.csv").read_bytes() == b"\xef\xbb\xbfVoucher,Amount\r\nPUR-12,12400.50\r\n"
+    assert (shared / "posted.csv").read_bytes() == held
     assert folders.save("Invoices", "note.txt", "₹ 12,400")["size"] == len("₹ 12,400".encode())
     assert sorted(path.name for path in shared.iterdir()) == ["note.txt", "posted.csv"]  # nothing left behind
 
@@ -93,6 +95,43 @@ def test_a_new_text_file_is_saved_and_nothing_is_written_over(config: Config, sh
         folders.save("Invoices", "run.bat", "format c:")
     with pytest.raises(RefusedError, match="longer than 1,000,000 characters"):
         folders.save("Invoices", "big.txt", "x" * 1_000_001)
+
+
+def test_only_a_file_as_it_was_saved_is_replaced_or_taken_away(config: Config, shared: Path) -> None:
+    folders = Folders(config)
+    first = folders.save("Invoices", "posted.csv", "PUR-12,12400.50")
+
+    second = folders.replace("Invoices", "posted.csv", "PUR-12,12900.50", first["mark"])
+
+    assert (shared / "posted.csv").read_bytes() == b"\xef\xbb\xbfPUR-12,12900.50"
+    assert second["mark"] == mark_of(b"\xef\xbb\xbfPUR-12,12900.50") != first["mark"]
+    # Asked again after the answer was lost: it already is what it should be.
+    assert folders.replace("Invoices", "posted.csv", "PUR-12,12900.50", first["mark"]) == second
+    assert sorted(path.name for path in shared.iterdir()) == ["posted.csv"]
+
+    # Someone wrote in it since: it is theirs now.
+    (shared / "posted.csv").write_text("PUR-12,12900.50,checked by Asha")
+    changed = "“posted.csv” is not as Opsdesk saved it: someone changed it since. It was left alone."
+    touches: tuple[Callable[[], object], ...] = (
+        lambda: folders.replace("Invoices", "posted.csv", "other", second["mark"]),
+        lambda: folders.remove("Invoices", "posted.csv", second["mark"]),
+        lambda: folders.remove("Invoices", "posted.csv", ""),
+    )
+    for touch in touches:
+        with pytest.raises(RefusedError) as refused:
+            touch()
+        assert str(refused.value) == changed
+    assert "Asha" in (shared / "posted.csv").read_text()
+
+    note = folders.save("Invoices", "note.txt", "wrong")
+    assert folders.remove("Invoices", "note.txt", note["mark"]) == {"folder": "Invoices", "name": "note.txt"}
+    assert not (shared / "note.txt").exists()
+    # Gone is gone, whoever took it away. But there is nothing to write over.
+    assert folders.remove("Invoices", "note.txt", note["mark"]) == {"folder": "Invoices", "name": "note.txt"}
+    with pytest.raises(RefusedError, match="is not in the folder “Invoices” any more"):
+        folders.replace("Invoices", "note.txt", "right", note["mark"])
+    with pytest.raises(RefusedError, match="is not a file name"):
+        folders.remove("Invoices", "../note.txt", note["mark"])
 
 
 def test_a_folder_that_is_gone_says_so(config: Config, shared: Path) -> None:

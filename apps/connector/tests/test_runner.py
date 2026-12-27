@@ -94,8 +94,31 @@ def test_a_file_is_saved_once_for_a_key(runner: Runner, opsdesk: FakeOpsdesk, sh
     runner.work_once(wait=0)
 
     first, second = opsdesk.answers
-    assert first[1] == second[1] == {"ok": True, "result": {"folder": "Invoices", "name": "posted.csv", "size": 7}}
+    assert first[1] == second[1]
+    saved = first[1]["result"]
+    assert (saved["folder"], saved["name"], saved["size"]) == ("Invoices", "posted.csv", 7)
     assert [path.name for path in shared.iterdir()] == ["posted.csv"]
+
+
+def test_a_saved_file_is_replaced_and_taken_away_when_asked(runner: Runner, opsdesk: FakeOpsdesk, shared: Path) -> None:
+    where = {"folder": "Invoices", "name": "posted.csv"}
+
+    def answered(at: str, name: str, key: str, **payload: str) -> dict[str, Any]:
+        opsdesk.commands = [command(at, "folders", name, key, **where, **payload)]
+        runner.work_once(wait=0)
+        found: dict[str, Any] = opsdesk.answers[-1][1]
+        assert found["ok"], found
+        result: dict[str, Any] = found["result"]
+        return result
+
+    saved = answered("c1", "save", "k1", text="a,b\n")
+    better = answered("c2", "replace", "k2", text="a,c\n", was=saved["mark"])
+    assert (shared / "posted.csv").read_bytes().endswith(b"a,c\n")
+    answered("c3", "remove", "k3", was=better["mark"])
+    assert list(shared.iterdir()) == []
+
+    assert answered("c4", "save", "k4", text="a,b\n") == saved
+    assert (shared / "posted.csv").exists()
 
 
 def test_a_file_that_is_asked_for_is_sent_as_the_answer(runner: Runner, opsdesk: FakeOpsdesk, shared: Path) -> None:

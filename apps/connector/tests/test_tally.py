@@ -339,7 +339,7 @@ def test_a_period_is_checked_before_tally_is_asked(books: TallyBooks, tally: Fak
     recent = books.run("find_vouchers", {}, "")  # nothing said: the last month, up to today
     assert (date.fromisoformat(recent["to"]) - date.fromisoformat(recent["from"])).days == 30
     assert refusal(books, "close_the_books", {}) == (
-        "This version of Opsdesk Connector does not know how to do “close_the_books” in Tally."
+        "This version of Opsdesk Connector does not know how to do “close_the_books” in Tally. It needs to be updated."
     )
 
 
@@ -437,8 +437,8 @@ def test_a_voucher_whose_answer_never_came_is_not_posted_again(
     said = refusal(books, "post_voucher", PURCHASE)
 
     assert said == (
-        "Tally did not answer in 0 seconds. It may be busy, or a message may be waiting on its screen. Whether the "
-        "voucher was posted is not known. Trying again is safe: the same voucher is not posted twice."
+        "Tally did not answer in 0 seconds. It may be busy, or a message may be waiting on its screen. Whether it "
+        "was done is not known. Trying again is safe: the same voucher is not posted twice."
     )
     again = books.run("post_voucher", PURCHASE, KEY)
     assert (again["number"], again["already"]) == ("1", True)
@@ -640,3 +640,139 @@ def test_a_voucher_tally_kept_without_its_lines_is_flagged(books: TallyBooks, ta
     posted = books.run("post_voucher", PURCHASE, KEY)
 
     assert posted["warning"] == "Tally shows 1 of the voucher's 4 lines. Open the voucher in Tally and check it."
+
+
+# Correcting and cancelling
+
+RIGHT = PURCHASE | {
+    "narration": "Invoice INV-2041 from Mehta Traders, corrected",
+    "lines": [
+        {"ledger": "Mehta Traders", "credit": "2100.00"},
+        {"ledger": "Purchase Account", "debit": "2000"},
+        {"ledger": "Input CGST", "debit": "50.00"},
+        {"ledger": "Input SGST", "debit": "50.00"},
+    ],
+}
+
+
+def test_a_wrong_voucher_is_corrected_where_it_stands(books: TallyBooks, tally: FakeTally) -> None:
+    asked = {"first": KEY, "date": "2026-12-01"}
+    assert books.run("find_posted", asked, "") == {"found": False}
+    posted = books.run("post_voucher", PURCHASE, KEY)
+    assert books.run("find_posted", asked, "") == {"found": True}
+    assert refusal(books, "find_posted", {"first": KEY}, "") == "The request does not say which voucher is meant."
+
+    corrected = books.run("correct_voucher", {"first": KEY, "was": PURCHASE, "now": RIGHT}, "fix-1")
+
+    assert corrected == {
+        "company": COMPANY,
+        "type": "Purchase",
+        "date": "2026-12-01",
+        "number": posted["number"],
+        "id": posted["id"],
+        "amount": "2100.00",
+        "already": False,
+        "wrong": None,
+    }
+    [kept] = tally.vouchers
+    assert kept["lines"][:2] == [("Mehta Traders", Decimal("2100.00")), ("Purchase Account", Decimal("-2000.00"))]
+    # It keeps the mark it was posted with, so it is found again.
+    assert kept["narration"] == f"Invoice INV-2041 from Mehta Traders, corrected {mark_of(KEY)}"
+    made = tally.imports()[-1].find("BODY/DATA/TALLYMESSAGE/VOUCHER")
+    assert made is not None
+    # Named the way Tally's own samples name a voucher that is there.
+    assert dict(made.attrib) == {
+        "DATE": "01-Dec-2026",
+        "TAGNAME": "MASTER ID",
+        "TAGVALUE": "101",
+        "VCHTYPE": "Purchase",
+        "ACTION": "Alter",
+        "OBJVIEW": "Accounting Voucher View",
+    }
+
+    # Asked again: from the record. Without the record: Tally already holds the corrected voucher.
+    sent = len(tally.imports())
+    assert books.run("correct_voucher", {"first": KEY, "was": PURCHASE, "now": RIGHT}, "fix-1") == corrected
+    forgetful = TallyBooks(Tally(url=tally.address), Store(":memory:"))
+    again = forgetful.run("correct_voucher", {"first": KEY, "was": PURCHASE, "now": RIGHT}, "fix-1")
+    assert again == corrected | {"already": True}
+    assert len(tally.imports()) == sent
+
+    # A second correction starts from the first, and may move the voucher to another day.
+    moved = RIGHT | {"date": "2026-12-02"}
+    late = books.run("correct_voucher", {"first": KEY, "was": RIGHT, "now": moved}, "fix-2")
+    assert (late["date"], late["wrong"], [one["date"] for one in tally.vouchers]) == ("2026-12-02", None, ["20261202"])
+
+
+def test_only_a_voucher_as_opsdesk_posted_it_is_touched(books: TallyBooks, tally: FakeTally) -> None:
+    ask = {"first": KEY, "was": PURCHASE, "now": RIGHT}
+    assert refusal(books, "correct_voucher", ask, "fix") == (
+        "The voucher Opsdesk posted is not in Tally on 2026-12-01 any more: someone deleted it, or gave it another "
+        "date or narration. Nothing was changed."
+    )
+    books.run("post_voucher", PURCHASE, KEY)
+    posted = len(tally.imports())
+
+    # The accountant put the freight in.
+    tally.vouchers[0]["lines"] = [("Mehta Traders", Decimal("1150.00")), ("Purchase Account", Decimal("-1150.00"))]
+    changed = (
+        "The Purchase voucher 1 of 2026-12-01 is not as Opsdesk posted it: someone changed it in Tally since. "
+        "Nothing was changed. A person has to correct it in Tally."
+    )
+    assert refusal(books, "correct_voucher", ask, "fix") == changed
+    assert refusal(books, "cancel_voucher", ask | {"reason": "wrong"}, "fix") == changed
+    assert refusal(books, "correct_voucher", ask | {"now": RIGHT | {"type": "Journal"}}, "fix").startswith(
+        "A Purchase voucher is not made a Journal voucher. Nothing was changed."
+    )
+    tally.vouchers[0]["cancelled"] = True
+    assert refusal(books, "correct_voucher", ask, "fix") == (
+        "The Purchase voucher 1 of 2026-12-01 is cancelled in Tally. Nothing was changed."
+    )
+    tally.vouchers = [tally.vouchers[0] | {"cancelled": False}] * 2
+    assert "Tally has 2 vouchers with Opsdesk's mark" in refusal(books, "correct_voucher", ask, "fix")
+    for payload, key in ((ask, ""), (ask | {"first": ""}, "fix")):
+        assert refusal(books, "correct_voucher", payload, key) == (
+            "A voucher is changed only with a key that says which piece of work it belongs to."
+        )
+    assert refusal(books, "correct_voucher", {"first": KEY}, "fix") == (
+        "The request does not say which voucher is meant."
+    )
+    assert len(tally.imports()) == posted
+
+
+def test_a_tally_that_adds_in_place_of_correcting_is_found_out(books: TallyBooks, tally: FakeTally) -> None:
+    books.run("post_voucher", PURCHASE, KEY)
+    tally.adds_when_altering = True
+
+    corrected = books.run("correct_voucher", {"first": KEY, "was": PURCHASE, "now": RIGHT}, "fix-1")
+
+    assert corrected["wrong"] == (
+        "Tally added a voucher in place of correcting the first. It has 2 now: Purchase voucher 1 of 2026-12-01, "
+        "Purchase voucher 2 of 2026-12-01. Open the voucher in Tally and check it."
+    )
+
+
+def test_a_voucher_is_cancelled_and_can_be_posted_again(books: TallyBooks, tally: FakeTally) -> None:
+    books.run("post_voucher", PURCHASE, KEY)
+
+    ask = {"first": KEY, "was": PURCHASE, "reason": "Posted twice by mistake"}
+    cancelled = books.run("cancel_voucher", ask, "undo-1")
+
+    assert (cancelled["number"], cancelled["already"], cancelled["wrong"]) == ("1", False, None)
+    [kept] = tally.vouchers
+    assert kept["cancelled"] is True
+    assert kept["narration"] == (
+        f"Invoice INV-2041 from Mehta Traders Cancelled: Posted twice by mistake {mark_of(KEY)}"
+    )
+    made = tally.imports()[-1].find("BODY/DATA/TALLYMESSAGE/VOUCHER")
+    assert made is not None
+    assert (made.get("ACTION"), made.get("TAGVALUE"), [child.tag for child in made]) == ("Cancel", "101", ["NARRATION"])
+    # A lost answer, and a lost record: it is cancelled already.
+    forgetful = TallyBooks(Tally(url=tally.address), Store(":memory:"))
+    assert forgetful.run("cancel_voucher", ask, "undo-1") == cancelled | {"already": True}
+    assert len(tally.imports()) == 2
+
+    assert books.run("find_posted", {"first": KEY, "date": "2026-12-01"}, "") == {"found": False}
+    # The same voucher is posted anew as new work: a cancelled one is not brought back.
+    again = books.run("post_voucher", PURCHASE, f"{KEY}:1")
+    assert (again["number"], again["already"], len(tally.vouchers)) == ("2", False, 2)

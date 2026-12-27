@@ -11,6 +11,7 @@ import json
 import threading
 import time
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -75,6 +76,8 @@ class FakeTally:
         self.educational = False
         self.forgets_narrations = False
         self.numbered_by_hand: set[str] = set()
+        # A Tally that takes a voucher that is to be altered for a new one.
+        self.adds_when_altering = False
         self.address = ""
         self._master = 100
 
@@ -232,8 +235,20 @@ class FakeTally:
             named = root.findtext("BODY/DESC/STATICVARIABLES/SVCURRENTCOMPANY")
             why = f"Could not set &apos;SVCurrentCompany&apos; to &apos;{escape(named or '')}&apos;"
             return f"<RESPONSE><LINEERROR>{why}</LINEERROR></RESPONSE>"
-        created = altered = 0
+        created = altered = cancelled = 0
         for sent in root.iterfind("BODY/DATA/TALLYMESSAGE/VOUCHER"):
+            # A voucher that is there is named by its day, its type and one of its own values.
+            known: dict[str, Any] | None = None
+            if (sent.get("ACTION") or "Create").casefold() in ("alter", "cancel"):
+                known = next((one for one in self.vouchers if self._is_meant(one, sent)), None)
+                if known is None:
+                    return self._refused("", errors=1, exceptions=0)
+                last = known["master"]
+            if known is not None and (sent.get("ACTION") or "").casefold() == "cancel":
+                known["cancelled"] = True
+                known["narration"] = sent.findtext("NARRATION") or known["narration"]
+                cancelled += 1
+                continue
             kind = sent.findtext("VOUCHERTYPENAME") or ""
             date = sent.findtext("DATE") or ""
             number = (sent.findtext("VOUCHERNUMBER") or "").strip()
@@ -278,6 +293,9 @@ class FakeTally:
                 "bills": bills,
             }
             before = next((one for one in self.vouchers if kept["remote"] and one["remote"] == kept["remote"]), None)
+            if known is not None and not self.adds_when_altering:
+                before = known
+                kept |= {"remote": known["remote"], "number": number or known["number"]}
             if before is not None:
                 # A voucher with an id Tally knows is written over the one it has.
                 before.update(kept)
@@ -293,8 +311,20 @@ class FakeTally:
             "<ENVELOPE><HEADER><VERSION>1</VERSION><STATUS>1</STATUS></HEADER><BODY><DATA><IMPORTRESULT>"
             f"<CREATED>{created}</CREATED><ALTERED>{altered}</ALTERED><DELETED>0</DELETED>"
             f"<LASTVCHID>{last if created or altered else 0}</LASTVCHID><LASTMID>0</LASTMID><COMBINED>0</COMBINED>"
-            "<IGNORED>0</IGNORED><ERRORS>0</ERRORS><CANCELLED>0</CANCELLED><EXCEPTIONS>0</EXCEPTIONS>"
+            f"<IGNORED>0</IGNORED><ERRORS>0</ERRORS><CANCELLED>{cancelled}</CANCELLED><EXCEPTIONS>0</EXCEPTIONS>"
             "</IMPORTRESULT></DATA></BODY></ENVELOPE>"
+        )
+
+    @staticmethod
+    def _is_meant(voucher: dict[str, Any], sent: ET.Element) -> bool:
+        """``<VOUCHER DATE="02-Apr-2008" TAGNAME="Voucher Number" TAGVALUE="3" VCHTYPE="Sales" ACTION="Cancel">``:
+        Tally's own sample. A voucher can be named by its master id the same way."""
+        tag = {"master id": str(voucher["master"]), "voucher number": voucher["number"]}
+        day = datetime.strptime(voucher["date"], "%Y%m%d")
+        return (
+            tag.get((sent.get("TAGNAME") or "").casefold()) == sent.get("TAGVALUE")
+            and sent.get("VCHTYPE") == voucher["type"]
+            and sent.get("DATE") == f"{day:%d-%b-%Y}"
         )
 
 
@@ -311,7 +341,9 @@ def main(port: int) -> None:
         if path == "/e2e/vouchers":
             kept = ("type", "date", "number", "party", "reference", "narration")
             return 200, [
-                {key: one[key] for key in kept} | {"lines": [[ledger, two(amount)] for ledger, amount in one["lines"]]}
+                {key: one[key] for key in kept}
+                | {"cancelled": bool(one.get("cancelled"))}
+                | {"lines": [[ledger, two(amount)] for ledger, amount in one["lines"]]}
                 for one in tally.vouchers
             ]
         return 200, b"<RESPONSE>TallyPrime Server is Running</RESPONSE>"

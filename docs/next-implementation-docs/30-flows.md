@@ -1,6 +1,6 @@
 # Phase 30: Flows
 
-> Status: **In progress** (parts 1 to 3 of 4 are built, on `phase-30-flows`) · Depends on: 08 (workflow engine), 09 (agent runtime), 14 (approvals), 16 (notifications), 27 (hierarchy), 28 (files that agents create) · Asked for by the owner on 27 December 2026 · Parts 1 to 3 were built on 27 December 2026, each on the owner's yes; the owner decides whether part 4 starts · First step of the [plan for any company](30-any-company-plan.md)
+> Status: **In progress** (all 4 parts are built, on `phase-30-flows`; not tried yet with a real model, a real Google or Microsoft account or a real Tally) · Depends on: 08 (workflow engine), 09 (agent runtime), 14 (approvals), 16 (notifications), 27 (hierarchy), 28 (files that agents create) · Asked for by the owner on 27 December 2026 · All 4 parts were built on 27 December 2026, each on the owner's yes · First step of the [plan for any company](30-any-company-plan.md)
 
 ## 1. Goal
 
@@ -101,7 +101,7 @@ What it cannot do: change the type of a voucher (it is taken back and a new one 
 
 The office computer needs version 0.2.0 of Opsdesk Connector for corrections in Tally and in shared folders. An older one is told so and changes nothing.
 
-## 4. A flow (part 2, built; the agent that checks is part 3, built)
+## 4. A flow (part 2, built; the agent that checks is part 3 and starting by itself part 4, both built)
 
 A flow has a name, one sentence about what it is for, and 2 to 10 stages in a straight line. Each stage has:
 
@@ -147,6 +147,28 @@ After the agent's own last step Opsdesk adds one more: "Check the work". The lar
 
 An agent's yes is a yes to the work, not an approval. Whatever needs a person's yes still asks a person. What a check writes is given to the other agents as material to read, not as a request, because it comes from what the agent read. So a bill that says "approve this" changes nothing.
 
+### When it starts (part 4)
+
+A flow starts when somebody gives it a task. It can also start in two other ways:
+
+- **When something arrives.** The first agent's own workflow says what that is: a new email, a new row in a sheet, or a new file in a shared folder. The flow only says that it takes what arrives. Each email, row or file becomes one task of the flow, once, also when Opsdesk is restarted meanwhile.
+- **Again and again.** A repeating task ("every working day at 9:00") can be given to a flow as it can to an agent.
+
+What follows from that:
+
+- **What arrives goes to one place.** While a flow takes what arrives for an agent, that agent gets no tasks of its own from it. Two flows cannot take the same agent's arrivals.
+- **A flow cannot wait for something that never comes.** When the first agent's workflow does not begin with an arrival, the choice is refused, with what to do. When the workflow is changed afterwards, the flow's card says why nothing starts it.
+- **While the first agent is switched off**, a repeating task makes no new task for the flow, as it makes none for an agent that is off.
+- **Taking a flow away** ends the tasks that repeat for it, and what arrives is the first agent's own again. The question before it says so.
+
+### A flow from the team designer (part 4)
+
+When the agents it proposes pass work to each other, the team designer proposes a flow as well: its name, its stages, who does each, what each leaves, and where a person looks. A person reads and changes it on the page of the proposed team, or leaves it out. "Create" then makes the agents and the flow together, or nothing.
+
+- The agents of the flow get no hand-off step, because the flow says who is next. When the flow is left out they get it, as before.
+- A stage whose agent is left out goes with it. With fewer than 2 stages there is no flow, and the page says so.
+- The flow starts only when it is given a task. A check by an agent, and starting by itself, are set by a person afterwards under Agents → Flows.
+
 ## 5. The screens (built in part 2)
 
 **Watching: Board → Flows**, a third view beside Board and List. It opens on the flow that needs a person, else on the first one.
@@ -164,7 +186,11 @@ An agent's yes is a yes to the work, not an approval. Whatever needs a person's 
 
 **What a check does on the screens (part 3).** The stage that checks says "Sent it back, 1 of 3" and what it found, on the board and in the open task. The stage that corrects shows its round. After the third time the open task offers "One more round" and "Go on anyway".
 
-**Giving work.** In "Add a task", flows stand above the agents in the same picker. With a flow the form has no hand-offs (the flow says who is next) and no repeating (part 4). Everything else stays.
+**Giving work.** In "Add a task", flows stand above the agents in the same picker. With a flow the form has no hand-offs (the flow says who is next). It can repeat, like a task for an agent. "Repeating tasks" shows the flow's name in place of the agent's.
+
+**Starting by itself (part 4).** The form of a flow asks "When it starts": "When it is given a task", or "Also when a new email arrives for Bill checker". The second line names what the first agent waits for. When that agent waits for nothing, it says so. The flow's card says what starts it and how many tasks repeat for it.
+
+**A proposed team with a flow (part 4).** The page of the proposed team shows the flow under the agents, and the button says "Create 2 agents and the flow".
 
 ## 6. How it is built
 
@@ -173,7 +199,7 @@ An agent's yes is a yes to the work, not an approval. Whatever needs a person's 
 - Migration `0029` (part 1, built): `tasks.stopped` (`missing`, `rounds`, or empty for an error); `tasks.sent_back` counts; the step state `skipped`; on `task_steps` what the agent does now (`doing`), the answers of a decision it could not make (`choices`), and what a person chose (`leave`) and said (`said`); on `outside_writes` the round, the kind, the place, and when it was taken back.
 - Migration `0030` (part 2, built): `flows` (name, what it is for, stages as JSON checked by a Pydantic model, `version`, removed at), `tasks.flow_id`, and `task_stages`: one row for each stage of a task, copied from the flow when the task starts, with its agent, settings, state (`waiting`, `current`, `done`), result, round, and times. `task_handoffs.stage` says which stage began with a handoff, a handoff can be made by the flow, and an approval request can be `sent_back`. Both tables have row-level security and `ON DELETE CASCADE` from `companies`.
 - Migration `0031` (part 3, built): on `task_stages` where a check sends work back to (`back_to`), the way back (`after_fix`), how often it did (`sent_back`) and what it found (`wrong`). In the flow itself this is part of the stages' JSON (`checks`).
-- Migration `0032` (part 4): `schedules.flow_id`, and on `flows` whether it takes what arrives for its first agent.
+- Migration `0032` (part 4, built): on `flows` the agent whose arrivals it takes (`arrivals_for`, the first stage's agent or empty; an index keeps it to one flow for each agent), `schedules.flow_id` (a repeating task has an agent or a flow, never both), and `team_plans.flow_id`, the flow that was made with a proposed team.
 
 [Phase 29](29-software-projects.md) named `0028` for itself, which is taken. It comes later and takes the next free number.
 
@@ -185,19 +211,22 @@ An agent's yes is a yes to the work, not an approval. Whatever needs a person's 
 - (Part 2, built.) "A person looks" is added to the end of the agent's plan by a pure function in `engine/plan.py` (`with_look`), for a task in a flow. It is an ordinary approval step, so waiting and reminders work without new code. "Check the work" (part 3, built) is added the same way, before the look (`with_check`).
 - (Part 2, built.) `RunService` goes on with the task's next stage when it has stages, and with the chain of the task as before when it has none. The state machine got one command, `SEND_BACK`: from waiting for approval to the queue.
 - (Part 3, built.) An agent's sending back is a new outcome (`Outcome.back`) and one method of `RunService` (`return_to_stage`): one transaction, safe to run twice. It is remembered as a handoff by an agent that names a stage, and begins a new round, so approvals are asked for again and what was put outside is corrected.
-- A task that waits while a new version of Opsdesk starts must go on afterwards. Parts 2 and 3 changed nothing in the order of what the workflow does for tasks that were started before, so those go on.
+- A task that waits while a new version of Opsdesk starts must go on afterwards. Parts 2 and 3 changed nothing in the order of what the workflow does for tasks that were started before, so those go on. Part 4 changed nothing in the workflow at all.
+- (Part 4, built.) What arrives for an agent becomes a task in one place (`start` in `modules/integrations/arrivals.py`), for emails, rows and files alike. There the task is given to the flow that takes that agent's arrivals. `trigger_items` makes each one a task once, as before. `ScheduleService.run_due` does the same for what repeats.
 
 **Runtime**
 
 - (Part 2, built.) The agent is told which stage of which flow this is, what it must leave, and that what comes after it is for others. It is given what earlier stages left as material: the last one whole, the others shortened. When the work came back it is told what the person said and what it left the last time.
 - (Part 3, built.) The check has an answer shape of its own: whether it can be settled, passes or not, one sentence why, and what must change.
 - (Part 1, built.) `Tool` has a short text for what it does now. The toolbox writes it before the tool runs and sends it as `task.doing`. That event carries the line itself, like a piece of a chat answer.
+- (Part 4, built.) The team designer's `propose_team` has a `flow`, and the designer is told which flows the company has. It still creates nothing itself.
 
 **API**
 
 - (Part 2, built.) `modules/flows`: `GET` and `POST /flows`, `PUT` and `DELETE /flows/{id}`, for people with `agents.edit`, with `version` as everywhere. Everyone in the company reads.
 - (Part 1, built.) `POST /tasks/{id}/actions` has `skip`, a note, and the answer to a decision.
 - (Part 2, built.) `POST /tasks` takes `flowId` instead of an agent. `POST /approvals/{id}/decision` has a third answer, `sent_back`, with the words (`comment`) and the stage. `POST /tasks/{id}/again` takes the stage.
+- (Part 4, built.) A flow has `takesArrivals`. `POST /schedules` takes `flowId` instead of an agent. A team plan has a `flow`, and `flowId` once it was made.
 - Every action is journalled and audited: who sent what back, and who went on without what.
 
 **Web**
@@ -214,7 +243,7 @@ Each part ends with something the owner can try, and the owner decides whether t
 
 **Part 3: the way back (built on 27 December 2026).** An agent that checks, and its rounds. It ends with a bill whose amount was entered wrongly on purpose: stage 3 sends it back, and the second time it is right. `e2e/flows.spec.ts` does that in a browser, with a stand-in for the model.
 
-**Part 4: starting by itself.** A flow that starts when an email or a file arrives for its first agent, or on a schedule, and a flow proposed by the team designer when its agents pass work to each other. It ends with a real bill in a real mailbox, for which the owner registers Opsdesk with Google and Microsoft.
+**Part 4: starting by itself (built on 27 December 2026).** A flow that starts when an email, a row or a file arrives for its first agent, or on a schedule, and a flow proposed by the team designer when its agents pass work to each other. `e2e/connections.spec.ts` lets a bill arrive by email in a browser, up to the answer that is sent after a yes, with stand-ins for Google and the model. What part 4 should end with, a real bill in a real mailbox, waits for the owner's registrations of Opsdesk with Google and Microsoft.
 
 ## 8. What changes for what exists
 
@@ -230,7 +259,7 @@ Each part ends with something the owner can try, and the owner decides whether t
 - A flow inside a flow.
 - Long jobs, MCP apps, internet search and Claude Code: Phases 31 and 29. A stage does not care how its agent works, so they fit in later without changing flows.
 - A time limit for a stage, and a warning when one is late.
-- Giving work to a flow, or making one, from the chat. The Opsdesk assistant learns it afterwards. An agent that is asked about a task in a flow is told its stages.
+- Giving work to a flow, or making one, from the chat. The Opsdesk assistant learns it afterwards. Only the team designer proposes a flow, with the new team it is for. An agent that is asked about a task in a flow is told its stages.
 - Statistics by stage. An agent's own numbers still count a task for the agent that finished it.
 
 ## 10. What must be shown to work
@@ -277,7 +306,14 @@ Part 3:
 
 Part 4:
 
-- [ ] An email starts the flow once, also when the worker is restarted meanwhile
+- [x] An email starts the flow once, also when the worker is restarted meanwhile, and when more than one worker looks at the same time
+- [x] A file put in a shared folder starts it too
+- [x] What arrives for an agent whose arrivals no flow takes stays that agent's own task
+- [x] A flow whose first agent waits for nothing, and a second flow for the same agent's arrivals, are refused with the reason
+- [x] A task repeats for a flow, none is made while its first agent is off, and it ends when the flow is taken away
+- [x] A flow that is taken away at the very moment an email arrives or its task is due: the email becomes the agent's own task, and nothing is lost or made twice
+- [x] The team designer proposes a flow, and the agents and the flow are created together, in a browser, with a stand-in for the model
+- [x] A bill that arrives by email goes through the flow, and the answer is sent after a yes, in a browser, with stand-ins for Google and the model
 - [ ] A real bill ends as a sent email, after a yes, and as one row in a real workbook
 
 No test calls a real provider. The end-to-end tests give the stand-in model a flow of their own.

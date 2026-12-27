@@ -68,6 +68,16 @@ describe("MarkdownEditor", () => {
     expect(box()).toHaveValue("## Never promise it");
   });
 
+  it("draws a table in the view of how it reads, and never the HTML or an image of the text", () => {
+    open({ value: "| Kind | Ledger |\n|---|---|\n| Freight | Indirect |\n\n<b>HTML</b> ![a](https://x.test/a.png)" });
+
+    const table = within(screen.getByRole("table"));
+    expect(table.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Kind", "Ledger"]);
+    expect(table.getByRole("cell", { name: "Indirect" })).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "a" })).not.toBeInTheDocument();
+    expect(document.querySelector("b")).toBeNull();
+  });
+
   it("will not take a text that is longer than an agent can have, and says by how much", async () => {
     const user = userEvent.setup();
     open({ value: "a".repeat(38) });

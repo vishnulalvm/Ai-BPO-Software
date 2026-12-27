@@ -126,6 +126,11 @@ Disk budget for Phases 01–17 without Docker: ~3–4 GB (web deps ~400 MB, Play
 | 26 | [Voice and WhatsApp](../next-implementation-docs/26-voice-and-whatsapp-escalation.md) | 14, 16 | Calls and WhatsApp for approvals | Proposed |
 | 27 | [Agent hierarchy](../next-implementation-docs/27-agent-hierarchy.md) | 08, 09, 14, 15 | Optional levels for agents: a lead or manager splits a task among the agents below it and checks their reports | In progress |
 | 28 | [Files that agents create](../next-implementation-docs/28-agent-documents.md) | 09, 10, 11, 12, 14, 27 | Agents create Excel, PDF, Word and text files, people open every file in a viewer, and an email can carry a created file | In progress |
+| 29 | [Software projects](../next-implementation-docs/29-software-projects.md) | 08, 09, 11, 13, 14, 15, 27, 28 | Agents design, write, test and review software with Claude Code on the company's own computer, and leave a Git branch for a person to merge | Proposed |
+| 30 | [Flows](../next-implementation-docs/30-flows.md) | 08, 09, 14, 27 | A named order of stages across agents, seen on one screen; work can go back; a step that could not be done stops the task | In progress (part 1 of 4 is built: steps must be done, 3 corrections at most, what was put outside is corrected) |
+| 31 | [Any app, and the internet](../next-implementation-docs/30-any-company-plan.md) | 09, 12, 14, 15 | Agents use any MCP server, tool by tool, wait for long results, and search the internet | Proposed |
+| 32 | [Files and folders](../next-implementation-docs/30-any-company-plan.md) | 11, 13, 28 | Video, audio and zip files; subfolders and changes; folders for each agent; more than one computer | Proposed |
+| 33 | [Not only back office](../next-implementation-docs/30-any-company-plan.md) | 21, 30 | Neutral words, the company's currency, more kinds of approval, ready-made teams | Proposed |
 
 Phases 20 to 26 were proposed on 11 December 2026 by someone who did not have the code. Their documents are in `docs/next-implementation-docs/`. Each is read against the code before it is built, and its "Decision changes" section says what was built differently and why. The owner decided to build 20 to 22 first, before 17 and 18.
 
@@ -180,7 +185,7 @@ Work that finished phases left open, and who it waits for. Each phase doc has th
 | The connector is one program started by hand: no Windows service, no installer, not signed, no updates by itself. One office computer per company, one company in Tally | Open (needs the Windows computer and the certificate above) |
 | Vouchers are ledger entries only: no stock lines, cost centres or foreign currency, and no ledger is created. Folders: no subfolders, and agents save text files only | Open |
 | New email and rows are seen by asking once a minute, not pushed; Excel has no trigger; a company created before Phase 12 has no Excel entry; no eval uses a connection | Open (push: when a minute is too slow) |
-| A quiet office computer tells nobody (admins and owners are told when a cloud connection needs attention, once a day). A notification step cannot send WhatsApp, and loop steps say "Not run": since 11 December 2026 the builder offers neither | Open |
+| A quiet office computer tells nobody (admins and owners are told when a cloud connection needs attention, once a day). A notification step cannot send WhatsApp, and a loop step does nothing: a task stops at either (Phase 30), and since 11 December 2026 the builder offers neither | Open |
 | People are told in Opsdesk and by email only: no WhatsApp and no push. The computer's own notifications come from the desktop app, while it runs. No bounce handling, no quiet hours, English only, and notifications are kept for good | WhatsApp when Meta's verification exists; retention in 17 |
 | The desktop app is not signed, does not update itself, talks to the one API it was built for, and signs in only without Clerk. No Intel Mac, no Linux | Signing and updates in 18; sign-in through the browser when the Clerk keys exist (04) |
 | The record of model calls (`model_calls`) has no screen and no retention rule | 17 |

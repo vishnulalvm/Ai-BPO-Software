@@ -123,8 +123,9 @@ Device: opsdesk-connector
 - **One computer per company,** and one company in Tally per computer.
 - **A new file is seen within about 20 seconds** (looked for every 10 seconds, sent when it has stopped changing). A folder that an agent starts to wait on is watched from the computer's next request for work, up to 25 seconds later.
 - **Subfolders are not looked into.** Files larger than 25 MB and kinds Opsdesk does not read are passed over, once, with a line in the computer's log.
-- **`save_to_folder` writes text files** (CSV, TXT and the like), not PDFs or workbooks. It never overwrites.
-- **Vouchers:** no inventory lines, no cost centres, no bill-wise details beyond one reference, no foreign currency. A ledger must exist in Tally: Opsdesk creates none. Nothing is altered or deleted.
+- **`save_to_folder` writes text files** (CSV, TXT and the like), not PDFs or workbooks. It never overwrites a file it did not save itself.
+- **Since Phase 30** the connector (version 0.2.0) also corrects and cancels a voucher Opsdesk posted (`correct_voucher`, `cancel_voucher`) and replaces or removes a file Opsdesk saved (`replace`, `remove`), each only while it is still as Opsdesk left it. A computer with an older connector must be updated for that. Tested against the pretend Tally only. See [30 — Flows](../next-implementation-docs/30-flows.md), section 3.
+- **Vouchers:** no inventory lines, no cost centres, no bill-wise details beyond one reference, no foreign currency. A ledger must exist in Tally: Opsdesk creates none. Nothing was altered or deleted before Phase 30 (above).
 - **"Not known" is possible.** If the computer took a posting up and did not answer in 150 seconds, the step says that it is not known whether the voucher exists and that it must not be tried another way. Trying the step again finds the voucher by its mark and posts nothing new.
 - **The token is in a file** on the computer (readable by its owner only where the system supports it), not in the Windows credential store.
 - **Not signed.** Windows warns before it runs the program the first time. No service: it must be started after a restart (Task Scheduler can do that).

@@ -64,7 +64,9 @@ async def test_an_agent_does_its_steps_and_the_task_shows_what_it_found(
     assert done["validation"] == {"ok": True, "text": "Every lead has a phone number."}
     # The second step read what the first one found.
     work, save = model.asked
-    assert "The step to do now: “Do the work”\nInstruction: " in work.turns[0].text
+    # The step says nothing of its own: the agent goes by its job description.
+    assert "The step to do now: “Do the work”" in work.turns[0].text
+    assert "\nInstruction: " not in work.turns[0].text
     assert "Step “Do the work”: Scored 14 leads from the enquiry list." in save.turns[0].text
     assert "Leads: 14" in save.turns[0].text
     assert "Result so far: 14 leads scored." in save.turns[0].text

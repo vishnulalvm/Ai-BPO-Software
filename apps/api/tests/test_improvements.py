@@ -178,7 +178,7 @@ async def test_what_an_agent_may_report(step: Any, demo: Member, monkeypatch: py
         (MISSING | {"problem": " "}, "Give the suggestion a title, what you ran into and what you would change."),
         (MISSING | {"suggestion": "x" * 1501}, "Too long: each part has 1500 characters at most."),
         (UNCLEAR | {"title": "Other", "new_instructions": ""}, "give your complete instructions"),
-        (UNCLEAR | {"title": "Other", "new_instructions": "x" * 1001}, "instructions have 1000 characters at most"),
+        (UNCLEAR | {"title": "Other", "new_instructions": "x" * 20_001}, "instructions have 20000 characters at most"),
         (UNCLEAR | {"title": "Other", "new_instructions": accounts["description"]}, "the instructions you have now"),
     ):
         assert answer in told(await suggested(step, what))

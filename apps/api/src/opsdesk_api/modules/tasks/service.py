@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from opsdesk_api.core.db import utcnow
 from opsdesk_api.core.errors import ConflictError, ForbiddenError, InvalidError, NotFoundError
-from opsdesk_api.engine.plan import APPROVAL, CONDITION, TRIGGER, Plan, Walk, compile_plan, standard_graph
+from opsdesk_api.engine.plan import APPROVAL, CONDITION, TRIGGER, Plan, Walk, compile_plan, standard_graph, with_look
 from opsdesk_api.modules.activity.enums import ActivityType
 from opsdesk_api.modules.activity.service import Journal
 from opsdesk_api.modules.agents.models import Agent, Workflow
@@ -29,6 +29,8 @@ from opsdesk_api.modules.companies.repository import CompanyRepository
 from opsdesk_api.modules.files.enums import FileStatus
 from opsdesk_api.modules.files.models import Attachment, File
 from opsdesk_api.modules.files.service import attach, claim_files, take_off
+from opsdesk_api.modules.flows.repository import standing_flow
+from opsdesk_api.modules.flows.schemas import StageOut
 from opsdesk_api.modules.identity.context import Acting, CompanyContext
 from opsdesk_api.modules.identity.enums import Role
 from opsdesk_api.modules.identity.permissions import ROLE_RANK
@@ -44,11 +46,12 @@ from .enums import (
     HandoffBy,
     Priority,
     RepeatEvery,
+    StageState,
     StepState,
     Stopped,
     TaskStatus,
 )
-from .models import Schedule, Task, TaskEvent, TaskHandoff, TaskSignal, TaskStep
+from .models import Schedule, Task, TaskEvent, TaskHandoff, TaskSignal, TaskStage, TaskStep
 from .repository import ScheduleRepository, TaskRepository
 from .schedule import next_run, zone_of
 from .signals import wake_engine
@@ -69,7 +72,9 @@ class TaskChange:
 @dataclass(frozen=True)
 class NewTask:
     title: str
-    agent_id: UUID
+    # Who does it: one agent, or a flow, whose first stage names the first agent.
+    agent_id: UUID | None = None
+    flow_id: UUID | None = None
     description: str = ""
     priority: Priority = Priority.MEDIUM
     # Agents to hand off to after the first one, in order. Empty: follow the agent's workflow.
@@ -126,6 +131,17 @@ def first_steps(task: Task, plan: Plan, *, origin: str | None, started: bool) ->
         )
         for position, node in enumerate(nodes)
     ]
+
+
+def staged(task: Task, stages: Sequence[TaskStage], plan: Plan) -> Plan:
+    """The agent's plan for the stage of a flow that the task is in: with a person who looks at the end, when
+    the stage says so. A task that goes through no flow has the plan as it is."""
+    here = next((stage for stage in stages if stage.state is StageState.CURRENT), None)
+    if here is None or here.looks is None:
+        return plan
+    after = next((stage for stage in stages if stage.position == here.position + 1), None)
+    asks = f"Go on with “{after.name}”" if after is not None else f"Finish “{task.title}”"
+    return with_look(plan, here.looks.value, asks)
 
 
 def workflow_route(graph: dict[str, Any] | None, agent_id: UUID, enabled: set[UUID], skip: set[UUID]) -> list[UUID]:
@@ -212,10 +228,11 @@ class TaskService:
         """The plan of a task that is under way: what its list of steps was made from. Empty when that is gone."""
         if task.workflow_id is not None:
             workflow = await self.agents.get_workflow(self.company_id, task.workflow_id)
-            return compile_plan(workflow.graph if workflow else None)
+            return staged(task, task.stages, compile_plan(workflow.graph if workflow else None))
         agent = await self.agents.get(self.company_id, task.agent_id)
         saving = any(step.node_id == "save" for step in task.steps)
-        return compile_plan(standard_graph(agent.description if agent else "", saving=saving))
+        plan = compile_plan(standard_graph(agent.description if agent else "", saving=saving))
+        return staged(task, task.stages, plan)
 
     async def list_steps(self, task: Task, agent: Agent, *, origin: str | None = None, started: bool = False) -> Plan:
         """Give the task to the agent's current workflow: remember the version and list its first steps.
@@ -224,6 +241,7 @@ class TaskService:
         ``task.steps`` must be loaded (``TaskRepository.lock``); a new task has none.
         """
         workflow, plan = await self.plan_for(agent)
+        plan = staged(task, task.stages, plan)
         task.workflow_id = workflow.id if workflow else None
         for step in list(task.steps):
             await self.session.delete(step)
@@ -234,8 +252,36 @@ class TaskService:
 
     # Commands
 
+    async def _first_of(self, new: NewTask) -> tuple[Agent, list[TaskStage], str]:
+        """The agent a new task starts with, the stages of its flow, and the flow's name. The later stages may
+        be done by agents that are switched off now: the task waits there and says so."""
+        if new.flow_id is None:
+            if new.agent_id is None:
+                raise InvalidError("Choose who does the task: an agent or a flow.", field="agentId")
+            return await self.agent(new.agent_id), [], ""
+        if new.agent_id is not None or new.route:
+            raise InvalidError("A flow names its own agents. Send the flow, or an agent, not both.", field="flowId")
+        flow = await standing_flow(self.session, self.company_id, new.flow_id)
+        if flow is None:
+            raise InvalidError("Choose a flow that exists in this company.", field="flowId")
+        wanted = [StageOut.model_validate(stage) for stage in flow.stages]
+        stages = [
+            TaskStage(
+                company_id=self.company_id,
+                position=position,
+                name=stage.name,
+                agent_id=stage.agent_id,
+                leaves=stage.leaves,
+                looks=stage.looks,
+                state=StageState.WAITING if position else StageState.CURRENT,
+                round=0 if position else 1,
+            )
+            for position, stage in enumerate(wanted)
+        ]
+        return await self.agent(stages[0].agent_id), stages, flow.name
+
     async def create(self, new: NewTask) -> Task:
-        agent = await self.agent(new.agent_id)
+        agent, stages, flow = await self._first_of(new)
         enabled = await self.enabled_agents()
         route = list(dict.fromkeys(agent_id for agent_id in new.route if agent_id != agent.id))
         for agent_id in route:
@@ -248,7 +294,7 @@ class TaskService:
             files = await claim_files(self.session, self.company_id, self.context.user.id, new.files)
         files += list(new.found)
         workflow, plan = await self.plan_for(agent)
-        if not route:
+        if not route and not stages:
             # No chain was chosen: the agent's own workflow says who comes next.
             route = workflow_route(workflow.graph if workflow else None, agent.id, set(enabled), set())
 
@@ -258,6 +304,7 @@ class TaskService:
             agent_id=agent.id,
             workflow_id=workflow.id if workflow else None,
             schedule_id=new.schedule_id,
+            flow_id=new.flow_id,
             created_by_id=new.parent.created_by_id if new.parent else self.journal.actor_id,
             parent_id=new.parent.id if new.parent else None,
             parent_step=new.parent_step,
@@ -275,8 +322,13 @@ class TaskService:
         )
         await self.tasks.add(task)
         attach(self.session, files, task_id=task.id)
+        for stage in stages:
+            stage.task_id = task.id
+        self.session.add_all(stages)
+        plan = staged(task, stages, plan)
         self.session.add_all(first_steps(task, plan, origin=ORIGIN.get(new.channel), started=False))
-        self.log(task, f"Task created by {new.created_by or self.journal.who}")
+        through = f" for the flow “{flow}”" if stages else ""
+        self.log(task, f"Task created by {new.created_by or self.journal.who}{through}")
         wake_engine(self.session, task)
         await self.journal.record(
             ActivityType.TASK,
@@ -552,17 +604,35 @@ class TaskService:
         if to_agent_id == task.agent_id:
             raise InvalidError("This task is already with that agent. Pick another one.", field="toAgentId")
         to = await self.agent(to_agent_id)
-        await self.pass_on(task, to, by=HandoffBy.PERSON, note=note)
+        # In a flow the agent gets the stage the task is in, or the last one of a task that is through it.
+        stage = task.stage or next((one for one in reversed(task.stages) if one.round), None)
+        if stage is not None:
+            stage.agent_id = to.id
+        await self.pass_on(task, to, by=HandoffBy.PERSON, note=note, stage=stage)
         return await self.tasks.reload(task)
 
-    async def again(self, task_id: UUID, note: str | None = None, agent_id: UUID | None = None) -> Task:
+    async def again(
+        self, task_id: UUID, note: str | None = None, agent_id: UUID | None = None, stage: int | None = None
+    ) -> Task:
         """A person read a completed or rejected task and asks for it again, from the top.
 
         The agent that has it does it again, or one that worked on it before. What it found the first time
         stays on the task, and it is told what the person said (``again_lines`` in ``runtime/agent.py``).
+
+        ``stage``: where a task that goes through a flow begins again. That stage and those after it are done
+        again. The first one, when it is left out.
         """
         task = await self.locked(task_id)
         transition(task.status, Command.REDO)  # refused here, before anything is looked up
+        if task.stages:
+            if agent_id is not None:
+                raise InvalidError("This task goes through a flow. Choose the stage it begins again at.", field="stage")
+            begin = self.stage_at(task, stage or 0)
+            to = await self.agent(begin.agent_id)
+            await self.pass_on(task, to, by=HandoffBy.PERSON, note=note, command=Command.REDO, stage=begin)
+            return await self.tasks.reload(task)
+        if stage is not None:
+            raise InvalidError("This task goes through no flow, so it has no stages.", field="stage")
         worked = {handoff.from_agent_id for handoff in task.handoffs} | {task.agent_id}
         if agent_id is not None and agent_id not in worked:
             raise InvalidError(
@@ -572,15 +642,60 @@ class TaskService:
         await self.pass_on(task, to, by=HandoffBy.PERSON, note=note, command=Command.REDO)
         return await self.tasks.reload(task)
 
+    @staticmethod
+    def stage_at(task: Task, position: int) -> TaskStage:
+        """A stage of the task's flow that it has been in already."""
+        stage = next((one for one in task.stages if one.position == position and one.round), None)
+        if stage is None:
+            raise InvalidError("Choose a stage of this task that was begun before.", field="stage")
+        return stage
+
+    def close_stage(self, task: Task) -> None:
+        """The stage the task is in is done: what it left stays with it, and which steps it went on without. Its
+        steps make room for those of the next agent, who must not take for done what was not."""
+        stage = task.stage
+        if stage is None:
+            return
+        without = [
+            f"Not done: the step “{step.label}”. {step.detail or ''}".strip()
+            for step in task.steps
+            if step.state is StepState.SKIPPED
+        ]
+        stage.state, stage.finished_at = StageState.DONE, self.now()
+        stage.result = "\n".join([*([task.output] if task.output else []), *without]) or None
+
+    @staticmethod
+    def _enter(task: Task, stage: TaskStage) -> None:
+        """The task is in this stage now. Those after it are to come, again or for the first time."""
+        if (was := task.stage) is not None and task.output:
+            was.result = task.output  # it was not done, or not right: whoever does it again reads what there is
+        for one in task.stages:
+            if one.position > stage.position:
+                one.state = StageState.WAITING
+            elif one.position < stage.position:
+                one.state = StageState.DONE
+        stage.state, stage.started_at, stage.finished_at = StageState.CURRENT, None, None
+        # What the stages before it left is kept with them. What stands as the task's result is this one's.
+        task.output = None
+
     async def pass_on(
-        self, task: Task, to: Agent, *, by: HandoffBy, note: str | None = None, command: Command = Command.HANDOFF
+        self,
+        task: Task,
+        to: Agent,
+        *,
+        by: HandoffBy,
+        note: str | None = None,
+        command: Command = Command.HANDOFF,
+        stage: TaskStage | None = None,
     ) -> None:
         """Give a locked task to another agent: for a person's request, and for the engine when a workflow
         says so. The task goes back to the queue with the new agent's steps, and the engine starts it again.
         A new round begins (``Task.round``): no yes from before counts in it, and its messages are written anew.
 
         With ``Command.REDO`` the task is run again: ``to`` may then be the agent that has it, and the row in
-        ``task_handoffs`` from an agent to itself is how that is remembered, with what the person said."""
+        ``task_handoffs`` from an agent to itself is how that is remembered, with what the person said.
+
+        ``stage``: for a task that goes through a flow, the stage that begins, which ``to`` does."""
         self.set_status(task, transition(task.status, command))
         await self._stop_parts(task)
 
@@ -590,7 +705,11 @@ class TaskService:
         note = (note or "").strip() or None
         visited = {handoff.from_agent_id for handoff in task.handoffs} | {task.agent_id, to.id}
         route = [agent_id for agent_id in task.route if agent_id != to.id]
-        if not route:
+        if stage is not None:
+            if stage is not task.stage or command is not Command.HANDOFF:
+                stage.round += 1  # not when a person gives the stage the task is in to another agent
+            self._enter(task, stage)
+        elif not route:
             # The planned chain has run out: the new agent's workflow may pass the task on again.
             enabled = await self.enabled_agents()
             workflow = await self.agents.get_active_workflow(self.company_id, to.id)
@@ -605,6 +724,7 @@ class TaskService:
                 at=self.now(),
                 by=by,
                 note=note,
+                stage=stage.position if stage is not None else None,
             )
         )
         task.agent_id = to.id
@@ -615,8 +735,16 @@ class TaskService:
         if command is Command.REDO:
             origin = f"Asked for again by {self.journal.who}"
             message = f"Run again by {self.journal.who}"
-            if to.id != from_agent_id:
+            if stage is not None:
+                message += f" from the stage “{stage.name}”"
+            elif to.id != from_agent_id:
                 message += f", this time by {to.name}"
+        elif command is Command.SEND_BACK and stage is not None:
+            origin = f"Sent back by {self.journal.who}"
+            message = f"Sent back to the stage “{stage.name}” by {self.journal.who}"
+        elif by is HandoffBy.FLOW and stage is not None:
+            origin = f"Stage {stage.position + 1} of {len(task.stages)}: {stage.name}"
+            message = f"{to.name} goes on with the stage “{stage.name}”"
         else:
             origin = f"Handed over by {from_name}"
             message = f"Handed off from {from_name} to {to.name}"
@@ -624,7 +752,14 @@ class TaskService:
                 message += f" by {self.journal.who}"
         await self.list_steps(task, to, origin=origin)
         self.log(task, f"{message}: “{note}”" if note else message)
+        if stage is not None and (not to.enabled or to.paused):
+            # Nobody is passed over in a flow: the task waits for this agent.
+            how = "paused" if to.enabled else "switched off"
+            self.log(task, f"{to.name} is {how}, so “{stage.name}” waits until that changes", EventTone.WARNING)
         wake_engine(self.session, task)
+        if command is Command.SEND_BACK:
+            self.journal.also("task.updated", task.id)  # the decision itself is the line in the feed
+            return
         await self.journal.record(
             ActivityType.TASK,
             f"{message}: “{task.title}”",

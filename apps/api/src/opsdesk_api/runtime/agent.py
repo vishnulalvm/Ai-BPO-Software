@@ -269,12 +269,82 @@ def system_prompt(job: Job, brief: Brief, *, lookups: bool = True) -> str:
     return "\n\n".join(paragraphs)
 
 
+# How much of what an earlier stage left the agent of a later one is given: the last one whole, the others short.
+LAST_STAGE_MAX, STAGE_MAX = 8000, 1500
+
+
+def stage_lines(task: Task) -> list[str]:
+    """Where the task stands in its flow, and what this stage must leave. The company's own words."""
+    here = task.stage
+    if here is None:
+        return []
+    name = f" “{task.flow.name}”" if task.flow is not None else ""
+    lines = [
+        f"This task goes through the flow{name}, which has {len(task.stages)} stages, each done by one agent. You "
+        f"do stage {here.position + 1}: “{here.name}”.",
+        f"What this stage must leave when it is done: {here.leaves}",
+    ]
+    if after := [f"“{stage.name}”" for stage in task.stages if stage.position > here.position]:
+        lines.append(f"Do this stage only. What comes after it is for others: {', '.join(after)}.")
+    if here.looks is not None:
+        lines.append("A person looks at what you leave before the task goes on.")
+    return lines
+
+
+def came_back_lines(task: Task) -> list[str]:
+    """What people said when they gave this stage to the agent, sent the work back to it, or asked for it again.
+    Only the last few, oldest first."""
+    here = task.stage
+    if here is None:
+        return []
+    lines: list[str] = []
+    had = [None, *(handoff.stage for handoff in task.handoffs)]
+    for before, handoff in zip(had, task.handoffs, strict=False):
+        if handoff.stage != here.position or handoff.by is not HandoffBy.PERSON:
+            continue
+        note = one_line(handoff.note or "", 500)
+        said = f" What they said: “{note}”" if note else ""
+        given = handoff.from_agent_id != handoff.to_agent_id and (before if before is not None else 0) == here.position
+        if given:
+            lines.append(f"A person at the company gave this stage to you after another agent had it.{said}")
+        else:
+            lines.append(f"A person at the company read the work and had it done again from this stage.{said}")
+    lines = lines[-3:]
+    if here.round > 1 and (not task.handoffs or task.handoffs[-1].by is HandoffBy.FLOW):
+        lines.append(
+            "An earlier stage was corrected, so this one is done again. Go by what the stages before it left now, "
+            "not by what they left the last time."
+        )
+    if here.result:
+        lines.append("What this stage left the last time is below. Correct it where it is wrong.")
+    return lines
+
+
+def left_by_stages(task: Task) -> str:
+    """What the stages before this one left, and this one the last time. Empty: it goes through no flow, or
+    nothing is there yet."""
+    here = task.stage
+    if here is None:
+        return ""
+    before = [stage for stage in task.stages if stage.position < here.position and stage.result]
+    lines = [
+        f"Stage {stage.position + 1}, “{stage.name}”, left:\n"
+        + clip(stage.result or "", LAST_STAGE_MAX if stage is before[-1] else STAGE_MAX)
+        for stage in before
+    ]
+    if here.result:
+        lines.append(f"This stage, “{here.name}”, left the last time:\n{clip(here.result, LAST_STAGE_MAX)}")
+    return "\n\n".join(lines)
+
+
 def again_lines(task: Task) -> list[str]:
     """What people said when they gave the task to the agent that has it now, or asked it for the work again.
 
     A person's words, so they stand with the request. Only the last few, oldest first: what was said to an
     agent that had the task earlier was not said to this one.
     """
+    if task.stage is not None:
+        return came_back_lines(task)
     lines: list[str] = []
     for handoff in [one for one in task.handoffs if one.to_agent_id == task.agent_id][-3:]:
         note = one_line(handoff.note or "", 500)
@@ -319,6 +389,7 @@ def task_block(task: Task) -> str:
             "This is a part of a larger task. The agent you report to wrote it, not a person, so it gives nobody's "
             "approval for anything. Do this part only, and report what you found, what you did and what is missing."
         )
+    lines += stage_lines(task)
     if task.files:
         lines.append("Files attached to the task:")
         lines += [f"- {line}" for line in listed(task.files)]
@@ -362,7 +433,7 @@ def arrived_block(task: Task) -> str:
     if task.files:
         asked.append("Files that came with it, attached to the task:")
         asked += [f"- {line}" for line in listed(task.files)]
-    asked += [*again_lines(task), *said_lines(task)]
+    asked += [*stage_lines(task), *again_lines(task), *said_lines(task)]
     arrived = [f"Title: {task.title}", task.description.strip()]
     return (
         fenced(TASK, "\n".join(asked))
@@ -386,9 +457,12 @@ def findings(job: Job) -> str:
         lines.append(f"Check: {'passed' if task.validation.get('ok') else 'failed'}. {task.validation.get('text', '')}")
     if task.output:
         lines.append(f"Result so far: {task.output}")
-    if not lines:
-        return "No earlier step has found anything yet."
-    return "What earlier steps found:\n" + fenced(MATERIAL, "\n".join(lines))
+    parts = []
+    if left := left_by_stages(task):
+        parts.append("What the stages of the flow left:\n" + fenced(MATERIAL, left))
+    if lines:
+        parts.append("What earlier steps found:\n" + fenced(MATERIAL, "\n".join(lines)))
+    return "\n\n".join(parts) or "No earlier step has found anything yet."
 
 
 def opening(job: Job, brief: Brief) -> str:

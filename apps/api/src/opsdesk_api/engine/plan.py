@@ -57,6 +57,8 @@ PATIENCE = {
 }
 # Who an approval step says may decide, as the request stores it. Anything else: whoever may approve.
 APPROVERS = {"An admin or the owner": "admin", "The owner": "owner"}
+# The step Opsdesk adds after an agent's own when the task is in a flow and a person looks at the stage.
+LOOK = "flow-look"
 
 
 @dataclass(frozen=True)
@@ -100,6 +102,20 @@ class Node:
 class Plan:
     start: str | None
     nodes: dict[str, Node] = field(default_factory=dict)
+    # Steps that come last, whichever way the run took: when nothing else is left, in this order.
+    closing: list[str] = field(default_factory=list)
+
+
+def with_look(plan: Plan, approver: str, asks: str) -> Plan:
+    """The plan with a person who looks at the end. ``approver``: the least role that may decide ("manager",
+    "admin", "owner"). ``asks``: what the request says is waiting.
+
+    It is an ordinary approval step, so waiting, reminding and deciding work as they do at any other.
+    """
+    words = next((words for words, role in APPROVERS.items() if role == approver), "")
+    config = {"approver": words, "timeout": "Remind after 4 hours", "asks": asks}
+    look = Node(LOOK, APPROVAL, "A person looks", config, exits=[[]])
+    return Plan(plan.start or LOOK, {**plan.nodes, LOOK: look}, [*plan.closing, LOOK])
 
 
 def delay_seconds(amount: str, unit: str) -> float | None:
@@ -257,6 +273,8 @@ class Walk:
         self._line.extend(reversed(way))
         self.cursor = None
         finished = set(self.done)
+        if not any(step in self.plan.nodes and step not in finished for step in self._line):
+            self._line = list(reversed(self.plan.closing))
         while self._line:
             candidate = self._line.pop()
             if candidate in self.plan.nodes and candidate not in finished:
@@ -301,6 +319,7 @@ class Walk:
             return found[node_id]
 
         waiting = [*self._line, *([self.cursor] if self.cursor is not None else [])]
+        waiting += self.plan.closing if waiting else []
         left = frozenset[str]().union(*(reach(node_id, frozenset()) for node_id in waiting))
         return len(left - set(self.done))
 

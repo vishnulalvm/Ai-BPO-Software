@@ -256,7 +256,7 @@ def test_steps_are_paced_on_a_developers_machine_only() -> None:
 
 
 async def test_a_handoff_that_cannot_be_made_says_what_is_missing(app_db: Database) -> None:
-    task = cast(Task, SimpleNamespace(company_id=uuid4(), agent_id=uuid4(), handoffs=[]))
+    task = cast(Task, SimpleNamespace(company_id=uuid4(), agent_id=uuid4(), handoffs=[], stages=[]))
 
     def job(node: Node) -> Job:
         return Job(app_db, task, cast(Agent, None), node)

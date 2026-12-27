@@ -8,6 +8,7 @@ from opsdesk_api.engine.plan import (
     ACTION,
     APPROVAL,
     CONDITION,
+    LOOK,
     STEP,
     Node,
     Plan,
@@ -18,6 +19,7 @@ from opsdesk_api.engine.plan import (
     patience_of,
     standard_graph,
     wait_of,
+    with_look,
 )
 
 
@@ -277,3 +279,34 @@ def test_a_list_that_does_not_follow_the_plan_is_taken_as_it_stands() -> None:
 
     assert (skipped.cursor, [*skipped.done], skipped.finish()) == ("b", ["t"], None)
     assert (unknown.cursor, unknown.node) == (None, None)
+
+
+# The end of a stage of a flow
+
+
+def test_a_person_looks_last_whichever_way_the_run_took() -> None:
+    looked = with_look(BRANCHED, "admin", "Go on with “Pay”")
+
+    assert order(looked, 0) == [*order(BRANCHED, 0), LOOK]
+    assert order(looked, 1) == [*order(BRANCHED, 1), LOOK]
+    assert LOOK not in order(BRANCHED, 0)
+    look = looked.nodes[LOOK]
+    assert (look.kind, look.config["approver"], look.config["asks"]) == (
+        APPROVAL,
+        "An admin or the owner",
+        "Go on with “Pay”",
+    )
+
+
+def test_the_look_is_counted_among_the_steps_that_are_left_once() -> None:
+    walk = Walk(with_look(LINE, "manager", "Go on"))
+    left = []
+    while walk.node is not None:
+        left.append(walk.remaining())
+        walk.finish()
+
+    assert left == [4, 3, 2, 1]
+
+
+def test_a_plan_with_no_steps_is_only_the_look() -> None:
+    assert order(with_look(Plan(None), "manager", "Go on")) == [LOOK]

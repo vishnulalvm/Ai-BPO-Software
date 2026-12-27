@@ -5,6 +5,7 @@ class ApprovalStatus(StrEnum):
     PENDING = "pending"
     APPROVED = "approved"
     REJECTED = "rejected"
+    SENT_BACK = "sent_back"  # the work of a stage goes back, to it or to an earlier one, with what must change
 
 
 class ActionKind(StrEnum):

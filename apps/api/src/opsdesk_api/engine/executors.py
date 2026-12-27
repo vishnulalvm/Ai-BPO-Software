@@ -88,6 +88,9 @@ def not_yet(reason: str) -> Executor:
 
 async def hand_over(job: Job) -> Outcome:
     """A handoff step: the task goes to the chosen agent, unless that agent cannot take it."""
+    if job.task.stages:
+        name = f"“{job.task.flow.name}” " if job.task.flow is not None else ""
+        return Outcome(detail=f"Not handed on here: the flow {name}decides who is next", branch=0)
     try:
         target = UUID(job.node.config.get("agent", ""))
     except ValueError:
@@ -151,6 +154,9 @@ def tell_people(*, mail_ready: bool) -> Executor:
                     sa.select(Agent.name).join(Task, Task.agent_id == Agent.id).where(Task.id == task.parent_id)
                 )
                 return Outcome(detail=f"Reported to {above}")
+            if task.next_stage is not None and for_starter(to):
+                # The person who gave the task to the flow hears when it is through, not after every stage.
+                return Outcome(detail=f"Goes on with “{task.next_stage.name}”")
             people = named(to, await notifier.people(), task.created_by_id)
             if not people:
                 return Outcome(detail="Nobody was told: no person started this task")

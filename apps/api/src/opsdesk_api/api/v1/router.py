@@ -12,6 +12,7 @@ from opsdesk_api.modules.devices.connector_router import router as connector_rou
 from opsdesk_api.modules.devices.router import router as devices_router
 from opsdesk_api.modules.files.local_router import router as storage_router
 from opsdesk_api.modules.files.router import router as files_router
+from opsdesk_api.modules.flows.router import router as flows_router
 from opsdesk_api.modules.hierarchy.router import router as hierarchy_router
 from opsdesk_api.modules.identity.router import router as identity_router
 from opsdesk_api.modules.improvements.router import router as improvements_router
@@ -40,6 +41,7 @@ router.include_router(connector_router)
 router.include_router(knowledge_router)
 router.include_router(improvements_router)
 router.include_router(hierarchy_router)
+router.include_router(flows_router)
 router.include_router(teams_router)
 router.include_router(notifications_router)
 router.include_router(usage_router)

@@ -12,6 +12,7 @@ Phase 08). Anything not in the table is refused, so a task cannot reach a status
     skip: like retry, but the failed step is left out and the task goes on with the next.
     cancel: from any status that is not finished.   handoff: from any status except waiting_approval and cancelled.
     redo: a person read a completed or rejected task and asks for it again, from the top.
+    send_back: a person looked at what a stage of a flow left, and it goes back to that stage or an earlier one.
 """
 
 from enum import StrEnum
@@ -37,6 +38,7 @@ class Command(StrEnum):
     FAIL = "fail"
     HANDOFF = "handoff"
     REDO = "redo"
+    SEND_BACK = "send_back"
 
 
 TRANSITIONS: dict[Command, dict[TaskStatus, TaskStatus]] = {
@@ -68,6 +70,7 @@ TRANSITIONS: dict[Command, dict[TaskStatus, TaskStatus]] = {
     },
     # Only what a person has read to its end. A failed task is retried, and goes on from the step that failed.
     Command.REDO: {S.COMPLETED: S.QUEUED, S.REJECTED: S.QUEUED},
+    Command.SEND_BACK: {S.WAITING_APPROVAL: S.QUEUED},
 }
 
 _IS: dict[TaskStatus, str] = {
@@ -94,6 +97,7 @@ _CANNOT_BE: dict[Command, str] = {
     Command.FAIL: "marked as failed",
     Command.HANDOFF: "handed off",
     Command.REDO: "run again",
+    Command.SEND_BACK: "sent back",
 }
 
 

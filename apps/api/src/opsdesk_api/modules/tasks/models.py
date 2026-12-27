@@ -8,7 +8,9 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column, utcnow
+from opsdesk_api.modules.approvals.enums import Approver
 from opsdesk_api.modules.files.models import Attachment, File
+from opsdesk_api.modules.flows.models import Flow
 
 from .enums import (
     Difficulty,
@@ -17,6 +19,7 @@ from .enums import (
     HandoffBy,
     Priority,
     RepeatEvery,
+    StageState,
     StepState,
     Stopped,
     TaskStatus,
@@ -75,6 +78,8 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
     # The workflow version this task started with.
     workflow_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("workflows.id"), index=True)
     schedule_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("schedules.id", ondelete="SET NULL"), index=True)
+    # The flow it goes through, stage by stage (``stages``). None: one agent has it, and hands it on or not.
+    flow_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("flows.id", ondelete="SET NULL"), index=True)
     # The person who added the task. None: no person did (a repeating task, an email, a row, a file), or
     # the task is from before this was kept. They hear when the task fails.
     created_by_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("users.id", ondelete="SET NULL"))
@@ -117,6 +122,19 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
     handoffs: Mapped[list["TaskHandoff"]] = relationship(lazy="raise", order_by="TaskHandoff.at")
     parent: Mapped["Task | None"] = relationship(viewonly=True, lazy="raise", remote_side="Task.id")
     parts: Mapped[list["Task"]] = relationship(viewonly=True, lazy="raise", order_by="Task.created_at, Task.id")
+    flow: Mapped[Flow | None] = relationship(viewonly=True, lazy="raise")
+    stages: Mapped[list["TaskStage"]] = relationship(lazy="raise", order_by="TaskStage.position")
+
+    @property
+    def stage(self) -> "TaskStage | None":
+        """The stage of the flow that the task is in. None: it goes through no flow, or it is through."""
+        return next((stage for stage in self.stages if stage.state is StageState.CURRENT), None)
+
+    @property
+    def next_stage(self) -> "TaskStage | None":
+        """The stage that follows the one the task is in."""
+        here = self.stage
+        return next((one for one in self.stages if here is not None and one.position == here.position + 1), None)
 
     @property
     def round(self) -> int:
@@ -127,10 +145,12 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
         return len(self.handoffs) + 1
 
     def rounds_of(self, agent_id: UUID) -> set[int]:
-        """The rounds in which this agent had the task. Two agents' steps may have the same ``node_id``."""
+        """The rounds in which this agent had the task, for the same work as now. Two agents' steps may have the
+        same ``node_id``, and so may two stages of a flow that one agent does."""
         first = self.handoffs[0].from_agent_id if self.handoffs else self.agent_id
-        had = [first, *(handoff.to_agent_id for handoff in self.handoffs)]
-        return {number for number, agent in enumerate(had, start=1) if agent == agent_id}
+        had = [(first, 0 if self.flow_id is not None else None)]
+        had += [(handoff.to_agent_id, handoff.stage) for handoff in self.handoffs]
+        return {number for number, (agent, at) in enumerate(had, start=1) if agent == agent_id and at == had[-1][1]}
 
 
 class TaskRefCounter(TenantMixin, Base):
@@ -172,6 +192,30 @@ class TaskStep(IdMixin, TenantMixin, Base):
     def key(self) -> str:
         """What the engine and approval requests call this step."""
         return self.node_id or str(self.id)
+
+
+class TaskStage(IdMixin, TenantMixin, Base):
+    """A stage of the flow a task goes through, as the flow had it when the task started, and what it left."""
+
+    __tablename__ = "task_stages"
+    __table_args__ = (sa.UniqueConstraint("task_id", "position"),)
+
+    task_id: Mapped[UUID] = mapped_column(sa.ForeignKey("tasks.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(sa.SmallInteger)  # from 0
+    name: Mapped[str]
+    # Who does it: the flow's choice, or the agent a person gave this stage of this task to.
+    agent_id: Mapped[UUID] = mapped_column(sa.ForeignKey("agents.id"))
+    # What must be there when it is done, in a sentence or two. The agent is told it.
+    leaves: Mapped[str]
+    # A person looks at what it left before the task goes on: the least role that may. None: nobody does.
+    looks: Mapped[Approver | None] = mapped_column(enum_column(Approver, "looks"))
+    state: Mapped[StageState] = mapped_column(enum_column(StageState, "state"), default=StageState.WAITING)
+    # How often it was begun. More than 1: the work came back to it, or it was asked for again.
+    round: Mapped[int] = mapped_column(sa.SmallInteger, default=0, server_default="0")
+    # What it left the last time it was done. It stays while the stage is done again: the agent corrects it.
+    result: Mapped[str | None]
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
 
 
 class MessageDraft(IdMixin, TenantMixin, Base):
@@ -257,16 +301,20 @@ class TaskHandoff(IdMixin, TenantMixin, Base):
     at: Mapped[datetime]
     by: Mapped[HandoffBy] = mapped_column(enum_column(HandoffBy, "by"))
     note: Mapped[str | None]
+    # The stage of the task's flow that began with it (``TaskStage.position``). None: the task has no flow.
+    stage: Mapped[int | None] = mapped_column(sa.SmallInteger)
 
 
 def pass_start(handoffs: Sequence[TaskHandoff]) -> tuple[int, datetime | None]:
     """The round in which the present pass over a task began, and when (None: with the task itself).
 
-    A pass begins when a person gives the task to an agent or asks for it again, and when a lead sends a part
-    back: the work is then done anew, over what the last pass left. A workflow that hands the task on goes on
-    with the same pass."""
+    A pass begins when a person gives the task to an agent, asks for it again or sends it back, and when a lead
+    sends a part back: the work is then done anew, over what the last pass left. A workflow that hands the task
+    on, and a flow that goes on with its next stage, go on with the same pass."""
     start: tuple[int, datetime | None] = (1, None)
     for number, handoff in enumerate(handoffs, start=2):
+        if handoff.by is HandoffBy.FLOW:
+            continue  # the next stage, which the same agent may do
         if handoff.by is HandoffBy.PERSON or handoff.from_agent_id == handoff.to_agent_id:
             start = (number, handoff.at)
     return start

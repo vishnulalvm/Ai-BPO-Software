@@ -5,10 +5,11 @@ from uuid import UUID
 from pydantic import Field, StringConstraints, model_validator
 
 from opsdesk_api.core.schemas import ApiInput, ApiModel
+from opsdesk_api.modules.approvals.enums import Approver
 from opsdesk_api.modules.approvals.schemas import ApprovalOut
 from opsdesk_api.modules.files.schemas import FileOut
 
-from .enums import Difficulty, EventTone, HandoffBy, Priority, RepeatEvery, StepState, Stopped, TaskStatus
+from .enums import Difficulty, EventTone, HandoffBy, Priority, RepeatEvery, StageState, StepState, Stopped, TaskStatus
 
 
 class TaskStepOut(ApiModel):
@@ -36,9 +37,36 @@ class HandoffOut(ApiModel):
     from_agent_id: UUID
     to_agent_id: UUID
     at: datetime
-    # A person moved the task, or the agent passed it on by itself.
+    # A person moved the task, the agent passed it on by itself, or its flow went on with the next stage.
     by: HandoffBy
     note: str | None
+    # The stage of the task's flow that began with it (``TaskStageOut.position``). Null: the task has no flow.
+    stage: int | None
+
+
+class TaskFlow(ApiModel):
+    id: UUID
+    name: str
+
+
+class TaskStageOut(ApiModel):
+    """A stage of the flow a task goes through, as the flow had it when the task started."""
+
+    position: int
+    name: str
+    agent_id: UUID
+    leaves: str
+    # A person looks at what it left before the task goes on: the least role that may. Null: nobody does.
+    looks: Approver | None
+    # How the work in the current one goes is the task's status.
+    state: StageState
+    # How often it was begun. More than 1: the work came back to it, or was asked for again.
+    round: int
+    # What it left the last time it was done. Of the current one it is what is being corrected: what it has now
+    # is the task's ``output``.
+    result: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
 
 
 class TaskSource(ApiModel):
@@ -111,6 +139,9 @@ class TaskOut(ApiModel):
     # In a hierarchy: the task this one is a part of, and the parts it was split into, oldest first.
     parent: LinkedTask | None
     parts: list[LinkedTask]
+    # The flow it goes through, and its stages in order. Null and empty: it was given to one agent.
+    flow: TaskFlow | None
+    stages: list[TaskStageOut]
 
 
 class TaskDetail(TaskOut):
@@ -164,7 +195,9 @@ ClockTime = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$
 class TaskCreate(ApiInput):
     title: Title
     description: LongText = ""
-    agent_id: UUID
+    # Who does it: one agent, or a flow. One of the two.
+    agent_id: UUID | None = None
+    flow_id: UUID | None = None
     priority: Priority = Priority.MEDIUM
     # Agents to hand off to after the first one, in order. Empty: follow the agent's workflow.
     route: list[UUID] = Field(default_factory=list, max_length=10)
@@ -203,6 +236,9 @@ class TaskAgainIn(ApiInput):
     note: Annotated[str, StringConstraints(max_length=500)] | None = None
     # The agent that has the task, when left out. Else one that worked on it before.
     agent_id: UUID | None = None
+    # For a task that goes through a flow: the stage it begins again at, one it was in before. That stage and
+    # those after it are done again. The first one, when left out.
+    stage: int | None = Field(default=None, ge=0)
 
 
 class TaskChangeOut(ApiModel):

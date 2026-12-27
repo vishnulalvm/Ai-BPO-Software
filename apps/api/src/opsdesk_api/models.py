@@ -16,6 +16,7 @@ from .modules.chats.models import Chat, ChatMessage
 from .modules.companies.models import Company, CompanySettings, Department
 from .modules.devices.models import Device, DeviceCommand, PairingCode
 from .modules.files.models import Attachment, File
+from .modules.flows.models import Flow
 from .modules.identity.models import Invitation, Membership, User
 from .modules.improvements.models import Improvement
 from .modules.integrations.models import Integration
@@ -35,6 +36,7 @@ from .modules.tasks.models import (
     TaskHandoff,
     TaskRefCounter,
     TaskSignal,
+    TaskStage,
     TaskStep,
 )
 from .modules.teams.models import TeamPlan
@@ -61,6 +63,7 @@ __all__ = [
     "DeviceCommand",
     "EngineStatus",
     "File",
+    "Flow",
     "GoneTask",
     "IdempotencyKey",
     "Improvement",
@@ -82,6 +85,7 @@ __all__ = [
     "TaskHandoff",
     "TaskRefCounter",
     "TaskSignal",
+    "TaskStage",
     "TaskStep",
     "TeamPlan",
     "UsageNotice",

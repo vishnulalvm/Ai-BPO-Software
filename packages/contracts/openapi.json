@@ -599,6 +599,10 @@
           "approver": {
             "$ref": "#/components/schemas/Approver"
           },
+          "canSendBack": {
+            "title": "Cansendback",
+            "type": "boolean"
+          },
           "comment": {
             "anyOf": [
               {
@@ -731,7 +735,8 @@
           "status",
           "decidedAt",
           "decidedBy",
-          "comment"
+          "comment",
+          "canSendBack"
         ],
         "title": "ApprovalOut",
         "type": "object"
@@ -1036,7 +1041,8 @@
         "enum": [
           "pending",
           "approved",
-          "rejected"
+          "rejected",
+          "sent_back"
         ],
         "title": "ApprovalStatus",
         "type": "string"
@@ -2221,10 +2227,23 @@
           "decision": {
             "enum": [
               "approved",
-              "rejected"
+              "rejected",
+              "sent_back"
             ],
             "title": "Decision",
             "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
           }
         },
         "required": [
@@ -2673,6 +2692,129 @@
         "title": "FileStatus",
         "type": "string"
       },
+      "FlowIn": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "purpose": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Purpose",
+            "type": "string"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageIn"
+            },
+            "maxItems": 10,
+            "minItems": 2,
+            "title": "Stages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "stages"
+        ],
+        "title": "FlowIn",
+        "type": "object"
+      },
+      "FlowOut": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "finishedThisWeek": {
+            "title": "Finishedthisweek",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageOut"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "purpose",
+          "stages",
+          "version",
+          "createdAt",
+          "updatedAt",
+          "finishedThisWeek"
+        ],
+        "title": "FlowOut",
+        "type": "object"
+      },
+      "FlowUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "purpose": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Purpose",
+            "type": "string"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageIn"
+            },
+            "maxItems": 10,
+            "minItems": 2,
+            "title": "Stages",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "stages",
+          "version"
+        ],
+        "title": "FlowUpdate",
+        "type": "object"
+      },
       "FolderOut": {
         "properties": {
           "name": {
@@ -2726,7 +2868,8 @@
       "HandoffBy": {
         "enum": [
           "person",
-          "agent"
+          "agent",
+          "flow"
         ],
         "title": "HandoffBy",
         "type": "string"
@@ -2762,6 +2905,17 @@
             ],
             "title": "Note"
           },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
           "toAgentId": {
             "format": "uuid",
             "title": "Toagentid",
@@ -2774,7 +2928,8 @@
           "toAgentId",
           "at",
           "by",
-          "note"
+          "note",
+          "stage"
         ],
         "title": "HandoffOut",
         "type": "object"
@@ -5206,6 +5361,90 @@
         "title": "SheetPreview",
         "type": "object"
       },
+      "StageIn": {
+        "additionalProperties": false,
+        "properties": {
+          "agentId": {
+            "format": "uuid",
+            "title": "Agentid",
+            "type": "string"
+          },
+          "leaves": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Leaves",
+            "type": "string"
+          },
+          "looks": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Approver"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "agentId",
+          "leaves"
+        ],
+        "title": "StageIn",
+        "type": "object"
+      },
+      "StageOut": {
+        "properties": {
+          "agentId": {
+            "format": "uuid",
+            "title": "Agentid",
+            "type": "string"
+          },
+          "leaves": {
+            "title": "Leaves",
+            "type": "string"
+          },
+          "looks": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Approver"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "agentId",
+          "leaves",
+          "looks"
+        ],
+        "title": "StageOut",
+        "type": "object"
+      },
+      "StageState": {
+        "description": "Where a stage of a task's flow stands. How the work in the current one goes is the task's status.",
+        "enum": [
+          "waiting",
+          "current",
+          "done"
+        ],
+        "title": "StageState",
+        "type": "string"
+      },
       "StepState": {
         "enum": [
           "done",
@@ -5355,6 +5594,18 @@
               }
             ],
             "title": "Note"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
           }
         },
         "title": "TaskAgainIn",
@@ -5407,9 +5658,16 @@
         "additionalProperties": false,
         "properties": {
           "agentId": {
-            "format": "uuid",
-            "title": "Agentid",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agentid"
           },
           "description": {
             "default": "",
@@ -5425,6 +5683,18 @@
             "maxItems": 10,
             "title": "Files",
             "type": "array"
+          },
+          "flowId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flowid"
           },
           "priority": {
             "$ref": "#/components/schemas/Priority",
@@ -5447,8 +5717,7 @@
           }
         },
         "required": [
-          "title",
-          "agentId"
+          "title"
         ],
         "title": "TaskCreate",
         "type": "object"
@@ -5527,6 +5796,16 @@
               }
             ],
             "title": "Finishedat"
+          },
+          "flow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskFlow"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "handoffs": {
             "items": {
@@ -5609,6 +5888,13 @@
               }
             ]
           },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/TaskStageOut"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
           "status": {
             "$ref": "#/components/schemas/TaskStatus"
           },
@@ -5676,6 +5962,8 @@
           "handoffs",
           "parent",
           "parts",
+          "flow",
+          "stages",
           "events"
         ],
         "title": "TaskDetail",
@@ -5736,6 +6024,25 @@
           "value"
         ],
         "title": "TaskFieldOut",
+        "type": "object"
+      },
+      "TaskFlow": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "TaskFlow",
         "type": "object"
       },
       "TaskHandoffIn": {
@@ -5833,6 +6140,16 @@
             ],
             "title": "Finishedat"
           },
+          "flow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskFlow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "handoffs": {
             "items": {
               "$ref": "#/components/schemas/HandoffOut"
@@ -5914,6 +6231,13 @@
               }
             ]
           },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/TaskStageOut"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
           "status": {
             "$ref": "#/components/schemas/TaskStatus"
           },
@@ -5980,7 +6304,9 @@
           "steps",
           "handoffs",
           "parent",
-          "parts"
+          "parts",
+          "flow",
+          "stages"
         ],
         "title": "TaskOut",
         "type": "object"
@@ -6001,6 +6327,94 @@
           "channel"
         ],
         "title": "TaskSource",
+        "type": "object"
+      },
+      "TaskStageOut": {
+        "description": "A stage of the flow a task goes through, as the flow had it when the task started.",
+        "properties": {
+          "agentId": {
+            "format": "uuid",
+            "title": "Agentid",
+            "type": "string"
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finishedat"
+          },
+          "leaves": {
+            "title": "Leaves",
+            "type": "string"
+          },
+          "looks": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Approver"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "round": {
+            "title": "Round",
+            "type": "integer"
+          },
+          "startedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startedat"
+          },
+          "state": {
+            "$ref": "#/components/schemas/StageState"
+          }
+        },
+        "required": [
+          "position",
+          "name",
+          "agentId",
+          "leaves",
+          "looks",
+          "state",
+          "round",
+          "result",
+          "startedAt",
+          "finishedAt"
+        ],
+        "title": "TaskStageOut",
         "type": "object"
       },
       "TaskStatus": {
@@ -7334,7 +7748,7 @@
     },
     "/api/v1/approvals/{approval_id}/decision": {
       "post": {
-        "description": "Approve or reject a request. The task moves on in the same step: running again, completed or rejected.\n\n409 when the request was already decided, or its task no longer waits for approval.",
+        "description": "Approve or reject a request. The task moves on in the same step: running again, completed or rejected.\nWhat a stage of a flow left can also be sent back, with what must change (``canSendBack``).\n\n409 when the request was already decided, or its task no longer waits for approval.",
         "operationId": "decide_approval_api_v1_approvals__approval_id__decision_post",
         "parameters": [
           {
@@ -9713,6 +10127,291 @@
         "summary": "File Preview",
         "tags": [
           "files"
+        ]
+      }
+    },
+    "/api/v1/flows": {
+      "get": {
+        "description": "The company's flows, by name.",
+        "operationId": "list_flows_api_v1_flows_get",
+        "parameters": [
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FlowOut"
+                  },
+                  "title": "Response List Flows Api V1 Flows Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Flows",
+        "tags": [
+          "flows"
+        ]
+      },
+      "post": {
+        "description": "Draw up a flow: 2 to 10 stages in a straight line, each done by an agent. Give it work with\n`POST /tasks` and its id.",
+        "operationId": "create_flow_api_v1_flows_post",
+        "parameters": [
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          },
+          {
+            "description": "A value you make up, unique to this action (a UUID). Send the same one when you retry.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "minLength": 8,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A value you make up, unique to this action (a UUID). Send the same one when you retry.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlowIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Flow",
+        "tags": [
+          "flows"
+        ]
+      }
+    },
+    "/api/v1/flows/{flow_id}": {
+      "delete": {
+        "description": "Take a flow away. Its tasks stay, and those that are under way go on to their end.",
+        "operationId": "remove_flow_api_v1_flows__flow_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Flow Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Flow",
+        "tags": [
+          "flows"
+        ]
+      },
+      "put": {
+        "description": "Change a flow. Only tasks that start later follow it: one that is under way keeps the stages it has.",
+        "operationId": "change_flow_api_v1_flows__flow_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Flow Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The company to act in. From GET /api/v1/me.",
+            "in": "header",
+            "name": "X-Company-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company to act in. From GET /api/v1/me.",
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlowUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change Flow",
+        "tags": [
+          "flows"
         ]
       }
     },
@@ -12340,6 +13039,23 @@
           },
           {
             "in": "query",
+            "name": "flowId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Flowid"
+            }
+          },
+          {
+            "in": "query",
             "name": "priority",
             "required": false,
             "schema": {
@@ -12475,7 +13191,7 @@
         ]
       },
       "post": {
-        "description": "Add a task to an agent's queue. The reference (\"ACC-7843\") is the next one for the agent's prefix.\n\nThe task is `queued` in the answer. The workflow engine starts it, and the event stream says when.",
+        "description": "Give a task to an agent, or to a flow, whose first stage names the first agent. The reference\n(\"ACC-7843\") is the next one for the agent's prefix.\n\nThe task is `queued` in the answer. The workflow engine starts it, and the event stream says when.",
         "operationId": "create_task_api_v1_tasks_post",
         "parameters": [
           {
@@ -12841,7 +13557,7 @@
     },
     "/api/v1/tasks/{task_id}/again": {
       "post": {
-        "description": "Have a completed or rejected task done again from the top, by the agent that has it or by one that\nworked on it before. The agent is told the note, and still has what was found the first time.\n409 for any other status: a failed task is retried.",
+        "description": "Have a completed or rejected task done again from the top, by the agent that has it or by one that\nworked on it before. The agent is told the note, and still has what was found the first time.\n409 for any other status: a failed task is retried.\n\nA task that goes through a flow begins again at one of its stages, and goes on from there.",
         "operationId": "run_task_again_api_v1_tasks__task_id__again_post",
         "parameters": [
           {
@@ -13075,7 +13791,7 @@
     },
     "/api/v1/tasks/{task_id}/handoff": {
       "post": {
-        "description": "Move the task to another agent, who starts it from the top. Not while it waits for approval.",
+        "description": "Move the task to another agent, who starts it from the top. Not while it waits for approval. A task\nthat goes through a flow stays in its stage, which that agent now does, and goes on from there.",
         "operationId": "hand_off_task_api_v1_tasks__task_id__handoff_post",
         "parameters": [
           {

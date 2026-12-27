@@ -160,6 +160,7 @@ export interface paths {
         /**
          * Decide Approval
          * @description Approve or reject a request. The task moves on in the same step: running again, completed or rejected.
+         *     What a stage of a flow left can also be sent back, with what must change (``canSendBack``).
          *
          *     409 when the request was already decided, or its task no longer waits for approval.
          */
@@ -696,6 +697,55 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/flows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Flows
+         * @description The company's flows, by name.
+         */
+        get: operations["list_flows_api_v1_flows_get"];
+        put?: never;
+        /**
+         * Create Flow
+         * @description Draw up a flow: 2 to 10 stages in a straight line, each done by an agent. Give it work with
+         *     `POST /tasks` and its id.
+         */
+        post: operations["create_flow_api_v1_flows_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/flows/{flow_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change Flow
+         * @description Change a flow. Only tasks that start later follow it: one that is under way keeps the stages it has.
+         */
+        put: operations["change_flow_api_v1_flows__flow_id__put"];
+        post?: never;
+        /**
+         * Remove Flow
+         * @description Take a flow away. Its tasks stay, and those that are under way go on to their end.
+         */
+        delete: operations["remove_flow_api_v1_flows__flow_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1360,7 +1410,8 @@ export interface paths {
         put?: never;
         /**
          * Create Task
-         * @description Add a task to an agent's queue. The reference ("ACC-7843") is the next one for the agent's prefix.
+         * @description Give a task to an agent, or to a flow, whose first stage names the first agent. The reference
+         *     ("ACC-7843") is the next one for the agent's prefix.
          *
          *     The task is `queued` in the answer. The workflow engine starts it, and the event stream says when.
          */
@@ -1427,6 +1478,8 @@ export interface paths {
          * @description Have a completed or rejected task done again from the top, by the agent that has it or by one that
          *     worked on it before. The agent is told the note, and still has what was found the first time.
          *     409 for any other status: a failed task is retried.
+         *
+         *     A task that goes through a flow begins again at one of its stages, and goes on from there.
          */
         post: operations["run_task_again_api_v1_tasks__task_id__again_post"];
         delete?: never;
@@ -1487,7 +1540,8 @@ export interface paths {
         put?: never;
         /**
          * Hand Off Task
-         * @description Move the task to another agent, who starts it from the top. Not while it waits for approval.
+         * @description Move the task to another agent, who starts it from the top. Not while it waits for approval. A task
+         *     that goes through a flow stays in its stage, which that agent now does, and goes on from there.
          */
         post: operations["hand_off_task_api_v1_tasks__task_id__handoff_post"];
         delete?: never;
@@ -1819,6 +1873,8 @@ export interface components {
             /** Amountminor */
             amountMinor: number | null;
             approver: components["schemas"]["Approver"];
+            /** Cansendback */
+            canSendBack: boolean;
             /** Comment */
             comment: string | null;
             /** Counterparty */
@@ -1952,7 +2008,7 @@ export interface components {
          * ApprovalStatus
          * @enum {string}
          */
-        ApprovalStatus: "pending" | "approved" | "rejected";
+        ApprovalStatus: "pending" | "approved" | "rejected" | "sent_back";
         /**
          * Approver
          * @description The least role that may decide a request. Whoever is above it may too.
@@ -2394,7 +2450,9 @@ export interface components {
              * Decision
              * @enum {string}
              */
-            decision: "approved" | "rejected";
+            decision: "approved" | "rejected" | "sent_back";
+            /** Stage */
+            stage?: number | null;
         };
         /**
          * DecisionOut
@@ -2552,6 +2610,60 @@ export interface components {
          * @enum {string}
          */
         FileStatus: "uploading" | "checking" | "ready" | "rejected" | "removed";
+        /** FlowIn */
+        FlowIn: {
+            /** Name */
+            name: string;
+            /**
+             * Purpose
+             * @default
+             */
+            purpose: string;
+            /** Stages */
+            stages: components["schemas"]["StageIn"][];
+        };
+        /** FlowOut */
+        FlowOut: {
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Finishedthisweek */
+            finishedThisWeek: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Purpose */
+            purpose: string;
+            /** Stages */
+            stages: components["schemas"]["StageOut"][];
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            /** Version */
+            version: number;
+        };
+        /** FlowUpdate */
+        FlowUpdate: {
+            /** Name */
+            name: string;
+            /**
+             * Purpose
+             * @default
+             */
+            purpose: string;
+            /** Stages */
+            stages: components["schemas"]["StageIn"][];
+            /** Version */
+            version: number;
+        };
         /** FolderOut */
         FolderOut: {
             /** Name */
@@ -2570,7 +2682,7 @@ export interface components {
          * HandoffBy
          * @enum {string}
          */
-        HandoffBy: "person" | "agent";
+        HandoffBy: "person" | "agent" | "flow";
         /** HandoffOut */
         HandoffOut: {
             /**
@@ -2591,6 +2703,8 @@ export interface components {
             id: string;
             /** Note */
             note: string | null;
+            /** Stage */
+            stage: number | null;
             /**
              * Toagentid
              * Format: uuid
@@ -3432,6 +3546,38 @@ export interface components {
             /** Total */
             total: boolean;
         };
+        /** StageIn */
+        StageIn: {
+            /**
+             * Agentid
+             * Format: uuid
+             */
+            agentId: string;
+            /** Leaves */
+            leaves: string;
+            looks?: components["schemas"]["Approver"] | null;
+            /** Name */
+            name: string;
+        };
+        /** StageOut */
+        StageOut: {
+            /**
+             * Agentid
+             * Format: uuid
+             */
+            agentId: string;
+            /** Leaves */
+            leaves: string;
+            looks: components["schemas"]["Approver"] | null;
+            /** Name */
+            name: string;
+        };
+        /**
+         * StageState
+         * @description Where a stage of a task's flow stands. How the work in the current one goes is the task's status.
+         * @enum {string}
+         */
+        StageState: "waiting" | "current" | "done";
         /**
          * StepState
          * @enum {string}
@@ -3477,6 +3623,8 @@ export interface components {
             agentId?: string | null;
             /** Note */
             note?: string | null;
+            /** Stage */
+            stage?: number | null;
         };
         /** TaskChangeOut */
         TaskChangeOut: {
@@ -3497,11 +3645,8 @@ export interface components {
         };
         /** TaskCreate */
         TaskCreate: {
-            /**
-             * Agentid
-             * Format: uuid
-             */
-            agentId: string;
+            /** Agentid */
+            agentId?: string | null;
             /**
              * Description
              * @default
@@ -3509,6 +3654,8 @@ export interface components {
             description: string;
             /** Files */
             files?: string[];
+            /** Flowid */
+            flowId?: string | null;
             /** @default medium */
             priority: components["schemas"]["Priority"];
             /** Route */
@@ -3544,6 +3691,7 @@ export interface components {
             files: components["schemas"]["FileOut"][];
             /** Finishedat */
             finishedAt: string | null;
+            flow: components["schemas"]["TaskFlow"] | null;
             /** Handoffs */
             handoffs: components["schemas"]["HandoffOut"][];
             /**
@@ -3566,6 +3714,8 @@ export interface components {
             /** Scheduleid */
             scheduleId: string | null;
             source: components["schemas"]["TaskSource"] | null;
+            /** Stages */
+            stages: components["schemas"]["TaskStageOut"][];
             status: components["schemas"]["TaskStatus"];
             /** Steps */
             steps: components["schemas"]["TaskStepOut"][];
@@ -3612,6 +3762,16 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** TaskFlow */
+        TaskFlow: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** TaskHandoffIn */
         TaskHandoffIn: {
             /** Note */
@@ -3648,6 +3808,7 @@ export interface components {
             files: components["schemas"]["FileOut"][];
             /** Finishedat */
             finishedAt: string | null;
+            flow: components["schemas"]["TaskFlow"] | null;
             /** Handoffs */
             handoffs: components["schemas"]["HandoffOut"][];
             /**
@@ -3670,6 +3831,8 @@ export interface components {
             /** Scheduleid */
             scheduleId: string | null;
             source: components["schemas"]["TaskSource"] | null;
+            /** Stages */
+            stages: components["schemas"]["TaskStageOut"][];
             status: components["schemas"]["TaskStatus"];
             /** Steps */
             steps: components["schemas"]["TaskStepOut"][];
@@ -3689,6 +3852,33 @@ export interface components {
             channel: string;
             /** Document */
             document: string;
+        };
+        /**
+         * TaskStageOut
+         * @description A stage of the flow a task goes through, as the flow had it when the task started.
+         */
+        TaskStageOut: {
+            /**
+             * Agentid
+             * Format: uuid
+             */
+            agentId: string;
+            /** Finishedat */
+            finishedAt: string | null;
+            /** Leaves */
+            leaves: string;
+            looks: components["schemas"]["Approver"] | null;
+            /** Name */
+            name: string;
+            /** Position */
+            position: number;
+            /** Result */
+            result: string | null;
+            /** Round */
+            round: number;
+            /** Startedat */
+            startedAt: string | null;
+            state: components["schemas"]["StageState"];
         };
         /**
          * TaskStatus
@@ -5350,6 +5540,146 @@ export interface operations {
             };
         };
     };
+    list_flows_api_v1_flows_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_flow_api_v1_flows_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A value you make up, unique to this action (a UUID). Send the same one when you retry. */
+                "Idempotency-Key"?: string | null;
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_flow_api_v1_flows__flow_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_flow_api_v1_flows__flow_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     live_api_v1_health_live_get: {
         parameters: {
             query?: never;
@@ -6673,6 +7003,7 @@ export interface operations {
                 agentId?: string | null;
                 /** @description `nextCursor` from the previous page. Omit for the first page. */
                 cursor?: string | null;
+                flowId?: string | null;
                 /** @description How many items to return. */
                 limit?: number;
                 priority?: components["schemas"]["Priority"] | null;

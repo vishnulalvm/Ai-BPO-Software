@@ -91,6 +91,7 @@ async def list_tasks(
         list[TaskStatus] | None, Query(description="Only these statuses. Repeat to give several.")
     ] = None,
     agent_id: Annotated[UUID | None, Query(alias="agentId")] = None,
+    flow_id: Annotated[UUID | None, Query(alias="flowId")] = None,
     priority: Priority | None = None,
     q: Annotated[str | None, Query(max_length=100, description="Text in the title or the reference.")] = None,
     sort: Annotated[TaskSort, Query(description="`updated`: last changed first. `created`: newest first.")] = "updated",
@@ -102,6 +103,7 @@ async def list_tasks(
         context.company_id,
         statuses=status or (),
         agent_id=agent_id,
+        flow_id=flow_id,
         priority=priority,
         search=q.strip() if q else None,
         sort=sort,
@@ -139,7 +141,8 @@ async def list_schedules(context: CompanyContextDep, session: SessionDep) -> lis
 async def create_task(
     body: TaskCreate, context: CreatesTasks, session: SessionDep, idempotency: IdempotencyDep
 ) -> Reply:
-    """Add a task to an agent's queue. The reference ("ACC-7843") is the next one for the agent's prefix.
+    """Give a task to an agent, or to a flow, whose first stage names the first agent. The reference
+    ("ACC-7843") is the next one for the agent's prefix.
 
     The task is `queued` in the answer. The workflow engine starts it, and the event stream says when."""
 
@@ -149,6 +152,7 @@ async def create_task(
                 title=body.title,
                 description=body.description,
                 agent_id=body.agent_id,
+                flow_id=body.flow_id,
                 priority=body.priority,
                 route=body.route,
                 files=body.files,
@@ -179,7 +183,8 @@ async def update_task(task_id: UUID, body: TaskUpdate, context: ManagesTasks, se
 
 @router.post("/tasks/{task_id}/handoff")
 async def hand_off_task(task_id: UUID, body: TaskHandoffIn, context: ManagesTasks, session: SessionDep) -> TaskDetail:
-    """Move the task to another agent, who starts it from the top. Not while it waits for approval."""
+    """Move the task to another agent, who starts it from the top. Not while it waits for approval. A task
+    that goes through a flow stays in its stage, which that agent now does, and goes on from there."""
     task = await TaskService(session, context).hand_off(task_id, body.to_agent_id, body.note)
     return TaskDetail.model_validate(task)
 
@@ -188,8 +193,10 @@ async def hand_off_task(task_id: UUID, body: TaskHandoffIn, context: ManagesTask
 async def run_task_again(task_id: UUID, body: TaskAgainIn, context: ManagesTasks, session: SessionDep) -> TaskDetail:
     """Have a completed or rejected task done again from the top, by the agent that has it or by one that
     worked on it before. The agent is told the note, and still has what was found the first time.
-    409 for any other status: a failed task is retried."""
-    task = await TaskService(session, context).again(task_id, body.note, body.agent_id)
+    409 for any other status: a failed task is retried.
+
+    A task that goes through a flow begins again at one of its stages, and goes on from there."""
+    task = await TaskService(session, context).again(task_id, body.note, body.agent_id, body.stage)
     return TaskDetail.model_validate(task)
 
 

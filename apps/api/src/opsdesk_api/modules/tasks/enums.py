@@ -75,6 +75,15 @@ class EventTone(StrEnum):
 class HandoffBy(StrEnum):
     PERSON = "person"
     AGENT = "agent"
+    FLOW = "flow"  # a stage of the task's flow is done, and the next one began
+
+
+class StageState(StrEnum):
+    """Where a stage of a task's flow stands. How the work in the current one goes is the task's status."""
+
+    WAITING = "waiting"  # its turn has not come, or comes again after an earlier stage was corrected
+    CURRENT = "current"
+    DONE = "done"
 
 
 class RepeatEvery(StrEnum):

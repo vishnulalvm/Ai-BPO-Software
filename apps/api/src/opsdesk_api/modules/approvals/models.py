@@ -6,6 +6,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, enum_column
+from opsdesk_api.engine.plan import LOOK
 
 from .enums import ActionKind, ApprovalStatus, Approver, PartyMatch
 
@@ -59,6 +60,11 @@ class Approval(IdMixin, TenantMixin, Base):
     decisions: Mapped[list["ApprovalDecision"]] = relationship(
         lazy="selectin", order_by="ApprovalDecision.decided_at", cascade="all, delete-orphan"
     )
+
+    @property
+    def can_send_back(self) -> bool:
+        """A person looks at what a stage of a flow left, and may also send the work back."""
+        return self.node_id == LOOK
 
 
 class ApprovalDecision(IdMixin, TenantMixin, Base):

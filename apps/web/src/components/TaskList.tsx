@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, Paperclip } from "lucide-react";
 import { useMemo, useState } from "react";
 import { cn, relative } from "../lib/format";
-import { byBoardOrder, PRIORITY_RANK, taskRef } from "../lib/selectors";
+import { byBoardOrder, PRIORITY_RANK, stepsOf, taskRef } from "../lib/selectors";
 import { useStore } from "../store/useStore";
 import type { Agent, Task } from "../types";
 import { AgentMark } from "./Badges";
@@ -10,12 +10,6 @@ import { ToolStack } from "./Tools";
 import { HUES } from "../lib/selectors";
 
 type SortKey = "task" | "agent" | "status" | "priority" | "progress" | "updated";
-
-function stepsOf(task: Task) {
-  const total = task.steps.length;
-  const done = task.status === "completed" ? total : task.steps.filter((s) => s.state === "done").length;
-  return { done, total, percent: total ? Math.round((done / total) * 100) : task.progress };
-}
 
 const COLUMNS: { key: SortKey; label: string; className: string }[] = [
   { key: "task", label: "Task", className: "ps-4 w-[34%]" },

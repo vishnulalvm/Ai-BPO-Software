@@ -145,5 +145,6 @@ def file_tools(storage: Storage) -> list[Tool]:
             "file comes as its text, in parts when it is long. Open a file before you state anything it says.",
             ReadFile,
             read_file,
+            doing=lambda args: f"Reading “{args.name}”",
         )
     ]

@@ -344,13 +344,13 @@ describe("Settings, Notifications", () => {
     expect(await screen.findByRole("table", { name: "What you are told, in Opsdesk and by email" })).toBeInTheDocument();
     expect(screen.getAllByRole("rowheader").map((cell) => cell.textContent?.split(/(?<=[a-z])(?=[A-Z])/)[0])).toEqual([
       "Approval requests",
-      "Failed tasks",
+      "Stopped tasks",
       "Integration alerts",
       "Usage",
       "Daily summary",
     ]);
-    expect(toggle("Failed tasks, in Opsdesk")).toBeChecked();
-    expect(toggle("Failed tasks, by email")).not.toBeChecked();
+    expect(toggle("Stopped tasks, in Opsdesk")).toBeChecked();
+    expect(toggle("Stopped tasks, by email")).not.toBeChecked();
     // The day's summary is an email: there is nothing to switch on in Opsdesk.
     expect(within(row(/Daily summary/)).getAllByRole("switch")).toHaveLength(1);
     expect(row(/Daily summary/)).toHaveTextContent("An email after 6:00 PM.");
@@ -358,7 +358,7 @@ describe("Settings, Notifications", () => {
     expect(screen.getByText(/the address you sign in with/)).toHaveTextContent("Email goes to asha@northstar.example");
     expect(screen.queryByText(/cannot send email yet/)).not.toBeInTheDocument();
 
-    await userEvent.click(toggle("Failed tasks, by email"));
+    await userEvent.click(toggle("Stopped tasks, by email"));
     await userEvent.click(toggle("Approval requests, in Opsdesk"));
 
     await waitFor(() => expect(calls.filter((call) => call.method === "PUT")).toHaveLength(2));
@@ -366,7 +366,7 @@ describe("Settings, Notifications", () => {
       { group: "failures", channel: "email", on: true },
       { group: "approvals", channel: "app", on: false },
     ]);
-    expect(toggle("Failed tasks, by email")).toBeChecked();
+    expect(toggle("Stopped tasks, by email")).toBeChecked();
     expect(toggle("Approval requests, in Opsdesk")).not.toBeChecked();
   });
 
@@ -389,7 +389,7 @@ describe("Settings, Notifications", () => {
     expect(screen.getByText(/Opsdesk cannot send email yet, so nothing goes out by email/)).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "For people who have not chosen" })).not.toBeInTheDocument();
     // A person's own choices are theirs to change, whatever their role.
-    expect(toggle("Failed tasks, by email")).toBeEnabled();
+    expect(toggle("Stopped tasks, by email")).toBeEnabled();
     expect(screen.queryByText(/Only admins and owners can change them/)).not.toBeInTheDocument();
   });
 

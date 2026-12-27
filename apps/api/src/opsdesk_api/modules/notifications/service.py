@@ -282,12 +282,14 @@ class Notifier:
         )
 
     async def task_failed(self, task: Task, agent: str, reason: str) -> None:
+        """The task stopped: at an error, or because something is missing that a person can add."""
+        missing = task.stopped is not None
         await self.tell(
             Note(
                 NotificationKind.TASK_FAILED,
-                f"{agent} could not finish “{task.title}”",
+                f"{agent} needs you for “{task.title}”" if missing else f"{agent} could not finish “{task.title}”",
                 sentence(reason) if reason else None,
-                EventTone.FAILURE,
+                EventTone.WARNING if missing else EventTone.FAILURE,
                 task_id=task.id,
             ),
             for_failure(await self.people(), task.created_by_id),

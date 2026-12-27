@@ -105,9 +105,9 @@ async def test_a_draft_for_a_name_waits_for_its_address(desk: Any, app: FastAPI,
     assert (draft["To"], draft["Subject"]) == (None, "Reply to the customer")  # named after its step
     # Nobody is asked to approve a message that cannot go anywhere.
     assert asked.ask is None
-    assert asked.detail == (
-        "Not sent: the message names no email address (it is for Meera Nair). Add the address to the draft and "
-        f"send it from Gmail. Draft saved in Gmail ({BOX}). {NOTE}"
+    assert asked.missing == (
+        "The message was not sent: the message names no email address (it is for Meera Nair). Add the address to "
+        f"the draft and send it from Gmail. Draft saved in Gmail ({BOX})."
     )
 
 
@@ -160,12 +160,12 @@ async def test_a_draft_the_mailbox_does_not_take_stays_with_the_task(
         "Draft saved in the task's result, not in Gmail: Gmail did not answer. It is sent when a person "
         f"approves. {NOTE}"
     )
-    assert (
-        off.detail == f"Not sent: Gmail cannot be used: it is not connected. Draft saved in the task's result. {NOTE}"
+    assert off.missing == (
+        "The message was not sent: Gmail cannot be used: it is not connected. Draft saved in the task's result."
     )
-    assert nobody.detail == (
-        "Not sent: this agent has no mailbox. Give it Gmail in the agent builder, under “Tools it can use”. "
-        f"Draft saved in the task's result. {NOTE}"
+    assert nobody.missing == (
+        "The message was not sent: this agent has no mailbox. Give it Gmail in the agent builder, under “Tools it "
+        "can use”. Draft saved in the task's result."
     )
     assert alone.detail == f"Draft saved in the task's result. {NOTE}"
     assert google.drafts == {}
@@ -273,8 +273,8 @@ async def test_a_message_that_cannot_be_sent_fails_the_step_and_keeps_its_words(
     gmail = await integration(demo)
     await demo.post(f"/integrations/{gmail['id']}/disconnect")
     last = await third.write(ASKED, approved=True)
-    assert last.detail is not None
-    assert last.detail.startswith("Not sent: Gmail cannot be used: it is not connected.")
+    assert last.missing is not None
+    assert last.missing.startswith("The message was not sent: Gmail cannot be used: it is not connected.")
     assert len(google.sent) == 1
 
 
@@ -326,6 +326,30 @@ async def test_a_person_reads_the_draft_and_approves_and_it_is_sent(
     assert "Replies Agent sent “Reply to the customer” to meera@customer.example" in log(done)
     assert [message["Subject"] for message in google.sent] == ["Your order ORD-5521"]
     assert done["output"].count("Draft email to") == 1
+
+
+async def test_a_message_with_no_address_waits_for_one_and_is_then_written_anew(
+    demo: Member, app: FastAPI, app_db: Database, dsn: str, google: FakeGoogle
+) -> None:
+    model = Mine("Answer Meera", letter(to="Meera Nair"), letter())
+    async with running_engine(app_db, dsn, model=model, hands=app.state.hands) as engine:
+        task_id = await new_task(demo, await replies_agent(demo, "Send after approval"), title="Answer Meera")
+        stopped = await engine.until(demo, task_id, "failed")
+        assert stopped["stopped"] == "missing"
+        assert "names no email address (it is for Meera Nair)" in stopped["failure"]
+        assert stopped["output"].endswith(BODY)  # what was written can be read while the task waits
+
+        body = {"action": "retry", "note": "It is meera@customer.example."}
+        await demo.post(f"/tasks/{task_id}/actions", body)
+        waiting = await engine.until(demo, task_id, "waiting_approval")
+        # The agent wrote it with what the person said, and the words of the first are not kept beside it.
+        assert "It is meera@customer.example." in model.asked[1].turns[0].text
+        assert waiting["output"].count("Draft email") == 1
+        [request] = await approvals_of(demo, task_id)
+        assert request["action"] == "Send “Reply to the customer” to meera@customer.example"
+        await demo.post(f"/approvals/{request['id']}/decision", {"decision": "approved"})
+        await engine.until(demo, task_id, "completed")
+    assert [message["To"] for message in google.sent] == ["meera@customer.example"]
 
 
 async def test_a_rejected_message_is_not_sent(demo: Member, engine: Engine, google: FakeGoogle) -> None:

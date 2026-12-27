@@ -57,7 +57,7 @@ class Activities:
         if job is None:
             return Outcome()
         doing = activity.info()
-        job = dataclasses.replace(job, run=f"{doing.workflow_run_id}:{doing.activity_id}")
+        job = dataclasses.replace(job, run=f"{doing.workflow_run_id}:{doing.activity_id}", attempt=doing.attempt)
         executor = self.executors.get(work.node.kind) or self.executors["action"]
         beating = asyncio.create_task(self._heartbeat())
         try:

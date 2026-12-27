@@ -224,7 +224,7 @@ async def test_a_listed_task_has_its_steps_but_not_its_log(demo: Member) -> None
     (task,) = page["items"]
     assert task["ref"] == "ACC-7842"
     assert task["steps"]
-    assert set(task["steps"][0]) == {"label", "state", "at", "detail", "id"}
+    assert set(task["steps"][0]) == {"label", "state", "at", "detail", "id", "choices", "doing"}
     assert "events" not in task
 
     detail = await demo.get(f"/tasks/{task['id']}")

@@ -388,7 +388,7 @@ class Conversation:
         company_id, person = asked.context.company_id, asked.context.user.id
         agent_id = asked.agent.id if asked.agent else None
 
-        async def place(name: str, data: bytes) -> File:
+        async def place(name: str, data: bytes, instead_of: UUID | None = None) -> File:
             return await keeper.make_for_answer(company_id, answer_id, name, data, agent_id=agent_id, owner=person)
 
         return document_tools(place, "with your answer")

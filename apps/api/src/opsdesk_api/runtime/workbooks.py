@@ -8,7 +8,9 @@ What a workbook holds is content, like a file.
 """
 
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, replace
 from typing import Any
+from uuid import UUID
 
 from pydantic import Field
 
@@ -16,13 +18,29 @@ from opsdesk_api.modules.approvals.enums import ActionKind
 from opsdesk_api.modules.approvals.rules import Risk
 from opsdesk_api.modules.integrations.a1 import Block, column_name
 from opsdesk_api.modules.integrations.calls import ApiError
-from opsdesk_api.modules.integrations.excel import Excel, NotAWorkbookError, Workbook
-from opsdesk_api.modules.integrations.sheets import Values
+from opsdesk_api.modules.integrations.excel import Excel, NotAWorkbookError, Table, Workbook
+from opsdesk_api.modules.integrations.sheets import Cell, Values
 
-from .grids import READ_ROWS, ROWS, added_before, cells, count, did_it, digest_of, note, numbered, problem_with
+from .grids import (
+    READ_ROWS,
+    ROWS,
+    SEARCH_ROWS,
+    SpotOf,
+    cells,
+    count,
+    did_it,
+    keep_cells,
+    loose,
+    numbered,
+    plan_rows,
+    problem_with,
+    undo_rows,
+)
 from .mail import careful
-from .tools import Args, Reach, Tool
+from .outside import REPLACES, Place, Undo, digest_of
+from .tools import Args, Plan, Reach, Tool, planned
 
+APP = "Excel"
 # The widest read. A range a person names may be wider than what a sheet holds; this is not.
 READ_COLUMNS = 100
 
@@ -46,8 +64,10 @@ class AppendWorkbookRows(Args):
     workbook: str = Field(description=WORKBOOK)
     sheet: str = Field(description=SHEET)
     rows: list[list[str]] = Field(
-        description=f"The rows to add, each a list of cells in the order of the sheet's columns. {ROWS}"
+        description=f"The rows to add, each a list of cells in the order of the sheet's columns. {ROWS} When this "
+        "corrects rows, give all of them as they should be."
     )
+    replaces: str = Field("", description=REPLACES)
 
 
 class UpdateWorkbookCells(Args):
@@ -57,14 +77,125 @@ class UpdateWorkbookCells(Args):
     rows: list[list[str]] = Field(description=f"The values, row by row, from that cell on. {ROWS}")
 
 
+@dataclass(frozen=True)
+class SheetSpot:
+    """A sheet of a workbook, as a place for rows (``grids.Spot``): the end of its table, or without one the
+    rows below what it holds."""
+
+    excel: Excel
+    company_id: UUID
+    workbook: Workbook
+    sheet: str
+    table: Table | None = None
+    # How many columns the table has.
+    width: int = 0
+    app: str = APP
+
+    @property
+    def place(self) -> Place:
+        table = {"table": self.table.id} if self.table else {}
+        return {"app": APP, "book": self.workbook.id, "sheet": self.sheet, **table}
+
+    @property
+    def named(self) -> str:
+        return f"the sheet “{self.sheet}”"
+
+    @property
+    def words(self) -> str:
+        return f"“{self.sheet}” of “{self.workbook.name}”"
+
+    async def add(self, rows: Sequence[Sequence[Cell]]) -> tuple[Block | None, str]:
+        book = self.workbook.id
+        if self.table is None:
+            used = await self.excel.used(self.company_id, book, self.sheet)
+            first = Block(used.column, used.row + used.rows, 1, 1) if used else Block(1, 1, 1, 1)
+            block = await self.excel.write(self.company_id, book, self.sheet, first, rows)
+            return block, block.address
+        await self.excel.add_rows(self.company_id, book, self.table, self.width, rows)
+        where = f"the table “{self.table.name}”"
+        body = await self.excel.table_body(self.company_id, book, self.table)
+        block = Block(body.column, body.row + body.rows - len(rows), max(len(row) for row in rows), len(rows))
+        # Someone may have added a row at the same moment: these are the task's rows only if they look so.
+        shown = await self.shown(block)
+        ours = len(shown) == len(rows) and all(loose(a) == loose(b) for a, b in zip(shown, rows, strict=True))
+        return (block if ours else None), f"{where}, {block.address}" if ours else where
+
+    async def shown(self, block: Block) -> list[list[str]]:
+        return (await self.excel.read(self.company_id, self.workbook.id, self.sheet, block)).rows
+
+    async def write(self, block: Block, rows: Sequence[Sequence[Cell]]) -> None:
+        first = replace(block, columns=1, rows=1)
+        await self.excel.write(self.company_id, self.workbook.id, self.sheet, first, rows)
+
+    async def take(self, block: Block) -> int:
+        """The rows go where nothing else stands beside them. Else only these cells are emptied."""
+        book = self.workbook.id
+        if self.table is not None:
+            around = await self.excel.table_body(self.company_id, book, self.table)
+        else:
+            used = await self.excel.used(self.company_id, book, self.sheet)
+            around = Block(used.column, used.row, used.columns, used.rows) if used else block
+        line = Block(around.column, block.row, around.columns, block.rows)
+        first = block.column - around.column
+        after = first + block.columns
+        rows = await self.shown(line)
+        if any(cell.strip() for row in rows for cell in [*row[:first], *row[after:]]):
+            await self.write(block, [[""] * block.columns] * block.rows)
+            return 0
+        if self.table is None:
+            await self.excel.delete_cells(self.company_id, book, self.sheet, line)
+        else:
+            for row in range(block.row + block.rows - 1, block.row - 1, -1):
+                await self.excel.delete_table_row(self.company_id, book, self.table, row - around.row)
+        return block.rows
+
+    async def whole(self) -> tuple[int, int, list[list[str]]]:
+        used = await self.excel.used(self.company_id, self.workbook.id, self.sheet)
+        if used is None:
+            return 1, 1, []
+        area = Block(used.column, used.row, min(used.columns, READ_COLUMNS), min(used.rows, SEARCH_ROWS))
+        return used.row, used.column, await self.shown(area)
+
+
+def spot_of(excel: Excel, company_id: UUID) -> SpotOf:
+    async def find(place: Place) -> SheetSpot | None:
+        if place.get("app") != APP:
+            return None
+        sheet = str(place.get("sheet"))
+        try:
+            workbook = await excel.open(company_id, str(place.get("book")))
+            tables = await excel.tables(company_id, workbook.id, sheet)
+        except NotAWorkbookError:
+            return None
+        except ApiError as error:
+            if error.status in (400, 403, 404):
+                return None
+            raise
+        if not place.get("table"):
+            return SheetSpot(excel, company_id, workbook, sheet)
+        table = next((table for table in tables if table.id == place.get("table")), None)
+        if table is None:
+            return None
+        width = await excel.table_width(company_id, workbook.id, table)
+        return SheetSpot(excel, company_id, workbook, sheet, table, width)
+
+    return find
+
+
+def undo_workbook(excel: Excel, agent: str) -> Undo:
+    return undo_rows(APP, lambda reach: spot_of(excel, reach.company_id), agent)
+
+
 def workbook_tools(excel: Excel, *, account: str | None, agent: str, in_task: bool) -> Sequence[Tool]:
     """The Excel tools of one agent. ``in_task``: writing is offered in tasks only."""
     whose = f"the connected Microsoft account ({account})" if account else "the connected Microsoft account"
 
-    def guarded[A](run: Callable[[Reach, A, Workbook], Awaitable[str]]) -> Callable[[Reach, A], Awaitable[str]]:
+    def guarded[A, R](
+        run: Callable[[Reach, A, Workbook], Awaitable[R]],
+    ) -> Callable[[Reach, A], Awaitable[R | str]]:
         """Finds the workbook the arguments name, and says in plain words when there is none."""
 
-        async def wrapped(reach: Reach, args: A) -> str:
+        async def wrapped(reach: Reach, args: A) -> R | str:
             named = getattr(args, "workbook", "")
             try:
                 workbook = await excel.open(reach.company_id, named)
@@ -131,19 +262,12 @@ def workbook_tools(excel: Excel, *, account: str | None, agent: str, in_task: bo
             lines.append(f"[There are more columns. Read on with a range that begins at column {more}.]")
         return "\n".join([head, *lines])
 
-    async def append_workbook_rows(reach: Reach, args: AppendWorkbookRows, workbook: Workbook) -> str:
+    async def append_workbook_rows(reach: Reach, args: AppendWorkbookRows, workbook: Workbook) -> Plan | str:
         assert reach.task_id is not None  # offered in tasks only
         problem = problem_with(args.rows)
         if problem:
             return f"Not done. {problem}"
         values = cells(args.rows)
-        digest = digest_of(workbook.id, args.sheet.casefold(), values)
-        before = await added_before(reach, digest)
-        if before is not None:
-            return (
-                f"These rows are already in “{args.sheet}” ({before}): this step added them when it ran before. "
-                "Nothing was added again."
-            )
         where = f"“{args.sheet}” of “{workbook.name}”"
         tables = await excel.tables(reach.company_id, workbook.id, args.sheet)
         if len(tables) > 1:
@@ -152,19 +276,24 @@ def workbook_tools(excel: Excel, *, account: str | None, agent: str, in_task: bo
                 f"Not done. Sheet {where} holds several tables ({names}), and Opsdesk cannot tell which one the "
                 "rows belong to. Say so in your answer."
             )
+        spot = SheetSpot(excel, reach.company_id, workbook, args.sheet)
         if tables:
             [table] = tables
             width = await excel.table_width(reach.company_id, workbook.id, table)
             if any(len(row) > width for row in values):
                 return f"Not done. The table “{table.name}” in {where} has {width} columns, and a row has more."
-            await excel.add_rows(reach.company_id, workbook.id, table, width, values)
-            put = f"the table “{table.name}”"
-        else:
-            used = await excel.used(reach.company_id, workbook.id, args.sheet)
-            first = Block(used.column, used.row + used.rows, 1, 1) if used else Block(1, 1, 1, 1)
-            put = (await excel.write(reach.company_id, workbook.id, args.sheet, first, values)).address
-        await note(reach, f"{agent} added {count(len(values))} to {where} in Excel ({put})", added=(digest, put))
-        return f"Added {count(len(values))} to {where}: {put}."
+            spot = replace(spot, table=table, width=width)
+        # The same rows for the same sheet at the same step of the same task are added once, however often
+        # the step runs.
+        return await plan_rows(
+            reach,
+            spot,
+            spot_of(excel, reach.company_id),
+            args.rows,
+            args.replaces,
+            key=digest_of(workbook.id, args.sheet.casefold(), values),
+            agent=agent,
+        )
 
     async def update_workbook_cells(reach: Reach, args: UpdateWorkbookCells, workbook: Workbook) -> str:
         assert reach.task_id is not None  # offered in tasks only
@@ -174,8 +303,11 @@ def workbook_tools(excel: Excel, *, account: str | None, agent: str, in_task: bo
         first = Block.parse(args.cell.rpartition("!")[2])
         if first is None or (first.rows, first.columns) != (1, 1):
             return f"Not done. {args.cell!r} is not a cell. Name the first cell to write, such as E14."
+        area = replace(first, columns=max(len(row) for row in args.rows), rows=len(args.rows))
+        before = (await excel.read(reach.company_id, workbook.id, args.sheet, area)).rows
         written = await excel.write(reach.company_id, workbook.id, args.sheet, first, cells(args.rows))
-        await note(reach, f"{agent} changed {written.address} in “{args.sheet}” of “{workbook.name}” in Excel")
+        where = f"{written.address} in “{args.sheet}” of “{workbook.name}”"
+        await keep_cells(reach, {"app": APP, "book": workbook.id}, where, before, args.rows, agent=agent)
         return f"Wrote {count(len(args.rows))} into {written.address} of “{args.sheet}”."
 
     def tool(
@@ -185,15 +317,17 @@ def workbook_tools(excel: Excel, *, account: str | None, agent: str, in_task: bo
         run: Callable[[Reach, Any, Workbook], Awaitable[str]],
         *,
         risk: Callable[[Any], Risk] | None = None,
+        doing: Callable[[Any], str] | None = None,
     ) -> Tool:
         return Tool(
             name,
             description,
             args,
-            careful("Excel", guarded(run)),
+            careful(APP, guarded(run)),
             changes_things=risk is not None,
             risk=risk,
             did=did_it,
+            doing=doing,
         )
 
     tools = [
@@ -202,7 +336,8 @@ def workbook_tools(excel: Excel, *, account: str | None, agent: str, in_task: bo
             f"Find Excel workbooks in the OneDrive of {whose} by words of their name. Returns up to 25, one per "
             "line: id and path.",
             FindWorkbooks,
-            careful("Excel", find_workbooks),
+            careful(APP, find_workbooks),
+            doing=lambda args: f"Looking for the workbook “{args.words}”",
         ),
         tool(
             "read_workbook",
@@ -211,20 +346,21 @@ def workbook_tools(excel: Excel, *, account: str | None, agent: str, in_task: bo
             "state what a workbook holds.",
             ReadWorkbook,
             read_workbook,
+            doing=lambda args: f"Reading the workbook {args.workbook}",
         ),
     ]
     if in_task:
         tools += [
-            tool(
+            Tool(
                 "append_workbook_rows",
-                "Add rows to a sheet of an Excel workbook: at the end of its table, or below the last row that "
-                "holds values. Read the sheet's first row first, so every cell goes under the right heading. "
-                "This changes the company's workbook.",
+                "Add rows to a sheet of an Excel workbook, at the end of its table or below the last row that "
+                "holds values, or correct rows this task added before (replaces). Read the sheet's first row "
+                "first, so every cell goes under the right heading. This changes the company's workbook.",
                 AppendWorkbookRows,
-                append_workbook_rows,
-                risk=lambda args: Risk(
-                    ActionKind.SHEET, f"Add {count(len(args.rows))} to the sheet “{args.sheet}” in Excel"
-                ),
+                plan=planned(lambda run: careful(APP, run), guarded(append_workbook_rows)),
+                changes_things=True,
+                did=did_it,
+                doing=lambda args: f"Writing in the sheet “{args.sheet}”",
             ),
             tool(
                 "update_workbook_cells",
@@ -235,6 +371,7 @@ def workbook_tools(excel: Excel, *, account: str | None, agent: str, in_task: bo
                 risk=lambda args: Risk(
                     ActionKind.SHEET, f"Change cells from {args.cell} on in the sheet “{args.sheet}” in Excel"
                 ),
+                doing=lambda args: f"Writing in the sheet “{args.sheet}”",
             ),
         ]
     return tools

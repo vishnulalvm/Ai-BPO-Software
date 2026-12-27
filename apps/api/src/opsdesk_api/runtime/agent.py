@@ -6,10 +6,10 @@ it into what the task shows: the line under the step, rows of fields, a check, t
 
 Three things keep a step honest:
 
-- A provider that is not set up is not an error. The step says "Not run: …" with what to do, and the run
-  goes on, as it did before agents could call a model.
-- A model that cannot do the step says so (``done: false``) and the step says "Not run: …" with its reason.
-  The prompt asks for that plainly: nothing here turns a guess into a result.
+- A model that cannot do the step says so (``done: false``), and the task stops at it with the reason
+  (``Outcome.missing``): a person adds what is missing, or says to go on without the step. The prompt asks for
+  that plainly: nothing here turns a guess into a result, and no later step builds on one that was not done.
+- A provider that is not set up is the same: something is missing, and the reason says what to do.
 - A provider that fails (a rejected key, an outage that outlasts the retries, a refusal) fails the step
   with a sentence for people, and the task waits for a retry.
 """
@@ -18,7 +18,7 @@ import asyncio
 import contextlib
 import dataclasses
 import json
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
@@ -33,7 +33,7 @@ from opsdesk_api.core.config import Settings
 from opsdesk_api.core.db import Database, utcnow
 from opsdesk_api.core.ids import uuid7
 from opsdesk_api.core.money import rupees
-from opsdesk_api.engine.executors import NOT_RUN, Job, StepFailedError
+from opsdesk_api.engine.executors import Job, StepFailedError
 from opsdesk_api.engine.messages import Outcome
 from opsdesk_api.engine.plan import SAVE_AS_DRAFT
 from opsdesk_api.modules.agents.enums import ApprovalPolicy
@@ -53,8 +53,10 @@ from opsdesk_api.modules.integrations.enums import IntegrationKind
 from opsdesk_api.modules.integrations.gmail import BadAddressError, Mail, addresses
 from opsdesk_api.modules.integrations.service import ConnectionBusyError, NotConnectedError
 from opsdesk_api.modules.knowledge.selection import Given
+from opsdesk_api.modules.notifications.service import sentence
+from opsdesk_api.modules.system.outbox import emit
 from opsdesk_api.modules.tasks.enums import DraftStatus, HandoffBy, StepState
-from opsdesk_api.modules.tasks.models import MessageDraft, Task
+from opsdesk_api.modules.tasks.models import MessageDraft, Task, TaskStep
 from opsdesk_api.modules.tasks.schedule import zone_of
 
 from .chat import (
@@ -90,7 +92,8 @@ from .guard import MATERIAL, TASK, fenced
 from .improving import IMPROVING, improvement_tools
 from .invoices import CHECKS
 from .knowledge import NOTES_RULE, SUGGESTING, knowledge_tools, notes_block, notes_for
-from .leading import Split, Team, leading_tools, read_standing, read_team, reports_block, team_block
+from .leading import Split, Team, leading_tools, left_out, read_standing, read_team, reports_block, team_block
+from .outside import files_from_before, outside_block
 from .registry import Tier
 from .router import ModelRouter, Trace
 from .tools import LOOKUPS, Reach, Tool, Toolbox, strict_schema
@@ -106,6 +109,8 @@ LAST_ROUND = "You have used all the lookups this step allows. Give your final an
 MAX_FIELDS = 24
 TYPED = "Typed request"  # what a task's source says when no file came with it
 NO_TOOLS = "this step has no tools"
+# When a model says that it could not do a step and not why.
+NO_REASON = "The agent could not do this step and did not say why. Look at what the step asks for."
 GONE_FROM_DRAFTS = (
     "Not sent by Opsdesk: the draft is no longer in Gmail's Drafts. It was sent or deleted there. Look in "
     "Gmail's Sent folder."
@@ -147,6 +152,8 @@ class MessageAnswer(BaseModel):
 
 
 class Decision(BaseModel):
+    # False: what the agent has does not settle the question, and a person answers it.
+    settled: bool = True
     answer: str
     reason: str
 
@@ -154,8 +161,10 @@ class Decision(BaseModel):
 ACTION_ANSWER = "\n".join(
     [
         "Answer with a JSON object:",
-        "- done: true if you did the step with what you have, false if it could not be done.",
-        "- summary: one sentence for the task's list of steps: what you did, or what is missing.",
+        "- done: true if you did the step with what you have, false if it could not be done. With false the task "
+        "stops here and a person is asked.",
+        "- summary: one sentence for the task's list of steps: what you did. When done is false: what is missing and "
+        "what the person should add or do, as exactly as you can say it.",
         "- result: when this step produces what the person asked for (an answer, a summary, a list, a draft), "
         "the finished text. Otherwise null.",
         "- fields: facts you read or worked out that belong in a table, such as vendor, invoice number, amount "
@@ -168,7 +177,8 @@ ACTION_ANSWER = "\n".join(
 MESSAGE_ANSWER = "\n".join(
     [
         "Answer with a JSON object:",
-        "- ready: true if you could write the message from what you have, false if something it needs is missing.",
+        "- ready: true if you could write the message from what you have, false if something it needs is missing. "
+        "With false the task stops here and a person is asked.",
         "- to: who the message is for: their email address when the task or what you read gives one, else "
         "their name as the task names them. Null if the task does not say.",
         "- subject: the subject line of an email. Null for a chat message.",
@@ -210,6 +220,11 @@ def clip(text: str, limit: int) -> str:
 
 def one_line(text: str, limit: int = 240) -> str:
     return clip(" ".join(text.split()), limit)
+
+
+def as_sentence(text: str) -> str:
+    """A reason as a sentence of its own: with a capital letter and an end."""
+    return sentence(f"{text[:1].upper()}{text[1:]}")
 
 
 def system_prompt(job: Job, brief: Brief, *, lookups: bool = True) -> str:
@@ -281,6 +296,16 @@ def again_lines(task: Task) -> list[str]:
     return lines
 
 
+def said_lines(task: Task) -> list[str]:
+    """What people said when a step of this round had stopped and they had it tried again: often the very
+    thing that was missing. Their words, so they stand with the request."""
+    return [
+        f"The step “{step.label}” had stopped. A person at the company had it tried again and said: “{step.said}”"
+        for step in task.steps
+        if step.said
+    ]
+
+
 def task_block(task: Task) -> str:
     source = task.source or {}
     if source.get("outside"):
@@ -302,7 +327,7 @@ def task_block(task: Task) -> str:
         lines.append(f"Its source is described as “{source['document']}”. It is not attached: you cannot open it.")
     if source.get("channel"):
         lines.append(f"It came through: {source['channel']}.")
-    lines += again_lines(task)
+    lines += [*again_lines(task), *said_lines(task)]
     return fenced(TASK, "\n".join(lines))
 
 
@@ -337,7 +362,7 @@ def arrived_block(task: Task) -> str:
     if task.files:
         asked.append("Files that came with it, attached to the task:")
         asked += [f"- {line}" for line in listed(task.files)]
-    asked += again_lines(task)
+    asked += [*again_lines(task), *said_lines(task)]
     arrived = [f"Title: {task.title}", task.description.strip()]
     return (
         fenced(TASK, "\n".join(asked))
@@ -354,6 +379,8 @@ def findings(job: Job) -> str:
         for step in task.steps
         if step.state is StepState.DONE and step.detail and step.key != job.node.id
     ]
+    # Nobody may take for done what was not.
+    lines += left_out(task)
     lines += [f"{row.get('label')}: {row.get('value')}" for row in task.fields]
     if task.validation:
         lines.append(f"Check: {'passed' if task.validation.get('ok') else 'failed'}. {task.validation.get('text', '')}")
@@ -377,9 +404,16 @@ def about(job: Job) -> str:
 
 
 def action_ask(
-    job: Job, brief: Brief, connection: Link | None, team: Team | None = None, *, creates: bool = False
+    job: Job,
+    brief: Brief,
+    connection: Link | None,
+    team: Team | None = None,
+    *,
+    creates: bool = False,
+    outside: str = "",
 ) -> str:
-    """``creates``: the step has the tools that create a file."""
+    """``creates``: the step has the tools that create a file. ``outside``: what the task already put outside
+    Opsdesk (``outside_block``)."""
     node = job.node
     instruction = "\n".join(
         part.strip() for part in (node.config.get("instruction", ""), node.description) if part.strip()
@@ -396,6 +430,8 @@ def action_ask(
         lines.append(f"The workflow names {connection.name} for this step: use its tools.")
     if team is not None and team.leads:
         lines += ["", reports_block(team) if team.reports else team_block(team)]
+    if outside:
+        lines += ["", outside]
     if creates:
         lines += ["", CREATING]
     return "\n".join([*lines, "", ACTION_ANSWER])
@@ -465,10 +501,10 @@ def condition_ask(job: Job, brief: Brief) -> str:
     lines += [
         f"The possible answers: {choices}.",
         "",
-        "Answer with a JSON object: answer (one of the possible answers, copied exactly) and reason (one "
-        "short sentence a person will read).",
-        f"If what you have does not settle the question, answer “{node.branches[0]}” and say in the reason "
-        "that you could not tell.",
+        "Answer with a JSON object: settled (whether what you have settles the question), answer (one of the "
+        "possible answers, copied exactly) and reason (one short sentence a person will read).",
+        "If what you have does not settle it, say settled false, give the answer you think most likely, and say in "
+        "the reason what is missing: a person then decides. Do not guess.",
     ]
     return "\n".join(lines)
 
@@ -536,22 +572,53 @@ class AgentRuntime:
 
     # The three steps
 
-    def _creating(self, job: Job) -> list[Tool]:
+    async def _creating(self, job: Job) -> list[Tool]:
         """The tools that create a file on the step's task (``runtime/documents.py``)."""
         if self.hands is None:
             return []
         keeper, task = self.hands.keeper, job.task
 
-        async def place(name: str, data: bytes) -> File:
-            return await keeper.make_for_task(task.company_id, task.id, name, data, job.agent)
+        async def place(name: str, data: bytes, instead_of: UUID | None = None) -> File:
+            return await keeper.make_for_task(task.company_id, task.id, name, data, job.agent, instead_of=instead_of)
 
-        return document_tools(place, "with the task's files")
+        async with self.db.acting_for(task.company_id) as session:
+            before = await files_from_before(session, task.company_id, task.id)
+        return document_tools(place, "with the task's files", before)
+
+    def _reach(self, job: Job) -> Reach:
+        task = job.task
+        return Reach(self.db, task.company_id, task.id, step=job.node.id, doing=job.doing)
+
+    def _teller(self, job: Job) -> Callable[[str], Awaitable[None]]:
+        """Shows people who have the task open what its current step is doing (``task_steps.doing``). The event
+        carries the line itself, like a piece of a chat answer: there is nothing else to read again."""
+        task = job.task
+        last = ""
+
+        async def tell(text: str) -> None:
+            nonlocal last
+            text = one_line(text, 160)
+            if text == last:
+                return
+            last = text
+            here = sa.and_(
+                TaskStep.company_id == task.company_id,
+                TaskStep.task_id == task.id,
+                TaskStep.node_id == job.node.id,
+                TaskStep.state == StepState.CURRENT,
+            )
+            async with self.db.acting_for(task.company_id) as session:
+                step = await session.scalar(sa.update(TaskStep).where(here).values(doing=text).returning(TaskStep.id))
+                if step is not None:
+                    emit(session, task.company_id, "task.doing", id=str(task.id), step=str(step), text=text)
+
+        return tell
 
     async def act(self, job: Job) -> Outcome:
         """An action: the agent does the step and reports what it found."""
         access = await self._access(job)
         if isinstance(access, NoAccess):
-            return Outcome(detail=f"{NOT_RUN}: {access.reason}")
+            return Outcome(missing=as_sentence(access.reason))
         brief = await self._brief(job)
         named = self._connection(job, brief)
         gate = Gate(self.db, job, brief.currency)
@@ -559,8 +626,9 @@ class AgentRuntime:
         # Planning and checking the work of others is the larger one's, and a lead says which its parts get.
         team, split = await read_team(job), Split()
         tier = step_tier(job.agent, job.task, leads=team.leads) if self.settings.ai_economy else Tier.STANDARD
-        creating = self._creating(job)
-        ask = action_ask(job, brief, named, team, creates=bool(creating))
+        creating = await self._creating(job)
+        outside = await outside_block(self._reach(job))
+        ask = action_ask(job, brief, named, team, creates=bool(creating), outside=outside)
         answer = await self._ask(
             job,
             access,
@@ -584,14 +652,11 @@ class AgentRuntime:
             # The step goes on when the reports are in: nothing it has so far is its result.
             return Outcome(pieces=split.pieces or None, returns=split.returns or None)
         if not answer.done:
+            missing = one_line(answer.summary) or NO_REASON
             if team.reports:
-                # The parts were done and are not good enough: a person looks, and the task does not end as if
-                # it were finished.
-                raise StepFailedError(
-                    f"{one_line(answer.summary)} Look at the parts of this task, run the ones again that need it, "
-                    "then retry."
-                )
-            return Outcome(detail=f"{NOT_RUN}: {one_line(answer.summary)}")
+                # The parts were done and are not good enough: a person looks at them.
+                missing = f"{missing} Look at the parts of this task, run the ones again that need it, then retry."
+            return Outcome(missing=missing, worn_out=team.worn_out)
         rows = [
             {"label": one_line(row.label, 60), "value": one_line(row.value, 300)}
             for row in answer.fields[:MAX_FIELDS]
@@ -624,16 +689,22 @@ class AgentRuntime:
         kind = DRAFT.get(node.config.get("channel", ""), "email")
         brief = await self._brief(job)
         mailbox = self._mailbox(brief) if kind == "email" else None
+        send = node.config.get("send", SAVE_AS_DRAFT)
         kept = await self._draft_of(job)
         earlier = await self._drafts_before(job)
+        if kept is not None and send != SAVE_AS_DRAFT and await self._is_stuck(job, kept):
+            # It names no address, or lacks a file. A person had the step tried again: it is written anew, with
+            # what they said or added.
+            await self._drop_draft(kept)
+            earlier, kept = [*earlier, kept], None
         output: str | None = None
         if kept is None:
             access = await self._access(job)
             if isinstance(access, NoAccess):
-                return Outcome(detail=f"{NOT_RUN}: {access.reason}")
+                return Outcome(missing=as_sentence(access.reason))
             answer = await self._ask(job, access, Tier.STANDARD, brief, message_ask(job, brief, earlier), MessageAnswer)
             if not answer.ready or not answer.body.strip():
-                return Outcome(detail=f"{NOT_RUN}: {one_line(answer.note)}")
+                return Outcome(missing=one_line(answer.note) or NO_REASON)
             kept = await self._keep_draft(job, kind, answer, mailbox)
             going = await carried(self.db, kept)
             head = [f"Draft {kind}" + (f" to {kept.to}" if kept.to else "")]
@@ -653,7 +724,6 @@ class AgentRuntime:
         else:
             going = await carried(self.db, kept)
 
-        send = node.config.get("send", SAVE_AS_DRAFT)
         if kept.status is DraftStatus.SENT:
             return Outcome(detail=self._sent(kept, mailbox, going), output=output)
         if kept.status is DraftStatus.GONE:
@@ -668,7 +738,8 @@ class AgentRuntime:
             return Outcome(detail=f"{where} {note}", output=output)
         blocker = self._cannot_send(brief, kept, mailbox, kind) or (INCOMPLETE if missing is not None else None)
         if blocker is not None:
-            return Outcome(detail=f"Not sent: {blocker} {where} {note}", output=output)
+            # It was meant to go out. The words are kept, and a person puts right what stops them.
+            return Outcome(missing=f"The message was not sent: {blocker} {where}", output=output)
         to = ", ".join(kept.recipients)
         risk = Risk(ActionKind.EMAIL, f"Send “{node.label}” to {to}", parties=tuple(kept.recipients), files=going.names)
         # A yes counts for the message it was given to: these recipients and these files.
@@ -693,6 +764,7 @@ class AgentRuntime:
                 detail="Not sent: the email this answers was sent by a machine (an automatic reply, a mailing "
                 f"list or a newsletter), and Opsdesk does not answer those by itself. {where} {note}",
                 output=output,
+                skipped=True,
             )
         assert mailbox is not None
         return await self._send(job, kept, mailbox, going, output)
@@ -736,6 +808,17 @@ class AgentRuntime:
             whom = f" (it is for {kept.to})" if kept.to else ""
             return f"the message names no email address{whom}. Add the address to the draft and send it from Gmail."
         return None
+
+    async def _is_stuck(self, job: Job, kept: MessageDraft) -> bool:
+        """Whether this message can never be sent as it was written. One a person has said yes to is not
+        touched: the yes was for its words."""
+        if job.approved or kept.channel != "email" or kept.status not in (DraftStatus.WRITTEN, DraftStatus.SAVED):
+            return False
+        return not kept.recipients or (await carried(self.db, kept)).missing(kept) is not None
+
+    async def _drop_draft(self, kept: MessageDraft) -> None:
+        async with self.db.acting_for(kept.company_id) as session:
+            await session.execute(sa.delete(MessageDraft).where(MessageDraft.id == kept.id))
 
     async def _draft_of(self, job: Job) -> MessageDraft | None:
         """The message this step wrote in this round."""
@@ -898,22 +981,22 @@ class AgentRuntime:
             await session.execute(sa.update(MessageDraft).where(MessageDraft.id == kept.id).values(**values))
 
     async def judge(self, job: Job) -> Outcome:
-        """A condition: the agent picks the branch, from the workflow's question and what the task holds."""
+        """A condition: the agent picks the branch, from the workflow's question and what the task holds. One
+        it cannot settle is answered by a person (``TaskStep.choices``)."""
         branches = job.node.branches
         if not branches:
             return Outcome()
         access = await self._access(job)
         if isinstance(access, NoAccess):
-            # The first branch, as before agents could judge: in the standard workflow it leads to a person.
-            return Outcome(
-                detail=f"Took “{branches[0]}”: not judged. {access.reason[:1].upper()}{access.reason[1:]}", branch=0
-            )
+            return Outcome(missing=as_sentence(access.reason))
         brief = await self._brief(job)
         schema = strict_schema(Decision)
         schema["properties"]["answer"]["enum"] = list(branches)
         answer = await self._ask(
             job, access, Tier.FAST, brief, condition_ask(job, brief), Decision, schema=schema, tools=False, effort="low"
         )
+        if not answer.settled:
+            return Outcome(missing=one_line(answer.reason, 300) or NO_REASON)
         chosen = answer.answer.strip().strip('“”"').casefold()
         branch = next((index for index, name in enumerate(branches) if name.strip().casefold() == chosen), None)
         if branch is None:
@@ -933,13 +1016,11 @@ class AgentRuntime:
         return next((link for link in brief.links if link.kind is kind), None)
 
     async def _access(self, job: Job) -> Access | NoAccess:
-        """The key for the agent's provider, or why the step is not run. A company whose plan has stopped
-        its agents for the month ends the task here, with the reason: a run that went on past steps that
-        were not run would finish with nothing done."""
+        """The key for the agent's provider, or why the step cannot be done. A company whose plan has stopped
+        its agents for the month ends the task here, with the reason."""
         access = await self.router.access(job.task.company_id, job.agent.provider)
         if isinstance(access, OverLimit):
-            reason = access.reason
-            raise StepFailedError(f"{reason[:1].upper()}{reason[1:]}. Then retry the task.")
+            raise StepFailedError(f"{as_sentence(access.reason)} Then retry the task.")
         return access
 
     @staticmethod
@@ -986,11 +1067,12 @@ class AgentRuntime:
             ]
             if tools
             else [],
-            Reach(self.db, task.company_id, task.id, step=job.node.id),
+            self._reach(job),
             # Where no gate looks at each action (a message, a condition): an agent that works on its own,
             # or a step a person has just said yes to.
             may_change_things=agent.approval_policy is ApprovalPolicy.AUTONOMOUS or job.approved,
             gate=gate,
+            tell=self._teller(job),
         )
         request = ChatRequest(
             system=system_prompt(job, brief, lookups=tools),

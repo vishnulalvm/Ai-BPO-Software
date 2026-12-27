@@ -75,6 +75,23 @@ describe("header", () => {
     expect(screen.getByText(/waiting for you/)).toBeInTheDocument();
   });
 
+  it("counts the tasks that stopped for want of something, for people who can do something about them", () => {
+    const stop = () =>
+      useStore.setState((s) => ({
+        tasks: s.tasks.map((task, i) => (i ? task : { ...task, status: "failed" as const, stopped: "missing" as const })),
+      }));
+    signInAs("operator");
+    stop();
+    const { unmount } = render(<Header page="board" />);
+    expect(screen.getByText("1 waiting for you")).toBeInTheDocument();
+    unmount();
+
+    signInAs("viewer");
+    stop();
+    render(<Header page="board" />);
+    expect(screen.queryByText(/waiting for you/)).not.toBeInTheDocument();
+  });
+
   it("switches company from the account menu", async () => {
     const user = userEvent.setup();
     const northstar = membership("viewer");

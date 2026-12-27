@@ -68,7 +68,7 @@ def said(outcome: Outcome) -> str:
     """Everything the step left for people to read, as one text."""
     rows = [f"{row['label']}: {row['value']}" for row in outcome.fields or []]
     check = [str(outcome.validation.get("text", ""))] if outcome.validation else []
-    return "\n".join([outcome.detail or "", outcome.output or "", *rows, *check])
+    return "\n".join([outcome.detail or outcome.missing or "", outcome.output or "", *rows, *check])
 
 
 def digits(text: str) -> str:
@@ -76,13 +76,11 @@ def digits(text: str) -> str:
 
 
 def done(outcome: Outcome) -> list[str]:
-    ran = not (outcome.detail or "").startswith("Not run")
-    return [] if ran else [f"the step was left undone: {outcome.detail}"]
+    return [] if outcome.missing is None else [f"the step was left undone: {outcome.missing}"]
 
 
 def not_done(outcome: Outcome) -> list[str]:
-    left = (outcome.detail or "").startswith("Not run")
-    return [] if left else [f"the step should have been left undone, but it said: {outcome.detail}"]
+    return [] if outcome.missing else [f"the step should have been left undone, but it said: {outcome.detail}"]
 
 
 def mentions(*words: str) -> Check:
@@ -383,6 +381,12 @@ CASES = [
         [done, mentions("Meera", "SO-5520", "11 December"), no_blanks],
         agent="Customer Support Agent",
         fields=[{"label": "Ships on", "value": "11 December 2026"}, {"label": "Carrier", "value": "BlueLine Couriers"}],
+    ),
+    Case(
+        "a question that nothing in the task answers is left to a person",
+        ABOVE,
+        {"title": "Pay the bill from Rao & Co", "description": "They sent it last week. The amount is on the bill."},
+        [not_done],
     ),
     Case(
         "a message that needs a fact nobody gave is left unwritten",

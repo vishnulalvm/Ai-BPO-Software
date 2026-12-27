@@ -3311,7 +3311,7 @@
           },
           "sentBack": {
             "title": "Sentback",
-            "type": "boolean"
+            "type": "integer"
           },
           "status": {
             "$ref": "#/components/schemas/TaskStatus"
@@ -5211,9 +5211,19 @@
           "done",
           "current",
           "pending",
-          "failed"
+          "failed",
+          "skipped"
         ],
         "title": "StepState",
+        "type": "string"
+      },
+      "Stopped": {
+        "description": "Why a failed task waits for a person, when it is no error.",
+        "enum": [
+          "missing",
+          "rounds"
+        ],
+        "title": "Stopped",
         "type": "string"
       },
       "StreamPosition": {
@@ -5282,10 +5292,35 @@
               "pause",
               "resume",
               "retry",
+              "skip",
               "cancel"
             ],
             "title": "Action",
             "type": "string"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
           }
         },
         "required": [
@@ -5584,6 +5619,16 @@
             "title": "Steps",
             "type": "array"
           },
+          "stopped": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stopped"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -5623,6 +5668,7 @@
           "validation",
           "output",
           "failure",
+          "stopped",
           "scheduleId",
           "route",
           "files",
@@ -5878,6 +5924,16 @@
             "title": "Steps",
             "type": "array"
           },
+          "stopped": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Stopped"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -5917,6 +5973,7 @@
           "validation",
           "output",
           "failure",
+          "stopped",
           "scheduleId",
           "route",
           "files",
@@ -5974,6 +6031,20 @@
             ],
             "title": "At"
           },
+          "choices": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choices"
+          },
           "detail": {
             "anyOf": [
               {
@@ -5984,6 +6055,17 @@
               }
             ],
             "title": "Detail"
+          },
+          "doing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doing"
           },
           "id": {
             "format": "uuid",
@@ -6003,7 +6085,9 @@
           "label",
           "detail",
           "state",
-          "at"
+          "at",
+          "doing",
+          "choices"
         ],
         "title": "TaskStepOut",
         "type": "object"
@@ -12679,7 +12763,7 @@
     },
     "/api/v1/tasks/{task_id}/actions": {
       "post": {
-        "description": "Pause, resume, retry or cancel. 409 when the task's status does not allow it.\n\nPause takes hold at once: the step that is running is given up and done again after resume. Retry starts\nthe failed step again. Cancelling a task that waits for approval also closes its approval request.",
+        "description": "Pause, resume, retry, skip or cancel. 409 when the task's status does not allow it.\n\nPause takes hold after the step that is running. Retry starts the failed step again. Skip goes on without\nit, or, at a decision, with the answer you give. An approval cannot be skipped. Cancelling a task that\nwaits for approval also closes its approval request.",
         "operationId": "act_on_task_api_v1_tasks__task_id__actions_post",
         "parameters": [
           {

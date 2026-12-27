@@ -23,8 +23,8 @@ async function once<T>(send: (params: { header: { "Idempotency-Key": string } })
 
 export const createTask = (body: Schemas["TaskCreate"]) => once((params) => unwrap(client.POST("/api/v1/tasks", { params, body })));
 
-export const actOnTask = (taskId: string, action: Schemas["TaskActionIn"]["action"]) =>
-  unwrap(client.POST("/api/v1/tasks/{task_id}/actions", { params: { path: { task_id: taskId } }, body: { action } }));
+export const actOnTask = (taskId: string, body: Schemas["TaskActionIn"]) =>
+  unwrap(client.POST("/api/v1/tasks/{task_id}/actions", { params: { path: { task_id: taskId } }, body }));
 
 export const updateTask = (taskId: string, body: Schemas["TaskUpdate"]) =>
   unwrap(client.PATCH("/api/v1/tasks/{task_id}", { params: { path: { task_id: taskId } }, body }));

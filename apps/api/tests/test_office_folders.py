@@ -216,8 +216,10 @@ async def test_a_folder_is_listed_and_a_file_is_saved_once(shelf: Shelf, compute
     assert missing == (
         "Not done. The office computer says: No folder is shared as “Payroll” on this computer. Shared: “Invoices”."
     )
-    assert done == "Saved “posted.csv” in the folder “Invoices”."
-    assert again == ("“posted.csv” is already saved (the folder “Invoices”): this step saved it when it ran before.")
+    assert done == "Saved “posted.csv” in the folder “Invoices”. Its name is W1."
+    assert again == (
+        "Already saved: “posted.csv” in the folder “Invoices”. This task saved it before; nothing was saved again."
+    )
     assert taken.startswith("Not done. The office computer says: “posted.csv” was not saved: the folder")
     assert empty == "Not saved. The file would be empty."
     assert saved == {"posted.csv": "Voucher,Amount"}  # as every text a model gives, without space around it
@@ -332,10 +334,11 @@ async def test_an_agent_with_folders_is_told_what_it_can_do_and_when_it_cannot(
     assert saved == {"orders.csv": "Order\nORD-5522"}
     system = at.model.asked[0].system
     assert "The company's Local folders (Invoices, Statements on OFFICE-PC) is connected for you: list_folder" in system
-    assert [spec.name for spec in at.model.asked[0].tools][-3:] == [
+    assert [spec.name for spec in at.model.asked[0].tools][-4:] == [
         "list_folder",
         "fetch_folder_file",
         "save_to_folder",
+        "take_back",
     ]
 
     # The computer goes quiet: the agent is told that the folders cannot be reached, and why.

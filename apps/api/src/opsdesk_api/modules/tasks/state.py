@@ -9,6 +9,7 @@ Phase 08). Anything not in the table is refused, so a task cannot reach a status
                         ▼  │
                        paused          running ──complete──▶ completed      running ──fail──▶ failed ──retry──▶ running
 
+    skip: like retry, but the failed step is left out and the task goes on with the next.
     cancel: from any status that is not finished.   handoff: from any status except waiting_approval and cancelled.
     redo: a person read a completed or rejected task and asks for it again, from the top.
 """
@@ -27,6 +28,7 @@ class Command(StrEnum):
     PAUSE = "pause"
     RESUME = "resume"
     RETRY = "retry"
+    SKIP = "skip"
     CANCEL = "cancel"
     REQUEST_APPROVAL = "request_approval"
     APPROVE = "approve"
@@ -42,6 +44,7 @@ TRANSITIONS: dict[Command, dict[TaskStatus, TaskStatus]] = {
     Command.PAUSE: {S.RUNNING: S.PAUSED},
     Command.RESUME: {S.PAUSED: S.RUNNING},
     Command.RETRY: {S.FAILED: S.RUNNING},
+    Command.SKIP: {S.FAILED: S.RUNNING},
     Command.CANCEL: {
         S.QUEUED: S.CANCELLED,
         S.RUNNING: S.CANCELLED,
@@ -82,6 +85,7 @@ _CANNOT_BE: dict[Command, str] = {
     Command.PAUSE: "paused",
     Command.RESUME: "resumed",
     Command.RETRY: "retried",
+    Command.SKIP: "told to go on without a step",
     Command.CANCEL: "cancelled",
     Command.REQUEST_APPROVAL: "sent for approval",
     Command.APPROVE: "approved",

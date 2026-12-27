@@ -33,12 +33,12 @@ SUBJECT_CHARS = 250
 DRAFT_CHARS = 20_000
 
 
-def careful[A](name: str, run: Callable[[Reach, A], Awaitable[str]]) -> Callable[[Reach, A], Awaitable[str]]:
+def careful[A, R](name: str, run: Callable[[Reach, A], Awaitable[R]]) -> Callable[[Reach, A], Awaitable[R | str]]:
     """What goes wrong with a connection becomes words the model can pass on, not a failed step: which
     connection it is, and what a person can do about it."""
 
     @wraps(run)
-    async def wrapped(reach: Reach, args: A) -> str:
+    async def wrapped(reach: Reach, args: A) -> R | str:
         try:
             return await run(reach, args)
         except NotConnectedError as error:
@@ -173,8 +173,14 @@ def mail_tools(gmail: Gmail, keeper: Keeper, *, account: str | None, agent: str,
             "Say in your answer that the draft is in Gmail's Drafts."
         )
 
-    def tool(name: str, description: str, args: type[Args], run: Callable[[Reach, Any], Awaitable[str]]) -> Tool:
-        return Tool(name, description, args, careful("Gmail", run))
+    def tool(
+        name: str,
+        description: str,
+        args: type[Args],
+        run: Callable[[Reach, Any], Awaitable[str]],
+        doing: Callable[[Any], str],
+    ) -> Tool:
+        return Tool(name, description, args, careful("Gmail", run), doing=doing)
 
     tools = [
         tool(
@@ -183,12 +189,14 @@ def mail_tools(gmail: Gmail, keeper: Keeper, *, account: str | None, agent: str,
             "sender, subject and first words. Read a message with read_mail before you state what it says.",
             SearchMail,
             search_mail,
+            lambda args: f"Searching the mailbox for “{args.words}”",
         ),
         tool(
             "read_mail",
             f"Read one message of {box}: who sent it, when, its subject, its text, and the names of its attachments.",
             ReadMail,
             read_mail,
+            lambda _: "Reading an email",
         ),
     ]
     if in_task:
@@ -199,6 +207,7 @@ def mail_tools(gmail: Gmail, keeper: Keeper, *, account: str | None, agent: str,
                 "attaches. After that read_file opens it.",
                 SaveAttachment,
                 save_mail_attachment,
+                lambda args: f"Taking “{args.name}” from an email",
             ),
             tool(
                 "draft_mail",
@@ -206,6 +215,7 @@ def mail_tools(gmail: Gmail, keeper: Keeper, *, account: str | None, agent: str,
                 "Use it when the step asks for a reply or a message to be prepared.",
                 DraftMail,
                 draft_mail,
+                lambda _: "Writing a draft in Gmail",
             ),
         ]
     return tools

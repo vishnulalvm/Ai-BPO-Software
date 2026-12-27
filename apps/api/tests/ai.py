@@ -91,7 +91,7 @@ def assistant(request: ChatRequest) -> ChatReply:
     if request.answer_name == "Decision":
         assert request.answer is not None
         choice = request.answer["properties"]["answer"]["enum"][-1]
-        return says({"answer": choice, "reason": "Nothing in the task matches a rule."})
+        return says({"settled": True, "answer": choice, "reason": "The task says so."})
     if request.answer_name == "MessageAnswer":
         return says(
             {

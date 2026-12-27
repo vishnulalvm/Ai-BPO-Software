@@ -9,8 +9,9 @@ to the model that reads a chat message first (``economy.WORK``).
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
-from typing import Literal
+from collections.abc import Sequence
+from typing import Literal, Protocol
+from uuid import UUID
 
 import sqlalchemy as sa
 import structlog
@@ -46,8 +47,12 @@ CREATING = (
     "not repeat its content."
 )
 
-# Keeps the bytes under this name where the file belongs. Raises ``NotKeptError``.
-Place = Callable[[str, bytes], Awaitable[File]]
+
+class Place(Protocol):
+    async def __call__(self, name: str, data: bytes, instead_of: UUID | None = None) -> File:
+        """Keep the bytes under this name where the file belongs, in place of another file if one is named.
+        Raises ``NotKeptError``."""
+        ...
 
 
 class CreateDocument(Args):
@@ -61,6 +66,16 @@ class CreateDocument(Args):
         description="The whole content, without the title, in Markdown: headings, paragraphs, **bold**, "
         "*italic*, lists and tables. A line break stays a line break. No HTML and no pictures."
     )
+
+
+INSTEAD = (
+    "The name of the file from before that this one takes the place of, as it is listed, or the word new when "
+    "it is a further file beside it. Empty when this file has the same name."
+)
+
+
+class CreateDocumentAgain(CreateDocument):
+    replaces: str = Field("", description=INSTEAD)
 
 
 class ColumnArg(Args):
@@ -90,6 +105,10 @@ class CreateSpreadsheet(Args):
     sheets: list[SheetArg]
 
 
+class CreateSpreadsheetAgain(CreateSpreadsheet):
+    replaces: str = Field("", description=INSTEAD)
+
+
 def _s(count: int) -> str:
     return "" if count == 1 else "s"
 
@@ -117,9 +136,31 @@ def wrong_with(args: CreateSpreadsheet) -> str | None:
     return None
 
 
-def document_tools(place: Place, where: str) -> list[Tool]:
-    """The tools for one step or one answer. ``where``: where the file then is, as the model is told."""
+def document_tools(place: Place, where: str, before: Sequence[File] = ()) -> list[Tool]:
+    """The tools for one step or one answer. ``where``: where the file then is, as the model is told.
+
+    ``before``: the files agents created when the work was done before. Doing it again must not leave two:
+    a file of another name says which one it takes the place of, or that it is a further one."""
     created: set[str] = set()
+    old = {file.name.casefold(): file for file in before}
+    names = ", ".join(f"“{file.name}”" for file in old.values())
+
+    def instead_of(name: str, args: CreateDocument | CreateSpreadsheet) -> File | str | None:
+        """The file this one takes the place of. Text: it is not created, and why."""
+        if not old or name.casefold() in created:
+            return None
+        if name.casefold() in old:
+            return old[name.casefold()]
+        named = str(getattr(args, "replaces", "")).strip("“”\"' ").casefold()
+        if named in ("new", "new."):
+            return None
+        if named in old:
+            return old[named]
+        return (
+            f"Not created. This work was done before, and these files are from then: {names}. If this one takes "
+            "the place of one of them, call the tool again with replaces set to that file's name. Only if it is a "
+            "further file beside them, set replaces to new."
+        )
 
     async def company_name(reach: Reach) -> str:
         async with reach.db.acting_for(reach.company_id) as session:
@@ -130,14 +171,17 @@ def document_tools(place: Place, where: str) -> list[Tool]:
             return f"Not created. You already created {FILES_AT_MOST} files, which is as many as you can at once."
         return None
 
-    async def keep(name: str, data: bytes, notes: Sequence[str] = ()) -> str:
+    async def keep(name: str, data: bytes, was: File | None, notes: Sequence[str] = ()) -> str:
         again = name.casefold() in created
         try:
-            file = await place(name, data)
+            file = await place(name, data, was.id if was else None)
         except NotKeptError as error:
             return f"Not created. {error}"
         created.add(name.casefold())
         done = f"{'Wrote again' if again else 'Created'} {described(file)}. It is {where}, and the person can open it."
+        if was is not None:
+            old.pop(was.name.casefold(), None)
+            done += f" It took the place of “{was.name}” from before."
         return " ".join([done, *notes])
 
     async def create_document(reach: Reach, args: CreateDocument) -> str:
@@ -151,6 +195,8 @@ def document_tools(place: Place, where: str) -> list[Tool]:
             return f"Not created. A document holds at most {CHARS_AT_MOST:,} characters."
         if (refusal := full(name)) is not None:
             return refusal
+        if isinstance(was := instead_of(name, args), str):
+            return was
         company = await company_name(reach)
         try:
             if ending == ".pdf":
@@ -161,7 +207,7 @@ def document_tools(place: Place, where: str) -> list[Tool]:
                 data = plain_text(args.title, args.text).encode()
         except UnwritableError as error:
             return f"Not created. {error}"
-        return await keep(name, data)
+        return await keep(name, data, was)
 
     async def create_spreadsheet(reach: Reach, args: CreateSpreadsheet) -> str:
         name = clean_name(args.name)
@@ -169,6 +215,8 @@ def document_tools(place: Place, where: str) -> list[Tool]:
             return "Not created. End the name in .xlsx. For a PDF, Word or text file use create_document."
         if (problem := wrong_with(args) or full(name)) is not None:
             return problem if problem.startswith("Not created") else f"Not created. {problem}"
+        if isinstance(was := instead_of(name, args), str):
+            return was
         sheets = [
             Sheet(
                 sheet.name,
@@ -185,21 +233,23 @@ def document_tools(place: Place, where: str) -> list[Tool]:
             "kept as text and not added up."
             for sheet, column, count in written.odd
         ]
-        return await keep(name, written.data, notes)
+        return await keep(name, written.data, was, notes)
 
     return [
         Tool(
             "create_document",
             "Create a PDF, a Word document or a text file from what you write. Creating one again under the "
             "same name replaces it.",
-            CreateDocument,
+            CreateDocumentAgain if old else CreateDocument,
             create_document,
+            doing=lambda args: f"Writing “{args.name}”",
         ),
         Tool(
             "create_spreadsheet",
             "Create an Excel workbook from rows of values. About 300 rows fit in one: when there are more, put in "
             "those that matter and say what you left out. Creating one again under the same name replaces it.",
-            CreateSpreadsheet,
+            CreateSpreadsheetAgain if old else CreateSpreadsheet,
             create_spreadsheet,
+            doing=lambda args: f"Writing “{args.name}”",
         ),
     ]

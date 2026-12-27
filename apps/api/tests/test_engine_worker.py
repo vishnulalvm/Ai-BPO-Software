@@ -221,7 +221,8 @@ async def test_the_worker_process_runs_tasks_until_it_is_told_to_stop(
             async def status() -> str:
                 return str((await demo.get(f"/tasks/{task_id}"))["status"])
 
-            await until(status, "completed", seconds=15)
+            # This server has no account with a provider: the task is run, and stops for that.
+            await until(status, "failed", seconds=15)
             assert await demo.get("/engine") == {"running": True}
             os.kill(os.getpid(), signal.SIGTERM)
             await asyncio.wait_for(running, 15)
@@ -254,17 +255,17 @@ def test_steps_are_paced_on_a_developers_machine_only() -> None:
 # The steps' stand-ins
 
 
-async def test_a_handoff_that_cannot_be_made_is_skipped(app_db: Database) -> None:
+async def test_a_handoff_that_cannot_be_made_says_what_is_missing(app_db: Database) -> None:
     task = cast(Task, SimpleNamespace(company_id=uuid4(), agent_id=uuid4(), handoffs=[]))
 
     def job(node: Node) -> Job:
         return Job(app_db, task, cast(Agent, None), node)
 
     assert await hand_over(job(Node("h", "handoff"))) == Outcome(
-        detail="Skipped: no agent is chosen for this handoff", branch=0
+        missing="No agent is chosen for this handoff. Choose one in the agent's workflow."
     )
     assert await hand_over(job(Node("h", "handoff", config={"agent": str(uuid4())}))) == Outcome(
-        detail="Skipped: the agent of this handoff is not in this company", branch=0
+        missing="The agent this handoff names is not in the company any more. Choose another one in the workflow."
     )
 
 

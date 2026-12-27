@@ -120,8 +120,8 @@ export const TASK: Schemas["TaskOut"] = {
   progress: 60,
   etaMinutes: null,
   steps: [
-    { id: "s1", label: "Read the bill", detail: null, state: "done", at: AT },
-    { id: "s2", label: "Wait for approval", detail: "Above the payment limit", state: "current", at: null },
+    { id: "s1", label: "Read the bill", detail: null, state: "done", at: AT, doing: null, choices: null },
+    { id: "s2", label: "Wait for approval", detail: "Above the payment limit", state: "current", at: null, doing: null, choices: null },
   ],
   handoffs: [{ id: "h1", fromAgentId: "agent-purchase", toAgentId: AGENT.id, at: AT, by: "agent", note: null }],
   route: [],
@@ -130,6 +130,7 @@ export const TASK: Schemas["TaskOut"] = {
   validation: null,
   output: null,
   failure: null,
+  stopped: null,
   files: [],
   scheduleId: null,
   parent: null,

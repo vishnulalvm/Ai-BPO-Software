@@ -170,16 +170,21 @@ class Keeper:
 
     # Files that agents create
 
-    async def make_for_task(self, company_id: UUID, task_id: UUID, name: str, data: bytes, agent: Agent) -> File:
+    async def make_for_task(
+        self, company_id: UUID, task_id: UUID, name: str, data: bytes, agent: Agent, *, instead_of: UUID | None = None
+    ) -> File:
         """Put a file that ``agent`` created on the task. One an agent created there under this name before
-        is replaced, so a step that runs again, or corrects its work, leaves one file. A person's file is
-        never replaced: this one then gets a name of its own. Raises ``NotKeptError``."""
+        is replaced, so a step that runs again, or corrects its work, leaves one file; so is the file
+        ``instead_of``, whatever its name. A person's file is never replaced: this one then gets a name of
+        its own. Raises ``NotKeptError``."""
         on_task = sa.select(File).join(Attachment, Attachment.file_id == File.id).where(Attachment.task_id == task_id)
         name = await self._free_name(company_id, on_task, name)
         file = await self.bring(company_id, name, data, made=True, agent_id=agent.id)
         try:
             async with self.db.acting_for(company_id) as session:
-                await TaskService(session, EngineContext(company_id, agent.name)).hand_over(task_id, file)
+                await TaskService(session, EngineContext(company_id, agent.name)).hand_over(
+                    task_id, file, instead_of=instead_of
+                )
         except AppError as error:
             await self.drop(company_id, [file.id])
             raise NotKeptError(f"“{file.name}” was not kept: {error.detail}") from error

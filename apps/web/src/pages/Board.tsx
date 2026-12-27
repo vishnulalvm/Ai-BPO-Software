@@ -53,7 +53,7 @@ import { SearchInput } from "../components/ui/Fields";
 import { Menu, MenuAt, type MenuItem } from "../components/ui/Menu";
 import { cn, count, isToday, pluralize } from "../lib/format";
 import { navigate } from "../lib/route";
-import { byBoardOrder, CLOSED_STATUSES, HUES, isOpen, taskRef } from "../lib/selectors";
+import { byBoardOrder, CLOSED_STATUSES, HUES, isOpen, needsHelp, needsPerson, taskRef } from "../lib/selectors";
 import { useCan } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import type { Agent, Approval, Task, TaskStatus } from "../types";
@@ -63,8 +63,8 @@ type Filter = "all" | "running" | "approval" | "failed" | "done";
 const MATCH: Record<Filter, (t: Task) => boolean> = {
   all: () => true,
   running: (t) => t.status === "running",
-  approval: (t) => t.status === "waiting_approval",
-  failed: (t) => t.status === "failed",
+  approval: needsPerson,
+  failed: (t) => t.status === "failed" && !needsHelp(t),
   done: (t) => t.status === "completed",
 };
 
@@ -72,7 +72,14 @@ const MATCH: Record<Filter, (t: Task) => boolean> = {
 const STATS: { id: Filter; label: string; icon: LucideIcon; motion: string; tone: string; caption: (n: number) => string }[] = [
   { id: "all", label: "All tasks", icon: Layers, motion: "icon-lift", tone: "#5d6b7e", caption: (n) => `${n} still open` },
   { id: "running", label: "Running now", icon: Activity, motion: "icon-draw", tone: "#2f6bed", caption: () => "Agents at work" },
-  { id: "approval", label: "Needs you", icon: Hourglass, motion: "icon-flip", tone: "#c27400", caption: () => "Waiting for approval" },
+  {
+    id: "approval",
+    label: "Needs you",
+    icon: Hourglass,
+    motion: "icon-flip",
+    tone: "#c27400",
+    caption: () => "Waiting for a decision, or for something that is missing",
+  },
   { id: "failed", label: "Stopped", icon: CircleAlert, motion: "icon-shake", tone: "#c8372d", caption: () => "Need a look" },
   { id: "done", label: "Completed", icon: CircleCheckBig, motion: "icon-draw", tone: "#1f8a4c", caption: (n) => `${n} today` },
 ];

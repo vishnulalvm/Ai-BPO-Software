@@ -198,6 +198,29 @@ class Excel:
         path = f"/items/{_segment(workbook_id)}/workbook/tables/{quote(table.id, safe='')}/rows"
         await self._call(company_id, "POST", path, json={"index": None, "values": values})
 
+    async def table_body(self, company_id: UUID, workbook_id: str, table: Table) -> Block:
+        """The cells of a table without its headings."""
+        path = f"/items/{_segment(workbook_id)}/workbook/tables/{quote(table.id, safe='')}/dataBodyRange"
+        raw = await self._call(
+            company_id, "GET", path, params={"$select": "address,rowIndex,columnIndex,rowCount,columnCount"}
+        )
+        return Block(
+            int(raw.get("columnIndex", 0)) + 1,
+            int(raw.get("rowIndex", 0)) + 1,
+            int(raw.get("columnCount", 0)),
+            int(raw.get("rowCount", 0)),
+        )
+
+    async def delete_table_row(self, company_id: UUID, workbook_id: str, table: Table, index: int) -> None:
+        """Delete one row of a table. ``index``: counted from 0, below the headings."""
+        path = f"/items/{_segment(workbook_id)}/workbook/tables/{quote(table.id, safe='')}/rows/{index}"
+        await self._call(company_id, "DELETE", path)
+
+    async def delete_cells(self, company_id: UUID, workbook_id: str, sheet: str, cells: Block) -> None:
+        """Delete cells. What stands below them moves up."""
+        path = f"{self._sheet(workbook_id, sheet)}/range(address='{cells.address}')/delete"
+        await self._call(company_id, "POST", path, json={"shift": "Up"})
+
 
 def _segment(value: str) -> str:
     """An id as one part of an address: anything else must not become part of a path."""

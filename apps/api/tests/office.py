@@ -11,8 +11,8 @@ from typing import Any
 
 from httpx import AsyncClient, Response
 
-from opsdesk_connector.config import Tally
-from opsdesk_connector.folders import RefusedError
+from opsdesk_connector.config import Config, Tally
+from opsdesk_connector.folders import Folders, RefusedError
 from opsdesk_connector.store import Store
 from opsdesk_connector.tally import TallyBooks
 
@@ -22,7 +22,7 @@ from .conftest import V1, Member
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "connector" / "tests"))
 from fake_tally import FakeTally, serve
 
-__all__ = ["FOLDERS", "TALLY", "Computer", "FakeTally", "paired", "tally_on_the_computer"]
+__all__ = ["FOLDERS", "TALLY", "Computer", "FakeTally", "folder_on_the_computer", "paired", "tally_on_the_computer"]
 
 type Answer = Callable[[dict[str, Any]], dict[str, Any] | str]
 
@@ -102,6 +102,27 @@ async def paired(member: Member, name: str = "OFFICE-PC") -> Computer:
     await computer.pair(member)
     await computer.poll()
     return computer
+
+
+def folder_on_the_computer(place: Path, name: str = "Invoices") -> Answer:
+    """A shared folder of the office computer, with the connector's own part in front of it."""
+    folders = Folders(Config(folders={name: str(place)}))
+
+    def answer(command: dict[str, Any]) -> dict[str, Any] | str:
+        given = command["payload"]
+        try:
+            if command["command"] == "list":
+                return folders.list(given["folder"])
+            if command["command"] == "save":
+                return folders.save(given["folder"], given["name"], given["text"])
+            if command["command"] == "replace":
+                return folders.replace(given["folder"], given["name"], given["text"], given["was"])
+            assert command["command"] == "remove"
+            return folders.remove(given["folder"], given["name"], given["was"])
+        except RefusedError as refused:
+            return str(refused)
+
+    return answer
 
 
 @contextlib.contextmanager

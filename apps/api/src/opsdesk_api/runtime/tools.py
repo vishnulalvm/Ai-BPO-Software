@@ -8,6 +8,7 @@ runtime decides whether a call is run. Three rules hold whatever the model asks 
 - A tool that changes something outside the task (posts, writes, saves) says first what it is about to do
   (``Risk``), and the step's gate decides whether that may happen now (``gate.py``): the agent's approval
   setting and the company's rules, or a person's yes. A held action does not run; the model is told so.
+  Where that depends on what is there already, the tool works it out first (``Plan``, ``outside.py``).
 
 The tools here read this company's tasks in Opsdesk. ``files.py`` opens the files attached to a task or a
 chat, ``invoices.py`` checks an invoice's numbers. The tools of a connection to an outside system (Gmail,
@@ -15,7 +16,7 @@ sheets) are listed in ``connectors.CONNECTORS``.
 """
 
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -78,6 +79,8 @@ class Reach:
     chat_id: UUID | None = None
     # The step of the task's workflow that is being done (its node's id).
     step: str | None = None
+    # Which doing of the step this is: another one after a retry, a person's yes or a crash.
+    doing: str | None = None
 
 
 @dataclass(frozen=True)
@@ -89,11 +92,48 @@ class Opened:
 
 
 @dataclass(frozen=True)
+class Plan:
+    """What a call would change outside, worked out before anything is changed."""
+
+    do: Callable[[], Awaitable[str]]
+    # None: nothing changes (it is there already), so nobody is asked.
+    risk: Risk | None
+    # Reasons to ask a person that hold whatever the agent's setting and the company's rules say.
+    because: tuple[str, ...] = ()
+    # What a person who is asked is told besides the reasons: what is there now, and what it becomes.
+    also: tuple[str, ...] = ()
+
+
+def planned[A](
+    wrap: Callable[[Any], Any], plan: Callable[[Reach, A], Awaitable[Plan | str]]
+) -> Callable[[Reach, A], Awaitable[Plan | str]]:
+    """The same care for finding out what a call would do and for doing it. ``wrap``: what turns an error of
+    a connection into words (``careful``, ``through_office``)."""
+
+    async def wrapped(reach: Reach, args: A) -> Plan | str:
+        found: Plan | str = await wrap(plan)(reach, args)
+        if isinstance(found, str):
+            return found
+
+        async def do(_reach: Reach, _args: A) -> str:
+            return await found.do()
+
+        do.__name__ = plan.__name__
+        return replace(found, do=lambda: wrap(do)(reach, args))
+
+    wrapped.__name__ = plan.__name__
+    return wrapped
+
+
+@dataclass(frozen=True)
 class Tool:
     name: str
     description: str
     args: type[Args]
-    run: Callable[[Reach, Any], Awaitable[str | Opened]]
+    # What the tool does. A tool with a ``plan`` has none: the plan says what to do.
+    run: Callable[[Reach, Any], Awaitable[str | Opened]] | None = None
+    # For a tool whose change depends on what is there already. Text: nothing is done, and why.
+    plan: Callable[[Reach, Any], Awaitable[Plan | str]] | None = None
     # Whether running it changes something outside the task.
     changes_things: bool = False
     # For one that does: what these arguments would do, for the approval rules and for the person who is
@@ -101,6 +141,8 @@ class Tool:
     risk: Callable[[Any], Risk] | None = None
     # Whether the tool's answer says that it did what it was asked. None: every answer does.
     did: Callable[[str], bool] | None = None
+    # What a person who watches the task reads while it runs: "Reading “invoice.pdf”". None: nothing.
+    doing: Callable[[Any], str] | None = None
     # The kind of connection the tool works through ("gmail", "tally"), for the usage screen. None: it
     # stays inside Opsdesk.
     connection: str | None = None
@@ -124,7 +166,7 @@ class Held(Protocol):
 class Gatekeeper(Protocol):
     """Decides whether an action may happen now (``gate.Gate``)."""
 
-    async def hold(self, risk: Risk) -> Held | None: ...
+    async def hold(self, risk: Risk, because: Sequence[str] = (), also: Sequence[str] = ()) -> Held | None: ...
 
     async def done(self, risk: Risk) -> None: ...
 
@@ -133,16 +175,24 @@ class Toolbox:
     """The tools offered for one step.
 
     ``gate``: who decides about a tool that changes things. Without one, ``may_change_things`` decides for
-    all of them at once.
+    all of them at once. ``tell``: who is told what a tool is doing (``Tool.doing``).
     """
 
     def __init__(
-        self, tools: Sequence[Tool], reach: Reach, *, may_change_things: bool, gate: Gatekeeper | None = None
+        self,
+        tools: Sequence[Tool],
+        reach: Reach,
+        *,
+        may_change_things: bool,
+        gate: Gatekeeper | None = None,
+        tell: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self._tools = {tool.name: tool for tool in tools}
         self.reach = reach
         self.may_change_things = may_change_things
         self.gate = gate
+        # Hears what each tool is doing, as it begins.
+        self.tell = tell
         # How often the step reached out through each connection: {"gmail": 3}.
         self.used: dict[str, int] = {}
 
@@ -164,18 +214,29 @@ class Toolbox:
         except ValidationError as error:
             problems = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'arguments'}: {e['msg']}" for e in error.errors())
             return ToolResult(call, f"The arguments are not valid. {problems}", failed=True)
-        risk: Risk | None = None
-        if tool.changes_things and self.gate is not None:
-            risk = tool.risk(args) if tool.risk else Risk(ActionKind.OTHER, f"Use {tool.name}")
-            held = await self.gate.hold(risk)
-            if held is not None:
-                return ToolResult(call, held.told, failed=True)
-        elif tool.changes_things and not self.may_change_things:
+        if tool.changes_things and self.gate is None and not self.may_change_things:
             return ToolResult(call, NEEDS_APPROVAL, failed=True)
-        if tool.connection is not None:
-            self.used[tool.connection] = self.used.get(tool.connection, 0) + 1
+        if self.tell is not None and tool.doing is not None:
+            await self.tell(tool.doing(args))
         try:
-            out = await tool.run(self.reach, args)
+            plan = await tool.plan(self.reach, args) if tool.plan is not None else None
+            if isinstance(plan, str):
+                return ToolResult(call, fenced(MATERIAL, plan))
+            risk = self._risk(tool, args, plan)
+            if risk is not None and self.gate is not None:
+                held = await self.gate.hold(risk, plan.because if plan else (), plan.also if plan else ())
+                if held is not None:
+                    return ToolResult(call, held.told, failed=True)
+            elif plan is not None and plan.because:
+                return ToolResult(call, NEEDS_APPROVAL, failed=True)
+            if tool.connection is not None:
+                self.used[tool.connection] = self.used.get(tool.connection, 0) + 1
+            out: str | Opened
+            if plan is not None:
+                out = await plan.do()
+            else:
+                assert tool.run is not None, tool.name
+                out = await tool.run(self.reach, args)
         except Exception:
             log.exception("tool_failed", tool=tool.name, task_id=str(self.reach.task_id))
             return ToolResult(call, "The tool failed. Go on without it, and say so in your answer.", failed=True)
@@ -187,6 +248,15 @@ class Toolbox:
         if isinstance(out, Opened):
             return ToolResult(call, fenced(MATERIAL, out.text), files=out.files)
         return ToolResult(call, fenced(MATERIAL, out))
+
+    @staticmethod
+    def _risk(tool: Tool, args: Args, plan: Plan | None) -> Risk | None:
+        """What the gate is asked about. None: nothing changes outside."""
+        if not tool.changes_things:
+            return None
+        if plan is not None:
+            return plan.risk
+        return tool.risk(args) if tool.risk else Risk(ActionKind.OTHER, f"Use {tool.name}")
 
 
 # The tools
@@ -271,6 +341,7 @@ LOOKUPS: Sequence[Tool] = (
         "already processed. Returns up to 8 tasks, newest first, one per line.",
         FindTasks,
         find_tasks,
+        doing=lambda args: f"Looking for earlier work about “{args.words}”",
     ),
     Tool(
         "read_task",
@@ -278,5 +349,6 @@ LOOKUPS: Sequence[Tool] = (
         "found, and its result.",
         ReadTask,
         read_task,
+        doing=lambda args: f"Reading the task {args.reference}",
     ),
 )

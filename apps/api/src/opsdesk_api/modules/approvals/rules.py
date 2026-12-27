@@ -68,6 +68,9 @@ class Risk:
     parties: tuple[str, ...] = ()
     # The names of the files that go with it. The summary ends with them.
     files: tuple[str, ...] = ()
+    # Only a yes to these very words covers it: a further voucher beside one that is there, or taking one
+    # back. A yes to the step, or to something like it, does not.
+    exact: bool = False
 
     def __post_init__(self) -> None:
         # One line of a readable length, whatever names the model put in: it is shown to a person, stored
@@ -126,6 +129,10 @@ class Verdict:
     def with_reason(self, reason: str) -> "Verdict":
         """The same answer, required for one more cause that is named first."""
         return Verdict(True, (reason, *self.reasons), self.approver, self.needed, self.rules)
+
+    def told_also(self, also: Sequence[str]) -> "Verdict":
+        """The same answer, with more to read for whoever is asked."""
+        return Verdict(self.required, (*self.reasons, *also), self.approver, self.needed, self.rules)
 
 
 def quoted(names: Iterable[str]) -> str:
@@ -217,6 +224,8 @@ def covers(approved: Iterable[Covered], risk: Risk) -> bool:
     no party (rows in a sheet, a file in a folder) is told apart by its words: a yes to adding rows to one
     tab is not a yes to changing cells in another. So is an email, whose words name the files that go with
     it: a yes to sending the quote is not a yes to sending the price list, to the same address or not."""
+    if risk.exact:
+        return any(one.kind is risk.kind and one.action == risk.summary for one in approved)
     for one in approved:
         if one.kind is None:
             return True  # a yes to the step as a whole

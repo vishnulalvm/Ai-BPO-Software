@@ -215,7 +215,7 @@ def summary(day: Day, *, to: str, company: str, board: str, preferences_url: str
     subject = f"{company} in Opsdesk, {date_words}"
     counts = [
         many(day.finished, "task was finished", "tasks were finished"),
-        many(day.failed, "task failed and waits for a retry", "tasks failed and wait for a retry"),
+        many(day.failed, "task stopped and waits for a person", "tasks stopped and wait for a person"),
         many(day.waiting, "request waits for a decision", "requests wait for a decision"),
     ]
     lines = [hello, f"Today at {company}:", "\n".join(f"- {count}" for count in counts)]
@@ -227,7 +227,7 @@ def summary(day: Day, *, to: str, company: str, board: str, preferences_url: str
         + "".join(f"<li>{escape(count)}</li>" for count in counts)
         + "</ul>",
     ]
-    for heading, tasks in (("Waiting for a decision", day.waiting_tasks), ("Failed", day.failed_tasks)):
+    for heading, tasks in (("Waiting for a decision", day.waiting_tasks), ("Stopped", day.failed_tasks)):
         if not tasks:
             continue
         lines.append(f"{heading}:\n" + "\n".join(f"- {task.ref} {task.title}: {task.url}" for task in tasks))

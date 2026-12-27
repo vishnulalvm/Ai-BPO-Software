@@ -16,13 +16,13 @@ from opsdesk_api.engine.workflow import STEP_ERROR
 from opsdesk_api.models import Task, TaskSignal
 
 from .conftest import Member
-from .engine import Engine, forget_engine, running_engine
+from .engine import Engine, forget_engine, running_engine, switch_on_every_provider
 from .test_workspace_writes import ACTION, TRIGGER, graph, new_agent_body
 
 pytestmark = pytest.mark.usefixtures("clean_database")
 
-# No test here gives the engine a model: the server has no account with a provider, and the steps say so.
-NOT_RUN = "Not run: Opsdesk has no Claude account on this server yet"
+# What the model behind ``running_engine`` says of a step it did (``assistant`` in ``ai.py``).
+DID = "Read the task and wrote the summary."
 
 
 @pytest.fixture
@@ -53,7 +53,6 @@ async def test_a_task_of_an_agent_that_works_alone_runs_to_the_end(demo: Member,
     assert steps(task) == [
         ("Task received", "pending"),
         ("Do the work", "pending"),
-        ("Save the result", "pending"),
         ("Report back", "pending"),
     ]
 
@@ -62,13 +61,11 @@ async def test_a_task_of_an_agent_that_works_alone_runs_to_the_end(demo: Member,
     assert steps(done) == [
         ("Task received", "done"),
         ("Do the work", "done"),
-        ("Save the result", "done"),
         ("Report back", "done"),
     ]
     assert done["progress"] == 100
     assert done["steps"][0]["detail"] == "Added by hand"
-    assert done["steps"][1]["detail"] == NOT_RUN
-    assert "were not run" in done["output"]
+    assert done["steps"][1]["detail"] == DID
     assert [event["message"] for event in done["events"]] == [
         "Task created by Asha",
         "Started by Sales Operations Agent",
@@ -92,15 +89,15 @@ async def careful_agent(member: Member) -> dict[str, Any]:
     drawn = graph(
         TRIGGER | {"id": "start"},
         ACTION | {"id": "work", "title": "Do the work"},
-        {"id": "check", "kind": "condition", "title": "Matches an approval rule?", "branches": ["Yes", "No"]},
+        {"id": "check", "kind": "condition", "title": "Matches an approval rule?", "branches": ["No", "Yes"]},
         {"id": "approval", "kind": "approval", "title": "Approval", "config": {"timeout": "Remind after 4 hours"}},
         ACTION | {"id": "save", "title": "Save the result"},
         {"id": "report", "kind": "notification", "title": "Report back"},
         edges=[
             ("start", "work"),
             ("work", "check"),
-            ("check", "approval", "b0"),
-            ("check", "save", "b1"),
+            ("check", "save", "b0"),
+            ("check", "approval", "b1"),
             ("approval", "save"),
             ("save", "report"),
         ],
@@ -146,7 +143,7 @@ async def test_a_task_waits_for_a_person_where_its_workflow_says_so(demo: Member
         ("Save the result", "pending"),
         ("Report back", "pending"),
     ]
-    assert waiting["steps"][2]["detail"] == ("Took “Yes”: not judged. Opsdesk has no Claude account on this server yet")
+    assert waiting["steps"][2]["detail"] == "Took “Yes”: The task says so."
     assert waiting["steps"][3]["detail"] == "Waiting for a decision"
     assert waiting["progress"] == 50
     [request] = await approvals_of(demo, task_id)
@@ -228,12 +225,14 @@ async def test_a_message_that_could_not_be_written_asks_nobody(demo: Member, eng
     agent = await new_agent(demo, "Replies Agent", graph(TRIGGER, message))
     task_id = await new_task(demo, agent)
 
-    done = await engine.until(demo, task_id, "completed")
+    stopped = await engine.until(demo, task_id, "failed")
 
-    # The message is written before anybody is asked. Here none could be written (this server has no
-    # account with a provider), so there is nothing to approve: the step says why and the run goes on.
+    # The message is written before anybody is asked. This agent has no mailbox to send it from, so there is
+    # nothing to approve: the task stops and says what is missing, with the text to use by hand.
     assert await approvals_of(demo, task_id) == []
-    assert done["steps"][1]["detail"] == NOT_RUN
+    assert stopped["stopped"] == "missing"
+    assert stopped["failure"].startswith("The message was not sent: this agent has no mailbox.")
+    assert "Your order leaves our warehouse tomorrow." in stopped["output"]
 
 
 # Pause, cancel, retry
@@ -245,13 +244,13 @@ async def test_a_paused_task_stops_and_goes_on_after_resume(demo: Member, slow: 
 
     await act(demo, task_id, "pause")
     # The step that was at work is finished, and what it did is kept.
-    stopped = await slow.task(demo, task_id, at("Save the result"), minutes=61)
+    stopped = await slow.task(demo, task_id, at("Report back"), minutes=61)
     await slow.skip(hours=5)
     later = await demo.get(f"/tasks/{task_id}")
     await act(demo, task_id, "resume")
     done = await slow.until(demo, task_id, "completed", hours=1)
 
-    assert (stopped["status"], stopped["progress"], stopped["steps"][1]["detail"]) == ("paused", 50, NOT_RUN)
+    assert (stopped["status"], stopped["progress"], stopped["steps"][1]["detail"]) == ("paused", 67, DID)
     assert later == stopped  # five hours on, the next step has not started
     assert (done["progress"], log(done).count("Task completed")) == (100, 1)
 
@@ -321,7 +320,7 @@ async def test_a_step_that_fails_stops_the_task_until_someone_retries(demo: Memb
         await act(demo, task_id, "retry")
         done = await engine.until(demo, task_id, "completed")
 
-        assert (done["failure"], done["steps"][1]["detail"], tries) == (None, "Posted", 3)
+        assert (done["failure"], done["steps"][1]["detail"], tries) == (None, "Posted", 2)
 
 
 async def test_an_unexpected_error_is_tried_again_before_the_task_fails(
@@ -373,7 +372,7 @@ async def test_a_task_paused_while_a_step_is_at_work_keeps_what_the_step_did(
         await engine.dispatcher.deliver()
         await until(lambda: engine.state(task_id), "paused")  # the run knows, and lets the step finish
         step.release.set()
-        stopped = await engine.task(demo, task_id, at("Save the result"))
+        stopped = await engine.task(demo, task_id, at("Report back"))
         await act(demo, task_id, "resume")
         done = await engine.until(demo, task_id, "completed")
 
@@ -414,7 +413,7 @@ async def test_a_delay_waits_as_long_as_it_says(demo: Member, engine: Engine) ->
     agent = await new_agent(demo, "Follow-up Agent", graph(TRIGGER, delay, ACTION | {"title": "Send a reminder"}))
     task_id = await new_task(demo, agent)
 
-    waiting = await engine.task(demo, task_id, at("Give the vendor time"))
+    waiting = await engine.task(demo, task_id, lambda task: task["etaMinutes"] is not None)
     await engine.skip(hours=1)
     still = await demo.get(f"/tasks/{task_id}")
     # A pause does not stop the clock: the delay is over two hours after it began.
@@ -424,7 +423,7 @@ async def test_a_delay_waits_as_long_as_it_says(demo: Member, engine: Engine) ->
     await act(demo, task_id, "resume")
     done = await engine.until(demo, task_id, "completed")
 
-    assert (waiting["etaMinutes"], current(still)) == (120, "Give the vendor time")
+    assert (waiting["etaMinutes"], current(waiting), current(still)) == (120, *["Give the vendor time"] * 2)
     assert done["etaMinutes"] is None
 
 
@@ -455,23 +454,31 @@ async def test_a_handoff_step_gives_the_task_to_the_next_agent(demo: Member, eng
     # The second agent's own workflow, from the top.
     assert steps(done)[0] == ("Task received", "done")
     assert done["steps"][0]["detail"] == "Handed over by Intake Agent"
-    assert [label for label, _ in steps(done)] == ["Task received", "Do the work", "Save the result", "Report back"]
+    assert [label for label, _ in steps(done)] == ["Task received", "Do the work", "Report back"]
     assert "Handed off from Intake Agent to Sales Operations Agent: “Call them.”" in log(done)
     assert log(done).count("Started by Intake Agent") == log(done).count("Started by Sales Operations Agent") == 1
 
 
-async def test_a_handoff_to_an_agent_that_is_switched_off_is_skipped(demo: Member, engine: Engine) -> None:
+async def test_a_handoff_to_an_agent_that_is_switched_off_waits_for_a_person(demo: Member, engine: Engine) -> None:
     dispatch = await agent_named(demo, "Dispatch Agent")
     handoff = {"id": "h", "kind": "handoff", "title": "To dispatch", "config": {"agent": dispatch["id"]}}
     first = await new_agent(demo, "Intake Agent", graph(TRIGGER, handoff, ACTION | {"title": "File it"}))
     await demo.patch(f"/agents/{dispatch['id']}", {"version": dispatch["version"], "enabled": False})
 
-    done = await engine.until(demo, await new_task(demo, first), "completed")
+    task_id = await new_task(demo, first)
+    stopped = await engine.until(demo, task_id, "failed")
 
-    assert done["agentId"] == first["id"]
-    assert steps(done) == [("Task received", "done"), ("To dispatch", "done"), ("File it", "done")]
-    assert done["steps"][1]["detail"] == "Skipped: Dispatch Agent is switched off"
-    assert done["handoffs"] == []
+    assert (stopped["agentId"], stopped["stopped"], stopped["handoffs"]) == (first["id"], "missing", [])
+    assert stopped["failure"] == (
+        "Dispatch Agent is switched off, so the task cannot go there. Switch it on, then retry."
+    )
+    assert steps(stopped) == [("Task received", "done"), ("To dispatch", "failed")]
+
+    # A person who does not need the other agent goes on without it: this agent does the rest.
+    await act(demo, task_id, "skip")
+    done = await engine.until(demo, task_id, "completed")
+    assert (done["agentId"], done["handoffs"]) == (first["id"], [])
+    assert steps(done) == [("Task received", "done"), ("To dispatch", "skipped"), ("File it", "done")]
 
 
 async def test_a_task_does_not_go_round_in_circles(demo: Member, engine: Engine) -> None:
@@ -485,13 +492,14 @@ async def test_a_task_does_not_go_round_in_circles(demo: Member, engine: Engine)
 
     assert done["agentId"] == second["id"]
     assert steps(done) == [("Task received", "done"), ("Back to intake", "done"), ("File it", "done")]
-    assert done["steps"][1]["detail"] == "Skipped: Intake Agent already worked on this task"
+    assert done["steps"][1]["detail"] == "Not handed on: Intake Agent already worked on this task"
 
 
 async def test_the_chain_a_person_chose_is_followed_to_its_end(demo: Member, engine: Engine) -> None:
     sales = await agent_named(demo, "Sales Operations Agent")
     dispatch = await agent_named(demo, "Dispatch Agent")
     inventory = await agent_named(demo, "Inventory Agent")
+    await switch_on_every_provider(demo)
     task_id = await new_task(demo, sales, route=[inventory["id"], dispatch["id"]])
 
     done = await engine.until(demo, task_id, "completed")
@@ -506,6 +514,7 @@ async def test_the_chain_a_person_chose_is_followed_to_its_end(demo: Member, eng
 
 async def test_a_person_can_take_a_running_task_to_another_agent(demo: Member, slow: Engine) -> None:
     dispatch = await agent_named(demo, "Dispatch Agent")
+    await switch_on_every_provider(demo)
     task_id = await new_task(demo, await agent_named(demo, "Sales Operations Agent"))
     await slow.task(demo, task_id, at("Do the work"))
 
@@ -548,8 +557,7 @@ async def test_a_task_listed_before_the_engine_goes_on_from_its_own_steps(demo: 
     assert [label for label, _ in steps(done)] == [label for label, _ in steps(before)]
     assert [state for _, state in steps(done)] == ["done"] * len(before["steps"])
     assert done["steps"][3]["detail"] == "Approved by Asha"
-    assert done["steps"][4]["detail"] == NOT_RUN
-    assert done["output"] == before["output"] or "were not run" in done["output"]
+    assert done["steps"][4]["detail"] == DID
     agent_now = next(agent for agent in await demo.get("/agents") if agent["id"] == before["agentId"])
     assert agent_now["stats"]["completedToday"] == agent_before["stats"]["completedToday"] + 1
 
@@ -637,7 +645,7 @@ async def test_a_write_that_comes_too_late_is_not_made(demo: Member, slow: Engin
     await act(demo, task_id, "resume")
     await act(demo, task_id, "cancel")
     before = await demo.get(f"/tasks/{task_id}")
-    late = await activities.move(mine, Move("work", Outcome(detail="Done"), "save", ["report"], 50))
+    late = await activities.move(mine, Move("work", Outcome(detail="Done"), "report", [], 67))
 
     assert late is not None
     assert (late.status, late.cursor) == ("cancelled", "work")
@@ -650,14 +658,14 @@ async def test_a_move_made_twice_is_made_once(demo: Member, slow: Engine, admin_
     async with admin_db.session() as session:
         run_id = await session.scalar(sa.select(Task.temporal_run_id).where(Task.id == UUID(task_id)))
     mine = Ref(str(demo.company_id), task_id, run_id or "")
-    move = Move("work", Outcome(detail="Done", note="Work done"), "save", ["report"], 50)
+    move = Move("work", Outcome(detail="Done", note="Work done"), "report", [], 67)
 
     first = await slow.activities.move(mine, move)
     again = await slow.activities.move(mine, move)  # Temporal tries an activity again when its answer was lost
 
     assert first is not None
     assert again is not None
-    assert (first.cursor, first.done) == (again.cursor, again.done) == ("save", ["start", "work"])
+    assert (first.cursor, first.done) == (again.cursor, again.done) == ("report", ["start", "work"])
     assert log(await demo.get(f"/tasks/{task_id}")).count("Work done") == 1
 
 

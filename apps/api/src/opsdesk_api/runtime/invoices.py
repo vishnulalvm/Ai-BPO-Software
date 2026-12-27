@@ -337,5 +337,6 @@ CHECKS = (
         "read or validate a GST invoice, with the values exactly as printed: do not do this arithmetic yourself.",
         CheckInvoice,
         _run,
+        doing=lambda _: "Checking the invoice's numbers",
     ),
 )

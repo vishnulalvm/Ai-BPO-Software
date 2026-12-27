@@ -153,7 +153,7 @@ async def test_an_earlier_agent_does_it_again_and_keeps_the_task(demo: Member, e
     # Its workflow passes tasks to sales, who already had this one: the task ends with the agent asked.
     assert done["agentId"] == first["id"]
     assert steps(done) == [("Task received", "done"), ("Sort the request", "done"), ("To sales", "done")]
-    assert done["steps"][2]["detail"] == "Skipped: Sales Operations Agent already worked on this task"
+    assert done["steps"][2]["detail"] == "Not handed on: Sales Operations Agent already worked on this task"
     assert [(one["fromAgentId"], one["toAgentId"], one["by"]) for one in done["handoffs"]] == [
         (first["id"], sales["id"], "agent"),
         (sales["id"], first["id"], "person"),

@@ -100,7 +100,8 @@ export interface TaskCount {
 
 export type Priority = "low" | "medium" | "high" | "urgent";
 
-export type StepState = "done" | "current" | "pending" | "failed";
+/** `skipped`: the task went on without it, because a person said so or because its workflow allows it. */
+export type StepState = "done" | "current" | "pending" | "failed" | "skipped";
 
 export interface TaskStep {
   id: ID;
@@ -108,6 +109,10 @@ export interface TaskStep {
   detail?: string;
   state: StepState;
   at?: string;
+  /** What the agent does at this step right now: "Reading invoice.pdf". */
+  doing?: string;
+  /** A decision the agent could not make: the answers a person can give instead. */
+  choices?: string[];
 }
 
 export type EventTone = "info" | "success" | "warning" | "failure";
@@ -152,6 +157,11 @@ export interface Task {
   attachments?: Attachment[];
   output?: string;
   failure?: string;
+  /**
+   * Why a failed task waits for a person, when no error stopped it: something is missing, or its work was sent
+   * back as often as an agent may send it.
+   */
+  stopped?: "missing" | "rounds";
   /** Set when the task was created by a repeating schedule. */
   scheduleId?: ID;
   /** Every pass from one agent to another, oldest first. */
@@ -172,8 +182,8 @@ export interface LinkedTask {
   status: TaskStatus;
   /** What the lead said about a part. It chooses the model. */
   difficulty?: "simple" | "difficult";
-  /** The lead read its report and sent it back once. */
-  sentBack: boolean;
+  /** How often the lead read its report and sent it back. */
+  sentBack: number;
 }
 
 export interface Handoff {

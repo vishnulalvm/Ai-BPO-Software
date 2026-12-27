@@ -7,6 +7,30 @@ export const CLOSED_STATUSES: TaskStatus[] = ["completed", "rejected", "cancelle
 
 export const isOpen = (task: Task) => OPEN_STATUSES.includes(task.status);
 
+/** It stopped because of something a person can add or decide, not because of an error. */
+export const needsHelp = (task: Task) => task.status === "failed" && task.stopped !== undefined;
+
+/** It goes no further until a person decides something or adds what is missing. */
+export const needsPerson = (task: Task) => task.status === "waiting_approval" || needsHelp(task);
+
+/** How far a task is, in steps. A step that was left out is not done. */
+export function stepsOf(task: Task) {
+  const total = task.steps.length;
+  const leftOut = task.steps.filter((step) => step.state === "skipped").length;
+  const finished = task.status === "completed";
+  const done = finished ? total - leftOut : task.steps.filter((step) => step.state === "done").length;
+  // The bar shows how far the task came: past a step that was left out, too.
+  const percent = finished ? 100 : total ? Math.round(((done + leftOut) / total) * 100) : task.progress;
+  return { done, leftOut, total, percent };
+}
+
+/** "All steps done", or how many were and how many the task went on without. */
+export function stepsWords(task: Task) {
+  const { done, leftOut, total } = stepsOf(task);
+  if (leftOut) return `${done} of ${total} steps, ${leftOut} left out`;
+  return done === total ? "All steps done" : `${done} of ${total} steps`;
+}
+
 /** What to call a task in front of people: "ACC-7842", never a database id when a reference exists. */
 export const taskRef = (task: Pick<Task, "id" | "ref">) => task.ref ?? task.id;
 
@@ -35,9 +59,12 @@ export const AGENT_STATUS_HELP: Record<AgentStatus, string> = {
   ready: "Online with tasks queued or waiting for a person.",
   idle: "Online with nothing to do.",
   paused: "Paused by a person. Queued tasks wait until it is resumed.",
-  attention: "A task failed and needs someone to look at it.",
+  attention: "A task stopped and needs someone to look at it.",
   disabled: "Switched off. It takes no new tasks.",
 };
+
+/** What the status of a task that needs a person is called, in place of the one for an error. */
+export const NEEDS_YOU = "Needs you";
 
 const STATUS_ORDER: TaskStatus[] = ["waiting_approval", "failed", "running", "paused", "queued", "completed", "rejected", "cancelled"];
 

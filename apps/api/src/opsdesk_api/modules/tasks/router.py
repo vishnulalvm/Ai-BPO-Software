@@ -161,12 +161,14 @@ async def create_task(
 
 @router.post("/tasks/{task_id}/actions")
 async def act_on_task(task_id: UUID, body: TaskActionIn, context: ManagesTasks, session: SessionDep) -> TaskChangeOut:
-    """Pause, resume, retry or cancel. 409 when the task's status does not allow it.
+    """Pause, resume, retry, skip or cancel. 409 when the task's status does not allow it.
 
-    Pause takes hold at once: the step that is running is given up and done again after resume. Retry starts
-    the failed step again. Cancelling a task that waits for approval also closes its approval request.
+    Pause takes hold after the step that is running. Retry starts the failed step again. Skip goes on without
+    it, or, at a decision, with the answer you give. An approval cannot be skipped. Cancelling a task that
+    waits for approval also closes its approval request.
     """
-    return task_change_out(await TaskService(session, context).act(task_id, Command(body.action)))
+    change = await TaskService(session, context).act(task_id, Command(body.action), note=body.note, answer=body.answer)
+    return task_change_out(change)
 
 
 @router.patch("/tasks/{task_id}")

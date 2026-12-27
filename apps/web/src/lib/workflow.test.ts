@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { Workflow } from "../types";
-import { defaultWorkflow, fieldNote, NODE_KINDS, NODE_SPECS, scrollThumb, starterWorkflow, stepsFrom, stepSummary } from "./workflow";
+import {
+  defaultWorkflow,
+  fieldNote,
+  LEAVE_IT_OUT,
+  NODE_KINDS,
+  NODE_SPECS,
+  scrollThumb,
+  starterWorkflow,
+  stepsFrom,
+  stepSummary,
+  STOP_AND_ASK,
+} from "./workflow";
 
 const build = (tools = ["gmail", "tally"]) => defaultWorkflow({ description: "Post invoices", tools });
 
@@ -16,9 +27,9 @@ const assertConnected = (wf: Workflow) => {
 describe("defaultWorkflow", () => {
   it("is a straight line with no approval step: the rules stop an action, not the workflow", () => {
     const wf = build();
-    expect(wf.nodes.map((n) => n.kind)).toEqual(["trigger", "action", "action", "notification"]);
-    expect(wf.nodes.map((n) => n.title)).toEqual(["New email arrives", "Do the work", "Save the result", "Report back"]);
-    expect(wf.edges).toHaveLength(3);
+    expect(wf.nodes.map((n) => n.kind)).toEqual(["trigger", "action", "notification"]);
+    expect(wf.nodes.map((n) => n.title)).toEqual(["New email arrives", "Do the work", "Report back"]);
+    expect(wf.edges).toHaveLength(2);
     assertConnected(wf);
   });
 
@@ -29,9 +40,11 @@ describe("defaultWorkflow", () => {
     expect(build(["tally"]).nodes[0]!.title).toBe("Started by hand");
   });
 
-  it("saves to the accounting or sheet tool when the agent has one", () => {
-    const save = build(["gmail", "tally"]).nodes.find((n) => n.title === "Save the result")!;
-    expect(save.config.tool).toBe("tally");
+  it("has no step that only saves the result: a step that cannot be done stops the task", () => {
+    // An agent with nothing to save in would stop at it every time. Whatever it saves, it saves in "Do the work".
+    for (const tools of [[], ["gmail"], ["gmail", "tally"]]) {
+      expect(build(tools).nodes.filter((n) => n.kind === "action")).toHaveLength(1);
+    }
   });
 });
 
@@ -80,7 +93,24 @@ describe("NODE_SPECS", () => {
     expect(NODE_SPECS.action.fields.map((field) => [field.key, field.label])).toEqual([
       ["instruction", "What the agent should do"],
       ["tool", "App to use"],
+      ["otherwise", "If this step cannot be done"],
     ]);
+  });
+
+  it("stops the task at a step that cannot be done, unless the step says to go on without it", () => {
+    const having = Object.entries(NODE_SPECS).filter(([, spec]) => spec.fields.some((field) => field.key === "otherwise"));
+    // What follows a decision or an approval depends on it, so neither can be left out by itself.
+    expect(having.map(([kind]) => kind).sort()).toEqual(["action", "handoff", "message", "notification"]);
+    for (const [kind, spec] of having) {
+      const field = spec.fields.find((one) => one.key === "otherwise")!;
+      // Folded away, and the first choice is what a workflow without a word about it does.
+      expect(field, kind).toMatchObject({ more: true, options: [STOP_AND_ASK, LEAVE_IT_OUT] });
+      expect(spec.defaults, kind).not.toHaveProperty("otherwise");
+    }
+    expect(fieldNote("action", "otherwise", {}).hint).toMatch(/^The task waits/);
+    expect(fieldNote("action", "otherwise", { otherwise: LEAVE_IT_OUT }).hint).toMatch(/^The task goes on/);
+    // The server's words for it (`LEAVE_IT_OUT` in `engine/plan.py`).
+    expect(LEAVE_IT_OUT).toBe("Leave it out and go on");
   });
 });
 
@@ -99,7 +129,7 @@ describe("stepSummary", () => {
     expect(says("delay", { amount: "1", unit: "Hours" })).toBe("Waits 1 hour");
     expect(says("delay", { amount: "3", unit: "Days" })).toBe("Waits 3 days");
     expect(says("handoff", { agent: "agent-pay" })).toBe("Passes the task to Payments Agent");
-    expect(says("loop", { over: "" })).toMatch(/^Not run/);
+    expect(says("loop", { over: "" })).toBe("Stops here: Opsdesk cannot repeat steps yet");
   });
 
   it("says what happens where nothing was filled in, and keeps what an older workflow says", () => {
@@ -203,7 +233,7 @@ describe("fieldNote", () => {
     }
     expect(fieldNote("message", "send", { channel: "Email", send: "Send right away" }).hint).toMatch(/waits for approval/);
     // Email is the only channel, so the step has no choice of one. It still names it for the server.
-    expect(NODE_SPECS.message.fields.map((field) => field.key)).toEqual(["send"]);
+    expect(NODE_SPECS.message.fields.map((field) => field.key)).toEqual(["send", "otherwise"]);
     expect(NODE_SPECS.message.defaults.channel).toBe("Email");
     expect(fieldNote("message", "send", { channel: "Chat", send: "Send right away" }).hint).toMatch(/chat, which Opsdesk cannot send/);
   });

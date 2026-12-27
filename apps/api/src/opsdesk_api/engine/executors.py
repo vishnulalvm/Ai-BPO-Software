@@ -1,9 +1,11 @@
 """What doing a step means, by kind of step.
 
-An action, a message and a condition are done by the agent's AI model (``runtime.agent``). Where no provider
-is set up for the company, each says under its name that it was not run, and why. A notification step tells
-the people it names, in Opsdesk and by email (``tell_people``). Loops need lists that only tools give: they
-say "Not run", and the run goes on.
+An action, a message and a condition are done by the agent's AI model (``runtime.agent``). A notification step
+tells the people it names, in Opsdesk and by email (``tell_people``).
+
+A step is done, or it says what is missing (``Outcome.missing``): no provider is set up, a file is not there, a
+handoff names nobody. The task then stops at it and waits for a person. Loops need lists that only tools give, so
+they always say so.
 
 Delays, approvals and the trigger are not here: the workflow handles them itself.
 """
@@ -29,13 +31,11 @@ from opsdesk_api.modules.tasks.models import Task
 from .messages import Outcome
 from .plan import ACTION, CONDITION, HANDOFF, LOOP, MESSAGE, NOTIFICATION, STEP, Node
 
-# How a step that was not done begins its line. A finished task says so when it has such steps.
-NOT_RUN = "Not run"
-
 
 class StepFailedError(Exception):
-    """A step could not be done, and trying again by itself will not help. The message is shown to people:
-    say what happened and what they can do."""
+    """An error stopped the step, and trying again by itself will not help. The message is shown to people:
+    say what happened and what they can do. For something that is not there, answer with ``Outcome.missing``:
+    the task then waits for a person as work to do, not as an error."""
 
 
 @dataclass(frozen=True)
@@ -57,6 +57,13 @@ class Job:
     # What names this doing of the step. The engine gives the same name when it does the step again after
     # a crash, so the step is metered as one action.
     run: str | None = None
+    # Which attempt at this doing it is: more than 1 after a crash.
+    attempt: int = 1
+
+    @property
+    def doing(self) -> str | None:
+        """What tells this doing of the step from every other, a second attempt too (``outside_writes``)."""
+        return f"{self.run}:{self.attempt}" if self.run else None
 
 
 Executor = Callable[[Job], Awaitable[Outcome]]
@@ -72,9 +79,9 @@ class Doer(Protocol):
     async def judge(self, job: Job) -> Outcome: ...
 
 
-def not_yet(detail: str) -> Executor:
+def not_yet(reason: str) -> Executor:
     async def run(job: Job) -> Outcome:
-        return Outcome(detail=detail)
+        return Outcome(missing=reason)
 
     return run
 
@@ -84,16 +91,18 @@ async def hand_over(job: Job) -> Outcome:
     try:
         target = UUID(job.node.config.get("agent", ""))
     except ValueError:
-        return Outcome(detail="Skipped: no agent is chosen for this handoff", branch=0)
+        return Outcome(missing="No agent is chosen for this handoff. Choose one in the agent's workflow.")
     async with job.db.acting_for(job.task.company_id) as session:
         to = await AgentRepository(session).get(job.task.company_id, target)
     if to is None:
-        return Outcome(detail="Skipped: the agent of this handoff is not in this company", branch=0)
+        return Outcome(
+            missing="The agent this handoff names is not in the company any more. Choose another one in the workflow."
+        )
     if to.id == job.task.agent_id or to.id in {handoff.from_agent_id for handoff in job.task.handoffs}:
         # A task that came back to an agent it already visited would go round for ever.
-        return Outcome(detail=f"Skipped: {to.name} already worked on this task", branch=0)
+        return Outcome(detail=f"Not handed on: {to.name} already worked on this task", branch=0)
     if not to.enabled:
-        return Outcome(detail=f"Skipped: {to.name} is switched off", branch=0)
+        return Outcome(missing=f"{to.name} is switched off, so the task cannot go there. Switch it on, then retry.")
     return Outcome(hand_to=str(to.id), hand_note=job.node.config.get("note") or None)
 
 
@@ -116,7 +125,9 @@ def tell_people(*, mail_ready: bool) -> Executor:
     async def run(job: Job) -> Outcome:
         via = job.node.config.get("via", "").strip().casefold()
         if via == "whatsapp":
-            return Outcome(detail=f"{NOT_RUN}: Opsdesk cannot send WhatsApp messages yet")
+            return Outcome(
+                missing="Opsdesk cannot send WhatsApp messages yet. Choose Opsdesk or email in the agent's workflow."
+            )
         by_email = via == "email" and mail_ready
         task = job.task
         said = (
@@ -160,6 +171,6 @@ def executors_with(doer: Doer, *, mail_ready: bool = False) -> dict[str, Executo
         MESSAGE: doer.write,
         CONDITION: doer.judge,
         NOTIFICATION: tell_people(mail_ready=mail_ready),
-        LOOP: not_yet(f"{NOT_RUN}: lists cannot be read yet, so nothing was repeated"),
+        LOOP: not_yet("Opsdesk cannot repeat a step for every line of a list yet. Take the loop out of the workflow."),
         HANDOFF: hand_over,
     }

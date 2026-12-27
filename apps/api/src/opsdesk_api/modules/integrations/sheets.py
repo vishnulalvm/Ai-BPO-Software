@@ -182,6 +182,16 @@ class Sheets:
         )
         return Written(str(raw.get("updatedRange", range_)), int(raw.get("updatedRows", len(rows))))
 
+    async def delete_rows(self, company_id: UUID, spreadsheet: str, tab: Tab, first: int, count: int) -> None:
+        """Delete whole rows of a tab: ``count`` of them from row ``first`` on, counted from 1."""
+        rows = {"sheetId": tab.id, "dimension": "ROWS", "startIndex": first - 1, "endIndex": first - 1 + count}
+        await self._call(
+            company_id,
+            "POST",
+            f"/{_id(spreadsheet)}:batchUpdate",
+            json={"requests": [{"deleteDimension": {"range": rows}}]},
+        )
+
 
 def _id(spreadsheet: str) -> str:
     """The id as one part of an address: anything else must not become part of a path."""

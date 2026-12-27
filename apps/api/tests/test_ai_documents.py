@@ -34,6 +34,7 @@ from .test_ai_agent import CHECK, REPLY, Desk
 from .test_ai_files import told
 from .test_assistant import assist
 from .test_chats import NEW_TASK, agents_by_name, answer_with, ask, results, then_says
+from .test_corrections import run_again
 from .test_economy import hands_over, sparing, tools  # noqa: F401 (the fixture)
 from .test_engine_runs import agent_named, new_task
 from .test_hierarchy import TITLE, Office, split, three
@@ -143,6 +144,43 @@ async def test_a_file_written_again_replaces_the_agents_own_and_never_a_persons(
     assert set(first) == set(second) == {"Quotation.pdf", "Quotation (2).pdf"}
     assert first["Quotation.pdf"] == second["Quotation.pdf"] == theirs["id"]
     assert first["Quotation (2).pdf"] != second["Quotation (2).pdf"]
+
+
+async def test_a_file_of_another_name_takes_the_place_of_the_one_from_before(
+    demo: Member, app_db: Database, admin_db: Database, settings: Settings, hands: Hands
+) -> None:
+    """Run again, an agent may call its file something else. There are not two then, unless there should be."""
+
+    def named(name: str, replaces: str) -> Any:
+        tool, args = writes(name, "₹33,000")
+        return tool, args | {"replaces": replaces}
+
+    desk = await desk_of(
+        demo, app_db, settings, hands,
+        asks(writes(), writes("Terms.pdf", "Pay in 30 days.")), did(),
+        asks(writes("Quote, corrected.pdf", "₹33,000")),
+        asks(named("Quote, corrected.pdf", "Quotation.pdf"), named("Delivery.pdf", "new"), writes("Terms.pdf")), did(),
+    )  # fmt: skip
+    await desk.act()
+    await run_again(demo, admin_db, desk.task_id)
+
+    await desk.act()
+
+    # It is asked which one it means before anything is created, and is told what there is.
+    [asked] = desk.model.asked[3].turns[2].results
+    assert "Not created. This work was done before, and these files are from then: “Quotation.pdf”, “Terms.pdf”." in (
+        asked.text
+    )
+    assert "“Quotation.pdf”" in desk.model.asked[2].turns[0].text
+    instead, further, same = told(desk.asked)
+    assert "It took the place of “Quotation.pdf” from before." in instead
+    assert "Created “Delivery.pdf”" in further
+    assert "It took the place of “Terms.pdf” from before." in same
+    assert sorted(f["name"] for f in await files_of(demo, desk.task_id)) == [
+        "Delivery.pdf",
+        "Quote, corrected.pdf",
+        "Terms.pdf",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -332,7 +370,6 @@ async def test_the_files_of_the_parts_come_with_their_reports(
         split(("Receivables Agent", "List sales", "simple"), ("Payables Agent", "List bills", "simple")),
         did("Gave out two parts."),
         did("Put them together.", result="Both lists are attached."),
-        did("Saved."),
         part=part,
     )
     async with office(app_db, dsn, settings, model) as engine:

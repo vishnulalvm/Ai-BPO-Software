@@ -12,6 +12,7 @@ task's row; the wake only says "look again".
 
 import asyncio
 import contextlib
+import dataclasses
 import math
 from collections.abc import Callable
 from datetime import timedelta
@@ -133,6 +134,9 @@ class TaskRun:
                 view = await self._do("look", me)
             elif node is None and view.cursor is not None:
                 view = await self._do("fail", At(me, view.cursor, LOST))
+            elif node is not None and view.leave is not None:
+                # It could not be done, and a person said to go on without it.
+                view = await self._onward(me, walk, node, Outcome(branch=view.leave, skipped=True))
             elif node is None:
                 view = await self._do("move", me, Move(None, Outcome(), None, [], 100))
             elif node.kind == APPROVAL and view.approval != "approved":
@@ -202,8 +206,15 @@ class TaskRun:
             if done.pieces or done.returns:
                 # An agent that leads others gave parts of the step away, or sent reports back.
                 return await self._do("delegate", At(me, node.id, outcome=done))
-            outcome = done
+            if done.missing is not None and not node.may_be_left_out:
+                return await self._do("fail", At(me, node.id, done.missing, outcome=done))
+            outcome = done if done.missing is None else self._left_out(done, done.missing)
         return await self._onward(me, walk, node, outcome)
+
+    @staticmethod
+    def _left_out(outcome: Outcome, reason: str) -> Outcome:
+        """What a step that may be left out leaves behind when it could not be done."""
+        return dataclasses.replace(outcome, detail=f"Left out: {reason}", missing=None, skipped=True, branch=0)
 
     async def _work(self, me: Ref, node: Node, pace: float) -> Outcome | View | None:
         """Do the step's own work. An outcome: it is done. A view or None: the task stopped being ours to
@@ -218,6 +229,8 @@ class TaskRun:
             cause = error.cause
             known = isinstance(cause, ApplicationError) and cause.type == "StepFailed"
             reason = cause.message if isinstance(cause, ApplicationError) and known else STEP_ERROR
+            if node.may_be_left_out:
+                return self._left_out(Outcome(), reason)
             return await self._do("fail", At(me, node.id, reason))
 
     async def _onward(self, me: Ref, walk: Walk, node: Node, outcome: Outcome) -> View | None:

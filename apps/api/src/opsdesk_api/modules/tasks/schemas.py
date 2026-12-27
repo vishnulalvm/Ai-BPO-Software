@@ -2,13 +2,13 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, model_validator
 
 from opsdesk_api.core.schemas import ApiInput, ApiModel
 from opsdesk_api.modules.approvals.schemas import ApprovalOut
 from opsdesk_api.modules.files.schemas import FileOut
 
-from .enums import Difficulty, EventTone, HandoffBy, Priority, RepeatEvery, StepState, TaskStatus
+from .enums import Difficulty, EventTone, HandoffBy, Priority, RepeatEvery, StepState, Stopped, TaskStatus
 
 
 class TaskStepOut(ApiModel):
@@ -18,6 +18,10 @@ class TaskStepOut(ApiModel):
     state: StepState
     # When the step finished. Null while it is pending or current.
     at: datetime | None
+    # What the agent does at this step right now, in a few words. Null when it does nothing.
+    doing: str | None
+    # The step failed and is a decision: the answers a person can give instead of the agent.
+    choices: list[str] | None
 
 
 class TaskEventOut(ApiModel):
@@ -65,8 +69,8 @@ class LinkedTask(ApiModel):
     status: TaskStatus
     # What the lead said about it. Null: it is no part.
     difficulty: Difficulty | None
-    # The lead read its report and sent it back once.
-    sent_back: bool
+    # How often the lead read its report and sent it back.
+    sent_back: int
 
 
 class TaskOut(ApiModel):
@@ -92,6 +96,9 @@ class TaskOut(ApiModel):
     validation: TaskValidation | None
     output: str | None
     failure: str | None
+    # Why a failed task waits for a person: something is missing, or its work was sent back as often as an
+    # agent may send it. Null: an error stopped it.
+    stopped: Stopped | None
     # Set when a repeating schedule created the task.
     schedule_id: UUID | None
     # Agents still to work on this task, in order.
@@ -166,7 +173,20 @@ class TaskCreate(ApiInput):
 
 
 class TaskActionIn(ApiInput):
-    action: Literal["pause", "resume", "retry", "cancel"]
+    # "skip": go on without the step that failed.
+    action: Literal["pause", "resume", "retry", "skip", "cancel"]
+    # With "retry": what the agent should know this time. It is told it, word for word. With "skip": why.
+    note: Annotated[str, StringConstraints(max_length=500)] | None = None
+    # With "skip" at a decision, which needs one: the answer to go on with, one of the step's ``choices``.
+    answer: Annotated[str, StringConstraints(max_length=200)] | None = None
+
+    @model_validator(mode="after")
+    def fits(self) -> "TaskActionIn":
+        if self.note is not None and self.action not in ("retry", "skip"):
+            raise ValueError("A note goes with a retry or a skip only.")
+        if self.answer is not None and self.action != "skip":
+            raise ValueError("An answer goes with a skip only.")
+        return self
 
 
 class TaskUpdate(ApiInput):

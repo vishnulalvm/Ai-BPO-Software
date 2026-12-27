@@ -16,6 +16,7 @@ start             running    -          -          -        -       -        -  
 pause             -          paused     -          -        -       -        -       -
 resume            -          -          -          running  -       -        -       -
 retry             -          -          -          -        -       running  -       -
+skip              -          -          -          -        -       running  -       -
 cancel            cancelled  cancelled  cancelled  cancelled -      cancelled -      -
 request_approval  -          waiting_approval -    -        -       -        -       -
 approve           -          -          running    -        -       -        -       -

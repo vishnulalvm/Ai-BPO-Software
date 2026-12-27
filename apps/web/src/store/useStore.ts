@@ -93,7 +93,7 @@ export interface NotificationsRead {
   unread: number;
 }
 
-export type TaskAction = "pause" | "resume" | "retry" | "cancel";
+export type TaskAction = "pause" | "resume" | "retry" | "skip" | "cancel";
 
 export type LiveStatus = StreamStatus | "off";
 
@@ -140,7 +140,11 @@ interface Actions {
   dismissToast: (id: string) => void;
 
   decideApproval: (approvalId: string, decision: "approved" | "rejected", comment?: string) => Promise<void>;
-  runTaskAction: (taskId: string, action: TaskAction) => Promise<void>;
+  /**
+   * `note`: with a retry, what the agent is told; with a skip, why. `answer`: with a skip at a decision the
+   * agent could not make, the answer the task goes on with.
+   */
+  runTaskAction: (taskId: string, action: TaskAction, options?: { note?: string; answer?: string }) => Promise<void>;
   setTaskPriority: (taskId: string, priority: Priority) => Promise<void>;
   addTask: (input: {
     title: string;
@@ -238,6 +242,8 @@ interface Actions {
    * saves to the same thing first.
    */
   receiveTasks: (tasks: Task[]) => void;
+  /** What the agent does at a task's current step this moment. A step that is over, or not known here yet, is left alone. */
+  receiveDoing: (taskId: string, stepId: string, text: string) => void;
   receiveApprovals: (approvals: Approval[]) => void;
   receiveTaskCounts: (counts: TaskCount[]) => void;
   /** The whole list, in the company's order. */
@@ -419,6 +425,7 @@ const AFTER_ACTION: Record<TaskAction, { status: Task["status"]; toast: string }
   pause: { status: "paused", toast: "Task paused" },
   resume: { status: "running", toast: "Task resumed" },
   retry: { status: "running", toast: "Retry started" },
+  skip: { status: "running", toast: "The task goes on" },
   cancel: { status: "cancelled", toast: "Task cancelled" },
 };
 
@@ -660,7 +667,7 @@ export const useStore = create<State>()((set, get) => {
       if (result.ok) get().toast(`Priority set to ${PRIORITY_LABEL[priority]}`, "info");
     },
 
-    runTaskAction: async (taskId, action) => {
+    runTaskAction: async (taskId, action, { note, answer } = {}) => {
       const task = get().tasks.find((t) => t.id === taskId);
       if (!task) return;
       const after = AFTER_ACTION[action];
@@ -670,9 +677,9 @@ export const useStore = create<State>()((set, get) => {
 
       const result = await edit<Task>({
         ...taskSpec(taskId),
-        change: (t) => ({ ...t, status: after.status, etaMinutes: undefined }),
+        change: (t) => ({ ...t, status: after.status, etaMinutes: undefined, stopped: undefined }),
         send: async () => {
-          const reply = await api.actOnTask(taskId, action);
+          const reply = await api.actOnTask(taskId, { action, ...(note?.trim() && { note: note.trim() }), ...(answer && { answer }) });
           putApprovals(reply.approvals.map(toApproval));
           return toTaskDetail(reply.task);
         },
@@ -1196,6 +1203,14 @@ export const useStore = create<State>()((set, get) => {
     },
 
     receiveTasks: putTasks,
+    receiveDoing: (taskId, stepId, text) =>
+      set((s) => ({
+        tasks: s.tasks.map((task) =>
+          task.id === taskId && task.steps.some((step) => step.id === stepId && step.state === "current")
+            ? { ...task, steps: task.steps.map((step) => (step.id === stepId ? { ...step, doing: text } : step)) }
+            : task,
+        ),
+      })),
     receiveApprovals: putApprovals,
     receiveTaskCounts: (taskCounts) => set({ taskCounts }),
 

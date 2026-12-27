@@ -23,23 +23,25 @@ from opsdesk_api.modules.approvals.rules import WHO, Covered, above
 from opsdesk_api.modules.identity.context import EngineContext
 from opsdesk_api.modules.notifications.service import Notifier
 from opsdesk_api.modules.tasks.enums import (
+    MOST_CORRECTIONS,
+    PASSED_STATES,
     REPORTED_STATUSES,
     TERMINAL_STATUSES,
     Difficulty,
     EventTone,
     HandoffBy,
     StepState,
+    Stopped,
     TaskStatus,
 )
 from opsdesk_api.modules.tasks.models import Task, TaskStep
 from opsdesk_api.modules.tasks.service import NewTask, TaskService
 from opsdesk_api.modules.tasks.state import Command, transition
 
-from .executors import NOT_RUN, Job
+from .executors import Job
 from .messages import At, Begun, Move, Outcome, Ref, View, Work, workflow_id
-from .plan import Plan, compile_plan, linear_plan, standard_graph
+from .plan import CONDITION, Plan, linear_plan
 
-SKIPPED_WORK = "Finished, but some steps were not run. Each of them says why under its name."
 # Rows a task's table of fields holds at most. A workflow with many actions must not grow it without end.
 MAX_FIELDS = 40
 
@@ -96,11 +98,12 @@ class RunService:
         return View(
             status=task.status.value,
             cursor=cursor.key if cursor else None,
-            done=[step.key for step in task.steps if step.state is StepState.DONE],
+            done=[step.key for step in task.steps if step.state in PASSED_STATES],
             approval=request.status.value if request else None,
             waited=max((utcnow() - request.requested_at).total_seconds(), 0.0) if request else 0.0,
             reports=await self._reports(cursor) if cursor and task.status is TaskStatus.RUNNING else None,
             held=task.status is TaskStatus.QUEUED and (not agent.enabled or agent.paused),
+            leave=cursor.leave if cursor else None,
         )
 
     async def _reports(self, step: TaskStep) -> str | None:
@@ -111,14 +114,9 @@ class RunService:
             return None
         return "ready" if all(status in REPORTED_STATUSES for status in parts) else "waiting"
 
-    async def _plan(self, task: Task, agent: Agent) -> Plan:
+    async def _plan(self, task: Task) -> Plan:
         """The plan of a task that is under way: what its list of steps was made from."""
-        if task.workflow_id is not None:
-            workflow = await self.agents.get_workflow(self.company_id, task.workflow_id)
-            graph = workflow.graph if workflow else None
-        else:
-            graph = standard_graph(agent.description)
-        plan = compile_plan(graph)
+        plan = await self.tasks.plan_of(task)
         if task.steps and all(step.node_id in plan.nodes for step in task.steps):
             return plan
         # Listed before the engine existed (or its plan is gone): go down the list as it stands. A step is
@@ -139,7 +137,7 @@ class RunService:
             return None
         task, agent = found
         if task.status is not TaskStatus.QUEUED:
-            return Begun(await self._view(task, agent), await self._adopt(task, agent), pace)
+            return Begun(await self._view(task, agent), await self._adopt(task), pace)
         if not agent.enabled or agent.paused:
             return Begun(await self._view(task, agent), Plan(None), pace)
 
@@ -151,7 +149,7 @@ class RunService:
         self.tasks.journal.also("task.updated", task.id)
         return Begun(await self._view(task, agent), plan, pace)
 
-    async def _adopt(self, task: Task, agent: Agent) -> Plan:
+    async def _adopt(self, task: Task) -> Plan:
         """A task that is under way and has no execution: one from before the engine, or one whose
         execution was lost. Go on from its list of steps."""
         cursor = self._cursor(task)
@@ -160,7 +158,7 @@ class RunService:
             for approval in await self.approvals.lock_pending_for_task(self.company_id, task.id):
                 approval.node_id = approval.node_id or cursor.key
             await self.session.flush()
-        return await self._plan(task, agent)
+        return await self._plan(task)
 
     async def look(self) -> View | None:
         found = await self._task()
@@ -188,8 +186,8 @@ class RunService:
         covered = [
             Covered(request.kind, request.amount_minor, request.counterparty, request.action) for request in here
         ]
-        done = [step.key for step in task.steps if step.state is StepState.DONE]
-        for step in done[-1:]:
+        passed = [step.key for step in task.steps if step.state in PASSED_STATES]
+        for step in passed[-1:]:
             request = await self.approvals.latest_for_step(task, step)
             # Only a request an approval step made, which names no action. A yes to one email or one entry
             # at the step before is not a yes to what this step does.
@@ -217,10 +215,14 @@ class RunService:
             return await self._view(task, agent)
 
         if cursor is not None and move.done is not None:
-            cursor.state, cursor.at = StepState.DONE, self.tasks.now()
+            cursor.state = StepState.SKIPPED if move.outcome.skipped else StepState.DONE
+            cursor.at, cursor.doing, cursor.leave = self.tasks.now(), None, None
             if move.outcome.detail is not None:
                 cursor.detail = move.outcome.detail
             self._keep(task, move.outcome)
+            if move.outcome.skipped and move.outcome.detail is not None:
+                # Its workflow says it may be left out. When a person said so, the log has their name already.
+                self.tasks.log(task, f"“{cursor.label}” was left out. {move.outcome.detail}", EventTone.WARNING)
         if move.outcome.note:
             self.tasks.log(task, move.outcome.note)
 
@@ -234,7 +236,7 @@ class RunService:
         elif move.current is None:
             await self._complete(task, agent)
         else:
-            plan = await self._plan(task, agent)
+            plan = await self._plan(task)
             rows = {step.key: step for step in task.steps}
             position = max((step.position for step in task.steps), default=-1)
             for node_id in (move.current, *move.ahead):
@@ -278,18 +280,21 @@ class RunService:
             to = await self.agents.get(self.company_id, agent_id)
             if to is not None and to.enabled and to.id != task.agent_id:
                 return to
+            if to is not None and not to.enabled:
+                self.tasks.log(task, f"{to.name} is switched off, so the task did not go there", EventTone.WARNING)
         return None
 
     async def _complete(self, task: Task, agent: Agent) -> None:
         self.tasks.set_status(task, transition(task.status, Command.COMPLETE))
+        # Before the files go up: that reads the task above again, and this one's steps are not read with it.
+        left_out = sum(step.state is StepState.SKIPPED for step in task.steps)
         await self.tasks.pass_up(task)
         task.progress, task.eta_minutes, task.route = 100, None, []
-        if task.output is None and any((step.detail or "").startswith(NOT_RUN) for step in task.steps):
-            task.output = SKIPPED_WORK
-        self.tasks.log(task, "Task completed", EventTone.SUCCESS)
+        without = f" without {left_out} of its steps" if left_out else ""
+        self.tasks.log(task, f"Task completed{without}", EventTone.SUCCESS)
         await self.tasks.journal.record(
             ActivityType.TASK,
-            f"{agent.name} completed “{task.title}”",
+            f"{agent.name} completed “{task.title}”{without}",
             topic="task.updated",
             entity_id=task.id,
             outcome=EventTone.SUCCESS,
@@ -337,7 +342,7 @@ class RunService:
                     requested_at=self.tasks.now(),
                 )
                 await self.approvals.add(approval)
-                cursor.detail = "Waiting for a decision"
+                cursor.detail, cursor.doing = "Waiting for a decision", None
                 if at.outcome is not None:
                     # What the step has so far (a message that was written): the person reads it on the task.
                     cursor.detail = at.outcome.detail or cursor.detail
@@ -380,6 +385,7 @@ class RunService:
             problem = await self._send_back(task, cursor, at.outcome.returns or [])
         if problem:
             return await self.fail(At(at.ref, at.node, problem))
+        cursor.doing = None
         self.tasks.journal.also("task.updated", task.id)
         return await self._view(task, agent)
 
@@ -413,24 +419,29 @@ class RunService:
         return None
 
     async def _send_back(self, task: Task, step: TaskStep, returns: list[dict[str, str]]) -> str | None:
-        """Give parts back to their agents, once each. A part that a person ended meanwhile stays as it is."""
+        """Give parts back to their agents. ``times`` is how often the lead had sent a part back when it read
+        the report. A part that a person ended meanwhile stays as it is."""
         refs = []
         for back in returns:
             part = await self.tasks.tasks.lock(self.company_id, UUID(back["task"]))
             if part is None or part.parent_step != step.id:
                 continue
-            if part.sent_back:  # this was done already, and the new report is in
+            if part.sent_back > int(back.get("times", 0)):  # this was done already, and the new report is in
                 refs.append(part.ref)
                 continue
-            if part.status is not TaskStatus.COMPLETED:
+            if part.status is not TaskStatus.COMPLETED or part.sent_back >= MOST_CORRECTIONS:
                 continue
             to = await self.agents.get(self.company_id, part.agent_id)
             assert to is not None
-            part.sent_back = True
+            part.sent_back += 1
             # It was harder than the lead thought: the larger model does it this time.
             part.difficulty = Difficulty.DIFFICULT
             await self.tasks.pass_on(part, to, by=HandoffBy.AGENT, note=back["note"], command=Command.REDO)
-            self.tasks.log(task, f"{part.ref} was sent back to {to.name}: “{back['note']}”", EventTone.WARNING)
+            self.tasks.log(
+                task,
+                f"{part.ref} was sent back to {to.name} ({part.sent_back} of {MOST_CORRECTIONS}): “{back['note']}”",
+                EventTone.WARNING,
+            )
             refs.append(part.ref)
         if not refs:
             return "The parts of this step changed while their reports were read. Retry the task."
@@ -522,23 +533,36 @@ class RunService:
         return await self._view(task, agent)
 
     async def fail(self, at: At) -> View | None:
-        """The current step could not be done. The task waits, failed, for a person to retry or cancel it."""
+        """The current step could not be done. The task waits for a person: to retry it, to go on without the
+        step, or to cancel it. ``at.outcome``: nothing broke, but something the step needs is missing."""
         found = await self._task()
         if found is None:
             return None
         task, agent = found
         cursor = self._cursor(task)
         if task.status is TaskStatus.RUNNING and cursor is not None and cursor.key == at.node:
+            missing = at.outcome is not None and at.outcome.missing is not None
             self.tasks.set_status(task, transition(task.status, Command.FAIL))
-            cursor.state, cursor.detail = StepState.FAILED, at.text
+            cursor.state, cursor.detail, cursor.doing = StepState.FAILED, at.text, None
+            node = (await self._plan(task)).nodes.get(cursor.key)
+            # A person can answer a decision the agent could not make, from the same answers.
+            cursor.choices = (node.branches or None) if node is not None and node.kind == CONDITION else None
             task.failure, task.eta_minutes = at.text, None
-            self.tasks.log(task, f"Failed at “{cursor.label}”: {at.text}", EventTone.FAILURE)
+            if missing:
+                worn_out = at.outcome is not None and at.outcome.worn_out
+                task.stopped = Stopped.ROUNDS if worn_out else Stopped.MISSING
+            if at.outcome is not None:
+                self._keep(task, at.outcome)
+            tone = EventTone.WARNING if missing else EventTone.FAILURE
+            self.tasks.log(task, f"{'Stopped' if missing else 'Failed'} at “{cursor.label}”: {at.text}", tone)
             await self.tasks.journal.record(
                 ActivityType.TASK,
-                f"{agent.name} could not finish “{task.title}”",
+                f"{agent.name} needs you for “{task.title}”"
+                if missing
+                else f"{agent.name} could not finish “{task.title}”",
                 topic="task.updated",
                 entity_id=task.id,
-                outcome=EventTone.FAILURE,
+                outcome=tone,
                 agent_id=agent.id,
                 task_id=task.id,
             )

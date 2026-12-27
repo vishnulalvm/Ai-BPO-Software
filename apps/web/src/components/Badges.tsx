@@ -12,7 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "../lib/format";
-import { AGENT_STATUS_HELP, AGENT_STATUS_LABEL, HUES, PRIORITY_LABEL } from "../lib/selectors";
+import { AGENT_STATUS_HELP, AGENT_STATUS_LABEL, HUES, NEEDS_YOU, PRIORITY_LABEL } from "../lib/selectors";
 import { useStore } from "../store/useStore";
 import type { Agent, AgentIconKey, AgentStatus, EventTone, Priority, TaskStatus } from "../types";
 
@@ -71,13 +71,22 @@ const TASK_TONE: Record<TaskStatus, string> = {
 };
 
 /** Labels come from Settings so each business can use its own words. */
-export function StatusBadge({ status }: { status: TaskStatus }) {
+export function StatusBadge({
+  status,
+  needsYou = false,
+}: {
+  status: TaskStatus;
+  /** It waits for a person, not for a repair. */ needsYou?: boolean;
+}) {
   const label = useStore((s) => s.settings.statusLabels[status]);
   return (
     <span
-      className={cn("inline-flex h-5.5 items-center gap-1.5 rounded px-1.5 text-caption font-medium whitespace-nowrap", TASK_TONE[status])}
+      className={cn(
+        "inline-flex h-5.5 items-center gap-1.5 rounded px-1.5 text-caption font-medium whitespace-nowrap",
+        needsYou ? TASK_TONE.waiting_approval : TASK_TONE[status],
+      )}
     >
-      {label}
+      {needsYou ? NEEDS_YOU : label}
     </span>
   );
 }

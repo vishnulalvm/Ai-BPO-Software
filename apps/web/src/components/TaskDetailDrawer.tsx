@@ -6,6 +6,7 @@ import {
   CircleCheck,
   Copy,
   FileText,
+  Hand,
   Maximize2,
   MessageSquare,
   Paperclip,
@@ -13,6 +14,7 @@ import {
   Play,
   RotateCcw,
   ShieldCheck,
+  SkipForward,
   SquarePen,
   Upload,
   User,
@@ -23,12 +25,12 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { ACCEPT, ACCEPTED, MAX_MB } from "../lib/files";
 import { useFileDrop } from "../lib/useFileDrop";
 import { useUploads, type Uploads } from "../lib/useUploads";
-import { useCan } from "../store/useSession";
-import { APPROVER_WHO, approvalCount } from "../lib/approvals";
+import { useCan, useMembership } from "../store/useSession";
+import { APPROVER_WHO, approvalCount, mayDecide } from "../lib/approvals";
 import { cn, fullTime, money, pluralize, relative } from "../lib/format";
 import { useTask, useTaskLog } from "../api/details";
 import { href, navigate } from "../lib/route";
-import { CLOSED_STATUSES, hasReported, taskRef } from "../lib/selectors";
+import { CLOSED_STATUSES, hasReported, needsHelp, stepsOf, taskRef } from "../lib/selectors";
 import { useStore } from "../store/useStore";
 import type { Agent, Approval, Integration, LinkedTask, Task } from "../types";
 import { AgentConversation } from "./AgentChatDrawer";
@@ -37,7 +39,7 @@ import { AgentMark, PriorityBadge, StatusBadge } from "./Badges";
 import { FactRow } from "./Common";
 import { FileCard, FileCards, UploadTray } from "./Files";
 import { RunAgainModal } from "./RunAgainModal";
-import { ExecutionTimeline, TaskProgressStepper } from "./TaskTimeline";
+import { Doing, ExecutionTimeline, TaskProgressStepper } from "./TaskTimeline";
 import { TOOL_COLOR, TOOL_ICON, TOOL_STATUS } from "./Tools";
 import { Button, IconButton } from "./ui/Button";
 import { Field, Progress, Textarea } from "./ui/Fields";
@@ -469,6 +471,110 @@ function HandoffHistory({ task }: { task: Task }) {
   );
 }
 
+/** The longest note the server takes with a retry or a skip. */
+const NOTE_MAX = 500;
+
+/**
+ * A task that stopped: why, and what a person can do. When something is missing they add it (a file, an app, or
+ * an answer in the box) and have the step done again, or the task goes on without that step. A decision the agent
+ * could not make is answered here.
+ */
+function StoppedPanel({ task, note, onNote }: { task: Task; note: string; onNote: (note: string) => void }) {
+  const run = useStore((s) => s.runTaskAction);
+  const canManage = useCan("tasks.manage");
+  const role = useMembership()?.role;
+  const step = task.steps.find((s) => s.state === "failed");
+  const help = needsHelp(task);
+  const wornOut = task.stopped === "rounds";
+  // Work that agents could not get right is let pass by someone who may approve things.
+  const mayPass = !wornOut || mayDecide(role, "manager");
+  const choices = step?.choices ?? [];
+  const Icon = help ? Hand : CircleAlert;
+
+  return (
+    <section
+      aria-label="Why this task stopped"
+      className={cn("rounded-lg border p-4", help ? "border-warn/30 bg-warn-soft/50" : "border-bad/25 bg-bad-soft/60")}
+    >
+      <div className="flex items-start gap-3">
+        <Icon className={cn("mt-0.5 size-4.5 shrink-0", help ? "text-warn" : "text-bad")} aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <p className={cn("text-caption font-medium", help ? "text-warn" : "text-bad")}>
+            {wornOut ? "The agents could not get this right" : help ? "This task needs you" : "This task stopped"}
+            {step && ` at “${step.label}”`}
+          </p>
+          <p className="mt-0.5 text-body break-words text-ink">{task.failure}</p>
+        </div>
+      </div>
+
+      {canManage && (
+        <>
+          <Field label="Note for the agent" optional className="mt-3">
+            {(id) => (
+              <Textarea
+                id={id}
+                value={note}
+                maxLength={NOTE_MAX}
+                onChange={(e) => onNote(e.target.value)}
+                placeholder={help ? "What is missing, such as an address or a number" : "What the agent should know this time"}
+                className="min-h-16"
+              />
+            )}
+          </Field>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button variant="primary" icon={<RotateCcw className="size-4" />} onClick={() => void run(task.id, "retry", { note })}>
+              Retry
+            </Button>
+            {mayPass &&
+              (choices.length > 0
+                ? choices.map((answer) => (
+                    <Button key={answer} onClick={() => void run(task.id, "skip", { answer, note })}>
+                      Go on with “{answer}”
+                    </Button>
+                  ))
+                : step && (
+                    <Button icon={<SkipForward className="size-4" />} onClick={() => void run(task.id, "skip", { note })}>
+                      Go on without it
+                    </Button>
+                  ))}
+          </div>
+          <p className="mt-2 text-caption text-ink-2">
+            {!mayPass
+              ? "A manager, an admin or the owner can let the task go on as it is."
+              : choices.length > 0
+                ? "Retry asks the agent again. Or answer it yourself."
+                : "Add what is missing (a file, an app or a note), then retry. The steps before this one are not done again."}
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** The steps the task went on without. They stand before the result, which lacks what they would have given. */
+function LeftOut({ task }: { task: Task }) {
+  const steps = task.steps.filter((step) => step.state === "skipped");
+  if (steps.length === 0) return null;
+  return (
+    <div className="mb-3 flex items-start gap-2.5 rounded-lg border border-warn/30 bg-warn-soft/50 px-4 py-3">
+      <SkipForward className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden="true" />
+      <div className="min-w-0 flex-1">
+        <p className="text-label text-ink">{steps.length === 1 ? "One step was left out" : `${steps.length} steps were left out`}</p>
+        <ul className="mt-1 space-y-1 text-label font-normal text-ink-2">
+          {steps.map((step) => (
+            <li key={step.id} className="break-words">
+              <span className="text-ink">{step.label}</span>
+              {step.detail && <>: {step.detail}</>}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+const sentBackWords = (times: number) => (times === 0 ? "" : times === 1 ? "sent back once" : `sent back ${times} times`);
+
 /** In a hierarchy: the task this one is a part of, and the parts its agent gave away. Each opens. */
 function TaskTeam({ task }: { task: Task }) {
   const agents = useStore((s) => s.agents);
@@ -512,7 +618,7 @@ function TaskTeam({ task }: { task: Task }) {
         >
           <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line">
             {parts.map((part) => (
-              <li key={part.id}>{line(part, part.sentBack ? "sent back once" : (part.difficulty ?? ""))}</li>
+              <li key={part.id}>{line(part, sentBackWords(part.sentBack) || (part.difficulty ?? ""))}</li>
             ))}
           </ul>
         </Section>
@@ -608,6 +714,8 @@ function DrawerBody({ task }: { task: Task }) {
   const [asking, setAsking] = useState(0);
   const chatPanel = useRef<HTMLDivElement>(null);
   const [again, setAgain] = useState(false);
+  // What the person writes for the agent when the task stopped. Retry sends it from every tab.
+  const [note, setNote] = useState("");
   const uploading = useTaskUploads(task);
   const drop = useFileDrop(
     (files) => {
@@ -622,6 +730,7 @@ function DrawerBody({ task }: { task: Task }) {
   const pending = approval?.status === "pending";
   const over = CLOSED_STATUSES.includes(task.status);
   const stopped = task.status === "failed" && Boolean(task.failure);
+  const steps = stepsOf(task);
   const attached = task.attachments?.length ?? 0;
   // What agents created on the task is part of its result. The rest is what they were given.
   const created = (task.attachments ?? []).filter((file) => file.made);
@@ -714,7 +823,7 @@ function DrawerBody({ task }: { task: Task }) {
           <h2 className="mt-1 text-title">{task.title}</h2>
 
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <StatusBadge status={task.status} />
+            <StatusBadge status={task.status} needsYou={needsHelp(task)} />
             {agent ? (
               <a
                 href={href(`/agents/${agent.id}`)}
@@ -756,7 +865,7 @@ function DrawerBody({ task }: { task: Task }) {
                   // Said as "Files 5" and "Overview, waits for a decision", not as the letters run together.
                   aria-label={[
                     `${one.label}${one.count ? ` ${one.count}` : ""}`,
-                    ...(marked ? [stopped ? "stopped" : "waits for a decision"] : []),
+                    ...(marked ? [needsHelp(task) ? "needs you" : stopped ? "stopped" : "waits for a decision"] : []),
                   ].join(", ")}
                   tabIndex={active ? 0 : -1}
                   onClick={() => show(one.id)}
@@ -769,7 +878,9 @@ function DrawerBody({ task }: { task: Task }) {
                   {one.count !== undefined && one.count > 0 && (
                     <span className="tnum text-caption font-normal text-ink-2">{one.count}</span>
                   )}
-                  {marked && <span aria-hidden="true" className={cn("size-1.5 rounded-full", stopped ? "bg-bad" : "bg-warn")} />}
+                  {marked && (
+                    <span aria-hidden="true" className={cn("size-1.5 rounded-full", stopped && !needsHelp(task) ? "bg-bad" : "bg-warn")} />
+                  )}
                 </button>
               );
             })}
@@ -780,15 +891,7 @@ function DrawerBody({ task }: { task: Task }) {
           {pending && approval && <ApprovalPanel approval={approval} task={task} />}
           {approval && !pending && <DecisionNote approval={approval} />}
 
-          {stopped && (
-            <div className="flex items-start gap-2.5 rounded-lg border border-bad/25 bg-bad-soft/60 px-4 py-3">
-              <CircleAlert className="mt-0.5 size-4 shrink-0 text-bad" />
-              <div className="min-w-0 flex-1">
-                <p className="text-label text-ink">This task stopped</p>
-                <p className="mt-0.5 text-label font-normal text-ink-2">{task.failure}</p>
-              </div>
-            </div>
-          )}
+          {stopped && <StoppedPanel task={task} note={note} onNote={setNote} />}
 
           {/* Once a task is over its status says so: the bar is for work that is still going. */}
           {!over && (
@@ -804,7 +907,7 @@ function DrawerBody({ task }: { task: Task }) {
                 <Progress
                   value={task.progress}
                   label="Task progress"
-                  tone={task.status === "failed" ? "bad" : task.status === "waiting_approval" ? "warn" : "accent"}
+                  tone={needsHelp(task) || task.status === "waiting_approval" ? "warn" : task.status === "failed" ? "bad" : "accent"}
                 />
                 <span className="tnum w-10 shrink-0 text-end text-label">{task.progress}%</span>
               </div>
@@ -813,6 +916,7 @@ function DrawerBody({ task }: { task: Task }) {
                   <span className="text-ink">{current.state === "failed" ? "Stopped at:" : "Current step:"}</span> {current.label}
                 </p>
               )}
+              {task.status === "running" && current?.doing && <Doing text={current.doing} />}
             </Section>
           )}
 
@@ -842,6 +946,7 @@ function DrawerBody({ task }: { task: Task }) {
               )
             }
           >
+            <LeftOut task={task} />
             {created.length > 0 && (
               <div className="mb-3">
                 <FileCards files={created} />
@@ -899,7 +1004,7 @@ function DrawerBody({ task }: { task: Task }) {
             title={agent ? `${agent.name}'s steps` : "Steps"}
             aside={
               <span className="text-caption text-ink-2">
-                {task.steps.filter((step) => step.state === "done").length} of {task.steps.length} done
+                {steps.done} of {steps.total} done{steps.leftOut > 0 && `, ${steps.leftOut} left out`}
               </span>
             }
           >
@@ -959,8 +1064,9 @@ function DrawerBody({ task }: { task: Task }) {
                 Pause task
               </Button>
             )}
-            {can.retry && (
-              <Button icon={<RotateCcw className="size-4" />} onClick={() => run(task.id, "retry")}>
+            {/* On the first tab Retry stands beside the reason. From the other tabs, where a file was just added, it is here. */}
+            {can.retry && !(stopped && tab === "overview") && (
+              <Button icon={<RotateCcw className="size-4" />} onClick={() => void run(task.id, "retry", { note })}>
                 Retry
               </Button>
             )}

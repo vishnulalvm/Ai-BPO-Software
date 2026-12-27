@@ -3,8 +3,8 @@
 While the company's hierarchy is on (``modules/hierarchy``), an action step of an agent that others report
 to is offered ``delegate``. What the model gives away becomes tasks of those agents (``RunService.delegate``),
 the step waits for as long as they take, and then the same step runs again: this time it is told the
-reports, may send each back once (``send_back``), and writes the result. The tools only note what the model
-wants; the engine does it, in one transaction, when the step's answer is in.
+reports, may send each back (``send_back``, ``MOST_CORRECTIONS`` times at most), and writes the result. The
+tools only note what the model wants; the engine does it, in one transaction, when the step's answer is in.
 
 A task is split once, at one step, and twice at most on the way down (a manager's part may be split by a
 lead, whose parts are not split any more). A part is told what the lead writes for it and has the task's
@@ -25,7 +25,7 @@ from sqlalchemy.orm import selectinload
 from opsdesk_api.engine.executors import Job
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.companies.models import CompanySettings
-from opsdesk_api.modules.tasks.enums import StepState, TaskStatus
+from opsdesk_api.modules.tasks.enums import MOST_CORRECTIONS, StepState, TaskStatus
 from opsdesk_api.modules.tasks.models import Task
 
 from .guard import MATERIAL, fenced
@@ -58,8 +58,8 @@ class Report:
     asked: str
     status: TaskStatus
     text: str
-    # It was sent back before: this is what it says after that.
-    again: bool
+    # How often it was sent back before: this is what it says after that.
+    again: int
 
 
 @dataclass(frozen=True)
@@ -72,6 +72,11 @@ class Team:
     @property
     def leads(self) -> bool:
         return bool(self.members or self.reports)
+
+    @property
+    def worn_out(self) -> bool:
+        """A part was sent back as often as it may be: what is still wrong with it is for a person."""
+        return any(report.again >= MOST_CORRECTIONS for report in self.reports)
 
 
 @dataclass
@@ -87,6 +92,15 @@ def _line(text: str, limit: int) -> str:
     return text if len(text) <= limit else f"{text[: limit - 1].rstrip()}…"
 
 
+def left_out(task: Task) -> list[str]:
+    """The steps the task went on without, as lines: whoever reads what it found must know what is not in it."""
+    return [
+        f"Not done: the step “{step.label}”. {step.detail or ''}".strip()
+        for step in task.steps
+        if step.state is StepState.SKIPPED
+    ]
+
+
 def report_text(task: Task) -> str:
     """What a part found, for the agent that leads. Its result, or what its steps say when it has none."""
     lines = [f"{row.get('label')}: {row.get('value')}" for row in task.fields]
@@ -96,6 +110,7 @@ def report_text(task: Task) -> str:
         lines.append(task.output)
     else:
         lines += [f"{step.label}: {step.detail}" for step in task.steps if step.state is StepState.DONE and step.detail]
+    lines += left_out(task)
     text = "\n".join(lines).strip() or "It reported nothing."
     return text if len(text) <= REPORT_MAX else f"{text[:REPORT_MAX]}… (cut off here: read the whole with read_task)"
 
@@ -203,13 +218,19 @@ ENDED = {
 }
 
 
+def sent_back_words(times: int) -> str:
+    if not times:
+        return ""
+    return f", after you sent it back {'once' if times == 1 else f'{times} times'}"
+
+
 def reports_block(team: Team) -> str:
     lines = ["You split this step into parts, and every part has ended. What each was asked and what it reported:"]
     for report in team.reports:
         how = ENDED.get(report.status, "finished")
         lines += [
             "",
-            f"{report.ref} ({how}{', after you sent it back' if report.again else ''}):",
+            f"{report.ref} ({how}{sent_back_words(report.again)}):",
             fenced(
                 MATERIAL,
                 f"Agent: {report.agent}\nPart: {report.title}\nAsked: {_line(report.asked, 1000)}\n"
@@ -219,7 +240,8 @@ def reports_block(team: Team) -> str:
     lines += [
         "",
         "Check every report against what you asked for. When one is wrong or leaves something out, call send_back "
-        "with its reference and what must change. Each part can be sent back once. If none has to go back, write "
+        f"with its reference and what must change. Each part can be sent back {MOST_CORRECTIONS} times at most, so "
+        "name everything that is wrong with it at once. If none has to go back, write "
         "the result of the whole step in your own words, so that a person need not read the parts. Say plainly "
         "which parts were cancelled, rejected or not done. If a part that was sent back is still not usable, and "
         "the step cannot be done without it, answer with done false and say what is wrong: a person then looks "
@@ -301,12 +323,22 @@ def leading_tools(team: Team, split: Split) -> list[Tool]:
             return f"{args.reference} is not a part of this step."
         if report.status is not TaskStatus.COMPLETED:
             return f"{report.ref} was ended by a person. It cannot be sent back: work with what there is."
-        if report.again:
-            return f"{report.ref} was sent back once already. It cannot be sent back again."
+        if report.again >= MOST_CORRECTIONS:
+            return (
+                f"{report.ref} was sent back {report.again} times already. It cannot be sent back again: if it is "
+                "still not usable, answer with done false and say what is wrong. A person then looks at it."
+            )
         if not args.note:
             return "Say what has to change."
         if not any(back["task"] == str(report.task_id) for back in split.returns):
-            split.returns.append({"task": str(report.task_id), "ref": report.ref, "note": args.note[:NOTE_MAX]})
+            split.returns.append(
+                {
+                    "task": str(report.task_id),
+                    "ref": report.ref,
+                    "note": args.note[:NOTE_MAX],
+                    "times": str(report.again),
+                }
+            )
         return (
             "Noted. It goes back when you have answered, and you do this step again with the new report. Send back "
             "the others that need it, then answer: done true, a summary of what you sent back, no result."
@@ -323,11 +355,12 @@ def leading_tools(team: Team, split: Split) -> list[Tool]:
                 delegate,
             ),
         )
-    elif any(report.status is TaskStatus.COMPLETED and not report.again for report in team.reports):
+    elif any(report.status is TaskStatus.COMPLETED and report.again < MOST_CORRECTIONS for report in team.reports):
         tools = (
             Tool(
                 "send_back",
-                "Send one part back to its agent because the report is wrong or incomplete. Once per part.",
+                "Send one part back to its agent because the report is wrong or incomplete. "
+                f"{MOST_CORRECTIONS} times per part at most.",
                 SendBack,
                 send_back,
             ),

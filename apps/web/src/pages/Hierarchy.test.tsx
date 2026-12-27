@@ -162,12 +162,12 @@ describe("the chart", () => {
 describe("a task that was split", () => {
   it("shows its parts and opens one", async () => {
     const user = userEvent.setup();
-    const part = { id: "part-1", ref: "ACC-1", title: "Check the GST", agentId: AGENT.id, difficulty: "simple" as const, sentBack: false };
+    const part = { id: "part-1", ref: "ACC-1", title: "Check the GST", agentId: AGENT.id, difficulty: "simple" as const, sentBack: 0 };
     const own = signInAs("owner");
     const data = replies();
     const parts = [
       { ...part, status: "completed" as const },
-      { ...part, id: "part-2", title: "Match the payments", status: "running" as const, sentBack: true },
+      { ...part, id: "part-2", title: "Match the payments", status: "running" as const, sentBack: 1 },
     ];
     data.tasks = [
       { ...TASK, parts },

@@ -79,6 +79,8 @@ class Reach:
     chat_id: UUID | None = None
     # The step of the task's workflow that is being done (its node's id).
     step: str | None = None
+    # The agent that works. The files that stay with it can be opened too.
+    agent_id: UUID | None = None
 
 
 @dataclass(frozen=True)

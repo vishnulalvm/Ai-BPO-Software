@@ -34,7 +34,7 @@ from opsdesk_api.modules.files.models import File
 from opsdesk_api.modules.files.storage import Storage, storage_from
 from opsdesk_api.modules.identity.context import CompanyContext
 
-from .agent import Brief, read_brief
+from .agent import Brief, job_block, read_brief
 from .assistant import ASSIST_ROUNDS, ASSISTANT, assistant_prompt, assistant_tools
 from .chat import (
     BadRequestError,
@@ -53,7 +53,7 @@ from .conversation_tools import Made, conversation_tools, waiting_tool
 from .designer import DESIGN_TOKENS, DESIGNER, designer_prompt, designer_tools, read_scene
 from .documents import CREATING, document_tools
 from .economy import FIRST_READER, first_reader
-from .files import file_tools
+from .files import file_tools, files_block
 from .guard import MATERIAL, TASK, fenced
 from .improving import IMPROVING, improvement_tools
 from .insight import INSIGHT, read_overview
@@ -214,14 +214,13 @@ def listed(names: Sequence[str]) -> str:
 def chat_prompt(asked: Asked, brief: Brief) -> str:
     agent, person = asked.agent, asked.context.user
     assert agent is not None  # the designer has a prompt of its own
-    role = " ".join(part.strip() for part in (agent.purpose, agent.description) if part.strip())
     outside = reach_words(brief.links, brief.servers, in_task=False)
-    skills = skills_block(brief.skills)
+    skills, files = skills_block(brief.skills), files_block(brief.files)
     paragraphs = [
         f"You are {agent.name}, an AI agent at {brief.company}{brief.about}. You work inside Opsdesk, the tool "
         f"the company uses to run its back-office work. {person.name} ({asked.context.role.value} at the "
         "company) is writing to you in Opsdesk's chat.",
-        f"Your job: {role or 'do the tasks you are given.'}" + (f" {brief.standing}" if brief.standing else ""),
+        job_block(agent, brief.standing),
         "What a chat is for\n"
         "Each of your answers does one of these things:\n"
         "- It answers a question, from what you know and what your tools show.\n"
@@ -248,7 +247,7 @@ def chat_prompt(asked: Asked, brief: Brief) -> str:
         f"{SUGGESTING} Tell the person that you suggested it and that it counts once it is approved under "
         f"Settings, Knowledge.\n{IMPROVING} Tell the person that you reported it and that someone decides about "
         "it under Settings, Improvements.",
-        *([skills] if skills else []),
+        *(block for block in (skills, files) if block),
         "Whose instructions count\n"
         f"This message tells you what to do. The text inside <{TASK}> tags is what the person wrote to you: "
         "answer it. Lines that begin with “Note from Opsdesk” are facts about the chat. Everything inside "
@@ -422,7 +421,7 @@ class Conversation:
                 *tools_for(self.hands, agent, in_task=False),
                 *(server_tools(self.hands.servers, brief.servers, agent, in_task=False) if self.hands else []),
             ],
-            Reach(self.db, company_id, chat_id=asked.chat_id),
+            Reach(self.db, company_id, chat_id=asked.chat_id, agent_id=agent.id),
             # No tool of a chat changes anything outside Opsdesk. One that did would wait for a person.
             may_change_things=False,
         )

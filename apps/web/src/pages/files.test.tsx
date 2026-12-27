@@ -73,7 +73,7 @@ describe("what a file's name and size already say", () => {
     expect(refusal({ name: "INV 204.PDF", size: 10 })).toBeNull();
     expect(refusal({ name: "photo.heic", size: 10 })).toBeNull();
     expect(refusal({ name: "setup.exe", size: 10 })).toBe(
-      "“setup.exe” was not attached. Opsdesk cannot read .exe files. Attach a PDF, JPG, PNG, HEIC, WebP, XLSX, CSV, DOCX, TXT or EML file.",
+      "“setup.exe” was not attached. Opsdesk cannot read .exe files. Attach a PDF, JPG, PNG, HEIC, WebP, XLSX, CSV, DOCX, TXT, MD or EML file.",
     );
     expect(refusal({ name: "invoice", size: 10 })).toContain("files without an ending such as .pdf");
     expect(refusal({ name: "empty.pdf", size: 0 })).toBe("“empty.pdf” is empty.");

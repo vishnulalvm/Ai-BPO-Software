@@ -18,7 +18,10 @@ MATERIAL = "material"
 NOTES = "company_notes"
 # The guides people at the company wrote for its agents (``runtime.skills``). Opsdesk's own tag, like the notes'.
 SKILL = "company_skill"
-_TAGS = re.compile(rf"<\s*(/?)\s*({TASK}|{MATERIAL}|{NOTES}|{SKILL})\b", re.IGNORECASE)
+# What people at the company wrote as the agent's job description (``runtime.agent.job_block``). It is often a
+# document with headings of its own, so its tag says where it ends.
+JOB = "job_description"
+_TAGS = re.compile(rf"<\s*(/?)\s*({TASK}|{MATERIAL}|{NOTES}|{SKILL}|{JOB})\b", re.IGNORECASE)
 
 
 def fenced(tag: str, text: str) -> str:

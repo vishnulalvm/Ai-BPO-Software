@@ -27,7 +27,7 @@ from opsdesk_api.modules.tasks.models import Task
 from opsdesk_api.modules.tasks.service import NewTask, TaskService
 from opsdesk_api.modules.teams.models import TeamPlan
 
-from .files import files_in_reach, listed, named
+from .files import files_in_reach, files_of, listed, named
 from .tools import Args, Reach, Tool
 
 TITLE_MAX = 80
@@ -152,6 +152,11 @@ def conversation_tools(
         wanted: list[UUID] = []
         for name in dict.fromkeys(args.files):
             file = named(in_chat, name)
+            if file is None and named(await files_of(reach.db, reach.company_id, agent.id), name) is not None:
+                return (
+                    f"“{name}” is one of your own files: you can open it in the task without naming it here. Create "
+                    "the task again without it."
+                )
             if file is None:
                 have = "; ".join(listed(in_chat)) or "none"
                 return f"There is no file called “{name}” in this chat. The files are: {have}. Create the task again."

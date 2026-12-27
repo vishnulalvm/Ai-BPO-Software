@@ -12,7 +12,12 @@ from opsdesk_api.modules.skills.models import Skill
 from .models import Agent, AgentServer, AgentSkill, AgentTool, Workflow
 
 # What an agent is always read with: what it may use.
-WITH_WHAT_IT_USES = (selectinload(Agent.tools), selectinload(Agent.skills), selectinload(Agent.servers))
+WITH_WHAT_IT_USES = (
+    selectinload(Agent.tools),
+    selectinload(Agent.skills),
+    selectinload(Agent.servers),
+    selectinload(Agent.files),
+)
 
 
 class AgentRepository(Repository):

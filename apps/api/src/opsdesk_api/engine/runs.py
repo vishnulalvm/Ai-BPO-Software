@@ -117,7 +117,7 @@ class RunService:
             workflow = await self.agents.get_workflow(self.company_id, task.workflow_id)
             graph = workflow.graph if workflow else None
         else:
-            graph = standard_graph(agent.description)
+            graph = standard_graph()
         plan = compile_plan(graph)
         if task.steps and all(step.node_id in plan.nodes for step in task.steps):
             return plan

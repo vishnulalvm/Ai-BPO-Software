@@ -283,14 +283,27 @@ class ServerService:
 
     async def _signs_in(self, server_id: UUID, address: str) -> bool:
         """Whether a person can sign in at this server through Opsdesk: it says where, and lets a program
-        register itself there."""
+        register itself there. A server that says nothing about signing in may still have its sign-in at the
+        places the first version of the protocol fixed, and the library then assumes it does; so those are
+        tried. Without that, one that only takes a key would send people to a page that is not there."""
         try:
             found = await self.servers.signins.auth(self.company_id, server_id, address).discover()
         except OAuthUnavailableError as error:
             raise UnavailableError("The server's sign-in does not answer right now. Try again in a minute.") from error
         except OAuthError:
             return False
-        return found.authorization_server.registration_endpoint is not None
+        register = found.authorization_server.registration_endpoint
+        if register is None:
+            return False
+        url = httpx2.URL(address)
+        if register != str(url.copy_with(raw_path=b"/register")):
+            return True
+        try:
+            async with self.servers.calls.http() as http, http.stream("POST", register, json={}) as answer:
+                kind = answer.headers.get("Content-Type", "")
+                return answer.status_code not in (404, 405) and "json" in kind
+        except httpx2.HTTPError:
+            return False
 
     async def _names(self) -> "Sequence[Any]":
         query = sa.select(McpServer.id, McpServer.name, McpServer.prefix)

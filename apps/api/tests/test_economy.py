@@ -8,6 +8,7 @@ does only those of an agent with no apps on a task with no files.
 """
 
 import dataclasses
+from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import Any
 
@@ -96,7 +97,7 @@ async def test_work_is_handed_to_the_larger_model_which_answers_from_the_start(
     assert (first.model, second.model) == (SMALLER, LARGER)
     # The larger model is asked what the person asked, as if nobody had read it before: with every tool of
     # the chat, and without the tool and the words that are the first reader's.
-    assert tools(second) >= WORK
+    assert tools(second) >= WORK - {"open_skill"}  # this agent has none
     assert HAND_OVER not in tools(second)
     assert second.turns == first.turns
     assert FIRST_READER not in second.system
@@ -191,8 +192,14 @@ async def test_a_change_is_proposed_by_the_larger_model(demo: Member, app: FastA
 
 
 def test_which_action_steps_are_simple() -> None:
-    def tier(apps: list[str], files: list[str], skills: Sequence[str] = (), servers: Sequence[str] = ()) -> Tier:
-        agent = SimpleNamespace(tools=apps, skills=skills, servers=servers)
+    def tier(
+        apps: list[str],
+        files: list[str],
+        skills: Sequence[str] = (),
+        servers: Sequence[str] = (),
+        own: Sequence[str] = (),
+    ) -> Tier:
+        agent = SimpleNamespace(tools=apps, skills=skills, servers=servers, files=own)
         return step_tier(agent, SimpleNamespace(files=files, difficulty=None))  # type: ignore[arg-type]
 
     assert tier([], []) is Tier.FAST  # it reads Opsdesk's own tasks and writes words
@@ -201,6 +208,7 @@ def test_which_action_steps_are_simple() -> None:
     assert tier(["Tally"], ["invoice.pdf"]) is Tier.STANDARD
     assert tier([], [], skills=["Payment reminders"]) is Tier.STANDARD  # it has a guide to follow
     assert tier([], [], servers=["Linear"]) is Tier.STANDARD
+    assert tier([], [], own=["prices.xlsx"]) is Tier.STANDARD
 
 
 async def test_a_step_of_an_agent_with_no_apps_and_no_files_is_the_smaller_models(

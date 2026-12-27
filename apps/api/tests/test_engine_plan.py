@@ -201,10 +201,11 @@ def test_a_list_of_steps_becomes_a_plan_that_goes_down_it() -> None:
 
 def test_an_agent_without_a_workflow_of_its_own_does_its_work_and_reports() -> None:
     # The same steps whatever the agent's approval setting: the rules stop an action, not the workflow.
-    plan = compile_plan(standard_graph("Scores new leads."))
+    plan = compile_plan(standard_graph())
 
     assert order(plan) == ["start", "work", "save", "report"]
-    assert plan.nodes["work"].config["instruction"] == "Scores new leads."
+    # The agent is told its job description at every step anyway, so the step does not repeat it.
+    assert plan.nodes["work"].config["instruction"] == ""
     assert [plan.nodes[step].label for step in Walk(plan).ahead()] == ["Do the work", "Save the result", "Report back"]
     assert not any(node.gated for node in plan.nodes.values())
 

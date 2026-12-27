@@ -164,11 +164,14 @@ def linear_plan(steps: Sequence[tuple[str, str, bool]]) -> Plan:
     return Plan(steps[0][0] if steps else None, nodes)
 
 
-def standard_graph(description: str) -> dict[str, Any]:
+def standard_graph() -> dict[str, Any]:
     """The workflow of an agent that has none saved.
 
     The same flow as the builder draws for such an agent (``defaultWorkflow`` in ``apps/web/src/lib/workflow.ts``):
     keep the two in step. The ids are fixed, so a task's steps still match after a restart.
+
+    The step that does the work has no instruction of its own: the agent goes by its job description, which it is
+    told at every step, and by what the task asks.
 
     It has no approval step. Whether something waits for a person is decided where it is about to happen:
     by the agent's approval setting and the company's rules, when a step is about to change something outside.
@@ -183,7 +186,7 @@ def standard_graph(description: str) -> dict[str, Any]:
     return {
         "nodes": [
             node("start", TRIGGER, "Started by hand", 0, source="Started by hand", detail=""),
-            node("work", ACTION, "Do the work", 320, tool="", instruction=description),
+            node("work", ACTION, "Do the work", 320, tool="", instruction=""),
             node("save", ACTION, "Save the result", 640, tool="", instruction=""),
             node("report", NOTIFICATION, "Report back", 960, to="Whoever started the task", via="In-app"),
         ],

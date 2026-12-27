@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from opsdesk_api.core.db import Base, IdMixin, TenantMixin, TimestampMixin, VersionMixin, enum_column, utcnow
+from opsdesk_api.modules.files.models import Attachment, File
 from opsdesk_api.modules.integrations.models import Integration
 from opsdesk_api.modules.mcp.models import McpServer
 from opsdesk_api.modules.skills.models import Skill
@@ -48,6 +49,10 @@ class Agent(IdMixin, TenantMixin, TimestampMixin, VersionMixin, Base):
     # Without their long parts (a skill's guide, what a server offers): the runtime reads those when it needs them.
     skills: Mapped[list[Skill]] = relationship(secondary="agent_skills", lazy="raise", order_by=Skill.name)
     servers: Mapped[list[McpServer]] = relationship(secondary="agent_servers", lazy="raise", order_by=McpServer.name)
+    # Files that stay with it: it can open them in every task and chat. In the order they were added.
+    files: Mapped[list[File]] = relationship(
+        secondary=Attachment.__table__, viewonly=True, lazy="raise", order_by=(Attachment.at, Attachment.id)
+    )
 
 
 class AgentTool(TenantMixin, Base):

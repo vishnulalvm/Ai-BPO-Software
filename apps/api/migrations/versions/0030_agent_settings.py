@@ -1,29 +1,73 @@
-"""Skills and MCP servers for agents.
+"""What an agent is given in its settings: skills, MCP servers and files of its own.
 
 - ``skills`` and ``agent_skills``: guides the company wrote for kinds of work, and which agents have which.
 - ``mcp_servers`` and ``agent_servers``: other systems' tools at a web address, and which agents use which.
 - ``mcp_sign_ins``: what is kept, encrypted, about signing in at such a server.
 - ``approvals.call``: the call at an MCP server that a person is asked about, with everything it would send.
+- ``attachments.agent_id``: a file can stay with an agent, which opens it in every task and chat.
+- ``claim_files_to_tidy``: the company's time for keeping files is about the files of its work. One that
+  stays with an agent is kept until a person takes it away.
 
-Revision ID: 0028
-Revises: 0027
+Revision ID: 0030
+Revises: 0028
 Create Date: 2026-12-26 22:00:00
 """
 
 from collections.abc import Sequence
+from datetime import datetime
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0028"
-down_revision: str | Sequence[str] | None = "0027"
+revision: str = "0030"
+down_revision: str | Sequence[str] | None = "0028"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 APP_ROLE = "opsdesk_app"
 # In the order they are made: each may point to the ones before it.
 TABLES = ("skills", "mcp_servers", "agent_skills", "agent_servers", "mcp_sign_ins")
+ONE_OWNER = "ck_attachments_one_owner"
+TIDY = """
+CREATE OR REPLACE FUNCTION claim_files_to_tidy(batch integer)
+RETURNS TABLE (id uuid, company_id uuid, storage_key text, purged boolean)
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    WITH due AS (
+        SELECT file.id
+        FROM files AS file
+        LEFT JOIN company_settings AS settings ON settings.company_id = file.company_id
+        WHERE (
+            file.purged_at IS NULL
+            AND (
+                file.status = 'removed'
+                OR (
+                    file.created_at < now() - interval '24 hours'
+                    AND (
+                        file.status <> 'ready'
+                        OR NOT EXISTS (SELECT 1 FROM attachments AS a WHERE a.file_id = file.id)
+                    )
+                )
+                OR (
+                    file.created_at < now() - make_interval(days => settings.file_retention_days)
+                    {unless}
+                )
+            )
+        ) OR (
+            file.purged_at IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM attachments AS a WHERE a.file_id = file.id)
+        )
+        ORDER BY file.created_at, file.id
+        LIMIT batch
+        FOR UPDATE OF file SKIP LOCKED
+    )
+    UPDATE files SET status = 'removed', text = NULL
+    FROM due
+    WHERE files.id = due.id
+    RETURNING files.id, files.company_id, files.storage_key, files.purged_at IS NOT NULL
+$$
+"""
+WITH_AN_AGENT = "AND NOT EXISTS (SELECT 1 FROM attachments AS a WHERE a.file_id = file.id AND a.agent_id IS NOT NULL)"
 
 
 def _company(table: str) -> sa.ForeignKeyConstraint:
@@ -38,7 +82,7 @@ def _writer(table: str) -> sa.ForeignKeyConstraint:
     )
 
 
-def _dates() -> tuple[sa.Column[sa.DateTime], sa.Column[sa.DateTime]]:
+def _dates() -> tuple[sa.Column[datetime], sa.Column[datetime]]:
     return (
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
@@ -143,8 +187,26 @@ def upgrade() -> None:
         )
         op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {table} TO {APP_ROLE}")
 
+    op.add_column("attachments", sa.Column("agent_id", sa.Uuid(), nullable=True))
+    op.create_foreign_key(
+        op.f("fk_attachments_agent_id_agents"), "attachments", "agents", ["agent_id"], ["id"], ondelete="CASCADE"
+    )
+    op.create_index(op.f("ix_attachments_agent_id"), "attachments", ["agent_id"], unique=False)
+    op.create_unique_constraint(op.f("uq_attachments_file_id_agent_id"), "attachments", ["file_id", "agent_id"])
+    op.drop_constraint(op.f(ONE_OWNER), "attachments", type_="check")
+    op.create_check_constraint(op.f(ONE_OWNER), "attachments", "num_nonnulls(task_id, message_id, agent_id) = 1")
+    op.execute(TIDY.format(unless=WITH_AN_AGENT))
+
 
 def downgrade() -> None:
+    op.execute(TIDY.format(unless=""))
+    op.execute("DELETE FROM attachments WHERE agent_id IS NOT NULL")
+    op.drop_constraint(op.f(ONE_OWNER), "attachments", type_="check")
+    op.create_check_constraint(op.f(ONE_OWNER), "attachments", "(task_id IS NULL) <> (message_id IS NULL)")
+    op.drop_constraint(op.f("uq_attachments_file_id_agent_id"), "attachments", type_="unique")
+    op.drop_index(op.f("ix_attachments_agent_id"), table_name="attachments")
+    op.drop_constraint(op.f("fk_attachments_agent_id_agents"), "attachments", type_="foreignkey")
+    op.drop_column("attachments", "agent_id")
     op.drop_column("approvals", "call")
     for table in reversed(TABLES):
         op.drop_table(table)

@@ -5,13 +5,14 @@ from uuid import UUID
 from pydantic import StringConstraints
 
 from opsdesk_api.core.schemas import ApiInput, ApiModel
+from opsdesk_api.modules.agents.schemas import JOB_DESCRIPTION_MAX
 
 from .enums import ImprovementKind, ImprovementStatus
 
 TITLE_MAX = 120
 TEXT_MAX = 1500
-# An agent's instructions are its description (``agents.schemas.Prose``).
-INSTRUCTIONS_MAX = 1000
+# An agent's instructions are its job description.
+INSTRUCTIONS_MAX = JOB_DESCRIPTION_MAX
 
 
 class ImprovementOut(ApiModel):

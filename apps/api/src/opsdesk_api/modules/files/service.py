@@ -58,14 +58,16 @@ def described(file: File) -> str:
     return f"“{file.name}” ({', '.join(parts)})"
 
 
-async def claim_files(session: AsyncSession, company_id: UUID, user_id: UUID, ids: Sequence[UUID]) -> list[File]:
+async def claim_files(
+    session: AsyncSession, company_id: UUID, user_id: UUID, ids: Sequence[UUID], *, at_most: int = FILES_AT_MOST
+) -> list[File]:
     """The files with these ids, in this order, when this person may attach them: they uploaded them, and
     each is ready. Raises ``InvalidError`` otherwise."""
     wanted = list(dict.fromkeys(ids))
     if not wanted:
         return []
-    if len(wanted) > FILES_AT_MOST:
-        raise InvalidError(f"Attach at most {FILES_AT_MOST} files.", field="files")
+    if len(wanted) > at_most:
+        raise InvalidError(f"Attach at most {at_most} files.", field="files")
     rows = await session.scalars(
         sa.select(File).where(File.company_id == company_id, File.id.in_(wanted), File.uploaded_by == user_id)
     )
@@ -86,16 +88,27 @@ async def claim_files(session: AsyncSession, company_id: UUID, user_id: UUID, id
 
 
 def attach(
-    session: AsyncSession, files: Sequence[File], *, task_id: UUID | None = None, message_id: UUID | None = None
+    session: AsyncSession,
+    files: Sequence[File],
+    *,
+    task_id: UUID | None = None,
+    message_id: UUID | None = None,
+    agent_id: UUID | None = None,
 ) -> None:
-    """Put the files on a task or with a chat message, in this order."""
+    """Put the files on a task, with a chat message or with an agent, in this order."""
     now = utcnow()
     for place, file in enumerate(files):
         # Rows written together would have one time and ids in no order: a microsecond each keeps their order.
         at = now + timedelta(microseconds=place)
         session.add(
             Attachment(
-                id=uuid7(), company_id=file.company_id, file_id=file.id, task_id=task_id, message_id=message_id, at=at
+                id=uuid7(),
+                company_id=file.company_id,
+                file_id=file.id,
+                task_id=task_id,
+                message_id=message_id,
+                agent_id=agent_id,
+                at=at,
             )
         )
 
@@ -144,9 +157,12 @@ class FileService:
         return file, ticket
 
     async def visible(self, file_id: UUID) -> File:
-        """A file this person may see: one they uploaded, one on a task, or one in a chat of theirs."""
+        """A file this person may see: one they uploaded, one on a task or with an agent, or one in a chat of
+        theirs."""
         company_id, user_id = self.context.company_id, self.context.user.id
-        on_a_task = sa.exists().where(Attachment.file_id == File.id, Attachment.task_id.is_not(None))
+        for_everyone = sa.exists().where(
+            Attachment.file_id == File.id, sa.or_(Attachment.task_id.is_not(None), Attachment.agent_id.is_not(None))
+        )
         in_my_chat = (
             sa.exists()
             .where(Attachment.file_id == File.id, Attachment.message_id == ChatMessage.id)
@@ -156,7 +172,7 @@ class FileService:
             sa.select(File).where(
                 File.company_id == company_id,
                 File.id == file_id,
-                sa.or_(File.uploaded_by == user_id, on_a_task, in_my_chat),
+                sa.or_(File.uploaded_by == user_id, for_everyone, in_my_chat),
             )
         )
         if file is None:
@@ -200,7 +216,7 @@ class FileService:
             return  # already gone: taking back twice is fine
         attached = await self.session.scalar(sa.select(sa.exists().where(Attachment.file_id == file.id)))
         if attached:
-            raise ConflictError(f"“{file.name}” is attached to a task or a message. Remove it there.")
+            raise ConflictError(f"“{file.name}” is attached to a task, a message or an agent. Remove it there.")
         file.status = FileStatus.REMOVED
 
 
@@ -212,10 +228,21 @@ async def drop_if_unattached(session: AsyncSession, file: File) -> None:
 
 
 async def take_off(
-    session: AsyncSession, file: File, *, task_id: UUID | None = None, message_id: UUID | None = None
+    session: AsyncSession,
+    file: File,
+    *,
+    task_id: UUID | None = None,
+    message_id: UUID | None = None,
+    agent_id: UUID | None = None,
 ) -> None:
-    """Take a file off this task, or away from this message. One that is on nothing else is no longer kept."""
-    place = Attachment.task_id == task_id if task_id is not None else Attachment.message_id == message_id
+    """Take a file off this task, or away from this message or agent. One that is on nothing else is no longer
+    kept."""
+    if task_id is not None:
+        place = Attachment.task_id == task_id
+    elif agent_id is not None:
+        place = Attachment.agent_id == agent_id
+    else:
+        place = Attachment.message_id == message_id
     await session.execute(sa.delete(Attachment).where(place, Attachment.file_id == file.id))
     await drop_if_unattached(session, file)
 

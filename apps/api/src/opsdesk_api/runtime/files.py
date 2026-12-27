@@ -1,4 +1,4 @@
-"""How an agent reads the files attached to its task or sent in its chat.
+"""How an agent reads the files attached to its task or sent in its chat, and the files that stay with it.
 
 The model is told which files there are (``listed``) and opens one with ``read_file``. What it gets depends
 on the file:
@@ -19,6 +19,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from pydantic import Field
 
+from opsdesk_api.core.db import Database
 from opsdesk_api.modules.chats.models import ChatMessage
 from opsdesk_api.modules.files.enums import FileKind, FileStatus
 from opsdesk_api.modules.files.models import Attachment, File
@@ -26,6 +27,7 @@ from opsdesk_api.modules.files.service import described
 from opsdesk_api.modules.files.storage import Storage, view_key
 
 from .chat import Seen
+from .guard import MATERIAL, fenced
 from .tools import Args, Opened, Reach, Tool
 
 # A PDF of at most this many pages and bytes is looked at. A longer one is read as text.
@@ -42,6 +44,30 @@ NO_LONGER_KEPT = "is no longer kept: it was removed, or the company's time for k
 def listed(files: Sequence[File]) -> list[str]:
     """The files as lines of a prompt: what each is, and whether it can still be opened."""
     return [described(file) if file.status is FileStatus.READY else f"“{file.name}” (no longer kept)" for file in files]
+
+
+async def files_of(db: Database, company_id: UUID, agent_id: UUID | None) -> list[File]:
+    """The files that stay with the agent, in the order they were added. It can open them in every task and
+    chat."""
+    if agent_id is None:
+        return []
+    query = sa.select(File).join(Attachment, Attachment.file_id == File.id)
+    query = query.where(File.company_id == company_id, Attachment.agent_id == agent_id)
+    async with db.acting_for(company_id) as session:
+        return list((await session.scalars(query.order_by(Attachment.at, Attachment.id))).all())
+
+
+def files_block(files: Sequence[str]) -> str:
+    """The paragraph of a system prompt that names the files that stay with the agent (``listed``). Empty when
+    it has none. A file's name is whatever the person's file was called, so the list is content."""
+    if not files:
+        return ""
+    return (
+        "Your files\n"
+        "People at the company gave you these files to use in all your work, such as a price list or a form. Open "
+        "one with read_file when the work needs what it holds, and never state from memory what it says:\n"
+        + fenced(MATERIAL, "\n".join(f"- {file}" for file in files))
+    )
 
 
 async def files_in_reach(reach: Reach) -> list[File]:
@@ -102,7 +128,8 @@ def file_tools(storage: Storage) -> list[Tool]:
         )
 
     async def read_file(reach: Reach, args: ReadFile) -> Opened | str:
-        files = await files_in_reach(reach)
+        # The agent's own files first: of two with the same name, the one that came with the work is meant.
+        files = [*await files_of(reach.db, reach.company_id, reach.agent_id), *await files_in_reach(reach)]
         if not files:
             return "No file is attached here."
         file = named(files, args.name)
@@ -140,8 +167,9 @@ def file_tools(storage: Storage) -> list[Tool]:
     return [
         Tool(
             "read_file",
-            "Open one of the files that are attached: an invoice, a statement, a spreadsheet, a photo, an "
-            "email. An image or a short PDF is shown to you as it is, in the message that follows. Any other "
+            "Open one of the files that are attached, or one of your own files: an invoice, a statement, a "
+            "spreadsheet, a photo, an email. An image or a short PDF is shown to you as it is, in the message that "
+            "follows. Any other "
             "file comes as its text, in parts when it is long. Open a file before you state anything it says.",
             ReadFile,
             read_file,

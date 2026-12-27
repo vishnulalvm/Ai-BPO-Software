@@ -7,6 +7,7 @@ asks what it needs to know and then proposes agents with ``propose_team``. That 
 model says or calls creates one.
 """
 
+import textwrap
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal
@@ -41,6 +42,8 @@ if TYPE_CHECKING:
 DESIGNER = "Team designer"
 # A proposal is long: several agents, each with a job and its steps.
 DESIGN_TOKENS = 8000
+# Characters shown of the job of an agent the company has: enough to see what it does, not its whole rules.
+JOB_SHOWN = 400
 # The connections agents can work in (``runtime.connectors.CONNECTORS``): the designer is told of no other.
 USABLE = (
     IntegrationKind.GMAIL,
@@ -123,7 +126,11 @@ async def read_scene(db: Database, company_id: UUID, chat_id: UUID | None) -> Sc
         provider=settings.default_provider,
         departments=list(departments.values()),
         agents=[
-            (agent.name, departments.get(agent.department_id, ""), (agent.description or agent.purpose).strip())
+            (
+                agent.name,
+                departments.get(agent.department_id, ""),
+                textwrap.shorten(agent.description or agent.purpose, JOB_SHOWN, placeholder="…"),
+            )
             for agent in agents
         ],
         connections=[

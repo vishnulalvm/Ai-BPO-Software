@@ -6,7 +6,7 @@ of a request:
 
 - **A workflow's decision** (which branch a condition takes) has always gone to the smaller model
   (``AgentRuntime.judge``).
-- **An action step of an agent with no apps, MCP servers or skills, on a task with no files**
+- **An action step of an agent with no apps, MCP servers, skills or files of its own, on a task with no files**
   (``step_tier``): such a step reads only Opsdesk's own tasks and writes words. A step that can reach
   anything outside, or has a guide or a document to go by, is the larger model's, and so is every message
   step: its words go to people.
@@ -54,9 +54,10 @@ FIRST_READER = (
     "yourself when it is a question you can answer well from what you were told above and what your tools "
     f"show. In every other case call {HAND_OVER} and write nothing. Hand over when the person asks for "
     "anything to be done, created, changed, connected, remembered or reported, or agrees to something that "
-    "was offered to them; when the message came with a file or is about what a file says; when figures have "
-    "to be worked out or checked; when one of your skills is for what is asked; and when you are not sure. A "
-    "colleague with every tool then answers in your place, and the person sees only that answer.\n"
+    "was offered to them; when the message came with a file or is about what a file says, one of yours "
+    "included; when figures have to be worked out or checked; when one of your skills is for what is asked; and "
+    "when you are not sure. A colleague with every tool then answers in your place, and the person sees only "
+    "that answer.\n"
     "Tools that are named above and that you do not have are that colleague's. Never say that you did, "
     "created, proposed or noted something, and never promise that it will be done: hand over instead."
 )
@@ -101,5 +102,5 @@ def step_tier(agent: Agent, task: Task, *, leads: bool = False) -> Tier:
         return Tier.STANDARD
     if task.difficulty is not None:
         return Tier.FAST if task.difficulty is Difficulty.SIMPLE else Tier.STANDARD
-    reaches = agent.tools or agent.servers or agent.skills
+    reaches = agent.tools or agent.servers or agent.skills or agent.files
     return Tier.FAST if not reaches and not task.files else Tier.STANDARD

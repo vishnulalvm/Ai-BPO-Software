@@ -14,6 +14,7 @@ from opsdesk_api.core.errors import ConflictError, InvalidError, NotFoundError
 from opsdesk_api.modules.activity.enums import ActivityType
 from opsdesk_api.modules.activity.service import Journal
 from opsdesk_api.modules.companies.repository import CompanyRepository
+from opsdesk_api.modules.files.service import attach, claim_files, take_off
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.integrations.repository import IntegrationRepository
 from opsdesk_api.modules.tasks.enums import OPEN_STATUSES, TaskStatus
@@ -24,7 +25,7 @@ from .enums import AgentStatus, ModelProvider
 from .graph import InvalidWorkflowError, check_graph
 from .models import Agent, Workflow
 from .repository import AgentRepository
-from .schemas import AgentCreate, AgentUpdate, WorkflowGraph
+from .schemas import AGENT_FILES_AT_MOST, AgentCreate, AgentUpdate, WorkflowGraph
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,7 @@ def agent_facts(agent: Agent) -> dict[str, Any]:
         "paused": agent.paused,
         "skills": [skill.name for skill in agent.skills],
         "servers": [server.name for server in agent.servers],
+        "files": [file.name for file in agent.files],
     }
 
 
@@ -182,6 +184,21 @@ class AgentService:
                 "One of these MCP servers is not here any more. Reload to see the ones there are.", field="servers"
             )
 
+    async def _set_files(self, agent: Agent, files: Sequence[UUID]) -> None:
+        """Keep these files with the agent and no others. The ones it has stay whoever added them; a new one is
+        an upload of the person who saves."""
+        has = {file.id: file for file in agent.files}
+        for file_id, file in has.items():
+            if file_id not in files:
+                await take_off(self.session, file, agent_id=agent.id)
+        new = [file_id for file_id in files if file_id not in has]
+        claimed = await claim_files(
+            self.session, self.company_id, self.context.user.id, new, at_most=AGENT_FILES_AT_MOST
+        )
+        attach(self.session, claimed, agent_id=agent.id)
+        await self.session.flush()
+        await self.session.refresh(agent, ["files"])
+
     async def _save_workflow(self, agent: Agent, graph: WorkflowGraph) -> Workflow:
         agent_ids = {other.id for other in await self.agents.list(self.company_id)}
         problems = check_graph(graph, agent_ids=agent_ids, own_id=agent.id)
@@ -218,6 +235,8 @@ class AgentService:
         await self.agents.set_tools(agent, data.tools)
         await self.agents.set_skills(agent, data.skills)
         await self.agents.set_servers(agent, data.servers)
+        await self.session.refresh(agent, ["files"])
+        await self._set_files(agent, data.files)
         workflow = await self._save_workflow(agent, data.workflow) if data.workflow else None
         await self.journal.record(
             ActivityType.AGENT,
@@ -258,6 +277,9 @@ class AgentService:
         if data.paused is not None and data.paused != agent.paused:
             agent.paused = data.paused
             messages.append(f"{agent.name} {'paused' if data.paused else 'resumed'} by {who}")
+        if data.description is not None and data.purpose is None and agent.purpose == agent.description:
+            # What the agent is for was written once, as its description, so it changes with it.
+            agent.purpose = data.description
         for name in ("description", "purpose", "approval_policy", "icon", "hue"):
             value = getattr(data, name)
             if value is not None:
@@ -271,6 +293,8 @@ class AgentService:
         if data.servers is not None:
             await self._check_servers(data.servers)
             await self.agents.set_servers(agent, data.servers)
+        if data.files is not None:
+            await self._set_files(agent, data.files)
 
         workflow = None
         if data.workflow is not None:

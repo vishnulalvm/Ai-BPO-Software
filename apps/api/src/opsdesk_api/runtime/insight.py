@@ -264,7 +264,7 @@ async def read_agent(reach: Reach, args: ReadAgent) -> str:
             return agent
         department = await session.get(Department, agent.department_id)
         workflow = await AgentRepository(session).get_active_workflow(reach.company_id, agent.id)
-    graph = WorkflowGraph.model_validate(workflow.graph if workflow else standard_graph(agent.description))
+    graph = WorkflowGraph.model_validate(workflow.graph if workflow else standard_graph())
     steps = steps_in_words(graph, {str(other.id): other.name for other in agents})
     saved = f"version {workflow.version}" if workflow else "none saved: it runs the steps every agent starts with"
     return "\n".join(
@@ -276,6 +276,9 @@ async def read_agent(reach: Reach, args: ReadAgent) -> str:
             f"({agent.approval_policy.value})",
             f"AI model from: {agent.provider.value}",
             f"Apps it may use: {', '.join(tool.name for tool in agent.tools) or 'none'}",
+            f"MCP servers it may use: {', '.join(server.name for server in agent.servers) or 'none'}",
+            f"Skills it has: {', '.join(skill.name for skill in agent.skills) or 'none'}",
+            f"Files that stay with it: {', '.join(file.name for file in agent.files) or 'none'}",
             f"Job description (what it is told as its instructions): {agent.description.strip() or 'none'}",
             f"Workflow ({saved}), one step per line as id | kind | title | what it says | what comes next:",
             *steps,

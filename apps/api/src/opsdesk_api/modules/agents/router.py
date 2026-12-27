@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Response, status
 from opsdesk_api.core.errors import NotFoundError
 from opsdesk_api.deps import CompanyContextDep, SessionDep, require
 from opsdesk_api.modules.companies.repository import CompanyRepository
+from opsdesk_api.modules.files.schemas import FileOut
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.identity.permissions import Permission
 from opsdesk_api.modules.system.idempotency import IdempotencyDep, Reply
@@ -46,6 +47,7 @@ def agent_out(agent: Agent, counts: TaskCounts) -> AgentOut:
         tools=[tool.id for tool in agent.tools],
         skills=[skill.id for skill in agent.skills],
         servers=[server.id for server in agent.servers],
+        files=[FileOut.model_validate(file) for file in agent.files],
         last_activity_at=agent.last_activity_at,
         status=agent_status(agent, counts),
         stats=AgentStats(

@@ -30,7 +30,7 @@ from opsdesk_api.modules.agents.enums import AgentLevel, ApprovalPolicy
 from opsdesk_api.modules.agents.graph import check_graph
 from opsdesk_api.modules.agents.models import Agent, AgentTool
 from opsdesk_api.modules.agents.repository import AgentRepository
-from opsdesk_api.modules.agents.schemas import AgentCreate, AgentUpdate, WorkflowGraph
+from opsdesk_api.modules.agents.schemas import JOB_DESCRIPTION_MAX, AgentCreate, AgentUpdate, WorkflowGraph
 from opsdesk_api.modules.agents.service import AgentService
 from opsdesk_api.modules.companies.repository import CompanyRepository
 from opsdesk_api.modules.companies.schemas import CompanyUpdate
@@ -299,8 +299,9 @@ class ChangeAgent(Args):
     agent: str = Field(description="The agent's name.")
     name: str | None = Field(description="Its new name. null: it keeps its name.")
     job: str | None = Field(
-        description=f"Its whole new job description, written to the agent, up to {JOB_MAX} characters. It replaces "
-        "the one it has: give all of it, not only what is new. null: it keeps its description."
+        description="Its whole new job description, written to the agent, as Markdown when it is long, up to "
+        f"{JOB_DESCRIPTION_MAX} characters. It replaces the one it has: give all of it, not only what is new. null: "
+        "it keeps its description."
     )
     department: str | None = Field(description="The department it moves to, by name. null: it stays.")
     approval: Literal["always", "selected", "autonomous"] | None = Field(
@@ -332,8 +333,8 @@ async def draft_agent_change(session: AsyncSession, context: CompanyContext, arg
         change["name"], was["name"] = args.name, agent.name
         lines.append(line("Name", agent.name, args.name))
     if args.job is not None and args.job != agent.description:
-        if not args.job or len(args.job) > JOB_MAX:
-            raise NotProposedError(f"A job description has 1 to {JOB_MAX} characters. Shorten it.")
+        if not args.job or len(args.job) > JOB_DESCRIPTION_MAX:
+            raise NotProposedError(f"A job description has 1 to {JOB_DESCRIPTION_MAX} characters. Shorten it.")
         change["description"], was["description"] = args.job, agent.description
         lines.append(line("Job description", agent.description, args.job))
     if args.department is not None:
@@ -441,7 +442,7 @@ async def _graph(session: AsyncSession, agent: Agent) -> tuple[WorkflowGraph, in
     """The workflow the agent runs: the saved one and its version, or the one every agent starts with."""
     workflow = await AgentRepository(session).get_active_workflow(agent.company_id, agent.id)
     if workflow is None:
-        return WorkflowGraph.model_validate(standard_graph(agent.description)), None
+        return WorkflowGraph.model_validate(standard_graph()), None
     return WorkflowGraph.model_validate(workflow.graph), workflow.version
 
 

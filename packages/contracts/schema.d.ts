@@ -982,6 +982,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mcp-servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Mcp Servers
+         * @description The MCP servers the company added, each with its tools. An agent has the ones it is given
+         *     (``servers`` of the agent).
+         */
+        get: operations["list_mcp_servers_api_v1_mcp_servers_get"];
+        put?: never;
+        /**
+         * Add Mcp Server
+         * @description Look at an MCP server and keep it. 422 when it cannot be reached, is no MCP server, or asks for a key
+         *     that was not given. With the status "sign-in" it waits for a person to sign in.
+         */
+        post: operations["add_mcp_server_api_v1_mcp_servers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp-servers/{server_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Mcp Server */
+        delete: operations["remove_mcp_server_api_v1_mcp_servers__server_id__delete"];
+        options?: never;
+        head?: never;
+        /** Change Mcp Server */
+        patch: operations["change_mcp_server_api_v1_mcp_servers__server_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/mcp-servers/{server_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Mcp Server
+         * @description Look again at what the server offers. Agents are given a new tool only after this.
+         */
+        post: operations["check_mcp_server_api_v1_mcp_servers__server_id__check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp-servers/{server_id}/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign In To Mcp Server
+         * @description Begin signing in, or signing in again. The answer is the server's own page: let the person open it.
+         */
+        post: operations["sign_in_to_mcp_server_api_v1_mcp_servers__server_id__sign_in_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp-servers/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish Mcp Sign In
+         * @description The person who began a sign-in brings back what the sign-in page answered. 409 says why it did not work.
+         */
+        post: operations["finish_mcp_sign_in_api_v1_mcp_servers_sign_in_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -1290,6 +1394,55 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Skills
+         * @description The company's skills, by name. An agent has the ones it is given (``skills`` of the agent).
+         */
+        get: operations["list_skills_api_v1_skills_get"];
+        put?: never;
+        /**
+         * Add Skill
+         * @description Write a skill. No agent has it until it is given to one (PATCH /agents/{id}).
+         */
+        post: operations["add_skill_api_v1_skills_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/skills/{skill_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Skill
+         * @description One skill, with its guide.
+         */
+        get: operations["get_skill_api_v1_skills__skill_id__get"];
+        put?: never;
+        post?: never;
+        /** Remove Skill */
+        delete: operations["remove_skill_api_v1_skills__skill_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Change Skill
+         * @description Agents that have it read the new words from their next step on.
+         */
+        patch: operations["change_skill_api_v1_skills__skill_id__patch"];
         trace?: never;
     };
     "/api/v1/stream": {
@@ -1682,6 +1835,8 @@ export interface components {
              * @default true
              */
             enabled: boolean;
+            /** Files */
+            files?: string[];
             /** Hue */
             hue: string;
             /** Icon */
@@ -1689,6 +1844,10 @@ export interface components {
             /** Name */
             name: string;
             provider: components["schemas"]["ModelProvider"];
+            /** Servers */
+            servers?: string[];
+            /** Skills */
+            skills?: string[];
             /** Tools */
             tools?: string[];
             workflow?: components["schemas"]["WorkflowGraph"] | null;
@@ -1717,6 +1876,8 @@ export interface components {
             description: string;
             /** Enabled */
             enabled: boolean;
+            /** Files */
+            files: components["schemas"]["FileOut"][];
             /** Hue */
             hue: string;
             /** Icon */
@@ -1738,6 +1899,10 @@ export interface components {
             provider: components["schemas"]["ModelProvider"];
             /** Purpose */
             purpose: string;
+            /** Servers */
+            servers: string[];
+            /** Skills */
+            skills: string[];
             stats: components["schemas"]["AgentStats"];
             status: components["schemas"]["AgentStatus"];
             /** Taskprefix */
@@ -1776,6 +1941,8 @@ export interface components {
             description?: string | null;
             /** Enabled */
             enabled?: boolean | null;
+            /** Files */
+            files?: string[] | null;
             /** Hue */
             hue?: string | null;
             /** Icon */
@@ -1787,6 +1954,10 @@ export interface components {
             provider?: components["schemas"]["ModelProvider"] | null;
             /** Purpose */
             purpose?: string | null;
+            /** Servers */
+            servers?: string[] | null;
+            /** Skills */
+            skills?: string[] | null;
             /** Tools */
             tools?: string[] | null;
             /** Version */
@@ -1806,6 +1977,18 @@ export interface components {
             /** Tokensout */
             tokensOut: number;
         };
+        /**
+         * ApprovalCall
+         * @description A call an agent wants to make at an MCP server, with everything it would send.
+         */
+        ApprovalCall: {
+            /** Server */
+            server: string;
+            /** Title */
+            title: string;
+            /** Values */
+            values: components["schemas"]["CallValue"][];
+        };
         /** ApprovalOut */
         ApprovalOut: {
             /** Action */
@@ -1818,6 +2001,7 @@ export interface components {
             /** Amountminor */
             amountMinor: number | null;
             approver: components["schemas"]["Approver"];
+            call: components["schemas"]["ApprovalCall"] | null;
             /** Comment */
             comment: string | null;
             /** Counterparty */
@@ -2046,6 +2230,13 @@ export interface components {
             rows: string[][];
             /** Runs */
             runs: components["schemas"]["RunPreview"][];
+        };
+        /** CallValue */
+        CallValue: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: string;
         };
         /**
          * ChangeKind
@@ -3369,6 +3560,96 @@ export interface components {
             priority?: components["schemas"]["Priority"] | null;
             repeat?: components["schemas"]["RepeatRuleIn"] | null;
         };
+        /**
+         * ServerAccess
+         * @description How Opsdesk shows a server who is asking.
+         * @enum {string}
+         */
+        ServerAccess: "none" | "key" | "sign-in";
+        /** ServerCreate */
+        ServerCreate: {
+            /**
+             * Address
+             * Format: password
+             */
+            address: string;
+            /** Header */
+            header?: string | null;
+            /** Key */
+            key?: string | null;
+            /** Name */
+            name?: string | null;
+        };
+        /** ServerList */
+        ServerList: {
+            /** Items */
+            items: components["schemas"]["ServerOut"][];
+            /** Limit */
+            limit: number;
+            /** Toolslimit */
+            toolsLimit: number;
+        };
+        /** ServerOut */
+        ServerOut: {
+            access: components["schemas"]["ServerAccess"];
+            /** Agentids */
+            agentIds: string[];
+            /** Checkedat */
+            checkedAt: string | null;
+            /** Host */
+            host: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Leftout */
+            leftOut?: string[];
+            /** Name */
+            name: string;
+            /** Note */
+            note: string | null;
+            status: components["schemas"]["ServerStatus"];
+            /** Tools */
+            tools: components["schemas"]["ServerToolOut"][];
+            /** Version */
+            version: number;
+        };
+        /**
+         * ServerStatus
+         * @enum {string}
+         */
+        ServerStatus: "connected" | "sign-in" | "attention";
+        /** ServerToolOut */
+        ServerToolOut: {
+            /** Description */
+            description: string;
+            /** Name */
+            name: string;
+            /** Reads */
+            reads: boolean;
+            /** Title */
+            title: string;
+            use: components["schemas"]["ToolUse"];
+        };
+        /**
+         * ServerUpdate
+         * @description Only what is sent changes.
+         */
+        ServerUpdate: {
+            /** Header */
+            header?: string | null;
+            /** Key */
+            key?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Uses */
+            uses?: {
+                [key: string]: components["schemas"]["ToolUse"];
+            } | null;
+            /** Version */
+            version: number;
+        };
         /** SettingsOut */
         SettingsOut: {
             /** Approvalrules */
@@ -3430,6 +3711,99 @@ export interface components {
             rows: string[][];
             /** Total */
             total: boolean;
+        };
+        /** SignInAnswer */
+        SignInAnswer: {
+            /**
+             * Answer
+             * Format: password
+             */
+            answer: string;
+        };
+        /** SignInOut */
+        SignInOut: {
+            /** Host */
+            host: string;
+            /** Url */
+            url: string;
+        };
+        /** SkillCreate */
+        SkillCreate: {
+            /** Body */
+            body: string;
+            /** Description */
+            description: string;
+            /** Name */
+            name: string;
+        };
+        /** SkillDetail */
+        SkillDetail: {
+            /** Agentids */
+            agentIds: string[];
+            /** Body */
+            body: string;
+            /** Description */
+            description: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Length */
+            length: number;
+            /** Name */
+            name: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            /** Version */
+            version: number;
+        };
+        /** SkillList */
+        SkillList: {
+            /** Items */
+            items: components["schemas"]["SkillOut"][];
+            /** Limit */
+            limit: number;
+        };
+        /** SkillOut */
+        SkillOut: {
+            /** Agentids */
+            agentIds: string[];
+            /** Description */
+            description: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Length */
+            length: number;
+            /** Name */
+            name: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            /** Version */
+            version: number;
+        };
+        /**
+         * SkillUpdate
+         * @description Only what is sent changes.
+         */
+        SkillUpdate: {
+            /** Body */
+            body?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Version */
+            version: number;
         };
         /**
          * StepState
@@ -3756,6 +4130,12 @@ export interface components {
             /** Version */
             version: number;
         };
+        /**
+         * ToolUse
+         * @description What a person at the company said about one tool of a server.
+         * @enum {string}
+         */
+        ToolUse: "look" | "change" | "off";
         /** UnreadOut */
         UnreadOut: {
             /** Unread */
@@ -5898,6 +6278,248 @@ export interface operations {
             };
         };
     };
+    list_mcp_servers_api_v1_mcp_servers_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_mcp_server_api_v1_mcp_servers_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServerCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_mcp_server_api_v1_mcp_servers__server_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_mcp_server_api_v1_mcp_servers__server_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServerUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_mcp_server_api_v1_mcp_servers__server_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sign_in_to_mcp_server_api_v1_mcp_servers__server_id__sign_in_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    finish_mcp_sign_in_api_v1_mcp_servers_sign_in_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInAnswer"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     me_api_v1_me_get: {
         parameters: {
             query?: never;
@@ -6571,6 +7193,178 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_skills_api_v1_skills_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_skill_api_v1_skills_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_skill_api_v1_skills__skill_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_skill_api_v1_skills__skill_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_skill_api_v1_skills__skill_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The company to act in. From GET /api/v1/me. */
+                "X-Company-ID"?: string | null;
+            };
+            path: {
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillDetail"];
                 };
             };
             /** @description Validation Error */

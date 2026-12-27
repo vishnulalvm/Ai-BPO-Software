@@ -53,17 +53,19 @@ class File(IdMixin, TenantMixin, Base):
 
 
 class Attachment(IdMixin, TenantMixin, Base):
-    """A file on a task, or with a chat message. One file can be on several: a message's file goes onto
-    the task the agent creates for it."""
+    """A file on a task, with a chat message, or with an agent, which then has it in every task and chat. One
+    file can be on several: a message's file goes onto the task the agent creates for it."""
 
     __tablename__ = "attachments"
     __table_args__ = (
-        sa.CheckConstraint("(task_id IS NULL) <> (message_id IS NULL)", name="one_owner"),
+        sa.CheckConstraint("num_nonnulls(task_id, message_id, agent_id) = 1", name="one_owner"),
         sa.UniqueConstraint("file_id", "task_id"),
         sa.UniqueConstraint("file_id", "message_id"),
+        sa.UniqueConstraint("file_id", "agent_id"),
     )
 
     file_id: Mapped[UUID] = mapped_column(sa.ForeignKey("files.id", ondelete="CASCADE"), index=True)
     task_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
     message_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("chat_messages.id", ondelete="CASCADE"), index=True)
+    agent_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("agents.id", ondelete="CASCADE"), index=True)
     at: Mapped[datetime] = mapped_column(default=utcnow, server_default=sa.func.now())

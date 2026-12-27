@@ -199,7 +199,7 @@ class TaskService:
     async def plan_for(self, agent: Agent) -> tuple[Workflow | None, Plan]:
         """What the agent runs now: its saved workflow, or the standard one when it has none."""
         workflow = await self.agents.get_active_workflow(self.company_id, agent.id)
-        graph = workflow.graph if workflow else standard_graph(agent.description)
+        graph = workflow.graph if workflow else standard_graph()
         return workflow, compile_plan(graph)
 
     async def list_steps(self, task: Task, agent: Agent, *, origin: str | None = None, started: bool = False) -> Plan:

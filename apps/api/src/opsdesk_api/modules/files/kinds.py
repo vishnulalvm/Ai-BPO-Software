@@ -32,11 +32,11 @@ FORMATS: tuple[Format, ...] = (
     Format("xlsx", FileKind.SHEET, XLSX_TYPE, "an Excel workbook", (".xlsx",)),
     Format("csv", FileKind.SHEET, "text/csv", "a CSV file", (".csv",)),
     Format("docx", FileKind.DOCUMENT, DOCX_TYPE, "a Word document", (".docx",)),
-    Format("txt", FileKind.DOCUMENT, "text/plain", "a text file", (".txt",)),
+    Format("txt", FileKind.DOCUMENT, "text/plain", "a text file", (".txt", ".md")),
     Format("eml", FileKind.EMAIL, "message/rfc822", "an email", (".eml",)),
 )
 BY_EXTENSION = {extension: format_ for format_ in FORMATS for extension in format_.extensions}
-ACCEPTED = "PDF, JPG, PNG, HEIC, WebP, XLSX, CSV, DOCX, TXT or EML"
+ACCEPTED = "PDF, JPG, PNG, HEIC, WebP, XLSX, CSV, DOCX, TXT, MD or EML"
 
 # What a browser may show in a tab of its own. Everything else is only ever downloaded.
 SHOWN_INLINE = frozenset({"application/pdf", "image/jpeg"})

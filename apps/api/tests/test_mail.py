@@ -140,7 +140,7 @@ async def test_reading_a_message_gives_its_words_and_names_its_attachments(box: 
         if len(invoice_pdf()) >= 1024
         else read.splitlines()[12],
         "- “photos.zip” (4 bytes). “photos.zip” cannot be opened: Opsdesk does not read .zip files, only PDF, "
-        "JPG, PNG, HEIC, WebP, XLSX, CSV, DOCX, TXT or EML.",
+        "JPG, PNG, HEIC, WebP, XLSX, CSV, DOCX, TXT, MD or EML.",
         "- “catalogue.pdf” (0 bytes)",
         "An attachment is not open yet. Put it with the task's files with save_mail_attachment, then open it "
         "with read_file.",

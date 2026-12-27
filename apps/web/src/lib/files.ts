@@ -12,9 +12,9 @@ import { pluralize } from "./format";
 import type { Attachment } from "../types";
 
 /** The endings the server reads. Keep in step with `modules/files/kinds.py`. */
-export const ENDINGS = [".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".xlsx", ".csv", ".docx", ".txt", ".eml"];
+export const ENDINGS = [".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".xlsx", ".csv", ".docx", ".txt", ".md", ".eml"];
 export const ACCEPT = ENDINGS.join(",");
-export const ACCEPTED = "PDF, JPG, PNG, HEIC, WebP, XLSX, CSV, DOCX, TXT or EML";
+export const ACCEPTED = "PDF, JPG, PNG, HEIC, WebP, XLSX, CSV, DOCX, TXT, MD or EML";
 export const MAX_MB = 25;
 const MAX_BYTES = MAX_MB * 1024 * 1024;
 
@@ -46,7 +46,7 @@ export function fileWhat(file: Attachment): string {
     case "email":
       return "Email";
     case "document":
-      return ends(".txt") ? "Text file" : "Word document";
+      return ends(".txt") || ends(".md") ? "Text file" : "Word document";
     default:
       return "File";
   }

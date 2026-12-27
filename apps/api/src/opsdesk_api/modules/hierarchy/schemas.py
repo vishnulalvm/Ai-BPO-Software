@@ -5,7 +5,7 @@ from pydantic import Field, StringConstraints
 
 from opsdesk_api.core.schemas import ApiInput, ApiModel
 from opsdesk_api.modules.agents.enums import AgentLevel
-from opsdesk_api.modules.agents.schemas import AgentName, Prose
+from opsdesk_api.modules.agents.schemas import AgentName
 
 Key = Annotated[str, StringConstraints(min_length=1, max_length=40)]
 
@@ -33,7 +33,7 @@ class HierarchySuggestion(ApiModel):
 class NewAgentIn(ApiInput):
     name: AgentName
     department_id: UUID
-    description: Prose = ""
+    description: Annotated[str, StringConstraints(max_length=1000)] = ""
 
 
 class PlaceIn(ApiInput):

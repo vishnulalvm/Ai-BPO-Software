@@ -6,6 +6,7 @@ from pydantic import ConfigDict, Field, StringConstraints
 from pydantic.alias_generators import to_camel
 
 from opsdesk_api.core.schemas import ApiInput, ApiModel
+from opsdesk_api.modules.files.schemas import FileOut
 
 from .enums import AgentLevel, AgentStatus, ApprovalPolicy, ModelProvider
 
@@ -39,6 +40,8 @@ class AgentOut(ApiModel):
     # Ids of the company's skills it has, and of the MCP servers whose tools it may use.
     skills: list[UUID]
     servers: list[UUID]
+    # Files that stay with it. It can open them in every task and chat.
+    files: list[FileOut]
     last_activity_at: datetime | None
     status: AgentStatus
     stats: AgentStats
@@ -97,15 +100,21 @@ class WorkflowOut(ApiModel):
 # An agent chooses among its skills and tools at every step. With very many it chooses worse.
 SKILLS_AT_MOST = 20
 SERVERS_AT_MOST = 5
+# Every file that stays with an agent is named to it at every step.
+AGENT_FILES_AT_MOST = 20
+# The job description is told to the agent at every step and in every chat answer: about 5,000 tokens at most.
+# A guide that is needed only for some of the work belongs in a skill, which the agent opens when it needs it.
+JOB_DESCRIPTION_MAX = 20_000
 
 AgentName = Annotated[str, StringConstraints(min_length=2, max_length=60)]
 Token = Annotated[str, StringConstraints(min_length=1, max_length=40, pattern=r"^[a-z0-9-]+$")]
-Prose = Annotated[str, StringConstraints(max_length=1000)]
+# What the agent does and the rules it follows, as Markdown.
+JobDescription = Annotated[str, StringConstraints(max_length=JOB_DESCRIPTION_MAX)]
 
 
 class AgentCreate(ApiInput):
     name: AgentName
-    description: Prose = ""
+    description: JobDescription = ""
     department_id: UUID
     enabled: bool = True
     provider: ModelProvider
@@ -115,6 +124,8 @@ class AgentCreate(ApiInput):
     # Ids of the company's skills it has, and of the MCP servers whose tools it may use.
     skills: list[UUID] = Field(default_factory=list, max_length=SKILLS_AT_MOST)
     servers: list[UUID] = Field(default_factory=list, max_length=SERVERS_AT_MOST)
+    # Ids of files the person uploaded (`POST /files`) that stay with the agent.
+    files: list[UUID] = Field(default_factory=list, max_length=AGENT_FILES_AT_MOST)
     icon: Token
     hue: Token
     # The workflow from the builder. Saved as version 1.
@@ -127,8 +138,8 @@ class AgentUpdate(ApiInput):
     # The agent's version when you read it. 409 when someone saved an edit since.
     version: int
     name: AgentName | None = None
-    description: Prose | None = None
-    purpose: Prose | None = None
+    description: JobDescription | None = None
+    purpose: JobDescription | None = None
     department_id: UUID | None = None
     enabled: bool | None = None
     paused: bool | None = None
@@ -137,6 +148,8 @@ class AgentUpdate(ApiInput):
     tools: list[UUID] | None = Field(default=None, max_length=50)
     skills: list[UUID] | None = Field(default=None, max_length=SKILLS_AT_MOST)
     servers: list[UUID] | None = Field(default=None, max_length=SERVERS_AT_MOST)
+    # Every file that is to stay with the agent: the ones it keeps and new ones the person uploaded.
+    files: list[UUID] | None = Field(default=None, max_length=AGENT_FILES_AT_MOST)
     icon: Token | None = None
     hue: Token | None = None
     # Saved as the agent's next workflow version, in the same step as the other fields.

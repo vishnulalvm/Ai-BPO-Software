@@ -373,7 +373,7 @@ async def test_a_file_can_be_taken_back_until_it_is_attached(demo: Member, admin
     refused = await demo.post(f"/tasks/{task['id']}/files", {"fileIds": [spare["id"]]}, expect=422)
     assert refused["detail"] == "“spare.pdf” is no longer kept. Attach it again."
     attached = await demo.send("DELETE", f"/files/{used['id']}", 409)
-    assert attached["detail"] == "“used.pdf” is attached to a task or a message. Remove it there."
+    assert attached["detail"] == "“used.pdf” is attached to a task, a message or an agent. Remove it there."
 
 
 # On a task

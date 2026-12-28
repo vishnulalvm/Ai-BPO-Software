@@ -107,6 +107,13 @@ class LinkedTask(ApiModel):
     sent_back: int
 
 
+class PartOut(LinkedTask):
+    """A part of a split task, in the list of the task it is a part of."""
+
+    # The parts of the same task that it builds on: it starts when they have reported. Empty: it waits for none.
+    after: list[UUID]
+
+
 class TaskOut(ApiModel):
     id: UUID
     # The reference people read and quote, e.g. "ACC-7842". Unique in the company.
@@ -144,7 +151,9 @@ class TaskOut(ApiModel):
     handoffs: list[HandoffOut]
     # In a hierarchy: the task this one is a part of, and the parts it was split into, oldest first.
     parent: LinkedTask | None
-    parts: list[LinkedTask]
+    parts: list[PartOut]
+    # For a part: the parts of the same task that it builds on. While one of them is open, it waits in the queue.
+    builds_on: list[LinkedTask]
     # The flow it goes through, and its stages in order. Null and empty: it was given to one agent.
     flow: TaskFlow | None
     stages: list[TaskStageOut]

@@ -52,6 +52,7 @@ from opsdesk_api.modules.notifications.service import Notifier
 from .enums import (
     MOST_CORRECTIONS,
     OPEN_STATUSES,
+    REPORTED_STATUSES,
     TERMINAL_STATUSES,
     Difficulty,
     EventTone,
@@ -64,7 +65,7 @@ from .enums import (
     TaskStatus,
 )
 from .models import Schedule, Task, TaskEvent, TaskHandoff, TaskSignal, TaskStage, TaskStep, stage_after
-from .repository import ScheduleRepository, TaskRepository
+from .repository import ScheduleRepository, TaskRepository, files_built_on
 from .schedule import next_run, zone_of
 from .signals import wake_engine
 from .state import Command, transition
@@ -231,6 +232,11 @@ class TaskService:
             self.journal.also("task.updated", task.parent_id)
             if status in TERMINAL_STATUSES:
                 self.session.add(TaskSignal(company_id=task.company_id, task_id=task.parent_id))
+        if status in REPORTED_STATUSES:
+            # The parts that build on it may begin now, unless they wait for another one too.
+            for wait in task.followers:
+                self.journal.also("task.updated", wait.task_id)
+                self.session.add(TaskSignal(company_id=task.company_id, task_id=wait.task_id))
 
     async def plan_for(self, agent: Agent) -> tuple[Workflow | None, Plan]:
         """What the agent runs now: its saved workflow, or the standard one when it has none."""
@@ -428,7 +434,16 @@ class TaskService:
     async def pass_up(self, part: Task) -> None:
         """A part of a split task is done: the files that were created for it go onto the task it is a part
         of, where the lead reads them and can send them on. The caller holds the part's lock."""
-        made = [file for file in part.files if file.made and file.status is FileStatus.READY]
+        # Only its own work: not what it was given at the start, which may have been corrected since.
+        given = {file.id for file in await files_built_on(self.session, part.id)}
+        made = [
+            file
+            for file in part.files
+            if file.made
+            and file.status is FileStatus.READY
+            and file.created_at >= part.created_at
+            and file.id not in given
+        ]
         if part.parent_id is None or not made:
             return
         # Not the lock of ``locked``: parts that end at the same moment all hold a share of this row, and
@@ -437,20 +452,33 @@ class TaskService:
         whole = await self.tasks.get(self.company_id, part.parent_id)
         if whole is None or whole.status in TERMINAL_STATUSES:
             return
-        whole = await self.tasks.reload(whole)
-        for file in made:
-            # A part that was sent back brings its file again.
-            for old in [old for old in whole.files if old.agent_id == file.agent_id and old.name == file.name]:
-                if old.id != file.id:
-                    await take_off(self.session, old, task_id=whole.id)
-        whole = await self.tasks.reload(whole)
-        have = {file.id for file in whole.files}
-        new = [file for file in made if file.id not in have][: max(TASK_FILES_MAX - len(have), 0)]
+        whole, new = await self._lay(made, await self.tasks.reload(whole))
         if new:
-            attach(self.session, new, task_id=whole.id)
-            names = ", ".join(f"“{file.name}”" for file in new)
-            self.log(whole, f"{names} came with the report of {part.ref}")
+            self.log(whole, f"{new} came with the report of {part.ref}")
             whole.updated_at = self.now()
+
+    async def bring(self, part: Task) -> None:
+        """A part that builds on others begins: the files created for those are put on it, as they are now. The
+        caller holds the part's lock."""
+        files = await files_built_on(self.session, part.id)
+        if files:
+            _, new = await self._lay(files, part)
+            if new:
+                self.log(part, f"{new} came from what this part builds on")
+
+    async def _lay(self, made: Sequence[File], onto: Task) -> tuple[Task, str]:
+        """Put files that agents created on another task of the same work. One that was made again, because the
+        work was corrected, takes the place of the one from before. Answers with the task as it is then, and
+        the names of the files that are new on it."""
+        for file in made:
+            for old in [old for old in onto.files if old.agent_id == file.agent_id and old.name == file.name]:
+                if old.id != file.id:
+                    await take_off(self.session, old, task_id=onto.id)
+        onto = await self.tasks.reload(onto)
+        have = {file.id for file in onto.files}
+        new = [file for file in made if file.id not in have][: max(TASK_FILES_MAX - len(have), 0)]
+        attach(self.session, new, task_id=onto.id)
+        return onto, ", ".join(f"“{file.name}”" for file in new)
 
     async def detach(self, task_id: UUID, file_id: UUID) -> Task:
         """Take a file off the task. A file that is on nothing else is no longer kept."""
@@ -742,7 +770,9 @@ class TaskService:
         A new round begins (``Task.round``): no yes from before counts in it, and its messages are written anew.
 
         With ``Command.REDO`` the task is run again: ``to`` may then be the agent that has it, and the row in
-        ``task_handoffs`` from an agent to itself is how that is remembered, with what the person said.
+        ``task_handoffs`` from an agent to itself is how that is remembered, with what the person said. By an
+        agent it is a part of a split task: its lead sent the report back and said why, or, with no ``note``,
+        a part it builds on is corrected.
 
         ``stage``: for a task that goes through a flow, the stage that begins, which ``to`` does. ``check``: the
         stage whose check sent the work back to it."""
@@ -786,6 +816,8 @@ class TaskService:
         if command is Command.REDO:
             origin = f"Asked for again by {self.journal.who}"
             message = f"Run again by {self.journal.who}"
+            if by is HandoffBy.AGENT and note is None:
+                origin = message = "Done again, because what it builds on is corrected"
             if stage is not None:
                 message += f" from the stage “{stage.name}”"
             elif to.id != from_agent_id:

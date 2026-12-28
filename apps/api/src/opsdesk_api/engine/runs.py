@@ -7,6 +7,7 @@ state machine decide between the two: a write that comes too late is not made, a
 from the view it gets back. That is also what makes every method safe to run twice.
 """
 
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -20,6 +21,7 @@ from opsdesk_api.modules.approvals.enums import ActionKind, ApprovalStatus, Appr
 from opsdesk_api.modules.approvals.models import Approval
 from opsdesk_api.modules.approvals.repository import ApprovalRepository, request_facts
 from opsdesk_api.modules.approvals.rules import WHO, Covered, above
+from opsdesk_api.modules.files.models import File
 from opsdesk_api.modules.identity.context import EngineContext
 from opsdesk_api.modules.notifications.service import Notifier
 from opsdesk_api.modules.tasks.enums import (
@@ -34,7 +36,7 @@ from opsdesk_api.modules.tasks.enums import (
     Stopped,
     TaskStatus,
 )
-from opsdesk_api.modules.tasks.models import Task, TaskStep
+from opsdesk_api.modules.tasks.models import Task, TaskStep, TaskWait
 from opsdesk_api.modules.tasks.service import NewTask, TaskService
 from opsdesk_api.modules.tasks.state import Command, transition
 
@@ -102,12 +104,26 @@ class RunService:
             approval=request.status.value if request else None,
             waited=max((utcnow() - request.requested_at).total_seconds(), 0.0) if request else 0.0,
             reports=await self._reports(cursor) if cursor and task.status is TaskStatus.RUNNING else None,
-            held=task.status is TaskStatus.QUEUED and (not agent.enabled or agent.paused),
+            held=task.status is TaskStatus.QUEUED and await self._held(task, agent),
             leave=cursor.leave if cursor else None,
         )
 
+    async def _held(self, task: Task, agent: Agent) -> bool:
+        """Whether a task in the queue cannot start yet: its agent does not work now, or a part that this one
+        builds on has not reported."""
+        if not agent.enabled or agent.paused:
+            return True
+        if task.parent_id is None:
+            return False
+        open_yet = (
+            sa.select(Task.id)
+            .join(TaskWait, TaskWait.on_id == Task.id)
+            .where(TaskWait.task_id == task.id, Task.status.not_in(REPORTED_STATUSES))
+        )
+        return await self.session.scalar(open_yet.limit(1)) is not None
+
     async def _reports(self, step: TaskStep) -> str | None:
-        """Whether the parts this step was split into have all reported (``View.reports``)."""
+        """Whether the parts this step gave out or sent back have all reported (``View.reports``)."""
         query = sa.select(Task.status).where(Task.company_id == self.company_id, Task.parent_step == step.id)
         parts = (await self.session.scalars(query)).all()
         if not parts:
@@ -129,8 +145,8 @@ class RunService:
     async def begin(self, pace: float) -> Begun | None:
         """Take the task for this execution, and start it if it waits in the queue.
 
-        None: there is nothing to run (the task is finished or gone). A view with ``held``: the agent is
-        paused or switched off, call again after the next wake.
+        None: there is nothing to run (the task is finished or gone). A view with ``held``: it cannot start
+        yet, call again after the next wake.
         """
         found = await self._task(claim=True)
         if found is None or found[0].status in TERMINAL_STATUSES:
@@ -138,9 +154,11 @@ class RunService:
         task, agent = found
         if task.status is not TaskStatus.QUEUED:
             return Begun(await self._view(task, agent), await self._adopt(task), pace)
-        if not agent.enabled or agent.paused:
+        if await self._held(task, agent):
             return Begun(await self._view(task, agent), Plan(None), pace)
 
+        if task.waits:
+            await self.tasks.bring(task)
         self.tasks.set_status(task, transition(task.status, Command.START))
         came_from = task.steps[0].detail if task.steps and task.steps[0].node_id else None
         plan = await self.tasks.list_steps(task, agent, origin=came_from, started=True)
@@ -396,8 +414,8 @@ class RunService:
         return await self._view(task, agent)
 
     async def delegate(self, at: At) -> View | None:
-        """The agent leads others and gave parts of the current step away, or sent reports back: the parts
-        become tasks, and the step waits for their reports (``View.reports``). All of them or none.
+        """The agent leads others and gave parts of the work away, or sent reports back, or both: new parts
+        become tasks, and the step waits for the reports (``View.reports``). All of it or nothing.
 
         A task that was paused while the step worked gives nothing out: the step runs again after the resume.
         """
@@ -409,29 +427,53 @@ class RunService:
         here = task.status is TaskStatus.RUNNING and cursor is not None and cursor.key == at.node
         if not here or cursor is None or at.outcome is None:
             return await self._view(task, agent)
-        stands = await self._reports(cursor)
-        if stands == "waiting" or (stands == "ready" and at.outcome.pieces):
+        pieces, returns = at.outcome.pieces or [], at.outcome.returns or []
+        parts = await self._parts(task)
+        if await self._reports(cursor) == "waiting" or (pieces and len(parts) > at.outcome.given):
             return await self._view(task, agent)  # this was done already
-        if at.outcome.pieces:
-            problem = await self._give_out(task, agent, cursor, at.outcome.pieces)
-        else:
-            problem = await self._send_back(task, cursor, at.outcome.returns or [])
-        if problem:
-            return await self.fail(At(at.ref, at.node, problem))
-        cursor.doing = None
+        # Read before the parts are locked: that reads this task again, without what hangs on it.
+        files = list(task.files)
+        takers = await self._takers(agent, pieces, set(parts))
+        if isinstance(takers, str):
+            return await self.fail(At(at.ref, at.node, takers))
+        said: list[str] = []
+        if returns:
+            back = await self._send_back(task, cursor, returns, parts)
+            if back is None:
+                changed = "The parts of this task changed while their reports were read. Retry the task."
+                return await self.fail(At(at.ref, at.node, changed))
+            said.append(back)
+        if takers:
+            said.append(await self._give_out(task, agent, cursor, list(zip(pieces, takers, strict=True)), files))
+        cursor.detail, cursor.doing = ". ".join(said), None
         self.tasks.journal.also("task.updated", task.id)
         return await self._view(task, agent)
 
-    async def _give_out(self, task: Task, agent: Agent, step: TaskStep, pieces: list[dict[str, str]]) -> str | None:
-        """Make the parts. Returns why it cannot be done, as a sentence, before anything is made."""
-        chosen: list[Agent] = []
+    async def _parts(self, task: Task) -> dict[UUID, str]:
+        """The parts that were given out since the task's steps began, with their references. Those from
+        before it was run again belong to no step of it any more."""
+        steps = [step.id for step in task.steps]
+        query = sa.select(Task.id, Task.ref).where(Task.company_id == self.company_id, Task.parent_step.in_(steps))
+        return {row.id: row.ref for row in (await self.session.execute(query)).all()}
+
+    async def _takers(self, agent: Agent, pieces: list[dict[str, Any]], parts: set[UUID]) -> list[Agent] | str:
+        """Who does each new part, or why it cannot be given out, as a sentence. Nothing is made yet."""
+        takers: list[Agent] = []
         for piece in pieces:
             to = await self.agents.get(self.company_id, UUID(piece["agent"]))
             if to is None or not to.enabled or to.manager_id != agent.id:
                 return f"{piece['name']} can no longer be given work by {agent.name}. Retry the task."
-            chosen.append(to)
-        files = list(task.files)
-        for piece, to in zip(pieces, chosen, strict=True):
+            if not {UUID(part) for part in piece.get("after", [])} <= parts:
+                return "The parts of this task changed while their reports were read. Retry the task."
+            takers.append(to)
+        return takers
+
+    async def _give_out(
+        self, task: Task, agent: Agent, step: TaskStep, given: list[tuple[dict[str, Any], Agent]], files: list[File]
+    ) -> str:
+        """Make the parts, and write down which of them wait for which. Answers with a line for the step."""
+        made: list[Task] = []
+        for piece, to in given:
             part = await self.tasks.create(
                 NewTask(
                     title=piece["title"],
@@ -446,27 +488,41 @@ class RunService:
                     difficulty=Difficulty(piece["difficulty"]),
                 )
             )
+            made.append(part)
             self.tasks.log(task, f"{agent.name} gave {to.name} a part: {part.ref} “{part.title}”")
-        names = ", ".join(dict.fromkeys(to.name for to in chosen))
-        step.detail = f"Split into {len(chosen)} part{'' if len(chosen) == 1 else 's'}, for {names}"
-        return None
+        refs = await self._parts(await self.tasks.tasks.reload(task))
+        for (piece, _), part in zip(given, made, strict=True):
+            after = [made[index].id for index in piece.get("with", [])] + [UUID(on) for on in piece.get("after", [])]
+            for on in dict.fromkeys(after):
+                self.session.add(TaskWait(company_id=self.company_id, task_id=part.id, on_id=on))
+            if after:
+                self.tasks.log(part, f"It builds on {', '.join(refs[on] for on in dict.fromkeys(after))}")
+        names = ", ".join(dict.fromkeys(to.name for _, to in given))
+        count = f"{len(made)} part{'' if len(made) == 1 else 's'}"
+        return f"Split into {count}, for {names}" if len(refs) == len(made) else f"Gave out {count} more, for {names}"
 
-    async def _send_back(self, task: Task, step: TaskStep, returns: list[dict[str, str]]) -> str | None:
+    async def _send_back(
+        self, task: Task, step: TaskStep, returns: list[dict[str, str]], parts: dict[UUID, str]
+    ) -> str | None:
         """Give parts back to their agents. ``times`` is how often the lead had sent a part back when it read
-        the report. A part that a person ended meanwhile stays as it is."""
-        refs = []
+        the report. A part that a person ended meanwhile stays as it is. What builds on a part that goes back is
+        done again after it. Answers with a line for the step, or None when nothing could go back."""
+        corrected: list[UUID] = []
+        before: list[UUID] = []
         for back in returns:
-            part = await self.tasks.tasks.lock(self.company_id, UUID(back["task"]))
-            if part is None or part.parent_step != step.id:
+            part_id = UUID(back["task"])
+            part = await self.tasks.tasks.lock(self.company_id, part_id) if part_id in parts else None
+            if part is None:
                 continue
             if part.sent_back > int(back.get("times", 0)):  # this was done already, and the new report is in
-                refs.append(part.ref)
+                before.append(part.id)
                 continue
             if part.status is not TaskStatus.COMPLETED or part.sent_back >= MOST_CORRECTIONS:
                 continue
             to = await self.agents.get(self.company_id, part.agent_id)
             assert to is not None
             part.sent_back += 1
+            part.parent_step = step.id  # it may be an earlier step that gave it out: this one waits for it now
             # It was harder than the lead thought: the larger model does it this time.
             part.difficulty = Difficulty.DIFFICULT
             await self.tasks.pass_on(part, to, by=HandoffBy.AGENT, note=back["note"], command=Command.REDO)
@@ -475,11 +531,35 @@ class RunService:
                 f"{part.ref} was sent back to {to.name} ({part.sent_back} of {MOST_CORRECTIONS}): “{back['note']}”",
                 EventTone.WARNING,
             )
-            refs.append(part.ref)
-        if not refs:
-            return "The parts of this step changed while their reports were read. Retry the task."
-        step.detail = f"Sent back: {', '.join(refs)}"
-        return None
+            corrected.append(part.id)
+        if not corrected and not before:
+            return None
+        said = f"Sent back: {', '.join(parts[part] for part in [*before, *corrected])}"
+        again = await self._do_again(task, step, corrected)
+        if again:
+            said += f". Done again after that: {', '.join(parts[part] for part in again)}"
+        return said
+
+    async def _do_again(self, task: Task, step: TaskStep, corrected: list[UUID]) -> list[UUID]:
+        """What was built on a part that is being corrected is no longer right to rely on: those parts are
+        done again when it has reported, and what builds on them after that. It does not count as a correction
+        of theirs. One that a person ended stays as it is."""
+        waits = sa.select(TaskWait.on_id, TaskWait.task_id).join(Task, Task.id == TaskWait.task_id)
+        rows = (await self.session.execute(waits.where(Task.parent_id == task.id).order_by(TaskWait.task_id))).all()
+        again: list[UUID] = []
+        reached = list(corrected)
+        for on in reached:  # grows while it is gone through
+            for part_id in [row.task_id for row in rows if row.on_id == on and row.task_id not in reached]:
+                part = await self.tasks.tasks.lock(self.company_id, part_id)
+                if part is None or part.status is not TaskStatus.COMPLETED:
+                    continue
+                to = await self.agents.get(self.company_id, part.agent_id)
+                assert to is not None
+                part.parent_step = step.id
+                await self.tasks.pass_on(part, to, by=HandoffBy.AGENT, command=Command.REDO)
+                reached.append(part_id)
+                again.append(part_id)
+        return again
 
     async def return_to_stage(self, at: At) -> View | None:
         """The agent of the stage the task is in checked the work of those before it, and it is not right

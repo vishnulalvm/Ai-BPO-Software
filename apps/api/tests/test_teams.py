@@ -62,7 +62,6 @@ TEAM: dict[str, Any] = {
             ],
         ),
     ],
-    "flow": None,
 }
 FLOW: dict[str, Any] = {
     "name": "Supplier invoices",
@@ -101,6 +100,16 @@ async def a_plan(member: Member, app: FastAPI, settings: Settings, team: dict[st
     return plan
 
 
+async def a_plan_with_flow(
+    member: Member, app: FastAPI, settings: Settings, team: dict[str, Any], flow: dict[str, Any] = FLOW
+) -> dict[str, Any]:
+    """A plan with a flow through its agents, from when the designer proposed them. It proposes none now."""
+    plan = await a_plan(member, app, settings, team)
+    proposal = plan["proposal"] | {"flow": flow | {"include": True}}
+    changed: dict[str, Any] = await member.patch(f"/team-plans/{plan['id']}", {"version": 1, "proposal": proposal})
+    return changed
+
+
 async def plans(db: Database) -> list[TeamPlan]:
     async with db.session() as session:
         return list((await session.scalars(sa.select(TeamPlan).order_by(TeamPlan.created_at))).all())
@@ -130,6 +139,9 @@ async def test_what_the_designer_is_told(demo: Member, app: FastAPI, settings: S
     # Its tools: the files of the chat, and the proposal. It reaches nothing of the company's and creates nothing.
     assert [tool.name for tool in request.tools] == ["read_file", "propose_team"]
     assert "you create nothing: you propose" in system
+    # A software company that asks for its team gets the people who make the software, not its office.
+    assert "Begin with the work the company lives from" in system
+    assert "back-office" not in system
     # What the company has, so that it proposes what fits: its departments, its agents, what agents can work in.
     assert "Departments: Finance, Sales, Procurement, Warehouse, People, Customer support, Logistics." in system
     assert "- Accounts Agent (Finance): " in system
@@ -521,17 +533,11 @@ async def test_a_new_plan_begins_after_a_team_was_created(
 async def test_a_flow_is_made_with_the_agents_it_goes_through(
     demo: Member, app: FastAPI, settings: Settings, engine: Engine
 ) -> None:
-    model = answer_with(
-        app, settings, Scripted(asks(("propose_team", TEAM | {"flow": FLOW})), says("Two agents and a flow."))
-    )
-    chat, (_, answer) = await design(demo, app, "Propose a team for our invoices.")
-    told = model.asked[1].turns[-1].results[0].text
-    assert "Payment Preparation Agent, and the flow “Supplier invoices” through them." in told
-    plan = await demo.get(f"/team-plans/{answer['planId']}")
+    plan = await a_plan_with_flow(demo, app, settings, TEAM)
     assert (plan["proposal"]["flow"], plan["flowId"]) == (FLOW | {"include": True}, None)
     assert await demo.get("/flows") == []  # only words, like the agents
 
-    created = await demo.post(f"/team-plans/{plan['id']}/create", {"version": 1})
+    created = await demo.post(f"/team-plans/{plan['id']}/create", {"version": 2})
 
     [flow] = await demo.get("/flows")
     agents = await agents_by_name(demo)
@@ -552,24 +558,14 @@ async def test_a_flow_is_made_with_the_agents_it_goes_through(
     waiting = await engine.until(demo, task["id"], "waiting_approval")
     assert (waiting["agentId"], waiting["stages"][0]["state"]) == (intake["id"], "current")
 
-    # Asked again in this chat, the designer knows what came of its proposal and which flow there is.
-    model = answer_with(app, settings, Scripted(says("Good.")))
-    await design(demo, app, "Thank you.", chat=chat)
-    system = model.asked[0].system
-    assert "Payment Preparation Agent. The flow “Supplier invoices” was made with them." in system
-    assert (
-        "Flows:\n- Supplier invoices: Check the invoice (Invoice Intake Agent), "
-        "then Prepare the payment (Payment Preparation Agent)" in system
-    )
-
 
 async def test_a_person_makes_the_agents_without_the_flow(demo: Member, app: FastAPI, settings: Settings) -> None:
-    plan = await a_plan(demo, app, settings, TEAM | {"flow": FLOW})
+    plan = await a_plan_with_flow(demo, app, settings, TEAM)
     proposal = plan["proposal"]
     proposal["flow"]["include"] = False
-    await demo.patch(f"/team-plans/{plan['id']}", {"version": 1, "proposal": proposal})
+    await demo.patch(f"/team-plans/{plan['id']}", {"version": 2, "proposal": proposal})
 
-    created = await demo.post(f"/team-plans/{plan['id']}/create", {"version": 2})
+    created = await demo.post(f"/team-plans/{plan['id']}/create", {"version": 3})
 
     assert (created["flowId"], await demo.get("/flows")) == (None, [])
     # Then the first agent passes its work on, as the designer also said.
@@ -579,62 +575,56 @@ async def test_a_person_makes_the_agents_without_the_flow(demo: Member, app: Fas
 
 
 async def test_a_flow_goes_through_the_agents_that_are_created(demo: Member, app: FastAPI, settings: Settings) -> None:
-    three = TEAM | {
-        "agents": [*TEAM["agents"], proposed("Archive Agent")],
-        "flow": FLOW | {"stages": [*FLOW["stages"], FLOW["stages"][1] | {"name": "File it", "agent": "Archive Agent"}]},
-    }
-    plan = await a_plan(demo, app, settings, three)
+    [check, prepare] = FLOW["stages"]
+    plan = await a_plan_with_flow(
+        demo,
+        app,
+        settings,
+        TEAM | {"agents": [*TEAM["agents"], proposed("Archive Agent")]},
+        FLOW | {"stages": [check, prepare, prepare | {"name": "File it", "agent": "Archive Agent"}]},
+    )
     proposal = plan["proposal"]
     proposal["agents"][1]["include"] = False
-    await demo.patch(f"/team-plans/{plan['id']}", {"version": 1, "proposal": proposal})
-    await demo.post(f"/team-plans/{plan['id']}/create", {"version": 2})
+    await demo.patch(f"/team-plans/{plan['id']}", {"version": 2, "proposal": proposal})
+    await demo.post(f"/team-plans/{plan['id']}/create", {"version": 3})
 
     [flow] = await demo.get("/flows")
     assert [one["name"] for one in flow["stages"]] == ["Check the invoice", "File it"]
 
     # With one stage left there is nothing to go through, and the agent is made alone.
-    alone = TEAM | {
-        "agents": [proposed("Lone Agent"), proposed("Other Agent")],
-        "flow": FLOW
-        | {
-            "name": "Short",
-            "stages": [
-                FLOW["stages"][0] | {"agent": "Lone Agent"},
-                FLOW["stages"][1] | {"agent": "Other Agent"},
-            ],
-        },
-    }
-    plan = await a_plan(demo, app, settings, alone)
+    plan = await a_plan_with_flow(
+        demo,
+        app,
+        settings,
+        TEAM | {"agents": [proposed("Lone Agent"), proposed("Other Agent")]},
+        FLOW | {"name": "Short", "stages": [check | {"agent": "Lone Agent"}, prepare | {"agent": "Other Agent"}]},
+    )
     proposal = plan["proposal"]
     proposal["agents"][1]["include"] = False
-    await demo.patch(f"/team-plans/{plan['id']}", {"version": 1, "proposal": proposal})
-    created = await demo.post(f"/team-plans/{plan['id']}/create", {"version": 2})
+    await demo.patch(f"/team-plans/{plan['id']}", {"version": 2, "proposal": proposal})
+    created = await demo.post(f"/team-plans/{plan['id']}/create", {"version": 3})
     assert (len(created["created"]), created["flowId"], len(await demo.get("/flows"))) == (1, None, 1)
 
 
-async def test_a_flow_that_cannot_be_is_not_proposed(demo: Member, app: FastAPI, settings: Settings) -> None:
-    await a_plan(demo, app, settings, TEAM | {"flow": FLOW})
+async def test_a_flow_that_cannot_be_is_refused(demo: Member, app: FastAPI, settings: Settings) -> None:
     [first, second] = FLOW["stages"]
-    nobody = FLOW | {"stages": [first, second | {"agent": "Bank Agent"}]}
-    twice = FLOW | {"stages": [first, second | {"name": "check the invoice"}]}
-    short = FLOW | {"stages": [first]}
     checker = (await demo.get("/agents"))[0]
     drawn = [{"name": name, "agentId": checker["id"], "leaves": "Something."} for name in ("One", "Two")]
     await demo.post("/flows", {"name": "supplier invoices", "stages": drawn}, expect=201)
-    model = answer_with(
-        app,
-        settings,
-        Scripted(*(asks(("propose_team", TEAM | {"flow": one})) for one in (nobody, twice, short, FLOW)), says("No.")),
-    )
+    plan = await a_plan(demo, app, settings)
 
-    _, (_, answer) = await design(demo, app, "Propose a team.")
+    async def refused(flow: dict[str, Any]) -> str:
+        proposal = plan["proposal"] | {"flow": flow | {"include": True}}
+        body = {"version": 1, "proposal": proposal}
+        return str(await demo.patch(f"/team-plans/{plan['id']}", body, expect=422))
 
-    results = [request.turns[-1].results[0].text for request in model.asked[1:]]
-    assert "“Prepare the payment” is done by Bank Agent, which is not in this team." in results[0]
-    assert "Two stages are called “check the invoice”. Give each one a name of its own." in results[1]
-    assert "flow stages: List should have at least 2 items" in results[2]
-    assert "Another flow is already called Supplier invoices. Give this one a different name." in results[3]
-    assert answer["planId"] is None
+    nobody = await refused(FLOW | {"stages": [first, second | {"agent": "Bank Agent"}]})
+    assert "“Prepare the payment” is done by Bank Agent, which is not in this team." in nobody
+    twice = await refused(FLOW | {"stages": [first, second | {"name": "check the invoice"}]})
+    assert "Two stages are called “check the invoice”. Give each one a name of its own." in twice
+    assert "List should have at least 2 items" in await refused(FLOW | {"stages": [first]})
+    taken = await refused(FLOW)
+    assert "Another flow is already called Supplier invoices. Give this one a different name." in taken
 
 
 async def test_a_task_runs_through_a_created_team(

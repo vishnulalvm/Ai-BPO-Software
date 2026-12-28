@@ -5,14 +5,17 @@ from uuid import UUID
 
 from sqlalchemy import Integer, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from opsdesk_api.core.db import utcnow
 from opsdesk_api.core.pagination import paginate
 from opsdesk_api.core.repository import Repository
+from opsdesk_api.modules.files.enums import FileStatus
+from opsdesk_api.modules.files.models import Attachment, File
 
 from .enums import EventTone, Priority, TaskStatus
-from .models import Schedule, Task, TaskEvent, TaskRefCounter
+from .models import Schedule, Task, TaskEvent, TaskRefCounter, TaskWait
 
 # "updated": most recently changed first. "created": newest first.
 TaskSort = Literal["updated", "created"]
@@ -124,11 +127,24 @@ _SUMMARY = (
     selectinload(Task.handoffs),
     selectinload(Task.files),
     selectinload(Task.parent),
-    selectinload(Task.parts),
+    selectinload(Task.parts).selectinload(Task.waits),
+    selectinload(Task.waits).selectinload(TaskWait.on),
     selectinload(Task.flow),
     selectinload(Task.stages),
 )
-_DETAIL = (*_SUMMARY, selectinload(Task.events))
+_DETAIL = (*_SUMMARY, selectinload(Task.events), selectinload(Task.followers))
+
+
+async def files_built_on(session: AsyncSession, task_id: UUID) -> list[File]:
+    """The files agents created for the parts that this one builds on, oldest first: not this part's own work."""
+    query = (
+        select(File)
+        .join(Attachment, Attachment.file_id == File.id)
+        .join(TaskWait, TaskWait.on_id == Attachment.task_id)
+        .where(TaskWait.task_id == task_id, File.made, File.status == FileStatus.READY)
+        .order_by(File.created_at, File.id)
+    )
+    return list((await session.scalars(query)).unique())
 
 
 def _escape_like(text: str) -> str:

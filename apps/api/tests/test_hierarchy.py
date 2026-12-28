@@ -270,9 +270,10 @@ async def test_a_lead_splits_a_task_and_writes_one_result(demo: Member, app_db: 
     assert "delegate" in {tool.name for tool in first.tools}
     assert "- Receivables Agent:" in first.turns[0].text
     assert "These agents report to you: " in first.system
-    # The second time it reads the reports, and cannot split again.
+    # The second time it reads the reports. It can send them back, or give out what is still to be done.
     assert "Two invoices are open." in again.turns[0].text
-    assert {"delegate", "send_back"} & {tool.name for tool in again.tools} == {"send_back"}
+    assert "Do not give out again what was done." in again.turns[0].text
+    assert {"delegate", "send_back"} <= {tool.name for tool in again.tools}
     # The lead plans and checks with the larger model, and says which one each part gets.
     assert {first.model, again.model} == {LARGER}
     by_title = {re.search(r"Title: (.*)", asked.turns[0].text)[1]: asked for asked in model.parts}  # type: ignore[index]
@@ -386,7 +387,8 @@ async def test_a_managers_part_is_split_by_a_lead_and_no_further(demo: Member, a
 
     def lead(request: ChatRequest) -> ChatReply:
         opening = request.turns[0].text
-        if "delegate" in {tool.name for tool in request.tools} and len(request.turns) == 1:
+        may = "delegate" in {tool.name for tool in request.tools}
+        if may and "You split this task into parts" not in opening and len(request.turns) == 1:
             return split(("Payables Agent", "Read the bills", "simple"))
         return did(result="The bills are read." if "Title: Read the bills" in opening else "The lead's report.")
 

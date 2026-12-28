@@ -3446,6 +3446,32 @@ export interface components {
             expiresAt: string;
         };
         /**
+         * PartOut
+         * @description A part of a split task, in the list of the task it is a part of.
+         */
+        PartOut: {
+            /** After */
+            after: string[];
+            /**
+             * Agentid
+             * Format: uuid
+             */
+            agentId: string;
+            difficulty: components["schemas"]["Difficulty"] | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Ref */
+            ref: string;
+            /** Sentback */
+            sentBack: number;
+            status: components["schemas"]["TaskStatus"];
+            /** Title */
+            title: string;
+        };
+        /**
          * PartyMatch
          * @description Which other side a rule is about: the vendor or customer of an entry, the receiver of an email.
          * @enum {string}
@@ -4112,6 +4138,8 @@ export interface components {
              * Format: uuid
              */
             agentId: string;
+            /** Buildson */
+            buildsOn: components["schemas"]["LinkedTask"][];
             /** Category */
             category: string;
             /**
@@ -4145,7 +4173,7 @@ export interface components {
             output: string | null;
             parent: components["schemas"]["LinkedTask"] | null;
             /** Parts */
-            parts: components["schemas"]["LinkedTask"][];
+            parts: components["schemas"]["PartOut"][];
             priority: components["schemas"]["Priority"];
             /** Progress */
             progress: number;
@@ -4231,6 +4259,8 @@ export interface components {
              * Format: uuid
              */
             agentId: string;
+            /** Buildson */
+            buildsOn: components["schemas"]["LinkedTask"][];
             /** Category */
             category: string;
             /**
@@ -4262,7 +4292,7 @@ export interface components {
             output: string | null;
             parent: components["schemas"]["LinkedTask"] | null;
             /** Parts */
-            parts: components["schemas"]["LinkedTask"][];
+            parts: components["schemas"]["PartOut"][];
             priority: components["schemas"]["Priority"];
             /** Progress */
             progress: number;

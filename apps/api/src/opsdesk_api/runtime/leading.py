@@ -1,20 +1,25 @@
-"""An agent that leads others: it splits a step's work into parts, and makes one result of the reports.
+"""An agent that leads others: it splits work into parts, and makes one result of the reports.
 
 While the company's hierarchy is on (``modules/hierarchy``), an action step of an agent that others report
 to is offered ``delegate``. What the model gives away becomes tasks of those agents (``RunService.delegate``),
 the step waits for as long as they take, and then the same step runs again: this time it is told the
-reports, may send each back (``send_back``, ``MOST_CORRECTIONS`` times at most), and writes the result. The
-tools only note what the model wants; the engine does it, in one transaction, when the step's answer is in.
+reports, and may send each back (``send_back``, ``MOST_CORRECTIONS`` times at most), give out more parts, or
+write the result. The tools only note what the model wants; the engine does it, in one transaction, when the
+step's answer is in.
 
-A task is split once, at one step, and twice at most on the way down (a manager's part may be split by a
-lead, whose parts are not split any more). A part is told what the lead writes for it and has the task's
-files, and nothing else of the task. Nothing here approves anything: a part that wants to change something
-outside asks a person, like any task.
+Parts work at the same time, unless one builds on another (``Piece.after``, ``task_waits``): it then starts
+when that one has reported, with its report and its files, and is done again when that one is corrected. So a
+lead plans what it can foresee, sees what comes of it, and decides what follows.
+
+A task gets ``MOST_PARTS`` parts at most each time it is done from the top, and is split twice at most on the
+way down (a manager's part may be split by a lead, whose parts are not split any more). A part is told what the
+lead writes for it, has the task's files and what it builds on, and nothing else of the task. Nothing here
+approves anything: a part that wants to change something outside asks a person, like any task.
 """
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -25,17 +30,21 @@ from sqlalchemy.orm import selectinload
 from opsdesk_api.engine.executors import Job
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.companies.models import CompanySettings
-from opsdesk_api.modules.tasks.enums import MOST_CORRECTIONS, StepState, TaskStatus
-from opsdesk_api.modules.tasks.models import Task
+from opsdesk_api.modules.tasks.enums import MOST_CORRECTIONS, REPORTED_STATUSES, StepState, TaskStatus
+from opsdesk_api.modules.tasks.models import Task, TaskWait
 
 from .guard import MATERIAL, fenced
 from .tools import Args, Reach, Tool
 
+# How many parts a lead gives out at once, and in all while a task is done once from the top.
 MAX_PARTS = 6
+MOST_PARTS = 12
 # How often a task is split on its way down: a manager's task, and the parts a lead gets of it.
 MAX_SPLITS = 2
 TITLE_MAX, WORDS_MAX, NOTE_MAX = 120, 3000, 500
 REPORT_MAX = 6000
+# A report the lead read at an earlier step already: enough to judge by, and ``read_task`` has the whole.
+AGAIN_MAX = 2000
 SHOWN_MEMBERS = 15
 
 
@@ -60,14 +69,18 @@ class Report:
     text: str
     # How often it was sent back before: this is what it says after that.
     again: int
+    # The parts it builds on, by their references.
+    after: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Team:
-    # Who can be given parts at this step. Empty: this agent does the step alone.
+    # Who can be given parts at this step. Empty: this agent does what is left alone.
     members: tuple[Member, ...] = ()
-    # What the parts of this step reported. Not empty: they are all in.
+    # What the parts given out so far reported, at this step or at an earlier one. At the step they are all in.
     reports: tuple[Report, ...] = ()
+    # How many more parts the task can get.
+    room: int = MOST_PARTS
 
     @property
     def leads(self) -> bool:
@@ -83,7 +96,9 @@ class Team:
 class Split:
     """What the model wants done with its team, noted while it works."""
 
-    pieces: list[dict[str, str]] = field(default_factory=list)
+    # Each with its ``agent``, ``name``, ``title``, ``instructions`` and ``difficulty``, and what it builds on:
+    # ``with``, the places of others in this list, and ``after``, the ids of parts that were given out before.
+    pieces: list[dict[str, Any]] = field(default_factory=list)
     returns: list[dict[str, str]] = field(default_factory=list)
 
 
@@ -101,8 +116,9 @@ def left_out(task: Task) -> list[str]:
     ]
 
 
-def report_text(task: Task) -> str:
-    """What a part found, for the agent that leads. Its result, or what its steps say when it has none."""
+def report_text(task: Task, limit: int = REPORT_MAX) -> str:
+    """What a part found, for the agent that leads or builds on it. Its result, or what its steps say when it has
+    none."""
     lines = [f"{row.get('label')}: {row.get('value')}" for row in task.fields]
     if task.validation:
         lines.append(f"Check: {'passed' if task.validation.get('ok') else 'failed'}. {task.validation.get('text', '')}")
@@ -112,7 +128,20 @@ def report_text(task: Task) -> str:
         lines += [f"{step.label}: {step.detail}" for step in task.steps if step.state is StepState.DONE and step.detail]
     lines += left_out(task)
     text = "\n".join(lines).strip() or "It reported nothing."
-    return text if len(text) <= REPORT_MAX else f"{text[:REPORT_MAX]}… (cut off here: read the whole with read_task)"
+    return text if len(text) <= limit else f"{text[:limit]}… (cut off here: read the whole with read_task)"
+
+
+async def read_ground(session: AsyncSession, task: Task) -> tuple[Report, ...]:
+    """What the parts that this one builds on reported."""
+    if not task.waits:
+        return ()
+    query = sa.select(Task, Agent.name).join(Agent, Agent.id == Task.agent_id).join(TaskWait, TaskWait.on_id == Task.id)
+    query = query.where(Task.company_id == task.company_id, TaskWait.task_id == task.id)
+    rows = await session.execute(query.order_by(Task.created_at, Task.id).options(selectinload(Task.steps)))
+    return tuple(
+        Report(part.id, part.ref, part.title, name, part.description, part.status, report_text(part), part.sent_back)
+        for part, name in rows.all()
+    )
 
 
 async def _depth(session: AsyncSession, task: Task) -> int:
@@ -130,34 +159,33 @@ async def read_team(job: Job) -> Team:
     async with job.db.acting_for(task.company_id) as session:
         steps = [step.id for step in task.steps]
         query = sa.select(Task).where(Task.company_id == task.company_id, Task.parent_step.in_(steps))
-        parts = (
-            await session.scalars(query.order_by(Task.created_at, Task.id).options(selectinload(Task.steps)))
-        ).all()
+        query = query.order_by(Task.created_at, Task.id).options(selectinload(Task.steps), selectinload(Task.waits))
+        parts = (await session.scalars(query)).all()
+        reports: tuple[Report, ...] = ()
         if parts:
-            mine = [part for part in parts if part.parent_step == here]
             named = sa.select(Agent.id, Agent.name).where(Agent.company_id == task.company_id)
             names = {row.id: row.name for row in (await session.execute(named)).all()}
-            return Team(
-                reports=tuple(
-                    Report(
-                        part.id,
-                        part.ref,
-                        part.title,
-                        names[part.agent_id],
-                        part.description,
-                        part.status,
-                        report_text(part),
-                        part.sent_back,
-                    )
-                    for part in mine
+            refs = {part.id: part.ref for part in parts}
+            reports = tuple(
+                Report(
+                    part.id,
+                    part.ref,
+                    part.title,
+                    names[part.agent_id],
+                    part.description,
+                    part.status,
+                    report_text(part, REPORT_MAX if part.parent_step == here else AGAIN_MAX),
+                    part.sent_back,
+                    tuple(refs[on] for on in part.after if on in refs),
                 )
+                for part in parts
             )
-        if here is None or not await session.scalar(
+        room = max(MOST_PARTS - len(parts), 0)
+        on = await session.scalar(
             sa.select(CompanySettings.hierarchy).where(CompanySettings.company_id == task.company_id)
-        ):
-            return Team()
-        if await _depth(session, task) >= MAX_SPLITS:
-            return Team()
+        )
+        if here is None or not on or not room or await _depth(session, task) >= MAX_SPLITS:
+            return Team(reports=reports, room=room)
         below = sa.select(Agent).where(
             Agent.company_id == task.company_id,
             Agent.manager_id == job.agent.id,
@@ -171,17 +199,19 @@ async def read_team(job: Job) -> Team:
             members=tuple(
                 Member(agent.id, agent.name, agent.description, tuple(tool.name for tool in agent.tools))
                 for agent in agents[:SHOWN_MEMBERS]
-            )
+            ),
+            reports=reports,
+            room=room,
         )
 
 
-async def read_standing(session: AsyncSession, agent: Agent) -> str:
-    """One or two sentences about where the agent stands, for its instructions. Empty: there is no hierarchy,
-    or the agent has no place in it."""
+async def read_standing(session: AsyncSession, agent: Agent) -> tuple[str, bool]:
+    """One or two sentences about where the agent stands, for its instructions, and whether it leads others.
+    Empty: there is no hierarchy, or the agent has no place in it."""
     if not await session.scalar(
         sa.select(CompanySettings.hierarchy).where(CompanySettings.company_id == agent.company_id)
     ):
-        return ""
+        return "", False
     query = sa.select(Agent.id, Agent.name).where(
         Agent.company_id == agent.company_id, sa.or_(Agent.manager_id == agent.id, Agent.id == agent.manager_id)
     )
@@ -192,24 +222,50 @@ async def read_standing(session: AsyncSession, agent: Agent) -> str:
         f"You report to {above}." if above else "",
         f"These agents report to you: {', '.join(below)}." if below else "",
     ]
-    return " ".join(part for part in said if part)
+    return " ".join(part for part in said if part), bool(below)
 
 
 # What the model is told
 
+# For an agent that leads others, in a chat. Its team works in tasks only.
+LEADS_IN_CHAT = (
+    "Your team\n"
+    "The agents who report to you work in tasks only, never in this chat. When the person asks for your team or names "
+    "one of its agents, or when the work is the job of several of them, create a task for it: also when you could do "
+    "it here yourself, and also when it ends in a file. Put into the task everything the person wrote that the work "
+    "needs, every number, name, date and instruction. When it runs you split it among them, decide who goes first and "
+    "who waits, check what they report and give the person one result. Never do their work here in their place."
+)
 
-def team_block(team: Team) -> str:
-    lines = ["Agents who report to you and can be given parts of this step:"]
+
+def _members(team: Team) -> list[str]:
+    lines = ["Agents who report to you and can be given parts of this task:"]
     for member in team.members:
         apps = f" Works in: {', '.join(member.apps)}." if member.apps else ""
         lines.append(f"- {member.name}: {_line(member.job, 300) or 'no description'}{apps}")
-    lines += [
-        "Read the whole task first. Do the step yourself when it is small or nobody's job fits. When parts of it "
-        "are the job of agents above, call delegate once with those parts. They work at the same time and do not "
-        "see each other's work, so every part must stand on its own. You get their reports at this same step, "
-        "and write the result then.",
-    ]
-    return "\n".join(lines)
+    return lines
+
+
+IN_ORDER = (
+    "Parts work at the same time and do not see each other's work, unless you name in a part's after what it builds "
+    "on: a build waits for its design, a test for what it tests. It then starts by itself when that is done, gets its "
+    "report and files, and is done again when that is corrected later."
+)
+
+
+def team_block(team: Team) -> str:
+    return "\n".join(
+        [
+            *_members(team),
+            "Read the whole task first. When it asks for your team, or for some of these agents by name, give them "
+            "their parts, however small these are. Else do the step yourself when it is small or nobody's job fits, "
+            "and when parts of it are the job of agents above, call delegate once with those parts.",
+            IN_ORDER,
+            "Give out only what you can already describe well. When what comes next depends on how something turns "
+            "out, leave it for later: you get the reports at this same step, and can then give out more, send work "
+            "back or write the result.",
+        ]
+    )
 
 
 ENDED = {
@@ -224,13 +280,19 @@ def sent_back_words(times: int) -> str:
     return f", after you sent it back {'once' if times == 1 else f'{times} times'}"
 
 
+def _ended(report: Report) -> str:
+    if report.status in REPORTED_STATUSES:
+        return ENDED.get(report.status, "finished")
+    return "a person asked for it again, and it is not done yet: this is how it stands"
+
+
 def reports_block(team: Team) -> str:
-    lines = ["You split this step into parts, and every part has ended. What each was asked and what it reported:"]
+    lines = ["You split this task into parts. What each was asked and what it reported:"]
     for report in team.reports:
-        how = ENDED.get(report.status, "finished")
+        after = f", builds on {', '.join(report.after)}" if report.after else ""
         lines += [
             "",
-            f"{report.ref} ({how}{sent_back_words(report.again)}):",
+            f"{report.ref} ({_ended(report)}{sent_back_words(report.again)}{after}):",
             fenced(
                 MATERIAL,
                 f"Agent: {report.agent}\nPart: {report.title}\nAsked: {_line(report.asked, 1000)}\n"
@@ -239,14 +301,41 @@ def reports_block(team: Team) -> str:
         ]
     lines += [
         "",
-        "Check every report against what you asked for. When one is wrong or leaves something out, call send_back "
-        f"with its reference and what must change. Each part can be sent back {MOST_CORRECTIONS} times at most, so "
-        "name everything that is wrong with it at once. If none has to go back, write "
-        "the result of the whole step in your own words, so that a person need not read the parts. Say plainly "
-        "which parts were cancelled, rejected or not done. If a part that was sent back is still not usable, and "
-        "the step cannot be done without it, answer with done false and say what is wrong: a person then looks "
-        "at it.",
+        "Check every report against what you asked for, and against the others. When one is wrong or leaves something "
+        f"out, call send_back with its reference and what must change. Each part can be sent back {MOST_CORRECTIONS} "
+        "times at most, so name everything that is wrong with it at once. When a report finds a fault in the work of "
+        "another part, as a test does, send back the part that has the fault, not the one that found it. What builds "
+        "on a part that goes back is done again after it by itself: do not send that back too.",
     ]
+    if team.members:
+        lines += [
+            "",
+            *_members(team),
+            "When something is still to be done that is their job, because it is the next piece of the work or because "
+            f"a report shows it, call delegate with the new parts ({team.room} more at most). Do not give out again "
+            f"what was done. {IN_ORDER} A part that was reported on can be named there too, by its reference.",
+        ]
+    lines += [
+        "",
+        "If nothing has to go back or be given out, do this step now. Where it is to give the result, write it in your "
+        "own words, so that a person need not read the parts. Say plainly which parts were cancelled, rejected or not "
+        "done. If a part that was sent back is still not usable, and the step cannot be done without it, do not give "
+        "the same work out anew: answer with done false and say what is wrong. A person then looks at it.",
+    ]
+    return "\n".join(lines)
+
+
+def ground_block(ground: Sequence[Report]) -> str:
+    """What a part builds on, for the agent that does it."""
+    if not ground:
+        return ""
+    lines = ["What this part builds on. Other agents did it before you, and the files they made are on this task:"]
+    for report in ground:
+        lines += [
+            "",
+            f"{report.ref} ({_ended(report)}):",
+            fenced(MATERIAL, f"Agent: {report.agent}\nPart: {report.title}\nReport:\n{report.text}"),
+        ]
     return "\n".join(lines)
 
 
@@ -260,7 +349,13 @@ class Piece(BaseModel):
     title: str = Field(description="What the part is, in a few words.")
     instructions: str = Field(
         description="Everything the agent needs to do it: what to do, the facts, names, numbers and dates from the "
-        "task, and what to report. The agent sees only this and the task's files."
+        "task, and what to report. The agent sees only this, the task's files and what the part builds on."
+    )
+    after: list[str] = Field(
+        default_factory=list,
+        description="What must be done before this part starts, because it builds on it: the titles of other parts of "
+        "this call, exactly as you write them there, or the references of parts that were given out before. Empty when "
+        "it can start at once.",
     )
     difficulty: Literal["simple", "difficult"] = Field(
         description="“simple” for looking something up, copying, sorting or a short text from facts you give. "
@@ -278,11 +373,23 @@ class SendBack(Args):
     note: str = Field(description="What is wrong or missing, and what the agent should do about it.")
 
 
+def _in_a_circle(pieces: Sequence[dict[str, Any]]) -> bool:
+    """Whether parts of one call wait for each other."""
+    waiting = {place: set(piece["with"]) for place, piece in enumerate(pieces)}
+    while waiting:
+        free = {place for place, on in waiting.items() if not on}
+        if not free:
+            return True
+        waiting = {place: on - free for place, on in waiting.items() if place not in free}
+    return False
+
+
 def leading_tools(team: Team, split: Split) -> list[Tool]:
-    """``delegate`` before the step was split, ``send_back`` once the reports are in, nothing for an agent
-    without a team."""
+    """``delegate`` while the agent has others who can take a part, ``send_back`` once there are reports,
+    nothing for an agent without a team."""
     members = {member.name.casefold(): member for member in team.members}
     reports = {report.ref.upper(): report for report in team.reports}
+    by_title = {report.title.casefold(): report for report in team.reports}
 
     async def delegate(reach: Reach, args: Delegate) -> str:
         if split.pieces:
@@ -291,8 +398,13 @@ def leading_tools(team: Team, split: Split) -> list[Tool]:
             return "Give at least one part, or do the step yourself."
         if len(args.parts) > MAX_PARTS:
             return f"Too many: a step has {MAX_PARTS} parts at most. Put some together."
-        pieces = []
-        for part in args.parts:
+        if len(args.parts) > team.room:
+            return f"Too many: this task can get {team.room} more parts. Put some together, or do the rest yourself."
+        titles = [_line(part.title, TITLE_MAX).casefold() for part in args.parts]
+        if len(set(titles)) < len(titles):
+            return "Two parts have the same title. Nothing was given out: give each a title of its own."
+        pieces: list[dict[str, Any]] = []
+        for place, part in enumerate(args.parts):
             member = members.get(part.agent.casefold())
             if member is None:
                 return f"{part.agent!r} does not report to you. Nothing was given out: use the names as listed."
@@ -302,6 +414,18 @@ def leading_tools(team: Team, split: Split) -> list[Tool]:
                 return (
                     f"Too long: the instructions of a part have {WORDS_MAX} characters at most. Nothing was given out."
                 )
+            beside, before = [], []
+            for name in part.after:
+                on = _line(name, TITLE_MAX)
+                if on.casefold() in titles and titles.index(on.casefold()) != place:
+                    beside.append(titles.index(on.casefold()))
+                elif (report := reports.get(on.upper()) or by_title.get(on.casefold())) is not None:
+                    before.append(str(report.task_id))
+                else:
+                    return (
+                        f"“{on}” is no other part of this call and no part that was given out before. Nothing "
+                        "was given out: name in after a title or a reference as it is written, or leave it empty."
+                    )
             pieces.append(
                 {
                     "agent": str(member.id),
@@ -309,8 +433,12 @@ def leading_tools(team: Team, split: Split) -> list[Tool]:
                     "title": _line(part.title, TITLE_MAX),
                     "instructions": part.instructions,
                     "difficulty": part.difficulty,
+                    "with": beside,
+                    "after": before,
                 }
             )
+        if _in_a_circle(pieces):
+            return "These parts wait for each other, so none could ever start. Nothing was given out."
         split.pieces = pieces
         return (
             "Noted. The agents begin when you have answered, and you do this step again with their reports. Answer "
@@ -341,28 +469,29 @@ def leading_tools(team: Team, split: Split) -> list[Tool]:
             )
         return (
             "Noted. It goes back when you have answered, and you do this step again with the new report. Send back "
-            "the others that need it, then answer: done true, a summary of what you sent back, no result."
+            "the others that need it, give out what else is to be done, then answer: done true, a summary of what you "
+            "sent back, no result."
         )
 
-    tools: Sequence[Tool] = ()
+    tools: list[Tool] = []
     if team.members:
-        tools = (
+        tools.append(
             Tool(
                 "delegate",
-                "Give parts of this step to agents who report to you. Each part becomes a task of that agent. Call "
-                "it once, with all parts.",
+                "Give parts of this task to agents who report to you. Each part becomes a task of that agent. Call "
+                "it once, with all parts that can be given out now.",
                 Delegate,
                 delegate,
-            ),
+            )
         )
-    elif any(report.status is TaskStatus.COMPLETED and report.again < MOST_CORRECTIONS for report in team.reports):
-        tools = (
+    if any(report.status is TaskStatus.COMPLETED and report.again < MOST_CORRECTIONS for report in team.reports):
+        tools.append(
             Tool(
                 "send_back",
                 "Send one part back to its agent because the report is wrong or incomplete. "
                 f"{MOST_CORRECTIONS} times per part at most.",
                 SendBack,
                 send_back,
-            ),
+            )
         )
-    return list(tools)
+    return tools

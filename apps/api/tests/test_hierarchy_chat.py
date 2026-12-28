@@ -178,7 +178,6 @@ TEAM: dict[str, Any] = {
     "summary": "Bills are booked and payments chased; the owner wants one report.",
     "assumptions": [],
     "questions": [],
-    "flow": None,
     "agents": [
         planned("Accounts Lead", level="lead"),
         planned("Bills Agent", reports_to="Accounts Lead"),

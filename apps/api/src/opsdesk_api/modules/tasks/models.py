@@ -127,8 +127,25 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
     handoffs: Mapped[list["TaskHandoff"]] = relationship(lazy="raise", order_by="TaskHandoff.at")
     parent: Mapped["Task | None"] = relationship(viewonly=True, lazy="raise", remote_side="Task.id")
     parts: Mapped[list["Task"]] = relationship(viewonly=True, lazy="raise", order_by="Task.created_at, Task.id")
+    # In a team, the parts this one builds on, and the parts that build on it.
+    waits: Mapped[list["TaskWait"]] = relationship(
+        viewonly=True, lazy="raise", foreign_keys="TaskWait.task_id", order_by="TaskWait.on_id"
+    )
+    followers: Mapped[list["TaskWait"]] = relationship(
+        viewonly=True, lazy="raise", foreign_keys="TaskWait.on_id", order_by="TaskWait.task_id"
+    )
     flow: Mapped[Flow | None] = relationship(viewonly=True, lazy="raise")
     stages: Mapped[list["TaskStage"]] = relationship(lazy="raise", order_by="TaskStage.position")
+
+    @property
+    def after(self) -> list[UUID]:
+        """The parts this one builds on, by their ids, in the order they were given out."""
+        return [wait.on_id for wait in self.waits]
+
+    @property
+    def builds_on(self) -> list["Task"]:
+        """The parts this one builds on. It starts when all of them have reported."""
+        return [wait.on for wait in self.waits]
 
     @property
     def stage(self) -> "TaskStage | None":
@@ -155,6 +172,19 @@ class Task(IdMixin, TenantMixin, TimestampMixin, Base):
         had = [(first, 0 if self.flow_id is not None else None)]
         had += [(handoff.to_agent_id, handoff.stage) for handoff in self.handoffs]
         return {number for number, (agent, at) in enumerate(had, start=1) if agent == agent_id and at == had[-1][1]}
+
+
+class TaskWait(TenantMixin, Base):
+    """A part of a split task builds on another part of it: it starts when that one has reported, is given its
+    report and its files, and is done again when that one is corrected."""
+
+    __tablename__ = "task_waits"
+    __table_args__ = (sa.CheckConstraint("task_id <> on_id", name="not_for_itself"),)
+
+    task_id: Mapped[UUID] = mapped_column(sa.ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
+    on_id: Mapped[UUID] = mapped_column(sa.ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+    on: Mapped[Task] = relationship(viewonly=True, lazy="raise", foreign_keys=[on_id])
 
 
 class TaskRefCounter(TenantMixin, Base):

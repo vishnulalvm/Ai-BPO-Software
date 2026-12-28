@@ -357,7 +357,7 @@ async def test_a_lead_splits_its_stage_and_the_flow_goes_on_with_the_reports(
     flow = await draw(demo, stage(CHECK, agents["Bills Lead"]), stage(WRITE, writer))
 
     def lead(request: ChatRequest) -> ChatReply:
-        if "delegate" in {tool.name for tool in request.tools} and len(request.turns) == 1:
+        if "You split this task into parts" not in request.turns[0].text and len(request.turns) == 1:
             part = {"title": "Read the bill", "instructions": "Read it.", "difficulty": "simple"}
             return asks(("delegate", {"parts": [part | {"agent": "Payables Agent"}]}))
         return did(result="Put together: ₹1,20,500.")

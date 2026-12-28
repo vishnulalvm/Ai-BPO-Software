@@ -8,7 +8,6 @@ model says or calls creates one.
 """
 
 import textwrap
-from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal
@@ -22,8 +21,6 @@ from opsdesk_api.core.errors import InvalidError
 from opsdesk_api.modules.agents.enums import ModelProvider
 from opsdesk_api.modules.agents.models import Agent
 from opsdesk_api.modules.companies.models import Company, CompanySettings, Department
-from opsdesk_api.modules.flows.models import Flow
-from opsdesk_api.modules.flows.schemas import MAX_STAGES, MIN_STAGES
 from opsdesk_api.modules.hierarchy.chart import in_words, spots_of
 from opsdesk_api.modules.identity.context import CompanyContext
 from opsdesk_api.modules.integrations.enums import IntegrationKind, IntegrationStatus
@@ -75,16 +72,13 @@ class Scene:
     plan: str = ""
     # Who reports to whom among the agents the company has. Empty: the hierarchy is switched off.
     chart: str = ""
-    # The flows the company has: name, and its stages with who does each.
-    flows: Sequence[tuple[str, str]] = ()
 
 
 def _standing(plan: TeamPlan) -> str:
     proposal = Proposal.model_validate(plan.proposal)
     if plan.status is PlanStatus.CREATED:
         names = ", ".join(str(row.get("name")) for row in plan.created)
-        made = f" The flow “{proposal.flow.name}” was made with them." if plan.flow_id and proposal.flow else ""
-        return f"The person approved your last proposal, and these agents were created from it: {names}.{made}"
+        return f"The person approved your last proposal, and these agents were created from it: {names}."
     lines = ["Your proposal in this chat as it stands now. The person may have changed it since you made it:"]
     for agent in proposal.agents:
         steps = "; ".join(step.title for step in agent.steps)
@@ -94,14 +88,6 @@ def _standing(plan: TeamPlan) -> str:
             + (f" Passes its work to {agent.passes_to}." if agent.passes_to else "")
             + (f" Reports to {agent.reports_to}." if agent.reports_to else "")
         )
-    if (flow := proposal.flow) is not None:
-        stages = "; ".join(
-            f"{stage.name} (done by {stage.agent}, leaves: {stage.leaves}"
-            + (f" Then a person looks: {stage.looks.value}" if stage.looks else "")
-            + ")"
-            for stage in flow.stages
-        )
-        lines.append(f"- Flow {flow.name}{'' if flow.include else ' (left out by the person)'}: {stages}")
     return "\n".join(lines)
 
 
@@ -125,11 +111,6 @@ async def read_scene(db: Database, company_id: UUID, chat_id: UUID | None) -> Sc
                 sa.select(Integration)
                 .where(Integration.company_id == company_id, Integration.kind.in_(USABLE))
                 .order_by(Integration.name)
-            )
-        ).all()
-        flows = (
-            await session.scalars(
-                sa.select(Flow).where(Flow.company_id == company_id, Flow.removed_at.is_(None)).order_by(Flow.name)
             )
         ).all()
         plan = None
@@ -157,12 +138,7 @@ async def read_scene(db: Database, company_id: UUID, chat_id: UUID | None) -> Sc
         ],
         plan=_standing(plan) if plan is not None else "",
         chart=in_words(spots_of(agents)) if settings.hierarchy else "",
-        flows=[(flow.name, _in_order(flow, {str(agent.id): agent.name for agent in agents})) for flow in flows],
     )
-
-
-def _in_order(flow: Flow, names: Mapping[str, str]) -> str:
-    return ", then ".join(f"{stage['name']} ({names.get(stage['agentId'], 'no agent')})" for stage in flow.stages)
 
 
 def designer_prompt(asked: "Asked", scene: Scene) -> str:
@@ -173,10 +149,9 @@ def designer_prompt(asked: "Asked", scene: Scene) -> str:
         for kind, name, connected in scene.connections
     )
     agents = "\n".join(f"- {name} ({department}): {job or 'no description'}" for name, department, job in scene.agents)
-    flows = "\n".join(f"- {name}: {stages}" for name, stages in scene.flows)
     paragraphs = [
-        f"You are the team designer in Opsdesk, the tool {scene.company}{scene.about} uses to run its back-office "
-        f"work with AI agents. {person.name} ({asked.context.role.value} at the company) is writing to you in "
+        f"You are the team designer in Opsdesk, the tool {scene.company}{scene.about} uses to get its work "
+        f"done with AI agents. {person.name} ({asked.context.role.value} at the company) is writing to you in "
         "Opsdesk's chat. Your work is to understand how the company works and to propose a team of AI agents for "
         "it. You do not do the company's work, and you create nothing: you propose, and the person reads the "
         "proposal, changes it and decides.",
@@ -187,16 +162,20 @@ def designer_prompt(asked: "Asked", scene: Scene) -> str:
         'the company\'s approval rules matches) or "autonomous" (it does not ask). A person gives an agent a '
         "task, on the board or in chat. The agent does its steps and reports back, or passes the task on to the "
         "next agent.\n"
-        "Agents read files that are attached to a task, and work in the company's connections:\n"
+        "Agents think, write and check. They can write whatever text the work needs: a plan, the design of a screen "
+        "described exactly, program code, a test plan, a review, a quotation, a letter. They hand it over as their "
+        "result or as a file (Word, PDF, Excel or text). They read files that are attached to a task, and work in "
+        "the company's connections:\n"
         f"{connections or '- none yet'}\n"
-        "They reach nothing else: no design tool, no code repository, no phone, no website. When work needs "
-        "something that is not in this list, give the agent the part it can do (reading, checking, comparing, "
-        "drafting, summarising, preparing for a person) and say in the assumptions what a person still does.",
+        "They reach nothing else: no design tool, no code repository, no phone, no website, and they cannot run a "
+        "program. That limits how their work is handed over, not which work they get. When work needs something "
+        "that is not in this list, give the agent the part it can do (such as designing on paper, writing the code, "
+        "reviewing it) and say in the assumptions what a person still does (such as putting the code into the "
+        "project and running it).",
         "What the company has in Opsdesk\n"
         f"Departments: {', '.join(scene.departments) or 'none'}.\n"
         + (f"Agents:\n{agents}" if agents else "Agents: none yet.")
-        + (f"\nWho reports to whom:\n{scene.chart}" if scene.chart else "\nThe agent hierarchy is switched off.")
-        + (f"\nFlows:\n{flows}" if flows else ""),
+        + (f"\nWho reports to whom:\n{scene.chart}" if scene.chart else "\nThe agent hierarchy is switched off."),
         "How to learn about the company\n"
         "Find out what the company does, which pieces of work come up again and again, how each one starts, its "
         "steps and who does them today, the rules and limits (amounts, deadlines), what a person must approve, "
@@ -209,50 +188,47 @@ def designer_prompt(asked: "Asked", scene: Scene) -> str:
         "proposal's questions. A proposal the person can correct is worth more than a long interview. When the "
         "person asks you to propose, do.",
         "How to design a team\n"
-        f"- Few agents, each with a clear job: two to five is usual, {MAX_AGENTS} at most. Not one per job title. "
-        "Make two agents of work when different people answer for it, when it needs different connections or "
+        "- Begin with the work the company lives from, what it makes or does for its customers. When the person asks "
+        "for the team of a kind of company, propose the people who do that work there. A software company has a team "
+        "lead with a designer, a front end developer, a back end developer, a tester and a code reviewer. A "
+        "logistics company has those who plan the loads, book them and follow them. An accounting firm has those who "
+        "enter, reconcile and check. Accounts, hiring, letters and other office work come in when the person "
+        "asks for them, or as a next step you mention in a sentence: never in place of the work itself.\n"
+        f"- Few agents, each with a clear job: two to six is usual, {MAX_AGENTS} at most. "
+        "Make two agents of work when it needs a different skill, different connections or "
         "different care, or when one part can go on without the other.\n"
         "- Do not propose an agent the company already has.\n"
         f'- job: written to the agent ("You handle …"), up to {JOB_MAX} characters: what it is for, what it is '
         "given, what it hands back, the company's rules it must keep, and what is not its work.\n"
         f"- steps: one to {MAX_STEPS}, each with a short title that begins with a verb and an instruction of a "
-        "sentence or two.\n"
+        "sentence or two. They are done for every task the agent gets, so write them for all of its work: name a "
+        "document only as something to use when it is there.\n"
         '- approval: "always", unless the person said that this agent may act by itself.\n'
         "- connections: kinds from the list above, and only those the job needs.\n"
-        "- passes_to: the agent of your team that a finished task goes on to. Empty when the work ends there. Fill "
-        "it in also when you propose a flow: it counts when the person leaves the flow out.\n"
+        "- passes_to: the agent of your team that a finished task simply goes on to. Empty when the work ends there, "
+        "and for every agent that reports to a lead.\n"
         "- department: one the company has when it fits, else a new name.\n"
-        "- level and reports_to: only in a hierarchy, see below. Otherwise “agent” and empty.",
-        "Agents in a flow\n"
-        "A flow takes one task through several agents, stage by stage. Each stage is done by one agent, what it "
-        "leaves is kept and given to the next one, and where the stage says so a person looks first and may send "
-        "the work back. Propose a flow when tasks go from one agent of your team to the next. Leave it out (null) "
-        "when each agent finishes its own tasks.\n"
-        f"- {MIN_STAGES} to {MAX_STAGES} stages in one straight line, one after the other. The same agent may do "
-        "more than one. A choice, such as what happens above an amount, is made inside an agent's steps.\n"
-        "- name: what the work is called, such as “Supplier bills”. purpose: one sentence.\n"
-        "- Each stage has a short name of its own that begins with a verb, the agent of your team that does it, and "
-        "what must be there when it is done (leaves), written to the agent.\n"
-        "- looks: who looks before the task goes on. Use it where the company says a person must approve, and "
-        "before a mistake would cost money or reach a customer. Otherwise null.\n"
-        "- A flow begins when a person gives it a task. After it is created the person can let a task repeat for "
-        "it, or let it begin when an email, a new row or a file arrives for its first agent (Agents, Flows). Tell "
-        "them so when they want that, and do not say that it starts by itself already.\n"
-        "- An agent that reports to a lead gets its part from the lead: do not give it a stage of its own as well.",
-        "Agents in a hierarchy\n"
+        "- level and reports_to: only in a team with a lead, see below. Otherwise “agent” and empty.",
+        "Agents that work together\n"
         "Agents can work the way a company does, on three levels: agents report to a lead, and leads to a "
-        "manager. A task is then given to the lead or the manager. It splits the task among those who report to "
-        "it, they work at the same time, it checks their reports, may send one back once, and gives the person "
-        "one result. Small work it does itself. Every part costs actions of its own. Approvals always stay with "
+        "manager. This is called the agent hierarchy. A task is then given to the lead or the manager, and it "
+        "decides for each task who does what and in which order. Some parts are done at the same time, and some "
+        "wait for what they build on: the screens for the design, the test for what it tests. Each agent gets "
+        "what the parts before it left. The lead reads every report, sends work back that is not right, gives "
+        "out what is still to be done, and gives the person one result. The person sees each agent's part on the "
+        "board. Small work the lead does itself. Every part costs actions of its own. Approvals always stay with "
         "people: no lead or manager agent approves anything, so never write that one does.\n"
-        "Explain this when the person asks. Propose a hierarchy when they ask for one (leads, managers, a company "
-        "structure, agents that report to each other), or when their work needs several agents' results put "
-        "together into one. For work that goes from one agent to the next, a flow is simpler: say so.\n"
+        "Explain this when the person asks. Propose a team with a lead when one task needs several agents: when "
+        "one builds on what another did, when one checks another's work, or when their results are put together. "
+        "When each agent finishes its own tasks, propose them without a lead.\n"
         "- A lead leads at least two agents. A manager only when there are at least two leads or branches.\n"
+        "- When mistakes are likely or cost much, as in code, figures or what goes to a customer, let an agent "
+        "of its own check the work: whoever did it does not see its own mistake.\n"
         "- reports_to names an agent of your team, or a lead or manager the company has.\n"
-        "- A lead's or manager's job says what it answers for, who does what below it, what it checks in their "
-        "reports and what its result holds. It usually has one step, such as “Lead the work”.\n"
-        "- An agent that reports to a lead hands its result back to that lead, so leave its passes_to empty.\n"
+        "- A lead's or manager's job says what it answers for, who does what below it, which work builds on "
+        "which, what it checks in their reports and what its result holds. It has one step, such as “Lead the "
+        "work”: it splits, waits, checks and writes the result there.\n"
+        "- An agent that reports to a lead hands its result back to that lead.\n"
         "- To arrange agents the company has already, the person asks the Opsdesk assistant in a new message (it "
         "answers when no agent is chosen), or moves the cards under Agents, Hierarchy. You cannot.",
         "How to propose\n"
@@ -301,23 +277,6 @@ class AgentArg(Args):
     reports_to: str = Field(description="The name of the lead or manager it reports to. Empty when nobody.")
 
 
-class StageArg(Args):
-    name: str = Field(description="What the stage is called, such as “Check the bill”. Each has a name of its own.")
-    agent: str = Field(description="The name of the agent of this team that does it.")
-    leaves: str = Field(
-        description="What must be there when the stage is done, in a sentence or two. The agent is told it."
-    )
-    looks: Literal["manager", "admin", "owner"] | None = Field(
-        description="The least role that looks at what the stage left before the task goes on. null when nobody must."
-    )
-
-
-class FlowArg(Args):
-    name: str = Field(description="What the work is called, such as “Supplier bills”.")
-    purpose: str = Field(description="What the flow is for, in one sentence.")
-    stages: list[StageArg] = Field(description=f"The stages in order, {MIN_STAGES} to {MAX_STAGES}.")
-
-
 class ProposeTeam(Args):
     summary: str = Field(description="How the company works, as you understood it. A short paragraph.")
     assumptions: list[str] = Field(description="What you took for granted, one sentence each. Empty when nothing.")
@@ -325,9 +284,6 @@ class ProposeTeam(Args):
         description="What you still do not know and the person should settle. Empty when nothing."
     )
     agents: list[AgentArg] = Field(description=f"The team. 1 to {MAX_AGENTS} agents.")
-    flow: FlowArg | None = Field(
-        description="The way of one task through several agents of this team. null when each finishes its own tasks."
-    )
 
 
 def _problems(error: ValidationError) -> str:
@@ -373,7 +329,6 @@ def designer_tools(context: CompanyContext, made: Made) -> list[Tool]:
             except InvalidError as error:
                 return f"The proposal was not kept. {error} Correct it and call propose_team again."
         names = ", ".join(agent.name for agent in proposal.agents)
-        flow = f", and the flow “{proposal.flow.name}” through them" if proposal.flow else ""
         left_out = (
             f" These connections were left out, because agents cannot work in them: {', '.join(unknown)}. "
             "Say so to the person."
@@ -381,7 +336,7 @@ def designer_tools(context: CompanyContext, made: Made) -> list[Tool]:
             else ""
         )
         return (
-            f"Kept as a proposal: {names}{flow}. The person can open it under your answer, change it and create "
+            f"Kept as a proposal: {names}. The person can open it under your answer, change it and create "
             f"the agents. Nothing is created until they do.{left_out}"
         )
 

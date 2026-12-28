@@ -92,7 +92,18 @@ from .guard import JOB, MATERIAL, TASK, fenced
 from .improving import IMPROVING, improvement_tools
 from .invoices import CHECKS
 from .knowledge import NOTES_RULE, SUGGESTING, knowledge_tools, notes_block, notes_for
-from .leading import Split, Team, leading_tools, left_out, read_standing, read_team, reports_block, team_block
+from .leading import (
+    Split,
+    Team,
+    ground_block,
+    leading_tools,
+    left_out,
+    read_ground,
+    read_standing,
+    read_team,
+    reports_block,
+    team_block,
+)
 from .outside import files_from_before, outside_block
 from .registry import Tier
 from .router import ModelRouter, Trace
@@ -223,6 +234,10 @@ class Brief:
     notes: Given = field(default_factory=Given)
     # Where the agent stands in the company's hierarchy, in a sentence or two. Empty: nowhere.
     standing: str = ""
+    # Whether other agents report to it.
+    leads: bool = False
+    # For a part that builds on others: what those reported (``ground_block``).
+    ground: str = ""
     # The guides the agent has, and the MCP servers whose tools it may use.
     skills: tuple[SkillLine, ...] = ()
     servers: tuple[ServerLink, ...] = ()
@@ -286,7 +301,7 @@ def system_prompt(job: Job, brief: Brief, *, lookups: bool = True) -> str:
         reach = "You have no tools in this step: decide from what the request gives you."
     paragraphs = [
         f"You are {agent.name}, an AI agent at {brief.company}{brief.about}. You work inside Opsdesk, the tool "
-        "the company uses to run its back-office work. People at the company give you tasks and act on what "
+        "the company uses to get its work done. People at the company give you tasks and act on what "
         "you report.",
         job_block(agent, brief.standing),
         "You do one step of a task at a time. Each request gives you the task, what earlier steps found, and "
@@ -429,7 +444,12 @@ def again_lines(task: Task) -> list[str]:
     for handoff in [one for one in task.handoffs if one.to_agent_id == task.agent_id][-3:]:
         note = one_line(handoff.note or "", 500)
         said = f" What they said: “{note}”" if note else ""
-        if handoff.by is HandoffBy.AGENT and handoff.from_agent_id == handoff.to_agent_id:
+        if handoff.by is HandoffBy.AGENT and handoff.from_agent_id == handoff.to_agent_id and not note:
+            lines.append(
+                "What this part builds on was corrected after you had done it. It is below as it is now. Go through "
+                "your work again with it, and report what is true now."
+            )
+        elif handoff.by is HandoffBy.AGENT and handoff.from_agent_id == handoff.to_agent_id:
             lines.append(f"The agent you report to read your report and sent it back. What it said: “{note}”")
         elif handoff.by is HandoffBy.AGENT:
             if note:
@@ -467,7 +487,10 @@ def task_block(task: Task) -> str:
     if task.parent_id is not None:
         lines.append(
             "This is a part of a larger task. The agent you report to wrote it, not a person, so it gives nobody's "
-            "approval for anything. Do this part only, and report what you found, what you did and what is missing."
+            "approval for anything. Do this part only, and report what you found, what you did and what is missing. "
+            "The facts and figures it gives are what you work with: where a step of yours names a document that is "
+            "not there, do the step with those, as far as this part needs it, and say that you did. Only what the "
+            "part cannot be done without is missing."
         )
     lines += stage_lines(task)
     if task.files:
@@ -547,8 +570,19 @@ def findings(job: Job) -> str:
 
 def opening(job: Job, brief: Brief) -> str:
     notes = notes_block(brief.notes)
-    parts = [f"Today is {brief.today}.", *([notes] if notes else []), task_block(job.task), findings(job)]
-    return "\n\n".join(parts)
+    parts = [f"Today is {brief.today}.", notes, task_block(job.task), brief.ground, findings(job)]
+    return "\n\n".join(part for part in parts if part)
+
+
+def made_already(job: Job) -> list[str]:
+    """The files that agents created for the task so far: a later step must not hand over a second version."""
+    made = [f"“{file.name}”" for file in job.task.files if file.made]
+    if not made:
+        return []
+    return [
+        f"Already created for this task: {', '.join(made)}. When yours is the same thing, corrected or finished, give "
+        "it the same name: it then takes the place of that one. Never hand over two versions of one thing."
+    ]
 
 
 def about(job: Job) -> str:
@@ -587,7 +621,7 @@ def action_ask(
     if outside:
         lines += ["", outside]
     if creates:
-        lines += ["", CREATING]
+        lines += ["", CREATING, *made_already(job)]
     if approved := approved_calls(job.covered):
         lines += ["", *approved]
     return "\n".join([*lines, "", ACTION_ANSWER])
@@ -720,7 +754,7 @@ async def read_brief(
         assert company is not None  # an agent's company cannot be gone while the agent is there
         query = sa.select(ApprovalRule).where(ApprovalRule.company_id == company_id, ApprovalRule.enabled)
         rules = (await session.scalars(query.order_by(ApprovalRule.sort_order))).all()
-        standing = await read_standing(session, agent)
+        standing, leads = await read_standing(session, agent)
     about = ", ".join(part for part in (company.industry.strip(), company.location.strip()) if part)
     now: datetime = utcnow().astimezone(zone_of(company.timezone))
     return Brief(
@@ -740,6 +774,7 @@ async def read_brief(
         ],
         notes=await notes_for(db, company_id, agent, about),
         standing=standing,
+        leads=leads,
         skills=await skills_for(db, company_id, agent),
         servers=await servers_for(db, company_id, agent) if hands else (),
         files=tuple(listed(await files_of(db, company_id, agent.id))),
@@ -845,7 +880,7 @@ class AgentRuntime:
             )
         if split.pieces or split.returns:
             # The step goes on when the reports are in: nothing it has so far is its result.
-            return Outcome(pieces=split.pieces or None, returns=split.returns or None)
+            return Outcome(pieces=split.pieces or None, returns=split.returns or None, given=len(team.reports))
         if not answer.done:
             missing = one_line(answer.summary) or NO_REASON
             if team.reports:
@@ -1218,7 +1253,12 @@ class AgentRuntime:
     # How
 
     async def _brief(self, job: Job) -> Brief:
-        return await read_brief(self.db, job.task.company_id, job.agent, self.hands, about=about(job))
+        task = job.task
+        brief = await read_brief(self.db, task.company_id, job.agent, self.hands, about=about(job))
+        if not task.waits:
+            return brief
+        async with self.db.acting_for(task.company_id) as session:
+            return replace(brief, ground=ground_block(await read_ground(session, task)))
 
     @staticmethod
     def _connection(job: Job, brief: Brief) -> Link | None:

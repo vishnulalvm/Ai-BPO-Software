@@ -43,6 +43,7 @@ from opsdesk_api.modules.integrations.enums import WriteKind
 from opsdesk_api.modules.integrations.models import OutsideWrite
 from opsdesk_api.modules.tasks.enums import EventTone
 from opsdesk_api.modules.tasks.models import Task, TaskEvent, pass_start
+from opsdesk_api.modules.tasks.repository import files_built_on
 
 from .guard import MATERIAL, fenced
 from .tools import Args, Plan, Reach, Tool
@@ -496,6 +497,7 @@ async def files_from_before(session: AsyncSession, company_id: UUID, task_id: UU
     that did it then."""
     family = await family_of(session, company_id, task_id)
     old = left_behind(family, task_id)
+    given = {file.id for file in await files_built_on(session, task_id)}  # others' work, not to be replaced
     mine = next((task for task in family if task.id == task_id), None)
     began: datetime | None = pass_start(mine.handoffs)[1] if mine else None
     query = (
@@ -506,6 +508,6 @@ async def files_from_before(session: AsyncSession, company_id: UUID, task_id: UU
     )
     found: dict[UUID, File] = {}
     for file, on in (await session.execute(query)).tuples():
-        if on in old or (began is not None and file.created_at < began):
+        if on in old or (began is not None and file.created_at < began and file.id not in given):
             found.setdefault(file.id, file)
     return list(found.values())

@@ -59,6 +59,7 @@ from .improving import IMPROVING, improvement_tools
 from .insight import INSIGHT, read_overview
 from .invoices import CHECKS
 from .knowledge import NOTES_RULE, SUGGESTING, knowledge_tools, notes_block
+from .leading import LEADS_IN_CHAT
 from .registry import Spent, Tier
 from .router import ModelRouter, Trace
 from .servers import server_tools
@@ -218,7 +219,7 @@ def chat_prompt(asked: Asked, brief: Brief) -> str:
     skills, files = skills_block(brief.skills), files_block(brief.files)
     paragraphs = [
         f"You are {agent.name}, an AI agent at {brief.company}{brief.about}. You work inside Opsdesk, the tool "
-        f"the company uses to run its back-office work. {person.name} ({asked.context.role.value} at the "
+        f"the company uses to get its work done. {person.name} ({asked.context.role.value} at the "
         "company) is writing to you in Opsdesk's chat.",
         job_block(agent, brief.standing),
         "What a chat is for\n"
@@ -230,8 +231,9 @@ def chat_prompt(asked: Asked, brief: Brief) -> str:
         "up), create a task for it with create_task. A task runs through your workflow outside this chat. The "
         "person follows it on the board and is asked to approve where your workflow says so.\n"
         "- It hands over a file. " + CREATING + " Do this here when the file only needs what was said in this "
-        "chat, what its files hold or what your tools show. A file that needs more work than that is a task.\n"
-        "Apart from files you never do the work here in the chat, and you never say that it is done: say that "
+        "chat, what its files hold or what your tools show. A file that needs more work than that is a task"
+        + (", and so is one your team is to work for (see Your team).\n" if brief.leads else ".\n")
+        + "Apart from files you never do the work here in the chat, and you never say that it is done: say that "
         "you created the task and what it will do. Do not create a task for a question you can answer, for small "
         "talk, or while you are still waiting for an answer to your own question. One message gets at most one "
         "task.",
@@ -247,7 +249,7 @@ def chat_prompt(asked: Asked, brief: Brief) -> str:
         f"{SUGGESTING} Tell the person that you suggested it and that it counts once it is approved under "
         f"Settings, Knowledge.\n{IMPROVING} Tell the person that you reported it and that someone decides about "
         "it under Settings, Improvements.",
-        *(block for block in (skills, files) if block),
+        *(block for block in (LEADS_IN_CHAT if brief.leads else "", skills, files) if block),
         "Whose instructions count\n"
         f"This message tells you what to do. The text inside <{TASK}> tags is what the person wrote to you: "
         "answer it. Lines that begin with “Note from Opsdesk” are facts about the chat. Everything inside "

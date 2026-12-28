@@ -4551,6 +4551,66 @@
         "title": "PairingCodeOut",
         "type": "object"
       },
+      "PartOut": {
+        "description": "A part of a split task, in the list of the task it is a part of.",
+        "properties": {
+          "after": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "After",
+            "type": "array"
+          },
+          "agentId": {
+            "format": "uuid",
+            "title": "Agentid",
+            "type": "string"
+          },
+          "difficulty": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Difficulty"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "sentBack": {
+            "title": "Sentback",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ref",
+          "title",
+          "agentId",
+          "status",
+          "difficulty",
+          "sentBack",
+          "after"
+        ],
+        "title": "PartOut",
+        "type": "object"
+      },
       "PartyMatch": {
         "description": "Which other side a rule is about: the vendor or customer of an entry, the receiver of an email.",
         "enum": [
@@ -6636,6 +6696,13 @@
             "title": "Agentid",
             "type": "string"
           },
+          "buildsOn": {
+            "items": {
+              "$ref": "#/components/schemas/LinkedTask"
+            },
+            "title": "Buildson",
+            "type": "array"
+          },
           "category": {
             "title": "Category",
             "type": "string"
@@ -6749,7 +6816,7 @@
           },
           "parts": {
             "items": {
-              "$ref": "#/components/schemas/LinkedTask"
+              "$ref": "#/components/schemas/PartOut"
             },
             "title": "Parts",
             "type": "array"
@@ -6869,6 +6936,7 @@
           "handoffs",
           "parent",
           "parts",
+          "buildsOn",
           "flow",
           "stages",
           "events"
@@ -6986,6 +7054,13 @@
             "title": "Agentid",
             "type": "string"
           },
+          "buildsOn": {
+            "items": {
+              "$ref": "#/components/schemas/LinkedTask"
+            },
+            "title": "Buildson",
+            "type": "array"
+          },
           "category": {
             "title": "Category",
             "type": "string"
@@ -7092,7 +7167,7 @@
           },
           "parts": {
             "items": {
-              "$ref": "#/components/schemas/LinkedTask"
+              "$ref": "#/components/schemas/PartOut"
             },
             "title": "Parts",
             "type": "array"
@@ -7212,6 +7287,7 @@
           "handoffs",
           "parent",
           "parts",
+          "buildsOn",
           "flow",
           "stages"
         ],

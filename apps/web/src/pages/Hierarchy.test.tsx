@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toWorkspace } from "../api/adapt";
@@ -8,8 +8,9 @@ import type { Role } from "../lib/permissions";
 import { useStore } from "../store/useStore";
 import { ASHA, mockApi, problem, signInAs } from "../test/api";
 import { renderWithQueries } from "../test/render";
-import { AGENT, replies, TASK, TASK_DETAIL } from "../test/replies";
+import { AGENT, MAIL_AGENT, replies, TASK, TASK_DETAIL } from "../test/replies";
 import { Agents } from "./Agents";
+import { Board } from "./Board";
 import { Hierarchy } from "./Hierarchy";
 
 const agent = (id: string, name: string, more: Partial<Schemas["AgentOut"]> = {}): Schemas["AgentOut"] => ({ ...AGENT, id, name, ...more });
@@ -49,11 +50,8 @@ describe("the Agents page", () => {
     const { unmount } = renderWithQueries(<Agents />);
     expect(screen.getByRole("button", { name: "Set up hierarchy" })).toBeInTheDocument();
     const views = () => within(screen.getByRole("group", { name: "Show agents as" }));
-    expect(
-      views()
-        .getAllByRole("button")
-        .map((view) => view.textContent),
-    ).toEqual(["Cards", "Flows"]);
+    // One way to show them, and this company has no flow: there is nothing to choose.
+    expect(screen.queryByRole("group", { name: "Show agents as" })).not.toBeInTheDocument();
     unmount();
 
     load("viewer");
@@ -172,8 +170,8 @@ describe("a task that was split", () => {
     const own = signInAs("owner");
     const data = replies();
     const parts = [
-      { ...part, status: "completed" as const },
-      { ...part, id: "part-2", title: "Match the payments", status: "running" as const, sentBack: 1 },
+      { ...part, status: "completed" as const, after: [] },
+      { ...part, id: "part-2", ref: "ACC-2", title: "Match the payments", status: "running" as const, sentBack: 1, after: ["part-1"] },
     ];
     data.tasks = [
       { ...TASK, parts },
@@ -191,9 +189,51 @@ describe("a task that was split", () => {
 
     const drawer = screen.getByRole("dialog");
     expect(within(drawer).getByText("1 of 2 reported")).toBeInTheDocument();
-    expect(within(drawer).getByRole("button", { name: /Match the payments.*sent back once/ })).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: /Match the payments.*ACC-2 · after ACC-1 · sent back once/ })).toBeInTheDocument();
     await user.click(within(drawer).getByRole("button", { name: /Check the GST/ }));
     expect(useStore.getState().drawerTaskId).toBe("part-1");
     expect(await screen.findByRole("button", { name: new RegExp(`${TASK.title}.*gets the report`) })).toBeInTheDocument();
+  });
+
+  it("says on the board and in the open task which agent a part waits for", async () => {
+    const user = userEvent.setup();
+    const own = signInAs("owner");
+    const data = replies();
+    const line = { agentId: MAIL_AGENT.id, difficulty: null, sentBack: 0 };
+    const design = { ...line, id: "part-1", ref: "DES-1", title: "Design the screens", status: "running" as const };
+    const parent = { ...line, id: TASK.id, ref: TASK.ref, title: TASK.title, agentId: AGENT.id, status: "running" as const };
+    const build = {
+      ...TASK,
+      id: "part-2",
+      ref: "DEV-1",
+      title: "Build the screens",
+      status: "queued" as const,
+      steps: TASK.steps.map((step) => ({ ...step, state: "pending" as const })),
+      parent,
+      buildsOn: [design],
+    };
+    data.agents = [AGENT, { ...MAIL_AGENT, name: "Designer" }];
+    data.tasks = [{ ...TASK, id: "part-1", ref: "DES-1", title: design.title, agentId: MAIL_AGENT.id, status: "running", parent }, build];
+    data.approvals = [];
+    useStore.getState().hydrate(own.company.id, toWorkspace(data, ASHA, own));
+    mockApi({ "GET /tasks/part-2": { body: { task: { ...TASK_DETAIL, ...build }, approvals: [] } } });
+    renderWithQueries(
+      <>
+        <Board />
+        <TaskDetailDrawer />
+      </>,
+    );
+    const waiting = () => within(screen.getByRole("button", { name: "Build the screens" }).closest("article")!);
+    expect(waiting().getByText("Waits for Designer")).toBeInTheDocument();
+
+    // It stopped: the board knows it before the part that waits is read again.
+    act(() => useStore.setState((s) => ({ tasks: s.tasks.map((one) => (one.id === "part-1" ? { ...one, status: "failed" } : one)) })));
+    expect(waiting().getByText("Waits for Designer, which stopped")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Build the screens" }));
+    const drawer = within(await screen.findByRole("dialog"));
+    expect(drawer.getByText(/^Waits for Designer, which stopped\. It begins by itself/)).toBeInTheDocument();
+    await user.click(drawer.getByRole("button", { name: /Design the screens.*DES-1 · its result is needed first/ }));
+    expect(useStore.getState().drawerTaskId).toBe("part-1");
   });
 });

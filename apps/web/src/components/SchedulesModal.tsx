@@ -20,7 +20,7 @@ export function SchedulesModal({ onNew, onClose }: { onNew: () => void; onClose:
   return (
     <Modal
       title="Repeating tasks"
-      description="Each one gives its agent or flow a fresh task at its time."
+      description={`Each one gives its ${flows.length ? "agent or flow" : "agent"} a fresh task at its time.`}
       onClose={onClose}
       footer={
         <>
@@ -38,7 +38,7 @@ export function SchedulesModal({ onNew, onClose }: { onNew: () => void; onClose:
           </span>
           <p className="text-label text-ink">Nothing repeats yet</p>
           <p className="max-w-xs text-caption text-ink-2">
-            Set up work an agent or a flow should do on its own, like posting bank entries every morning.
+            Set up work {flows.length ? "an agent or a flow" : "an agent"} should do on its own, like posting bank entries every morning.
           </p>
         </div>
       ) : (

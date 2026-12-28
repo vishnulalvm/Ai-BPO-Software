@@ -104,16 +104,24 @@ function readView(): View {
   }
 }
 
-/** Board, List or Flows, with a white pill that slides between them. */
-function ViewSwitch({ view, onChange }: { view: View; onChange: (v: View) => void }) {
+/** Board or List, with a white pill that slides between them. Flows too, for a company that has one (`flows`). */
+function ViewSwitch({ view, flows, onChange }: { view: View; flows: boolean; onChange: (v: View) => void }) {
+  const views = VIEWS.filter((one) => flows || one.id !== "flows");
   return (
-    <div role="group" aria-label="View" className="relative grid shrink-0 grid-cols-3 rounded-xl bg-paper-2 p-1">
+    <div
+      role="group"
+      aria-label="View"
+      className={cn("relative grid shrink-0 rounded-xl bg-paper-2 p-1", flows ? "grid-cols-3" : "grid-cols-2")}
+    >
       <span
         aria-hidden="true"
-        className="absolute inset-y-1 start-1 w-[calc((100%-0.5rem)/3)] rounded-lg bg-surface shadow-[0_1px_2px_rgb(20_24_31/0.08),0_0_0_1px_rgb(20_24_31/0.04)] transition-transform duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]"
-        style={{ transform: `translateX(${VIEWS.findIndex((one) => one.id === view) * 100}%)` }}
+        className="absolute inset-y-1 start-1 rounded-lg bg-surface shadow-[0_1px_2px_rgb(20_24_31/0.08),0_0_0_1px_rgb(20_24_31/0.04)] transition-transform duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]"
+        style={{
+          width: `calc((100% - 0.5rem) / ${views.length})`,
+          transform: `translateX(${views.findIndex((one) => one.id === view) * 100}%)`,
+        }}
       />
-      {VIEWS.map(({ id, label, icon: Icon, motion }) => (
+      {views.map(({ id, label, icon: Icon, motion }) => (
         <button
           key={id}
           type="button"
@@ -134,7 +142,8 @@ function ViewSwitch({ view, onChange }: { view: View; onChange: (v: View) => voi
 
 /**
  * The main screen: a row of headline numbers, then one column per enabled agent, or one table of every task. Or
- * one flow with its stages. `flow`: the flow to open it on.
+ * one flow with its stages, for a company that has one: the others see nothing of flows. `flow`: the flow to open
+ * it on.
  */
 export function Board({ initialFilter, flow }: { initialFilter?: string | null; flow?: string | null }) {
   const agents = useStore((s) => s.agents);
@@ -147,9 +156,10 @@ export function Board({ initialFilter, flow }: { initialFilter?: string | null; 
   const canCreate = useCan("tasks.create");
   const [showSchedules, setShowSchedules] = useState(false);
   const scheduleCount = useStore((s) => s.schedules.filter((x) => !x.paused).length);
-  const [view, setViewState] = useState<View>(() => (flow ? "flows" : readView()));
+  const [chosen, setViewState] = useState<View>(() => (flow ? "flows" : readView()));
   const flows = useStore((s) => s.flows);
   const shown = useMemo(() => shownFlows(flows, tasks), [flows, tasks]);
+  const view = chosen === "flows" && shown.length === 0 ? "board" : chosen;
   const [flowId, setFlowId] = useState<string | null>(() => flow ?? flowToShow(shown));
   const flowHere = shown.find((one) => one.id === flowId) ?? shown[0];
   const setView = (v: View) => {
@@ -315,7 +325,7 @@ export function Board({ initialFilter, flow }: { initialFilter?: string | null; 
             <span className="max-sm:hidden">Repeating</span>
             {scheduleCount > 0 && <span className="tnum rounded-md bg-accent-soft px-1.5 text-caption text-accent">{scheduleCount}</span>}
           </button>
-          <ViewSwitch view={view} onChange={setView} />
+          <ViewSwitch view={view} flows={shown.length > 0} onChange={setView} />
           {canCreate && (
             <Button
               variant="primary"
@@ -330,7 +340,7 @@ export function Board({ initialFilter, flow }: { initialFilter?: string | null; 
         </div>
       </div>
 
-      {view === "flows" ? (
+      {view === "flows" && flowHere ? (
         <FlowBoard shown={shown} here={flowHere} onPick={setFlowId} onGive={(id) => setAdding({ flowId: id })} query={query} />
       ) : empty ? (
         <div className="mx-4 rounded-2xl border border-dashed border-line-2 bg-surface sm:mx-6">

@@ -161,17 +161,18 @@ describe("the Flows view of the board", () => {
     expect(cells("Bill a")[0]).not.toContain("Accounts agent");
   });
 
-  it("says what a flow is when there is none, with a button for whoever may make one", async () => {
-    const user = userEvent.setup();
+  it("is not there for a company that has no flow, also when it was the view that was chosen last", () => {
+    window.localStorage.setItem("opsdesk-board-view", "flows");
     load("owner", (data) => {
       data.flows = [];
       data.tasks = [];
     });
     mockApi({});
     renderWithQueries(<Board />);
-    await user.click(screen.getByRole("button", { name: "Flows" }));
-    await user.click(screen.getByRole("button", { name: "Make a flow" }));
-    expect(window.location.hash).toBe("#/agents?view=flows&flow=new");
+    const views = within(screen.getByRole("group", { name: "View" })).getAllByRole("button");
+    expect(views.map((view) => view.textContent)).toEqual(["Board", "List"]);
+    expect(views[0]).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText(/flow/i)).not.toBeInTheDocument();
   });
 });
 

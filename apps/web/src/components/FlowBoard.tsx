@@ -1,4 +1,4 @@
-import { ChevronDown, Pencil, Plus, Waypoints } from "lucide-react";
+import { ChevronDown, Pencil, Plus } from "lucide-react";
 import { useMemo, useState, type CSSProperties } from "react";
 import { mayDecide } from "../lib/approvals";
 import { byUrgency, cellOf, lanesOf, stageNow, type Cell, type CellKind, type Lane, type Shown } from "../lib/flows";
@@ -10,7 +10,6 @@ import { useCan, useMembership } from "../store/useSession";
 import { useStore } from "../store/useStore";
 import type { Agent, Approval, Task, TaskStage } from "../types";
 import { AgentMark } from "./Badges";
-import { EmptyState } from "./Common";
 import { StageState } from "./FlowStages";
 import { TaskMenu } from "./TaskCard";
 import { Button } from "./ui/Button";
@@ -252,7 +251,7 @@ export function FlowBoard({
   query,
 }: {
   shown: Shown[];
-  here: Shown | undefined;
+  here: Shown;
   onPick: (flowId: string) => void;
   /** Opens the form for a new task with this flow chosen. */
   onGive: (flowId: string) => void;
@@ -264,27 +263,6 @@ export function FlowBoard({
   const canEdit = useCan("agents.edit");
   const now = useNow();
   const waiting = useMemo(() => new Map(approvals.filter((a) => a.status === "pending").map((a) => [a.taskId, a])), [approvals]);
-
-  if (!here) {
-    return (
-      <div className="mx-4 rounded-2xl border border-dashed border-line-2 bg-surface sm:mx-6">
-        <EmptyState
-          icon={<Waypoints />}
-          title="No flows yet"
-          body="A flow takes one task through several agents, stage by stage. A person can look between the stages."
-          action={
-            canEdit ? (
-              <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate("/agents?view=flows&flow=new")}>
-                Make a flow
-              </Button>
-            ) : (
-              <p className="text-caption text-ink-2">An admin or the owner can make one.</p>
-            )
-          }
-        />
-      </div>
-    );
-  }
 
   const words = query.trim().toLowerCase();
   const own = tasks.filter(

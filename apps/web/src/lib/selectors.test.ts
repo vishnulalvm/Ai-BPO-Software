@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Agent, StepState, Task, TaskStatus } from "../types";
-import { agentStatus, byBoardOrder, isOpen, needsHelp, needsPerson, stepsOf, stepsWords, taskWords } from "./selectors";
+import type { Agent, LinkedTask, StepState, Task, TaskStatus } from "../types";
+import { agentStatus, byBoardOrder, isOpen, needsHelp, needsPerson, stepsOf, stepsWords, taskWords, waitWords } from "./selectors";
 
 const agent = (patch: Partial<Agent> = {}): Agent => ({ id: "acc", enabled: true, paused: false, ...patch }) as Agent;
 
@@ -60,6 +60,34 @@ describe("a task that stopped", () => {
     expect(needsPerson(task("failed", { stopped: "missing" }))).toBe(true);
     expect(needsPerson(task("waiting_approval"))).toBe(true);
     expect(needsPerson(task("running"))).toBe(false);
+  });
+});
+
+describe("a part that waits for others", () => {
+  const crew = [agent({ id: "des", name: "Designer" }), agent({ id: "api", name: "Back end" })];
+  const on = (agentId: string, status: TaskStatus): LinkedTask => ({
+    id: agentId,
+    ref: `${agentId}-1`,
+    title: "Part",
+    agentId,
+    status,
+    sentBack: 0,
+  });
+  const part = (status: TaskStatus, ...buildsOn: LinkedTask[]) => task(status, { buildsOn });
+
+  it("names the agents whose results it needs, until they have reported", () => {
+    expect(waitWords(part("queued", on("des", "running")), [], crew)).toBe("Waits for Designer");
+    expect(waitWords(part("queued", on("des", "queued"), on("api", "running")), [], crew)).toBe("Waits for Designer and Back end");
+    expect(waitWords(part("queued", on("des", "completed"), on("api", "running")), [], crew)).toBe("Waits for Back end");
+    expect(waitWords(part("queued", on("des", "completed")), [], crew)).toBe("");
+    expect(waitWords(part("running", on("des", "running")), [], crew)).toBe("");
+    expect(waitWords(task("queued"), [], crew)).toBe("");
+  });
+
+  it("says when one of them stopped, as the board has it", () => {
+    const waiting = part("queued", on("des", "running"), on("api", "running"));
+    expect(waitWords(waiting, [task("failed", { id: "api" })], crew)).toBe("Waits for Designer and Back end. Back end stopped");
+    expect(waitWords(waiting, [task("completed", { id: "des" })], crew)).toBe("Waits for Back end");
   });
 });
 

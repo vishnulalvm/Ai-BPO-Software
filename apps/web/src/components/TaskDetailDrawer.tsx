@@ -33,7 +33,7 @@ import { cn, fullTime, money, pluralize, relative } from "../lib/format";
 import { moveWords, onceMoreTo, stageNow } from "../lib/flows";
 import { useTask, useTaskLog } from "../api/details";
 import { href, navigate } from "../lib/route";
-import { CLOSED_STATUSES, hasReported, needsHelp, stepsOf, taskRef } from "../lib/selectors";
+import { CLOSED_STATUSES, hasReported, needsHelp, stepsOf, taskRef, waitWords } from "../lib/selectors";
 import { useStore } from "../store/useStore";
 import type { Agent, Approval, Integration, LinkedTask, Task } from "../types";
 import { AgentConversation } from "./AgentChatDrawer";
@@ -733,12 +733,21 @@ function ResultBody({ task, plain }: { task: Task; plain?: boolean }) {
 
 const sentBackWords = (times: number) => (times === 0 ? "" : times === 1 ? "sent back once" : `sent back ${times} times`);
 
-/** In a hierarchy: the task this one is a part of, and the parts its agent gave away. Each opens. */
+/**
+ * In a hierarchy: the task this one is a part of, the parts whose results it needs, and the parts its agent gave
+ * away. Each opens.
+ */
 function TaskTeam({ task }: { task: Task }) {
   const agents = useStore((s) => s.agents);
   const openTask = useStore((s) => s.openTask);
   const parts = task.parts ?? [];
+  const buildsOn = task.buildsOn ?? [];
   if (!task.parent && parts.length === 0) return null;
+  /** "after DES-1001": what a part waits for, or waited for. */
+  const order = (part: LinkedTask) => {
+    const refs = parts.filter((one) => part.after?.includes(one.id)).map((one) => one.ref);
+    return refs.length ? `after ${refs.join(", ")}` : "";
+  };
 
   const line = (linked: LinkedTask, about: string) => {
     const agent = agents.find((a) => a.id === linked.agentId);
@@ -765,6 +774,15 @@ function TaskTeam({ task }: { task: Task }) {
           <div className="overflow-hidden rounded-lg border border-line">{line(task.parent, "gets the report")}</div>
         </Section>
       )}
+      {buildsOn.length > 0 && (
+        <Section title="Builds on">
+          <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line">
+            {buildsOn.map((on) => (
+              <li key={on.id}>{line(on, hasReported(on) ? "its result is used here" : "its result is needed first")}</li>
+            ))}
+          </ul>
+        </Section>
+      )}
       {parts.length > 0 && (
         <Section
           title="Parts given to the team"
@@ -776,7 +794,9 @@ function TaskTeam({ task }: { task: Task }) {
         >
           <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line">
             {parts.map((part) => (
-              <li key={part.id}>{line(part, sentBackWords(part.sentBack) || (part.difficulty ?? ""))}</li>
+              <li key={part.id}>
+                {line(part, [order(part), sentBackWords(part.sentBack) || part.difficulty].filter(Boolean).join(" · "))}
+              </li>
             ))}
           </ul>
         </Section>
@@ -885,6 +905,8 @@ function DrawerBody({ task }: { task: Task }) {
   useOverlay(ref, () => close(null));
 
   const current = task.steps.find((s) => s.state === "current" || s.state === "failed");
+  // A part of a task whose turn has not come: which agents it waits for.
+  const waits = useStore((s) => waitWords(task, s.tasks, s.agents));
   const pending = approval?.status === "pending";
   /** A stage of its flow is done and a person looks: what it left is shown where they decide. */
   const looking = approval?.status === "pending" && approval.canSendBack;
@@ -1086,7 +1108,8 @@ function DrawerBody({ task }: { task: Task }) {
                 />
                 <span className="tnum w-10 shrink-0 text-end text-label">{task.progress}%</span>
               </div>
-              {current && (
+              {waits && <p className="mt-2 text-caption text-ink-2">{waits}. It begins by itself when it has what it needs.</p>}
+              {current && !waits && (
                 <p className="mt-2 text-caption text-ink-2">
                   <span className="text-ink">{current.state === "failed" ? "Stopped at:" : "Current step:"}</span> {current.label}
                 </p>

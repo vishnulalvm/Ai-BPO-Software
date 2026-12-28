@@ -116,6 +116,9 @@ export const toFile = (file: Schemas["FileOut"]): Attachment => ({
   agentId: optional(file.agentId),
 });
 
+/** A list that is only there when something is in it. An API from before the field sends none. */
+const filled = <T>(list: T[] | undefined): T[] | undefined => (list?.length ? list : undefined);
+
 const toLinkedTask = (task: Schemas["LinkedTask"]): LinkedTask => ({
   id: task.id,
   ref: task.ref,
@@ -191,7 +194,8 @@ export function toTask(task: Schemas["TaskOut"]): Task {
         }))
       : undefined,
     parent: task.parent ? toLinkedTask(task.parent) : undefined,
-    parts: task.parts.length ? task.parts.map(toLinkedTask) : undefined,
+    parts: filled(task.parts.map((part) => ({ ...toLinkedTask(part), after: filled(part.after) }))),
+    buildsOn: filled(task.buildsOn)?.map(toLinkedTask),
   };
 }
 

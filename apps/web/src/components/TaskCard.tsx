@@ -7,6 +7,7 @@ import {
   Clock3,
   Flag,
   Hand,
+  Hourglass,
   ListChecks,
   Network,
   PanelRight,
@@ -24,7 +25,7 @@ import { approvalCount } from "../lib/approvals";
 import { onceMoreTo, stageWords } from "../lib/flows";
 import { cn, money, pluralize, relative } from "../lib/format";
 import type { TaskAction } from "../store/useStore";
-import { hasReported, HUES, needsHelp, NEEDS_YOU, PRIORITY_LABEL, stepsOf, stepsWords, taskRef } from "../lib/selectors";
+import { hasReported, HUES, needsHelp, NEEDS_YOU, PRIORITY_LABEL, stepsOf, stepsWords, taskRef, waitWords } from "../lib/selectors";
 import { useStore } from "../store/useStore";
 import type { Agent, Approval, Priority, Task, TaskStatus } from "../types";
 import { ApprovalActions } from "./ApprovalActions";
@@ -142,13 +143,17 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
   const { done, total, percent } = stepsOf(task);
   const current = task.steps.find((s) => s.state === "current" || s.state === "failed");
   const finished = task.status === "completed";
+  // A part of a task whose turn has not come: which agents it waits for.
+  const waits = useStore((s) => waitWords(task, s.tasks, s.agents));
   const stepText = finished
     ? stepsWords(task)
-    : current
-      ? (task.status === "running" && current.doing) || current.label
-      : done === 0
-        ? "Waiting to start"
-        : "In progress";
+    : waits
+      ? waits
+      : current
+        ? (task.status === "running" && current.doing) || current.label
+        : done === 0
+          ? "Waiting to start"
+          : "In progress";
   const pending = approval?.status === "pending";
   const muted = task.status === "cancelled" || task.status === "rejected";
   const options = useTaskMenu(task);
@@ -197,7 +202,7 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
       <div className="mt-3.5">
         <div className="mb-1.5 flex items-center justify-between gap-3 text-caption">
           <span className="flex min-w-0 items-center gap-1.5 text-ink-2">
-            <ListChecks className="size-3.5 shrink-0" />
+            {waits ? <Hourglass className="size-3.5 shrink-0" /> : <ListChecks className="size-3.5 shrink-0" />}
             <span className="truncate" title={stepText}>
               {stepText}
             </span>

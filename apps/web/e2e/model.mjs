@@ -25,7 +25,8 @@
  * check the stand-in opens the Excel file and compares its amount with the total that was read from the bill.
  *
  * Hierarchy: at a step where it can `delegate`, on a task whose title begins with "Split", the stand-in gives a
- * part to each of two agents that report to it (leads first), and writes one result when they have reported.
+ * part to each of two agents that report to it (leads first), the second building on the first. When they have
+ * reported it sends the first back once, after which the second is done again too, and then writes one result.
  */
 import { createServer } from "node:http";
 
@@ -147,8 +148,15 @@ function answerTo(body) {
     return { json: { done, summary: told, result: done ? told : null, fields: [], check: null } };
   }
   const canDelegate = (body.tools ?? []).some((tool) => tool.name === "delegate");
-  if (canDelegate && title.startsWith("Split") && !opened.asked) return { tool: toolUse("delegate", { parts: partsFor(said, title) }) };
-  if (said.includes("You split this step into parts")) {
+  const reported = said.includes("You split this task into parts");
+  if (canDelegate && title.startsWith("Split") && !reported && !opened.asked)
+    return { tool: toolUse("delegate", { parts: partsFor(said, title) }) };
+  if (opened.told.includes("Noted. "))
+    return { json: { done: true, summary: "The team is at work.", result: null, fields: [], check: null } };
+  if (reported && shape.fields) {
+    const [, first] = /^(\S+) \(finished\):$/m.exec(said) ?? [];
+    if (first && !said.includes("after you sent it back") && (body.tools ?? []).some((tool) => tool.name === "send_back"))
+      return { tool: toolUse("send_back", { reference: first, note: "Name the month." }) };
     const from = [...said.matchAll(/^Agent: (.+)$/gm)].map((match) => match[1]);
     const result = `The stand-in model put ${from.length} reports together: ${from.join(" and ")}.`;
     return { json: { done: true, summary: "Read the reports of the team.", result, fields: [], check: null } };
@@ -182,13 +190,14 @@ function answerTo(body) {
 
 /** Two parts of a task, for agents named in the list of those who report to this one. */
 function partsFor(said, title) {
-  const list = /Agents who report to you and can be given parts of this step:\n((?:- .*\n?)+)/.exec(said)?.[1] ?? "";
+  const list = /Agents who report to you and can be given parts of this task:\n((?:- .*\n?)+)/.exec(said)?.[1] ?? "";
   const names = [...list.matchAll(/^- ([^:]+):/gm)].map((match) => match[1]);
   names.sort((a, b) => Number(b.endsWith(" Lead")) - Number(a.endsWith(" Lead")));
   return names.slice(0, 2).map((agent, i) => ({
     agent,
     title: `Part ${i + 1} of ${title}`,
     instructions: `Do part ${i + 1} and report what you found.`,
+    after: i ? [`Part 1 of ${title}`] : [],
     difficulty: i ? "difficult" : "simple",
   }));
 }
@@ -285,8 +294,7 @@ const NUMBERS =
  *
  * The team designer (its instructions begin with "You are the team designer") proposes a team of two agents
  * when the message has "propose" in it, named after the number in the message, and asks a question otherwise.
- * With "lead" in that message too, the team is a lead and two agents that report to it. With "flow" in it the two
- * agents come with a flow through them, called "Supplier invoices" and the number.
+ * With "lead" in that message too, the team is a lead and two agents that report to it.
  *
  * The Opsdesk assistant (its instructions begin with "You are the Opsdesk assistant") proposes to change the
  * company's location for "Move the company to <place>", says the first lines of what it was told about the
@@ -396,7 +404,7 @@ function designerAnswer(body, opened) {
   if (opened.asked) {
     return opened.told.includes("Kept as a proposal")
       ? {
-          text: `I propose ${opened.told.includes("and the flow “") ? "a flow through " : ""}${opened.told.includes("Store Lead") ? "a lead and two agents that report to it" : "two agents: one takes the invoices in, the other prepares the payments"}. Open the proposal below.`,
+          text: `I propose ${opened.told.includes("Store Lead") ? "a lead and two agents that report to it" : "two agents: one takes the invoices in, the other prepares the payments"}. Open the proposal below.`,
         }
       : { text: `The stand-in model's proposal was not kept: ${opened.told.trim()}` };
   }
@@ -424,17 +432,8 @@ function designerAnswer(body, opened) {
       agent("Returns Agent", { reports_to: lead, steps: steps("Check the returns") }),
     ];
     const summary = "A store with a lead.";
-    return { tool: { name: "propose_team", input: { summary, assumptions: [], questions: [], agents, flow: null } } };
+    return { tool: { name: "propose_team", input: { summary, assumptions: [], questions: [], agents } } };
   }
-  const through = (name, who, leaves, looks) => ({ name, agent: `${who} ${mark}`.trim(), leaves, looks });
-  const flow = {
-    name: `Supplier invoices ${mark}`.trim(),
-    purpose: "From an invoice to a payment.",
-    stages: [
-      through("Check the invoice", "Invoice Intake Agent", "What is wrong with the invoice, or that it is right.", "manager"),
-      through("Prepare the payment", "Payment Agent", "What is paid, and when.", null),
-    ],
-  };
   return {
     tool: {
       name: "propose_team",
@@ -452,7 +451,6 @@ function designerAnswer(body, opened) {
             steps: [{ title: "Prepare the payment", instruction: "List what is to be paid and when." }],
           }),
         ],
-        flow: /\bflow\b/i.test(asked) ? flow : null,
       },
     },
   };

@@ -132,3 +132,21 @@ export function taskWords(text: string, name = ""): { title: string; description
 
 /** Whether a part of a task is over for the lead that waits for it. A failed one is not: a person retries or cancels it. */
 export const hasReported = (part: LinkedTask) => part.status === "completed" || part.status === "rejected" || part.status === "cancelled";
+
+/**
+ * What a part of a task still waits for, as a sentence: the agents whose results it needs. Empty once it can begin.
+ * How those parts stand is read from the board, which hears of it first.
+ */
+export function waitWords(task: Task, tasks: Task[], agents: Agent[]): string {
+  if (task.status !== "queued" || !task.buildsOn) return "";
+  const left = task.buildsOn
+    .map((on) => ({ ...on, status: tasks.find((one) => one.id === on.id)?.status ?? on.status }))
+    .filter((on) => !hasReported(on));
+  if (left.length === 0) return "";
+  const nameOf = (on: LinkedTask) => agents.find((agent) => agent.id === on.agentId)?.name ?? on.ref;
+  const names = [...new Set(left.map(nameOf))];
+  const stopped = left.find((on) => on.status === "failed");
+  const waits = `Waits for ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]}`;
+  if (!stopped) return waits;
+  return names.length > 1 ? `${waits}. ${nameOf(stopped)} stopped` : `${waits}, which stopped`;
+}

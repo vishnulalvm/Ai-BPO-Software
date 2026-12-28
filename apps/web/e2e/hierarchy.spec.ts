@@ -4,7 +4,8 @@ import { shown } from "./task";
 /**
  * The agent hierarchy: an owner takes the chart Opsdesk suggests, switches it on and gives the manager a task.
  * The stand-in model (e2e/model.mjs) splits a task whose title begins with "Split" between two of the agents
- * that report to it, and puts their reports together. Change both together.
+ * that report to it, the second after the first, sends the first back once, and puts their reports together.
+ * Change both together.
  */
 
 test.describe.configure({ mode: "serial" });
@@ -13,9 +14,14 @@ test.describe.configure({ mode: "serial" });
 const RUN = { timeout: 60_000 };
 const MANAGER = "Operations Manager";
 
-test("agents are arranged in a hierarchy, and a manager splits a task and puts the reports together", async ({ page }) => {
-  test.setTimeout(150_000);
+test("agents are arranged in a hierarchy, and work on a task in order: one waits, one is corrected, the manager puts it together", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  // Agents work together through the hierarchy: a company that has no flow is not shown that there are any.
   await page.goto("/#/agents");
+  await expect(page.getByRole("button", { name: "Set up hierarchy" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Flows" })).toHaveCount(0);
   await page.getByRole("button", { name: "Set up hierarchy" }).click();
 
   // Suggested is not created.
@@ -45,6 +51,13 @@ test("agents are arranged in a hierarchy, and a manager splits a task and puts t
   await form.getByLabel("What should the agent do?").fill(title);
   await form.getByLabel("Agent", { exact: true }).selectOption({ label: MANAGER });
   await form.getByRole("button", { name: "Add task" }).click();
+
+  // On the board: both parts are there, and the second waits for the agent that does the first.
+  const second = page.locator("article").filter({ has: page.getByRole("button", { name: `Part 2 of ${title}`, exact: true }) });
+  await expect(second).toContainText(/Waits for \S/, RUN);
+  await second.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400); // the card has come in
+  await page.screenshot({ path: "test-results/hierarchy-waits.png" });
   await page.getByRole("button", { name: title, exact: true }).first().click();
 
   const drawer = page.getByRole("dialog", { name: new RegExp(title) });
@@ -52,9 +65,19 @@ test("agents are arranged in a hierarchy, and a manager splits a task and puts t
   await expect(drawer.getByText(/The stand-in model put 2 reports together/)).toBeVisible(RUN);
   await shown(drawer, "Task completed", { ...RUN });
 
-  // A part is a task of its own, and leads back.
+  // The first part was sent back once, and the one that builds on it was then done again by itself.
   await drawer.getByRole("tab", { name: /^Overview/ }).click();
-  await drawer.getByRole("button", { name: new RegExp(`Part 1 of ${title}`) }).click();
+  const first = drawer.getByRole("button", { name: new RegExp(`Part 1 of ${title}.*sent back once`) });
+  await expect(first).toBeVisible();
+  await drawer.getByRole("heading", { name: "Parts given to the team" }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-results/hierarchy-parts.png" });
+  await drawer.getByRole("button", { name: new RegExp(`Part 2 of ${title}.* after \\S+`) }).click();
+  const last = page.getByRole("dialog", { name: new RegExp(`Part 2 of ${title}`) });
+  await shown(last, "Done again, because what it builds on is corrected");
+
+  // A part is a task of its own, and leads back.
+  await last.getByRole("tab", { name: /^Overview/ }).click();
+  await last.getByRole("button", { name: /Part 1 of .* its result is used here/ }).click();
   const part = page.getByRole("dialog", { name: new RegExp(`Part 1 of ${title}`) });
   await expect(part.getByRole("button", { name: /gets the report/ })).toBeVisible();
 

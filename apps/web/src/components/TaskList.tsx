@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, Paperclip } from "lucide-react";
 import { useMemo, useState } from "react";
 import { cn, relative } from "../lib/format";
-import { byBoardOrder, PRIORITY_RANK, stepsOf, taskRef } from "../lib/selectors";
+import { byBoardOrder, PRIORITY_RANK, stepsOf, taskRef, waitWords } from "../lib/selectors";
 import { useStore } from "../store/useStore";
 import type { Agent, Task } from "../types";
 import { AgentMark } from "./Badges";
@@ -25,6 +25,8 @@ export function TaskList({ tasks, agents }: { tasks: Task[]; agents: Agent[] }) 
   const openTask = useStore((s) => s.openTask);
   const drawerTaskId = useStore((s) => s.drawerTaskId);
   const labels = useStore((s) => s.settings.statusLabels);
+  const everyTask = useStore((s) => s.tasks);
+  const everyAgent = useStore((s) => s.agents);
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "status", dir: 1 });
   /** The row whose menu was asked for with a right click (a two-finger tap on a trackpad), and where. */
   const [asked, setAsked] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -112,7 +114,7 @@ export function TaskList({ tasks, agents }: { tasks: Task[]; agents: Agent[] }) 
                       <p className="flex items-center gap-1.5 truncate text-caption text-ink-3">
                         <span className="mono">{taskRef(task)}</span>
                         <span aria-hidden="true">·</span>
-                        <span className="truncate">{task.category}</span>
+                        <span className="truncate">{waitWords(task, everyTask, everyAgent) || task.category}</span>
                         {task.attachments && task.attachments.length > 0 && (
                           <span className="flex items-center gap-0.5">
                             <Paperclip className="size-3" />

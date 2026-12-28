@@ -50,11 +50,16 @@ async function agent(request: APIRequestContext, name: string, kind: string, tit
   made.push((await created.json()).agent);
 }
 
-// The tests that follow find the company as it was: no flow, and no more agents at work than before.
+// The tests that follow find the company as it was: no flow, and no more agents at work than before. These tests run
+// side by side, so each takes away only the flows its own agents are in.
 test.afterAll(async ({ request }) => {
   const headers = await asCompany(request);
-  for (const flow of (await (await request.get(api("/flows"), { headers })).json()) as { id: string }[])
-    await request.delete(api(`/flows/${flow.id}`), { headers });
+  for (const flow of (await (await request.get(api("/flows"), { headers })).json()) as {
+    id: string;
+    stages: { agentId: string }[];
+  }[])
+    if (flow.stages.some((one) => made.some((mine) => mine.id === one.agentId)))
+      await request.delete(api(`/flows/${flow.id}`), { headers });
   for (const one of made) await request.patch(api(`/agents/${one.id}`), { headers, data: { version: one.version, enabled: false } });
 });
 
@@ -78,9 +83,7 @@ test("a supplier's bill goes from a PDF to an email draft and an Excel file, wit
   await agent(request, keeper, "action", "Enter the bill as an Excel file", { tool: "", instruction: "" });
 
   // Made as a list of stages. The third one is added first in the wrong place, and dragged to the end.
-  await page.goto("/#/agents");
-  await page.getByRole("group", { name: "Show agents as" }).getByRole("button", { name: "Flows" }).click();
-  await page.getByRole("button", { name: "Make a flow" }).click();
+  await page.goto("/#/agents?view=flows&flow=new");
   await page.getByLabel("Name", { exact: true }).fill("Supplier bills");
   await page.getByLabel(/^What it is for/).fill("Checks a supplier's bill, writes to the supplier and puts it in the books.");
   await page.getByRole("button", { name: "Add a stage" }).click();
@@ -111,13 +114,14 @@ test("a supplier's bill goes from a PDF to an email draft and an Excel file, wit
   // It is given a task as an agent is, with the bill.
   const bill = invoice(stamp);
   const title = `Bill ${stamp} from Sharma Traders`;
-  await page.getByRole("button", { name: "Give it a task" }).click();
+  const card = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Supplier bills", exact: true }) });
+  await card.getByRole("button", { name: "Give it a task" }).click();
   const form = page.getByRole("dialog", { name: "Add a task" });
   await form.getByLabel("What should be done?").fill(title);
   await attach(form.getByLabel("Files for the task"), bill.file, form);
   await page.screenshot({ path: "test-results/flow-new-task.png" });
   await form.getByRole("button", { name: "Add task" }).click();
-  await page.getByRole("button", { name: "See its tasks" }).click();
+  await card.getByRole("button", { name: "See its tasks" }).click();
 
   // The first stage is done, and nothing goes on before a person has looked.
   const row = page.getByRole("row", { name: new RegExp(title) });
@@ -172,31 +176,28 @@ test("a supplier's bill goes from a PDF to an email draft and an Excel file, wit
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-test("the team designer proposes agents with a flow through them, and a repeating task goes through it", async ({ page, request }) => {
+test("a task that repeats goes through a flow, and stops when the flow is removed", async ({ page, request }) => {
   test.setTimeout(90_000);
   const stamp = Date.now();
   const flow = `Supplier invoices ${stamp}`;
-  await page.goto("/#/chat?to=designer");
-  await page.getByLabel("Message to the team designer").fill(`Propose a team with a flow for our invoices ${stamp}.`);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page.getByText(/I propose a flow through two agents/)).toBeVisible();
-  await page.getByRole("link", { name: /Review the proposed team/ }).click();
-
-  // The person reads the flow with the agents, and changes who looks.
-  const proposed = page.getByRole("region", { name: "The flow" });
-  await expect(proposed.getByLabel("Name of the flow")).toHaveValue(flow);
-  await expect(proposed.getByLabel("Who does it").first()).toHaveValue(`Invoice Intake Agent ${stamp}`);
-  await proposed.getByLabel("Then", { exact: true }).first().selectOption({ label: "The owner looks first" });
-  await page.screenshot({ path: "test-results/flow-proposed.png", fullPage: true });
-  await page.getByRole("button", { name: /^Create 2\sagents and the flow$/ }).click();
-  await expect(page.getByText(`The flow “${flow}” takes a task through them.`)).toBeVisible();
-  await page.screenshot({ path: "test-results/flow-proposed-made.png" });
-  const headers = await asCompany(request);
-  for (const one of (await (await request.get(api("/agents"), { headers })).json()) as { id: string; name: string; version: number }[])
-    if (one.name.endsWith(String(stamp))) made.push(one);
+  await agent(request, `Invoice Intake ${stamp}`, "action", "Check the invoice", { tool: "", instruction: "" });
+  await agent(request, `Payments ${stamp}`, "action", "Prepare the payment", { tool: "", instruction: "" });
+  const [intake, payments] = made.slice(-2);
+  const created = await request.post(api("/flows"), {
+    headers: { ...(await asCompany(request)), "Idempotency-Key": randomUUID() },
+    data: {
+      name: flow,
+      purpose: "From an invoice to a payment.",
+      stages: [
+        { name: "Check the invoice", agentId: intake.id, leaves: "What is wrong with the invoice.", looks: "manager" },
+        { name: "Prepare the payment", agentId: payments.id, leaves: "What is paid, and when.", looks: null },
+      ],
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
 
   // A task that repeats every day for the flow, with the first one now.
-  await page.getByRole("link", { name: "Open the flows" }).click();
+  await page.goto("/#/agents?view=flows");
   const card = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: flow }) });
   await card.getByRole("button", { name: "Give it a task" }).click();
   const form = page.getByRole("dialog", { name: "Add a task" });

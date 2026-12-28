@@ -179,6 +179,8 @@ export interface Task {
   /** In a hierarchy: the task this one is a part of, and the parts the agent gave to those who report to it. */
   parent?: LinkedTask;
   parts?: LinkedTask[];
+  /** The other parts of the same task whose results this one needs. It begins when they have reported. */
+  buildsOn?: LinkedTask[];
 }
 
 /** A stage whose agent checks the work of the stages before it, and sends what is wrong back to one of them. */
@@ -245,6 +247,8 @@ export interface LinkedTask {
   difficulty?: "simple" | "difficult";
   /** How often the lead read its report and sent it back. */
   sentBack: number;
+  /** A part, seen from the lead's task: the parts it builds on. */
+  after?: ID[];
 }
 
 export interface Handoff {

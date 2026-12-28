@@ -69,6 +69,9 @@ async function connectGmail(page: Page) {
 const looksFor = (request: APIRequestContext, stamp: number) =>
   expect.poll(async () => (await mailbox(request)).searches.some((words) => words.includes(`subject:${stamp}`)), RUN).toBe(true);
 
+// One after the other: they share the company's one mailbox, and the second goes on with what the first connected.
+test.describe.configure({ mode: "default" });
+
 // The demo company has no mailbox connected, no flow and no agent that waits for mail. Put that back whatever the
 // test did: a later run of the other tests on the same servers must not find agents answering email.
 test.afterAll(async ({ request }) => {

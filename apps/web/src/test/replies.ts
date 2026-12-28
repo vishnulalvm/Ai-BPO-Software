@@ -138,6 +138,7 @@ export const TASK: Schemas["TaskOut"] = {
   scheduleId: null,
   parent: null,
   parts: [],
+  buildsOn: [],
   flow: null,
   stages: [],
 };

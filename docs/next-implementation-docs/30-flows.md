@@ -2,6 +2,8 @@
 
 > Status: **In progress** (all 4 parts are built, on `phase-30-flows`; not tried yet with a real model, a real Google or Microsoft account or a real Tally) · Depends on: 08 (workflow engine), 09 (agent runtime), 14 (approvals), 16 (notifications), 27 (hierarchy), 28 (files that agents create) · Asked for by the owner on 27 December 2026 · All 4 parts were built on 27 December 2026, each on the owner's yes · First step of the [plan for any company](30-any-company-plan.md)
 
+> **Hidden on the owner's decision of 27 December 2026.** The owner had not asked for a feature of its own: agents should work together on the board, as a team with a lead. That is now built into the [agent hierarchy](27-agent-hierarchy.md) (section 8). A company that has no flow sees nothing of flows, the team designer proposes none, and nobody had made one. What this phase built for every task stays: a step that cannot be done stops the task, work goes back 3 times at most, and work that is done again corrects what it left instead of doubling it. Whether the code for flows is taken out is still to be decided.
+
 ## 1. Goal
 
 A person gives a piece of work to a whole process instead of one agent, and sees on one screen where it is, what came out so far and what needs a decision.
@@ -161,7 +163,7 @@ What follows from that:
 - **While the first agent is switched off**, a repeating task makes no new task for the flow, as it makes none for an agent that is off.
 - **Taking a flow away** ends the tasks that repeat for it, and what arrives is the first agent's own again. The question before it says so.
 
-### A flow from the team designer (part 4)
+### A flow from the team designer (part 4; taken out on 27 December 2026)
 
 When the agents it proposes pass work to each other, the team designer proposes a flow as well: its name, its stages, who does each, what each leaves, and where a person looks. A person reads and changes it on the page of the proposed team, or leaves it out. "Create" then makes the agents and the flow together, or nothing.
 
@@ -312,7 +314,7 @@ Part 4:
 - [x] A flow whose first agent waits for nothing, and a second flow for the same agent's arrivals, are refused with the reason
 - [x] A task repeats for a flow, none is made while its first agent is off, and it ends when the flow is taken away
 - [x] A flow that is taken away at the very moment an email arrives or its task is due: the email becomes the agent's own task, and nothing is lost or made twice
-- [x] The team designer proposes a flow, and the agents and the flow are created together, in a browser, with a stand-in for the model
+- [x] The team designer proposes a flow, and the agents and the flow are created together, in a browser, with a stand-in for the model (it proposes none any more, since flows are hidden)
 - [x] A bill that arrives by email goes through the flow, and the answer is sent after a yes, in a browser, with stand-ins for Google and the model
 - [ ] A real bill ends as a sent email, after a yes, and as one row in a real workbook
 

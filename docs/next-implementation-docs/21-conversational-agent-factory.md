@@ -203,6 +203,7 @@ This document was written without the code at hand. Before building, the code wa
 | Source references from each instruction to the SOP passage | Left out | The designer reads an attached procedure with `read_file`, like any agent. What it understood is the proposal's summary and assumptions, which the person reads and corrects |
 | A workflow map view | The review page lists the agents in order, each with "When it is done: pass the task to …" | Proposed teams are short chains. A canvas for them would be a second workflow builder |
 | The Master Agent delegates through "authorized workflow capabilities" | It has two tools: `read_file` for the chat's files and `propose_team`. Neither changes anything | It designs. It does not work |
+| (Added on 28 December 2026.) Which work a team is for | First the work the company lives from, then its office work. The designer is told that agents can design in words, write code as text, test plans and reviews, and hand them over as files | It was told that Opsdesk is for "back-office work". The owner asked it for a small software company's team and got a coordinator, an accounts agent and a hiring agent, and no one who makes software |
 | Limits on agents, tools and nodes | 8 agents per plan, 6 steps per agent, one draft per chat (proposing again replaces it) | Small enough to read in one sitting |
 
 ## 12. Outcome (as delivered)

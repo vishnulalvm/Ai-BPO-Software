@@ -96,7 +96,7 @@ What the platforms ask before an app may post:
 
 ### Phase 30: Flows
 
-Its document is [30-flows.md](30-flows.md). In short:
+Its document is [30-flows.md](30-flows.md). Flows were built and then hidden on the owner's decision of 27 December 2026: agents work together through the [hierarchy](27-agent-hierarchy.md), where a lead says who goes first and who waits. In short, what was built:
 
 - A **flow** is a named order of stages that a task goes through, each done by an agent, such as "check the bill, write to the supplier, enter it in Excel".
 - Each stage says what it must leave behind, and whether a person looks before the next one starts.

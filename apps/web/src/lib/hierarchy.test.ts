@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentLevel } from "../types";
-import { addNew, canMove, CARD, layout, levelsFor, move, sameChart, setLevel, takeOut, type Place } from "./hierarchy";
+import { addNew, canMove, CARD, layout, levelsFor, mostCovered, move, sameChart, setLevel, takeOut, type Place } from "./hierarchy";
 
 const at = (key: string, level: AgentLevel = "agent", bossKey: string | null = null): Place => ({ key, level, bossKey, version: 1 });
 const shown = (places: Place[]) => Object.fromEntries(places.map((p) => [p.key, `${p.level}${p.bossKey ? ` < ${p.bossKey}` : ""}`]));
@@ -50,6 +50,19 @@ describe("taking an agent out", () => {
     expect(more.at(-1)).toMatchObject({ key: "new-1", level: "lead" });
     expect(sameChart(more, CHART)).toBe(false);
     expect(sameChart(takeOut(more, "new-1"), CHART)).toBe(true);
+  });
+});
+
+describe("dropping a card", () => {
+  it("takes the card it covers most, not the first one it touches", () => {
+    const row = [
+      { key: "left", x: 0, y: 0 },
+      { key: "right", x: 260, y: 0 },
+    ];
+    expect(mostCovered({ x: 215, y: 20 }, row)).toBe("right");
+    expect(mostCovered({ x: 60, y: 20 }, row)).toBe("left");
+    expect(mostCovered({ x: 0, y: 500 }, row)).toBeNull();
+    expect(mostCovered({ x: 0, y: 0 }, [])).toBeNull();
   });
 });
 

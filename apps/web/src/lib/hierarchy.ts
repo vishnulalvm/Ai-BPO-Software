@@ -169,3 +169,13 @@ export function layout(places: Place[]): { spots: Spot[]; looseY: number | null 
   );
   return { spots, looseY };
 }
+
+/** Of the cards that a dragged one touches, the one it covers most: that is where it is dropped. */
+export function mostCovered(card: { x: number; y: number }, touched: { key: string; x: number; y: number }[]): string | null {
+  const covered = (other: { x: number; y: number }) =>
+    Math.max(CARD.width - Math.abs(card.x - other.x), 0) * Math.max(CARD.height - Math.abs(card.y - other.y), 0);
+  return touched.reduce<{ key: string | null; area: number }>(
+    (best, other) => (covered(other) > best.area ? { key: other.key, area: covered(other) } : best),
+    { key: null, area: 0 },
+  ).key;
+}

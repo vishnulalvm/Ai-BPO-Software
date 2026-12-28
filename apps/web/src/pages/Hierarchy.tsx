@@ -32,6 +32,7 @@ import {
   LEVEL_LABEL,
   LEVELS,
   levelsFor,
+  mostCovered,
   move,
   placesOf,
   reportsOf,
@@ -435,7 +436,13 @@ function Canvas({
     );
 
   /** The card under the one that is dragged, when it can go there. */
-  const under = (node: CardNode) => getIntersectingNodes(node).find((other) => canMove(places, node.id, other.id))?.id ?? null;
+  const under = (node: CardNode) => {
+    const boss = mostCovered(
+      node.position,
+      getIntersectingNodes(node).map((other) => ({ key: other.id, ...other.position })),
+    );
+    return boss && canMove(places, node.id, boss) ? boss : null;
+  };
 
   // An agent that was looked for in the list is brought to the middle.
   useEffect(() => {

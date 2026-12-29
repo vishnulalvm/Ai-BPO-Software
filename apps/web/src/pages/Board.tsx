@@ -54,6 +54,7 @@ import { TaskList } from "../components/TaskList";
 import { Button, IconButton } from "../components/ui/Button";
 import { SearchInput } from "../components/ui/Fields";
 import { Menu, MenuAt, type MenuItem } from "../components/ui/Menu";
+import { firstTime } from "../lib/entrance";
 import { flowToShow, shownFlows } from "../lib/flows";
 import { cn, count, isToday, pluralize } from "../lib/format";
 import { navigate } from "../lib/route";
@@ -276,11 +277,12 @@ export function Board({ initialFilter, flow }: { initialFilter?: string | null; 
                 aria-pressed={active}
                 title={stat.caption(stat.id === "done" ? doneToday : openCount)}
                 onClick={() => setFilter(active ? "all" : stat.id)}
+                data-entering={firstTime(`stat:${stat.id}`)}
                 style={{
                   animationDelay: `${i * 40}ms`,
                   ...(active ? { borderColor: stat.tone, boxShadow: `0 0 0 3px ${stat.tone}1f` } : {}),
                 }}
-                className="flex animate-rise-in items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5 text-start shadow-card transition-[border-color,box-shadow] duration-200 hover:border-line-2"
+                className="flex entering:animate-rise-in items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5 text-start shadow-card transition-[border-color,box-shadow] duration-200 hover:border-line-2"
               >
                 <span
                   className="flex size-8 shrink-0 items-center justify-center rounded-lg"
@@ -289,9 +291,7 @@ export function Board({ initialFilter, flow }: { initialFilter?: string | null; 
                   <Icon className={cn(stat.motion, "size-4")} />
                 </span>
                 <span className="min-w-0 flex-1 truncate text-label font-normal text-ink-2">{stat.label}</span>
-                <span key={value} className="tnum animate-pop-in text-[1.25rem] leading-none font-semibold tracking-tight text-ink">
-                  {value}
-                </span>
+                <Figure value={value} />
               </button>
             );
           })}
@@ -533,11 +533,25 @@ function isHandoffFrom(active: Active | null, agentId: string) {
   return data?.type === "task" && data.agentId !== agentId;
 }
 
+/** A number that pops when it changes while it is looked at, and not when the page is opened. */
+function Figure({ value }: { value: number }) {
+  const [shown, setShown] = useState({ value, changes: 0 });
+  if (shown.value !== value) setShown({ value, changes: shown.changes + 1 });
+  return (
+    <span
+      key={shown.changes}
+      className={cn("tnum text-[1.25rem] leading-none font-semibold tracking-tight text-ink", shown.changes > 0 && "animate-pop-in")}
+    >
+      {value}
+    </span>
+  );
+}
+
 /** A four-pointed star around the middle of its own box. */
 const STAR = "M0-6C.9-2.1 2.1-.9 6 0 2.1.9.9 2.1 0 6-.9 2.1-2.1.9-6 0-2.1-.9-.9-2.1 0-6Z";
 
 /** An agent with nothing to do: a tick that is drawn once, in the agent's own colour. Decoration only. */
-function FreeAgent({ hue }: { hue: (typeof HUES)[keyof typeof HUES] }) {
+function FreeAgent({ id, hue }: { id: string; hue: (typeof HUES)[keyof typeof HUES] }) {
   return (
     <svg viewBox="0 0 160 120" aria-hidden="true" className="h-27 w-36" fill="none">
       <ellipse cx="80" cy="106" rx="46" ry="5" fill={hue.bg} />
@@ -546,6 +560,7 @@ function FreeAgent({ hue }: { hue: (typeof HUES)[keyof typeof HUES] }) {
       <circle cx="80" cy="58" r="24" fill="#fff" fillOpacity="0.7" stroke={hue.fg} strokeOpacity="0.7" strokeWidth="4" />
       <path
         className="free-tick"
+        data-entering={firstTime(`tick:${id}`)}
         d="M69 58l8 8 15-16"
         stroke={hue.fg}
         strokeWidth="5"
@@ -647,13 +662,14 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
           e.preventDefault();
           setOptionsAt({ x: e.clientX, y: e.clientY });
         }}
+        data-entering={firstTime(`column:${agent.id}`)}
         style={{
           animationDelay: `${index * 60}ms`,
           background: `linear-gradient(180deg, ${hue.soft} 0%, ${hue.soft} 120px, rgb(255 255 255 / 0.5) 100%)`,
           boxShadow: target ? `inset 0 0 0 2px ${hue.fg}, 0 0 0 4px ${hue.bg}` : `inset 0 0 0 1px ${hue.bg}`,
         }}
         className={cn(
-          "relative flex w-[86vw] max-w-84 animate-rise-in flex-col rounded-3xl transition-[box-shadow,rotate,scale] duration-200 sm:w-84",
+          "relative flex w-[86vw] max-w-84 entering:animate-rise-in flex-col rounded-3xl transition-[box-shadow,rotate,scale] duration-200 sm:w-84",
           target && "scale-[1.01]",
           isDragging && "scale-[1.02] rotate-1 shadow-[0_24px_48px_-16px_rgb(20_24_31/0.3)]",
         )}
@@ -737,8 +753,11 @@ function Column({ agent, index, tasks, allTasks, approvalByTask, narrowed, onAdd
           ))}
 
           {open.length === 0 && !narrowed && (
-            <div className="flex shrink-0 animate-rise-in flex-col items-center rounded-2xl bg-surface/70 px-4 pt-8 pb-6 text-center">
-              <FreeAgent hue={hue} />
+            <div
+              data-entering={firstTime(`free:${agent.id}`)}
+              className="flex shrink-0 entering:animate-rise-in flex-col items-center rounded-2xl bg-surface/70 px-4 pt-8 pb-6 text-center"
+            >
+              <FreeAgent id={agent.id} hue={hue} />
               <p className="mt-3 text-[0.9375rem] font-semibold text-ink">{agent.paused ? "Paused" : "I’m free!"}</p>
               <p className="mt-0.5 text-caption text-ink-2">No tasks at the moment.</p>
               {canCreate && (

@@ -4,6 +4,7 @@ import { ToolStack } from "../components/Tools";
 import { Button, IconButton } from "../components/ui/Button";
 import { Switch } from "../components/ui/Fields";
 import { Menu, type MenuItem } from "../components/ui/Menu";
+import { firstTime } from "../lib/entrance";
 import { cn, pluralize } from "../lib/format";
 import { plainLine } from "../lib/markdown";
 import { href, navigate } from "../lib/route";
@@ -96,8 +97,9 @@ export function Agents() {
             return (
               <li
                 key={agent.id}
+                data-entering={firstTime(`agent:${agent.id}`)}
                 style={{ animationDelay: `${i * 45}ms` }}
-                className="lift group relative flex animate-rise-in flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-card hover:border-line-2"
+                className="lift group relative flex entering:animate-rise-in flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-card hover:border-line-2"
               >
                 {/* A wash of the agent's colour across the top of the card. */}
                 <div
@@ -191,7 +193,11 @@ export function Agents() {
             );
           })}
           {canEdit && (
-            <li style={{ animationDelay: `${agents.length * 45}ms` }} className="animate-rise-in">
+            <li
+              data-entering={firstTime("agent:new")}
+              style={{ animationDelay: `${agents.length * 45}ms` }}
+              className="entering:animate-rise-in"
+            >
               <a
                 href={href("/agents/new")}
                 className="group flex h-full min-h-56 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-line-2 text-label text-ink-2 transition-colors hover:border-accent hover:bg-accent-soft/40 hover:text-accent"

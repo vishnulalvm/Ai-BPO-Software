@@ -8,6 +8,7 @@ import { Header } from "./components/Header";
 import { ServerSignIn } from "./components/ServerSignIn";
 import { TaskDetailDrawer } from "./components/TaskDetailDrawer";
 import { Toaster } from "./components/ui/Toaster";
+import { firstTime, rememberEntrances } from "./lib/entrance";
 import { cn } from "./lib/format";
 import { href, SERVER_SIGN_IN, TEAM, useRoute, type PageId, type Route } from "./lib/route";
 import { AgentBuilder } from "./pages/AgentBuilder";
@@ -142,6 +143,7 @@ function Workspace({ route }: { route: Route }) {
 export default function App() {
   const route = useRoute();
   useLinkedCompany(route);
+  useEffect(rememberEntrances, []);
 
   useEffect(() => {
     document.title = `${TITLES[route.page]} | Opsdesk`;
@@ -157,7 +159,8 @@ export default function App() {
         // The chat's soft light starts at the very top, behind the header, which is see-through there.
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-[70vh] animate-fade-in"
+          data-entering={firstTime("chat:light")}
+          className="pointer-events-none absolute inset-x-0 top-0 h-[70vh] entering:animate-fade-in"
           style={{
             background: "radial-gradient(65% 60% at 55% 0%, rgb(47 107 237 / 0.09), rgb(161 73 214 / 0.05) 45%, transparent 75%)",
           }}

@@ -1,5 +1,6 @@
 import { ArrowRight, Check } from "lucide-react";
 import { useState } from "react";
+import { firstTime } from "../lib/entrance";
 import { stageNow } from "../lib/flows";
 import { cn, pluralize } from "../lib/format";
 import { HUES, isOpen } from "../lib/selectors";
@@ -77,9 +78,10 @@ function HandoffForm({ taskId }: { taskId: string }) {
                 role="radio"
                 aria-checked={checked}
                 onClick={() => setTo(agent.id)}
+                data-entering={firstTime(`handoff:${agent.id}`)}
                 style={{ animationDelay: `${i * 30}ms`, ...(checked ? { borderColor: hue.fg, background: hue.soft } : {}) }}
                 className={cn(
-                  "flex animate-rise-in items-center gap-3 rounded-xl border px-3 py-2.5 text-start transition-[border-color,background-color] [animation-fill-mode:both]",
+                  "flex entering:animate-rise-in items-center gap-3 rounded-xl border px-3 py-2.5 text-start transition-[border-color,background-color]",
                   checked ? "" : "border-line hover:border-line-2",
                 )}
               >

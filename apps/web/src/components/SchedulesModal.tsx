@@ -1,4 +1,5 @@
 import { CalendarClock, Ellipsis, Play, Plus, Trash2, Waypoints } from "lucide-react";
+import { firstTime } from "../lib/entrance";
 import { cn, pluralize } from "../lib/format";
 import { describeRule, describeWhenInline } from "../lib/schedule";
 import { useStore } from "../store/useStore";
@@ -49,8 +50,9 @@ export function SchedulesModal({ onNew, onClose }: { onNew: () => void; onClose:
             return (
               <li
                 key={s.id}
+                data-entering={firstTime(`schedule:${s.id}`)}
                 style={{ animationDelay: `${i * 30}ms` }}
-                className={cn("flex animate-rise-in items-center gap-3 px-2 py-3 [animation-fill-mode:both]", s.paused && "opacity-60")}
+                className={cn("flex entering:animate-rise-in items-center gap-3 px-2 py-3", s.paused && "opacity-60")}
               >
                 {agent && <AgentMark agent={agent} size="sm" />}
                 {flow && (

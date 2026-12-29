@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, Paperclip } from "lucide-react";
 import { useMemo, useState } from "react";
+import { firstTime } from "../lib/entrance";
 import { cn, relative } from "../lib/format";
 import { byBoardOrder, PRIORITY_RANK, stepsOf, taskRef, waitWords } from "../lib/selectors";
 import { useStore } from "../store/useStore";
@@ -49,7 +50,10 @@ export function TaskList({ tasks, agents }: { tasks: Task[]; agents: Agent[] }) 
   const toggle = (key: SortKey) => setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: 1 }));
 
   return (
-    <div className="animate-rise-in overflow-clip rounded-2xl border border-line bg-surface shadow-card">
+    <div
+      data-entering={firstTime("list")}
+      className="entering:animate-rise-in overflow-clip rounded-2xl border border-line bg-surface shadow-card"
+    >
       <table className="w-full min-w-[60rem] table-fixed border-collapse">
         <thead className="sticky top-0 z-1 bg-surface/95 backdrop-blur">
           <tr className="border-b border-line text-caption text-ink-2">
@@ -93,9 +97,10 @@ export function TaskList({ tasks, agents }: { tasks: Task[]; agents: Agent[] }) 
                   e.preventDefault();
                   setAsked({ id: task.id, x: e.clientX, y: e.clientY });
                 }}
+                data-entering={firstTime(`row:${task.id}`)}
                 style={{ animationDelay: `${Math.min(i, 14) * 18}ms` }}
                 className={cn(
-                  "group h-14 animate-fade-in cursor-pointer border-b border-line transition-colors last:border-b-0 [animation-fill-mode:both]",
+                  "group h-14 entering:animate-fade-in cursor-pointer border-b border-line transition-colors last:border-b-0 entering:[animation-fill-mode:both]",
                   drawerTaskId === task.id ? "bg-accent-soft/50" : "hover:bg-paper",
                 )}
               >

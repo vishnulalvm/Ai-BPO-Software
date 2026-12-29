@@ -39,6 +39,7 @@ import { Markdown } from "../components/Markdown";
 import { HUES, taskRef } from "../lib/selectors";
 import { Button, IconButton } from "../components/ui/Button";
 import { useDismiss } from "../components/ui/Menu";
+import { firstTime } from "../lib/entrance";
 import { brief, clock, cn, count, pluralize } from "../lib/format";
 import { plainLine } from "../lib/markdown";
 import { href, navigate, teamPlanPath } from "../lib/route";
@@ -130,7 +131,12 @@ function ChatSidebar({ activeId, onNavigate, onClose }: { activeId?: string; onN
               <RenameChat chat={chat} onDone={() => setRenaming(null)} />
             </li>
           ) : (
-            <li key={chat.id} className="group relative animate-rise-in" style={{ animationDelay: `${Math.min(i, 12) * 25}ms` }}>
+            <li
+              key={chat.id}
+              data-entering={firstTime(`chat:${chat.id}`)}
+              className="group relative entering:animate-rise-in"
+              style={{ animationDelay: `${Math.min(i, 12) * 25}ms` }}
+            >
               <a
                 href={href(`/chat/${chat.id}`)}
                 onClick={onNavigate}
@@ -817,8 +823,9 @@ export function Composer({
                     setText(prompt.text);
                     textarea.current?.focus();
                   }}
+                  data-entering={firstTime(`prompt:${prompt.text}`)}
                   style={{ animationDelay: `${160 + i * 50}ms` }}
-                  className="group flex animate-rise-in items-center gap-3.5 rounded-xl px-3 py-2.5 text-start text-body text-ink-2 transition-colors hover:bg-surface hover:text-ink"
+                  className="group flex entering:animate-rise-in items-center gap-3.5 rounded-xl px-3 py-2.5 text-start text-body text-ink-2 transition-colors hover:bg-surface hover:text-ink"
                 >
                   <prompt.icon
                     className={cn(prompt.motion, "size-4.5 shrink-0 text-ink-3 transition-colors group-hover:text-accent")}
@@ -1442,7 +1449,7 @@ export function Thread({ chat }: { chat: Chat }) {
         </div>
       )}
       {chat.messages.map((m) => (
-        <div key={m.id} className="animate-rise-in">
+        <div key={m.id} data-entering={firstTime(`message:${m.id}`)} className="entering:animate-rise-in">
           <Message chatId={chat.id} message={m} agents={agents} />
         </div>
       ))}
@@ -1478,7 +1485,8 @@ export function ChatPage({ chatId, toDesigner = false }: { chatId?: string; toDe
           <div className="absolute inset-0 z-(--z-overlay) bg-ink/20 lg:hidden" onClick={() => setListOpen(false)} aria-hidden="true" />
           <aside
             aria-label="Chats"
-            className="z-(--z-overlay) w-64 shrink-0 animate-fade-in border-e border-line max-lg:absolute max-lg:inset-y-0 max-lg:start-0 max-lg:bg-surface max-lg:shadow-pop"
+            data-entering={firstTime("chat:list")}
+            className="z-(--z-overlay) w-64 shrink-0 entering:animate-fade-in border-e border-line max-lg:absolute max-lg:inset-y-0 max-lg:start-0 max-lg:bg-surface max-lg:shadow-pop"
           >
             <ChatSidebar activeId={chat?.id} onNavigate={closeOnMobile} onClose={() => setListOpen(false)} />
           </aside>
@@ -1516,16 +1524,25 @@ export function ChatPage({ chatId, toDesigner = false }: { chatId?: string; toDe
           <div className="quiet-scroll relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-[6vh]">
             <>
               {chatId && <p className="mb-4 text-caption text-ink-2">That chat no longer exists. Start a new one below.</p>}
-              <h1 className="relative mb-3 animate-rise-in text-center text-[2rem] leading-tight font-semibold tracking-tight text-ink">
+              <h1
+                data-entering={firstTime("chat:title")}
+                className="relative mb-3 entering:animate-rise-in text-center text-[2rem] leading-tight font-semibold tracking-tight text-ink"
+              >
                 {startWithDesigner ? "Which agents does your company need?" : "How can Opsdesk help?"}
               </h1>
-              <p className="relative mb-10 max-w-[60ch] animate-rise-in text-center text-body text-pretty text-ink-2 [animation-delay:60ms]">
+              <p
+                data-entering={firstTime("chat:words")}
+                className="relative mb-10 max-w-[60ch] entering:animate-rise-in text-center text-body text-pretty text-ink-2 [animation-delay:60ms]"
+              >
                 {startWithDesigner
                   ? "Tell the team designer what your company does and which work repeats. It asks what it needs, then proposes agents for you to review."
                   : `Ask about anything in ${company}, or say what to change: you confirm each change before it happens. To give work to an agent, choose it in the box.`}
               </p>
             </>
-            <div className="relative w-full max-w-3xl animate-rise-in [animation-delay:100ms]">
+            <div
+              data-entering={firstTime("chat:box")}
+              className="relative w-full max-w-3xl entering:animate-rise-in [animation-delay:100ms]"
+            >
               <Composer
                 key={startWithDesigner ? "design" : "new"}
                 chatId={null}

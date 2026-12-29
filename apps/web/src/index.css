@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* What is on the screen for the first time (lib/entrance.ts). */
+@custom-variant entering (&[data-entering]);
+
 @theme {
   /* One small, even curve everywhere: soft corners, never pill-round boxes. */
   --radius-xs: 3px;
@@ -543,6 +546,8 @@ button {
 /* An agent with nothing to do (the board's empty column): the tick is drawn once, the stars keep twinkling. */
 .free-tick {
   stroke-dasharray: 1;
+}
+.free-tick[data-entering] {
   animation: free-tick 520ms 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 .free-star {
@@ -570,7 +575,7 @@ button {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .free-tick,
+  .free-tick[data-entering],
   .free-star {
     animation: none;
   }

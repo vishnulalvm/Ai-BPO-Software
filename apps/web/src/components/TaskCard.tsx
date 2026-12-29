@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { approvalCount } from "../lib/approvals";
+import { firstTime } from "../lib/entrance";
 import { onceMoreTo, stageWords } from "../lib/flows";
 import { cn, money, pluralize, relative } from "../lib/format";
 import type { TaskAction } from "../store/useStore";
@@ -166,9 +167,10 @@ export function TaskCard({ task, agent, approval, selected, index = 0 }: TaskCar
         if ((e.target as HTMLElement).closest("button, a")) return;
         openTask(task.id);
       }}
+      data-entering={firstTime(`card:${task.id}`)}
       style={{ animationDelay: `${Math.min(index, 8) * 40}ms` } as CSSProperties}
       className={cn(
-        "lift group relative isolate animate-rise-in cursor-pointer rounded-2xl border bg-surface p-3.5 shadow-card has-[[aria-expanded=true]]:z-(--z-dropdown)",
+        "lift group relative isolate entering:animate-rise-in cursor-pointer rounded-2xl border bg-surface p-3.5 shadow-card has-[[aria-expanded=true]]:z-(--z-dropdown)",
         selected ? "border-accent/50 ring-4 ring-accent/10" : "border-line hover:border-line-2",
         muted && "opacity-70",
       )}

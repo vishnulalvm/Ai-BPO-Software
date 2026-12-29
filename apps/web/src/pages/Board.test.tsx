@@ -60,6 +60,48 @@ describe("an agent with no task", () => {
   });
 });
 
+describe("the list with no task", () => {
+  beforeEach(() => window.localStorage.setItem("opsdesk-board-view", "list"));
+
+  it("says there are no tasks, not that there are no agents, and offers to give one", async () => {
+    const user = userEvent.setup();
+    load("owner", (data) => {
+      data.tasks = [];
+    });
+    mockApi({});
+    renderWithQueries(<Board />);
+
+    expect(screen.getByText("No tasks yet")).toBeInTheDocument();
+    expect(screen.getByText("This list shows tasks only. To see your agents, switch to Board.")).toBeInTheDocument();
+    expect(screen.queryByText("No agents switched on")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Give an agent a task" }));
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("offers nothing to someone who may not add a task", () => {
+    load("viewer", (data) => {
+      data.tasks = [];
+    });
+    mockApi({});
+    renderWithQueries(<Board />);
+
+    expect(screen.getByText("No tasks yet")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Give an agent a task" })).not.toBeInTheDocument();
+  });
+
+  it("says that no agent is switched on when that is so", () => {
+    load("owner", (data) => {
+      data.tasks = [];
+      data.agents = data.agents.map((agent) => ({ ...agent, enabled: false }));
+    });
+    mockApi({});
+    renderWithQueries(<Board />);
+
+    expect(screen.getByText("No agents switched on")).toBeInTheDocument();
+  });
+});
+
 describe("a right click on the board", () => {
   it("opens the agent's options on its column", async () => {
     const user = userEvent.setup();

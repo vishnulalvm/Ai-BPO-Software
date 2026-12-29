@@ -8,6 +8,7 @@ import {
   CalendarClock,
   Columns3,
   List,
+  ListTodo,
   ChevronDown,
   GripVertical,
   CircleAlert,
@@ -358,6 +359,20 @@ export function Board({ initialFilter, flow }: { initialFilter?: string | null; 
                 >
                   Show all tasks
                 </Button>
+              }
+            />
+          ) : enabled.length > 0 ? (
+            // Only the list can be empty here: the columns show an agent also when it has nothing to do.
+            <EmptyState
+              icon={<ListTodo />}
+              title="No tasks yet"
+              body="This list shows tasks only. To see your agents, switch to Board."
+              action={
+                canCreate && (
+                  <Button variant="primary" onClick={() => setAdding({})}>
+                    Give an agent a task
+                  </Button>
+                )
               }
             />
           ) : (
